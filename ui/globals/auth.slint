@@ -8,7 +8,7 @@ export global AuthBridge {
     // Prefill from the accounts already on this device.
     in property <string> server-hint;
     in property <string> username-hint;
-    // Whether an account is already on this device, so adding one can go back to unlocking it.
+    // Whether an account is already on this device. The device holds one account at a time, so adding another means signing out first.
     in property <bool> has-accounts;
     // The new recovery phrase, one "n. word" per entry, what to tell the user about it, and which words the check asks for.
     in property <[string]> phrase-words;

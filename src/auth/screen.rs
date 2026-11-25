@@ -141,6 +141,18 @@ impl Auth {
             });
     }
 
+    /// Shows why when another account already holds this install.
+    fn refuses_another_account(&self, server: &str, username: &str) -> bool {
+        let accounts = store::read_accounts(&self.data_root);
+        match flows::check_one_account(&accounts, server, username) {
+            Ok(()) => false,
+            Err(message) => {
+                self.fail(&message);
+                true
+            }
+        }
+    }
+
     fn start(&self) {
         self.with_bridge(|bridge| {
             bridge.set_error("".into());
@@ -277,6 +289,12 @@ fn register(auth: &Shared, server: &str, username: &str, password: &str, confirm
         Ok(account) => account,
         Err(message) => return auth.borrow().fail(&message),
     };
+    if auth
+        .borrow()
+        .refuses_another_account(&account.server, &account.username)
+    {
+        return;
+    }
     auth.borrow().start();
     auth.borrow().use_server(&account.server);
     let password = account.password.clone();
@@ -322,6 +340,12 @@ fn recover(
         Ok(recovery) => recovery,
         Err(message) => return auth.borrow().fail(&message),
     };
+    if auth
+        .borrow()
+        .refuses_another_account(&recovery.server, &recovery.username)
+    {
+        return;
+    }
     auth.borrow().start();
     auth.borrow().use_server(&recovery.server);
     let password = recovery.password.clone();
@@ -379,6 +403,9 @@ fn join(auth: &Shared, server: &str, username: &str) {
         if let Some(ui) = ui {
             show_home(&ui, &auth.borrow().data_root, Some(&known));
         }
+        return;
+    }
+    if auth.borrow().refuses_another_account(&server, &username) {
         return;
     }
     auth.borrow().start();

@@ -641,11 +641,13 @@ export component AuthScreen inherits Rectangle {
 
                                 AuthButton {
                                     kind: AuthButtonKind.link;
-                                    text: "Use a different account";
+                                    text: "Forgot your password?";
                                     enabled: !AuthBridge.busy;
                                     clicked => {
                                         root.password = "";
-                                        AuthBridge.show-step(AuthStep.signin);
+                                        root.server = AuthBridge.server-hint;
+                                        root.username = AuthBridge.username-hint;
+                                        AuthBridge.show-step(AuthStep.recover);
                                     }
                                 }
                             }
@@ -691,19 +693,6 @@ export component AuthScreen inherits Rectangle {
                                 }
                             }
 
-                            if AuthBridge.has-accounts: HorizontalLayout {
-                                alignment: center;
-
-                                AuthButton {
-                                    kind: AuthButtonKind.link;
-                                    text: "Back to unlock";
-                                    leading: @image-url("../../assets/icons/arrow-left.svg");
-                                    enabled: !AuthBridge.busy;
-                                    clicked => {
-                                        AuthBridge.show-step(AuthStep.unlock);
-                                    }
-                                }
-                            }
                         }
 
                         if step == AuthStep.register || step == AuthStep.recover: VerticalLayout {
@@ -723,11 +712,11 @@ export component AuthScreen inherits Rectangle {
 
                                 AuthButton {
                                     kind: AuthButtonKind.link;
-                                    text: "Back to sign in";
+                                    text: AuthBridge.has-accounts ? "Back to unlock" : "Back to sign in";
                                     leading: @image-url("../../assets/icons/arrow-left.svg");
                                     enabled: !AuthBridge.busy;
                                     clicked => {
-                                        AuthBridge.show-step(AuthStep.signin);
+                                        AuthBridge.show-step(AuthBridge.has-accounts ? AuthStep.unlock : AuthStep.signin);
                                     }
                                 }
                             }

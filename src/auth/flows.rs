@@ -12,6 +12,7 @@ use rustls_pki_types::CertificateDer;
 use sealbook_client::{ClientError, LocalState, SealbookClient, PAIR_POLL_INTERVAL_MS};
 use sealbook_core::strength::password_strength;
 use sealbook_core::PairJoinPoll;
+use sealbook_vault::AccountEntry;
 use tokio::sync::oneshot;
 
 /// Runs `make()`'s future to completion on its own thread.
@@ -109,6 +110,26 @@ pub fn validate_new_account(
         username,
         password: password.to_string(),
     })
+}
+
+/// This install holds one account at a time. Refuses adding `username` on
+/// `server` when a different account is already here; the same account may be
+/// recovered or rejoined.
+pub fn check_one_account(
+    accounts: &[AccountEntry],
+    server: &str,
+    username: &str,
+) -> Result<(), String> {
+    match accounts
+        .iter()
+        .find(|account| account.server != server || account.username != username)
+    {
+        Some(other) => Err(format!(
+            "This device is already signed in as {} on {}. Sign out of that account first.",
+            other.username, other.server
+        )),
+        None => Ok(()),
+    }
 }
 
 pub struct Registered {
@@ -251,6 +272,34 @@ mod tests {
             normalise_server("https://a.example/x//").unwrap(),
             "https://a.example/x"
         );
+    }
+
+    fn entry(server: &str, username: &str) -> AccountEntry {
+        serde_json::from_value(serde_json::json!({
+            "account_id": "6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b",
+            "server": server,
+            "username": username,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn any_account_may_be_added_to_an_empty_install() {
+        assert!(check_one_account(&[], "https://example.com", "ada").is_ok());
+    }
+
+    #[test]
+    fn the_account_already_here_may_be_added_again() {
+        let here = [entry("https://example.com", "ada")];
+        assert!(check_one_account(&here, "https://example.com", "ada").is_ok());
+    }
+
+    #[test]
+    fn a_second_account_is_refused() {
+        let here = [entry("https://example.com", "ada")];
+        let refused = check_one_account(&here, "https://example.com", "grace").unwrap_err();
+        assert!(refused.contains("ada on https://example.com"));
+        assert!(check_one_account(&here, "https://other.example", "ada").is_err());
     }
 
     #[test]
