@@ -1,0 +1,52 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+// A dark search box. std-widgets LineEdit can't take custom colours, so this wraps TextInput.
+export component SearchField inherits Rectangle {
+    in property <string> placeholder;
+    in-out property <string> text;
+    callback edited(string);
+
+    height: 32px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent-dim : Theme.line;
+    background: Theme.bg;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Icon {
+            source: @image-url("../../assets/icons/search.svg");
+            size: 16px;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            Text {
+                x: 0;
+                width: parent.width;
+                visible: input.text == "";
+                text: root.placeholder;
+                color: Theme.faint;
+                font-size: Theme.text-sm;
+                vertical-alignment: center;
+            }
+            input := TextInput {
+                x: 0;
+                width: parent.width;
+                height: parent.height;
+                text <=> root.text;
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                vertical-alignment: center;
+                single-line: true;
+                selection-background-color: Theme.accent-soft;
+                selection-foreground-color: Theme.text;
+                edited => {
+                    root.edited(self.text);
+                }
+            }
+        }
+    }
+}

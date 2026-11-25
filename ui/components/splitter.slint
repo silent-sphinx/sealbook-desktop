@@ -1,0 +1,25 @@
+import { Theme } from "../theme.slint";
+
+// Drag handle between two panes. `position` is the width of the pane on its left;
+// the parent clamps it, since only the parent knows the space on both sides.
+export component Splitter inherits Rectangle {
+    in-out property <length> position;
+    in property <length> min-position;
+    in property <length> max-position;
+
+    width: 7px;
+
+    Rectangle {
+        width: 1px;
+        background: touch.has-hover || touch.pressed ? Theme.accent-dim : Theme.line;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: col-resize;
+        moved => {
+            if (self.pressed) {
+                root.position = clamp(root.position + self.mouse-x - self.pressed-x, root.min-position, root.max-position);
+            }
+        }
+    }
+}

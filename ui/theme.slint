@@ -1,0 +1,45 @@
+// Colours come from the shared fixture sealbook/crates/sealbook-protocol/fixtures/design/tokens.json.
+// Mixed tones follow sealbook-web src/index.css.
+export global Theme {
+    out property <color> bg: #161616;
+    out property <color> panel: #1e1e1e;
+    out property <color> surface: #242424;
+    out property <color> elevated: #2a2a2a;
+    out property <color> line: #2c2c2c;
+    out property <color> line-light: #363636;
+    out property <color> text: #ececec;
+    out property <color> mute: #8f8f8f;
+    out property <color> danger: #d27a7a;
+    out property <color> accent: #e0af68;
+    out property <color> accent-dim: #b4884b;
+
+    out property <color> on-accent: bg;
+    out property <color> faint: mute.mix(bg, 0.72);
+    out property <color> hover: text.with-alpha(0.05);
+    out property <color> pressed: text.with-alpha(0.08);
+    out property <color> accent-soft: accent.with-alpha(0.14);
+    out property <color> line-soft: line.with-alpha(0.6);
+    out property <color> panel-tint: panel.with-alpha(0.3);
+    out property <color> section-bg: surface.with-alpha(0.8);
+    out property <color> selected-row: surface.with-alpha(0.7);
+
+    out property <string> font-family: "Inter";
+    out property <length> text-2xs: 11px;
+    out property <length> text-xs: 12px;
+    out property <length> text-sm: 13px;
+    out property <length> text-base: 15px;
+    out property <length> text-xl: 20px;
+    out property <int> weight-medium: 500;
+    out property <int> weight-semibold: 600;
+    out property <length> label-tracking: 0.9px;
+
+    out property <length> radius-md: 6px;
+    out property <length> radius-lg: 8px;
+
+    out property <length> rail-width: 60px;
+    out property <length> sidebar-width: 256px;
+    out property <length> bar-height: 48px;
+    out property <length> gutter: 20px;
+    out property <length> list-min-width: 240px;
+    out property <length> detail-min-width: 352px;
+}

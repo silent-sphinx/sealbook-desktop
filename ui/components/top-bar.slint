@@ -1,0 +1,85 @@
+import { Theme } from "../theme.slint";
+import { IconButton } from "icon-button.slint";
+import { PrimaryButton } from "primary-button.slint";
+import { SearchField } from "search-field.slint";
+import { HDivider } from "divider.slint";
+import { Centred } from "centred.slint";
+
+// Pane header above the list and detail: the open book with its count, then actions.
+export component TopBar inherits Rectangle {
+    in property <string> title;
+    in property <int> count;
+    in property <bool> show-sidebar-toggle;
+    in-out property <string> search-text;
+    callback search-edited(string);
+    callback toggle-sidebar();
+    callback new-contact();
+
+    height: Theme.bar-height;
+    background: Theme.bg;
+
+    HorizontalLayout {
+        padding-left: root.show-sidebar-toggle ? 8px : Theme.gutter;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 8px;
+
+        if root.show-sidebar-toggle: Centred {
+            IconButton {
+                icon: @image-url("../../assets/icons/sidebar.svg");
+                clicked => {
+                    root.toggle-sidebar();
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: Theme.text-base;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Centred {
+                Rectangle {
+                    width: max(22px, count-text.preferred-width + 12px);
+                    height: 22px;
+                    border-radius: Theme.radius-md;
+                    background: Theme.elevated;
+                    count-text := Text {
+                        text: root.count;
+                        color: Theme.mute;
+                        font-size: Theme.text-2xs;
+                        font-weight: Theme.weight-medium;
+                    }
+                }
+            }
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        PrimaryButton {
+            text: "New contact";
+            icon: @image-url("../../assets/icons/plus.svg");
+            clicked => {
+                root.new-contact();
+            }
+        }
+        SearchField {
+            width: 280px;
+            placeholder: "Search contacts";
+            text <=> root.search-text;
+            edited(text) => {
+                root.search-edited(text);
+            }
+        }
+    }
+
+    HDivider {
+        y: parent.height - 1px;
+    }
+}

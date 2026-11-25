@@ -1,0 +1,22 @@
+import { Theme } from "../theme.slint";
+
+// A monochrome SVG from assets/icons, drawn as an alpha mask in `tint`.
+// The outer rectangle takes the full cell height in a layout, so the glyph stays
+// vertically centred; Slint layouts otherwise pin fixed-height children to the top.
+export component Icon inherits Rectangle {
+    in property <image> source;
+    in property <length> size: 16px;
+    in property <color> tint: Theme.mute;
+    in property <angle> rotation: 0deg;
+
+    width: root.size;
+    min-height: root.size;
+
+    Image {
+        width: root.size;
+        height: root.size;
+        source: root.source;
+        colorize: root.tint;
+        transform-rotation: root.rotation;
+    }
+}

@@ -1,0 +1,253 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { ContactDetail } from "../models.slint";
+import { Avatar } from "avatar.slint";
+import { Icon } from "icon.slint";
+import { IconButton } from "icon-button.slint";
+import { Pill } from "pill.slint";
+import { SectionHeader } from "section-header.slint";
+import { FieldRow, EntryRow } from "field-row.slint";
+import { PersonColumn } from "person-column.slint";
+import { HDivider, VDivider } from "divider.slint";
+
+component FooterStamp inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    spacing: 4px;
+    Text {
+        text: root.label;
+        color: Theme.mute.with-alpha(0.7);
+        font-size: Theme.text-2xs;
+    }
+    Text {
+        text: root.value;
+        color: Theme.text.with-alpha(0.7);
+        font-size: Theme.text-2xs;
+    }
+}
+
+component DetailHeader inherits Rectangle {
+    in property <ContactDetail> detail;
+    callback close();
+
+    height: 88px;
+
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: 16px;
+        padding-top: 16px;
+        padding-bottom: 16px;
+        spacing: 16px;
+
+        Rectangle {
+            width: 56px;
+            Avatar {
+                data: root.detail.avatar;
+                size: 56px;
+                font-size: 17px;
+                font-weight: 700;
+            }
+            // Camera badge overlapping the avatar's bottom-right edge.
+            Rectangle {
+                x: parent.width - 20px;
+                y: parent.height - 20px;
+                width: 24px;
+                height: 24px;
+                border-radius: 12px;
+                background: camera-touch.has-hover ? Theme.surface : Theme.elevated;
+                border-width: 2px;
+                border-color: Theme.bg;
+                Icon {
+                    source: @image-url("../../assets/icons/camera.svg");
+                    size: 13px;
+                    tint: Theme.text.with-alpha(0.8);
+                }
+                camera-touch := TouchArea {
+                    mouse-cursor: pointer;
+                }
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.detail.name;
+                color: Theme.text;
+                font-size: Theme.text-xl;
+                font-weight: Theme.weight-semibold;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                alignment: start;
+                Pill {
+                    text: root.detail.book-name;
+                    tone: root.detail.book-tone;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: start;
+            horizontal-stretch: 0;
+            spacing: 4px;
+            IconButton {
+                icon: @image-url("../../assets/icons/pencil.svg");
+            }
+            IconButton {
+                icon: @image-url("../../assets/icons/archive.svg");
+            }
+            IconButton {
+                icon: @image-url("../../assets/icons/trash.svg");
+                tint: Theme.danger;
+                hover-tint: Theme.danger.brighter(0.15);
+            }
+            Rectangle {
+                width: 9px;
+                VDivider {
+                    height: 20px;
+                }
+            }
+            IconButton {
+                icon: @image-url("../../assets/icons/close.svg");
+                clicked => {
+                    root.close();
+                }
+            }
+        }
+    }
+}
+
+export component DetailPanel inherits Rectangle {
+    in property <ContactDetail> detail;
+    in property <bool> has-detail;
+    callback close();
+    callback unlink(string, string);
+
+    background: Theme.bg;
+
+    if !root.has-detail: Text {
+        text: "Select a contact to see their details";
+        color: Theme.mute;
+        font-size: Theme.text-sm;
+    }
+
+    if root.has-detail: ScrollView {
+        VerticalLayout {
+            alignment: start;
+
+            DetailHeader {
+                detail: root.detail;
+                close => {
+                    root.close();
+                }
+            }
+
+            // Contact and Workplace fill the left column; the right one is free for addresses
+            // and dates, which this mock contact doesn't have.
+            if root.detail.channels.length > 0 || root.detail.has-work: HorizontalLayout {
+                // Explicit fractions keep the columns even whatever their content. The
+                // ScrollView's own size doesn't follow its content, so this can't loop.
+                VerticalLayout {
+                    width: (root.width - 1px) / 2;
+                    alignment: start;
+                    if root.detail.channels.length > 0: SectionHeader {
+                        title: "Contact";
+                    }
+                    for channel in root.detail.channels: FieldRow {
+                        icon: channel.icon == "phone" ? @image-url("../../assets/icons/phone.svg") : @image-url("../../assets/icons/mail.svg");
+                        value: channel.value;
+                        label: channel.label;
+                    }
+                    if root.detail.has-work: SectionHeader {
+                        title: "Workplace";
+                    }
+                    if root.detail.has-work: EntryRow {
+                        icon: @image-url("../../assets/icons/briefcase.svg");
+                        primary: root.detail.organisation;
+                        secondary: root.detail.job-title;
+                    }
+                }
+                VDivider { }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+            }
+
+            HorizontalLayout {
+                PersonColumn {
+                    width: (root.width - 2px) / 3;
+                    title: "Family";
+                    people: root.detail.family;
+                    unlink(id) => {
+                        root.unlink("family", id);
+                    }
+                }
+                VDivider { }
+                PersonColumn {
+                    width: (root.width - 2px) / 3;
+                    title: "Friends";
+                    people: root.detail.friends;
+                    unlink(id) => {
+                        root.unlink("friends", id);
+                    }
+                }
+                VDivider { }
+                PersonColumn {
+                    horizontal-stretch: 1;
+                    title: "Colleagues";
+                    people: root.detail.colleagues;
+                    unlink(id) => {
+                        root.unlink("colleagues", id);
+                    }
+                }
+            }
+
+            SectionHeader {
+                title: "Photos & Attachments";
+                IconButton {
+                    icon: @image-url("../../assets/icons/plus.svg");
+                    size: 24px;
+                }
+            }
+
+            Rectangle {
+                height: 56px;
+                HorizontalLayout {
+                    padding-left: Theme.gutter;
+                    Text {
+                        text: "Add photos or files";
+                        color: add-touch.has-hover ? Theme.accent.brighter(0.15) : Theme.accent;
+                        font-size: Theme.text-sm;
+                        vertical-alignment: center;
+                        add-touch := TouchArea {
+                            mouse-cursor: pointer;
+                        }
+                    }
+                }
+                HDivider {
+                    y: parent.height - 1px;
+                    background: Theme.line-soft;
+                }
+            }
+
+            HorizontalLayout {
+                padding-left: Theme.gutter;
+                padding-right: Theme.gutter;
+                padding-top: 12px;
+                padding-bottom: 12px;
+                spacing: 24px;
+                alignment: start;
+                FooterStamp {
+                    label: "Created:";
+                    value: root.detail.created;
+                }
+                if root.detail.modified != "": FooterStamp {
+                    label: "Modified:";
+                    value: root.detail.modified;
+                }
+            }
+        }
+    }
+}

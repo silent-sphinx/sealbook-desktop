@@ -1,0 +1,85 @@
+import { Theme } from "../theme.slint";
+import { LinkedPerson } from "../models.slint";
+import { Avatar } from "avatar.slint";
+import { Centred } from "centred.slint";
+import { SectionHeader } from "section-header.slint";
+import { ActionRow } from "field-row.slint";
+
+component PersonRow inherits Rectangle {
+    in property <LinkedPerson> person;
+    callback unlink();
+
+    height: 52px;
+
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: 12px;
+        spacing: 12px;
+        Centred {
+            Avatar {
+                data: root.person.avatar;
+                size: 28px;
+                font-size: Theme.text-2xs;
+            }
+        }
+        Text {
+            text: root.person.name;
+            horizontal-stretch: 1;
+            color: name-touch.has-hover ? Theme.accent : Theme.text;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+            overflow: elide;
+            name-touch := TouchArea {
+                mouse-cursor: pointer;
+            }
+        }
+        Centred {
+        Rectangle {
+            width: unlink-text.preferred-width + 16px;
+            height: 24px;
+            border-radius: Theme.radius-md;
+            background: unlink-touch.has-hover ? Theme.danger.with-alpha(0.1) : transparent;
+            unlink-text := Text {
+                text: "Unlink";
+                color: unlink-touch.has-hover ? Theme.danger : Theme.mute;
+                font-size: Theme.text-2xs;
+            }
+            unlink-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.unlink();
+                }
+            }
+        }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.line-soft;
+    }
+}
+
+// One relationship list (family, friends or colleagues) with its link action.
+export component PersonColumn inherits VerticalLayout {
+    in property <string> title;
+    in property <[LinkedPerson]> people;
+    callback unlink(string);
+
+    alignment: start;
+
+    SectionHeader {
+        title: root.title;
+    }
+    for person in root.people: PersonRow {
+        person: person;
+        unlink => {
+            root.unlink(person.id);
+        }
+    }
+    ActionRow {
+        icon: @image-url("../../assets/icons/link.svg");
+        text: "Link a contact";
+    }
+}

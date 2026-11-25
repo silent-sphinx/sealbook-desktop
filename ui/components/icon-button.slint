@@ -1,0 +1,29 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <length> size: 28px;
+    in property <length> icon-size: 16px;
+    in property <color> tint: Theme.mute;
+    in property <color> hover-tint: Theme.text;
+    callback clicked();
+
+    width: root.size;
+    height: root.size;
+    border-radius: Theme.radius-lg;
+    background: touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : transparent;
+
+    Icon {
+        source: root.icon;
+        size: root.icon-size;
+        tint: touch.has-hover ? root.hover-tint : root.tint;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}

@@ -1,0 +1,94 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+import { VDivider } from "divider.slint";
+
+component RailButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> active;
+
+    width: 40px;
+    height: 40px;
+    border-radius: Theme.radius-lg;
+    background: root.active ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+
+    Icon {
+        source: root.icon;
+        size: 20px;
+        tint: root.active ? Theme.accent : touch.has-hover ? Theme.text : Theme.mute;
+    }
+
+    // The bar sits on the rail's left edge, 10px outside the button.
+    if root.active: Rectangle {
+        x: -10px;
+        width: 3px;
+        height: 20px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+    }
+}
+
+export component NavRail inherits Rectangle {
+    in property <string> account-initial;
+
+    width: Theme.rail-width;
+    background: Theme.bg;
+
+    VerticalLayout {
+        padding-top: 12px;
+        padding-bottom: 12px;
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 4px;
+        alignment: start;
+
+        Rectangle {
+            height: 36px;
+            Image {
+                source: @image-url("../../assets/logo.png");
+                width: 28px;
+                height: 28px;
+            }
+        }
+        Rectangle { height: 8px; }
+
+        RailButton { icon: @image-url("../../assets/icons/home.svg"); }
+        RailButton { icon: @image-url("../../assets/icons/user.svg"); active: true; }
+        RailButton { icon: @image-url("../../assets/icons/calendar.svg"); }
+        RailButton { icon: @image-url("../../assets/icons/page.svg"); }
+        RailButton { icon: @image-url("../../assets/icons/bookmark.svg"); }
+        RailButton { icon: @image-url("../../assets/icons/tasks.svg"); }
+
+        Rectangle { vertical-stretch: 1; }
+
+        RailButton { icon: @image-url("../../assets/icons/search.svg"); }
+        RailButton { icon: @image-url("../../assets/icons/device-plus.svg"); }
+        RailButton { icon: @image-url("../../assets/icons/refresh.svg"); }
+        RailButton { icon: @image-url("../../assets/icons/settings.svg"); }
+        RailButton { icon: @image-url("../../assets/icons/lock.svg"); }
+
+        Rectangle {
+            height: 44px;
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: Theme.accent-soft;
+                Text {
+                    text: root.account-initial;
+                    color: Theme.accent;
+                    font-size: Theme.text-xs;
+                    font-weight: Theme.weight-semibold;
+                }
+            }
+        }
+    }
+
+    VDivider {
+        x: parent.width - 1px;
+        height: parent.height;
+    }
+}

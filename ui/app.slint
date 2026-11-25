@@ -1,0 +1,129 @@
+import "../assets/fonts/Inter-VariableFont.ttf";
+import { Theme } from "theme.slint";
+import { AddressBookItem, ContactRow, ContactDetail } from "models.slint";
+import { NavRail } from "components/nav-rail.slint";
+import { Sidebar } from "components/sidebar.slint";
+import { TopBar } from "components/top-bar.slint";
+import { ContactList } from "components/contact-list.slint";
+import { Splitter } from "components/splitter.slint";
+import { DetailPanel } from "components/detail-panel.slint";
+
+export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData } from "models.slint";
+
+export component AppWindow inherits Window {
+    in property <string> account-initial;
+    in property <[AddressBookItem]> address-books;
+    in property <[AddressBookItem]> archived-books;
+    in property <int> archived-contacts-count;
+    in property <bool> archived-contacts-active;
+    in property <bool> trash-active;
+    in property <string> list-title;
+    in property <string> empty-text;
+    in property <[ContactRow]> contacts;
+    in property <ContactDetail> detail;
+    in property <bool> has-detail;
+    in-out property <string> search-text;
+    in-out property <bool> sidebar-open: true;
+    in-out property <bool> archived-expanded: true;
+    in-out property <length> list-width: 352px;
+
+    callback select-book(string);
+    callback select-archived-contacts();
+    callback select-trash();
+    callback select-contact(string);
+    callback close-detail();
+    callback unlink(string, string);
+    callback search-edited(string);
+
+    title: "Sealbook";
+    preferred-width: 1470px;
+    preferred-height: 812px;
+    min-width: 1100px;
+    min-height: 640px;
+    background: Theme.bg;
+    default-font-family: Theme.font-family;
+
+    // Only the drag reads this, so it can follow the window width without feeding back into the layout.
+    property <length> max-list-width: max(Theme.list-min-width, root.width - Theme.rail-width - (root.sidebar-open ? Theme.sidebar-width : 0px) - 7px - Theme.detail-min-width);
+
+    HorizontalLayout {
+        NavRail {
+            account-initial: root.account-initial;
+        }
+
+        if root.sidebar-open: Sidebar {
+            books: root.address-books;
+            archived-books: root.archived-books;
+            archived-expanded: root.archived-expanded;
+            archived-contacts-count: root.archived-contacts-count;
+            archived-contacts-active: root.archived-contacts-active;
+            trash-active: root.trash-active;
+            select-book(id) => {
+                root.select-book(id);
+            }
+            select-archived-contacts => {
+                root.select-archived-contacts();
+            }
+            select-trash => {
+                root.select-trash();
+            }
+            toggle-archived => {
+                root.archived-expanded = !root.archived-expanded;
+            }
+            toggle-sidebar => {
+                root.sidebar-open = false;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+
+            TopBar {
+                title: root.list-title;
+                count: root.contacts.length;
+                show-sidebar-toggle: !root.sidebar-open;
+                search-text <=> root.search-text;
+                search-edited(text) => {
+                    root.search-edited(text);
+                }
+                toggle-sidebar => {
+                    root.sidebar-open = true;
+                }
+            }
+
+            HorizontalLayout {
+                vertical-stretch: 1;
+
+                ContactList {
+                    preferred-width: root.list-width;
+                    min-width: Theme.list-min-width;
+                    horizontal-stretch: 0;
+                    contacts: root.contacts;
+                    empty-text: root.empty-text;
+                    select-contact(id) => {
+                        root.select-contact(id);
+                    }
+                }
+
+                Splitter {
+                    position <=> root.list-width;
+                    min-position: Theme.list-min-width;
+                    max-position: root.max-list-width;
+                }
+
+                DetailPanel {
+                    min-width: Theme.detail-min-width;
+                    horizontal-stretch: 1;
+                    detail: root.detail;
+                    has-detail: root.has-detail;
+                    close => {
+                        root.close-detail();
+                    }
+                    unlink(kind, id) => {
+                        root.unlink(kind, id);
+                    }
+                }
+            }
+        }
+    }
+}

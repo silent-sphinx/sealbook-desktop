@@ -1,0 +1,24 @@
+import { Theme } from "../theme.slint";
+
+// An address book badge in the book's tone (sealbook-web `tonePill`).
+export component Pill inherits Rectangle {
+    in property <string> text;
+    in property <color> tone: Theme.accent;
+
+    height: 24px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.tone.with-alpha(0.22);
+    background: root.tone.with-alpha(0.06);
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        Text {
+            text: root.text;
+            color: root.tone.mix(Theme.mute, 0.55);
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+        }
+    }
+}

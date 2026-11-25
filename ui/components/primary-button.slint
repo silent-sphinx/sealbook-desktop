@@ -1,0 +1,39 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+// Filled accent button with a leading icon.
+export component PrimaryButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    callback clicked();
+
+    height: 32px;
+    border-radius: Theme.radius-lg;
+    background: touch.pressed ? Theme.accent-dim : touch.has-hover ? Theme.accent.brighter(0.08) : Theme.accent;
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 14px;
+        spacing: 6px;
+        alignment: center;
+        Icon {
+            source: root.icon;
+            size: 16px;
+            tint: Theme.on-accent;
+        }
+        Text {
+            text: root.text;
+            color: Theme.on-accent;
+            font-size: Theme.text-sm;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}

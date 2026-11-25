@@ -1,0 +1,52 @@
+export struct AvatarData {
+    initials: string,
+    background: color,
+    foreground: color,
+    has-photo: bool,
+    photo: image,
+}
+
+export struct AddressBookItem {
+    id: string,
+    name: string,
+    tone: color,
+    selected: bool,
+}
+
+export struct ContactRow {
+    id: string,
+    name: string,
+    subtitle: string,
+    avatar: AvatarData,
+    selected: bool,
+}
+
+// icon is "mail" or "phone".
+export struct ChannelRow {
+    icon: string,
+    value: string,
+    label: string,
+}
+
+export struct LinkedPerson {
+    id: string,
+    name: string,
+    avatar: AvatarData,
+}
+
+export struct ContactDetail {
+    id: string,
+    name: string,
+    avatar: AvatarData,
+    book-name: string,
+    book-tone: color,
+    channels: [ChannelRow],
+    has-work: bool,
+    organisation: string,
+    job-title: string,
+    family: [LinkedPerson],
+    friends: [LinkedPerson],
+    colleagues: [LinkedPerson],
+    created: string,
+    modified: string,
+}

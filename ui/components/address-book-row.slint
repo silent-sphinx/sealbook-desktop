@@ -1,0 +1,68 @@
+import { Theme } from "../theme.slint";
+import { AddressBookItem } from "../models.slint";
+import { Icon } from "icon.slint";
+
+// The colour box: an outline in the book's tone, filled with a check when selected.
+component ToneBox inherits Rectangle {
+    in property <color> tone;
+    in property <bool> filled;
+
+    width: 16px;
+
+    Rectangle {
+        width: 16px;
+        height: 16px;
+        border-radius: Theme.radius-md;
+        border-width: 2px;
+        border-color: root.tone;
+        background: root.filled ? root.tone : transparent;
+
+        if root.filled: Icon {
+            source: @image-url("../../assets/icons/check.svg");
+            size: 12px;
+            tint: Theme.bg;
+        }
+    }
+}
+
+export component AddressBookRow inherits Rectangle {
+    in property <AddressBookItem> book;
+    in property <bool> archived;
+    callback clicked();
+
+    height: 32px;
+    border-radius: Theme.radius-lg;
+    background: touch.has-hover ? Theme.hover : transparent;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+
+        ToneBox {
+            tone: root.book.tone;
+            filled: root.book.selected;
+        }
+        Text {
+            text: root.book.name;
+            horizontal-stretch: 1;
+            color: root.book.selected || touch.has-hover ? Theme.text : Theme.mute;
+            font-size: Theme.text-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.archived: Icon {
+            source: @image-url("../../assets/icons/archive.svg");
+            size: 14px;
+            tint: Theme.accent;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}

@@ -1,0 +1,30 @@
+import { Theme } from "../theme.slint";
+import { SectionLabel } from "section-label.slint";
+
+// A detail panel section heading. Trailing controls go in as children.
+export component SectionHeader inherits Rectangle {
+    in property <string> title;
+
+    height: 32px;
+    background: Theme.section-bg;
+
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: 12px;
+        spacing: 8px;
+        SectionLabel {
+            text: root.title.to-uppercase();
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.line-soft;
+    }
+}

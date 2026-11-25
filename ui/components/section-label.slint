@@ -1,0 +1,11 @@
+import { Theme } from "../theme.slint";
+
+// Small uppercase, letter-spaced grey heading used across the sidebar and detail panel.
+export component SectionLabel inherits Text {
+    color: Theme.mute;
+    font-size: Theme.text-2xs;
+    font-weight: Theme.weight-semibold;
+    letter-spacing: Theme.label-tracking;
+    vertical-alignment: center;
+    overflow: elide;
+}

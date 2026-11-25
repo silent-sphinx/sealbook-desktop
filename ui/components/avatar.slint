@@ -1,0 +1,30 @@
+import { Theme } from "../theme.slint";
+import { AvatarData } from "../models.slint";
+
+// A round photo, or initials on a colour derived from the name.
+export component Avatar inherits Rectangle {
+    in property <AvatarData> data;
+    in property <length> size: 36px;
+    in property <length> font-size: Theme.text-xs;
+    in property <int> font-weight: Theme.weight-semibold;
+
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    clip: true;
+    background: root.data.has-photo ? Theme.surface : root.data.background;
+
+    if root.data.has-photo: Image {
+        width: root.size;
+        height: root.size;
+        source: root.data.photo;
+        image-fit: cover;
+    }
+
+    if !root.data.has-photo: Text {
+        text: root.data.initials;
+        color: root.data.foreground;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+    }
+}

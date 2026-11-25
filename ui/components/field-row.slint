@@ -1,0 +1,130 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+component RowRule inherits Rectangle {
+    height: 1px;
+    background: Theme.line-soft;
+}
+
+// One value with a leading icon and an optional kind label on the right (e.g. WORK).
+export component FieldRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> value;
+    in property <string> label;
+
+    height: 44px;
+
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
+        spacing: 12px;
+        Icon {
+            source: root.icon;
+            tint: Theme.mute.with-alpha(0.6);
+        }
+        Text {
+            text: root.value;
+            horizontal-stretch: 1;
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.label != "": Text {
+            text: root.label.to-uppercase();
+            color: Theme.mute.with-alpha(0.7);
+            font-size: Theme.text-2xs;
+            letter-spacing: 0.6px;
+            vertical-alignment: center;
+        }
+    }
+
+    RowRule {
+        y: parent.height - 1px;
+    }
+}
+
+// A two-line entry such as a workplace: primary text with a muted line beneath.
+export component EntryRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> primary;
+    in property <string> secondary;
+
+    height: layout.preferred-height;
+
+    layout := HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            padding-top: 2px;
+            alignment: start;
+            Icon {
+                source: root.icon;
+                tint: Theme.mute.with-alpha(0.6);
+            }
+        }
+        VerticalLayout {
+            spacing: 4px;
+            horizontal-stretch: 1;
+            Text {
+                text: root.primary;
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                overflow: elide;
+            }
+            if root.secondary != "": Text {
+                text: root.secondary;
+                color: Theme.mute;
+                font-size: Theme.text-xs;
+                overflow: elide;
+            }
+        }
+    }
+
+    RowRule {
+        y: parent.height - 1px;
+    }
+}
+
+// A muted call to action such as "Link a contact".
+export component ActionRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <color> tint: Theme.mute;
+    callback clicked();
+
+    height: 40px;
+    background: touch.has-hover ? Theme.hover : transparent;
+
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
+        spacing: 10px;
+        Icon {
+            source: root.icon;
+            size: 14px;
+            tint: touch.has-hover ? Theme.text : root.tint;
+        }
+        Text {
+            text: root.text;
+            horizontal-stretch: 1;
+            color: touch.has-hover ? Theme.text : root.tint;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+        }
+    }
+
+    RowRule {
+        y: parent.height - 1px;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}

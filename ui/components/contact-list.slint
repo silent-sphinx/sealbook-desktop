@@ -1,0 +1,27 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { ContactRow } from "../models.slint";
+import { ContactListRow } from "contact-row.slint";
+
+export component ContactList inherits Rectangle {
+    in property <[ContactRow]> contacts;
+    in property <string> empty-text: "No contacts";
+    callback select-contact(string);
+
+    background: Theme.panel-tint;
+
+    if root.contacts.length > 0: ListView {
+        for contact in root.contacts: ContactListRow {
+            contact: contact;
+            clicked => {
+                root.select-contact(contact.id);
+            }
+        }
+    }
+
+    if root.contacts.length == 0: Text {
+        text: root.empty-text;
+        color: Theme.mute;
+        font-size: Theme.text-sm;
+    }
+}

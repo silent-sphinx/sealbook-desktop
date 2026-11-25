@@ -1,0 +1,167 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { AddressBookItem } from "../models.slint";
+import { AddressBookRow } from "address-book-row.slint";
+import { SidebarRow } from "sidebar-row.slint";
+import { SectionLabel } from "section-label.slint";
+import { IconButton } from "icon-button.slint";
+import { HDivider, VDivider } from "divider.slint";
+import { Centred } from "centred.slint";
+
+// The rule between sidebar groups, inset to the text column like the web sidebar.
+component GroupDivider inherits Rectangle {
+    height: 21px;
+    HDivider {
+        x: 8px;
+        width: parent.width - 16px;
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    in property <[AddressBookItem]> books;
+    in property <[AddressBookItem]> archived-books;
+    in property <bool> archived-expanded;
+    in property <int> archived-contacts-count;
+    in property <bool> archived-contacts-active;
+    in property <bool> trash-active;
+    callback select-book(string);
+    callback select-archived-contacts();
+    callback select-trash();
+    callback toggle-archived();
+    callback toggle-sidebar();
+
+    width: Theme.sidebar-width;
+    background: Theme.panel-tint;
+
+    VerticalLayout {
+        Rectangle {
+            height: Theme.bar-height;
+            background: Theme.bg.with-alpha(0.7);
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 8px;
+                Text {
+                    text: "Contacts";
+                    horizontal-stretch: 1;
+                    color: Theme.text;
+                    font-size: Theme.text-base;
+                    font-weight: Theme.weight-semibold;
+                    vertical-alignment: center;
+                }
+                Centred {
+                    IconButton {
+                        icon: @image-url("../../assets/icons/sidebar.svg");
+                        clicked => {
+                            root.toggle-sidebar();
+                        }
+                    }
+                }
+            }
+            HDivider {
+                y: parent.height - 1px;
+            }
+        }
+
+        ScrollView {
+            VerticalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                padding-top: 20px;
+                padding-bottom: 16px;
+                spacing: 2px;
+                alignment: start;
+
+                HorizontalLayout {
+                    height: 28px;
+                    padding-left: 8px;
+                    SectionLabel {
+                        text: "ADDRESS BOOKS";
+                        horizontal-stretch: 1;
+                    }
+                    Centred {
+                        IconButton {
+                            icon: @image-url("../../assets/icons/plus.svg");
+                            size: 24px;
+                        }
+                    }
+                }
+
+                Rectangle { height: 6px; }
+
+                for book in root.books: AddressBookRow {
+                    book: book;
+                    clicked => {
+                        root.select-book(book.id);
+                    }
+                }
+
+                Rectangle {
+                    height: 30px;
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        Text {
+                            text: "Show all address books";
+                            color: show-all.has-hover ? Theme.accent : Theme.mute;
+                            font-size: Theme.text-xs;
+                            vertical-alignment: center;
+                        }
+                    }
+                    show-all := TouchArea {
+                        mouse-cursor: pointer;
+                    }
+                }
+
+                GroupDivider { }
+
+                SidebarRow {
+                    icon: @image-url("../../assets/icons/chevron.svg");
+                    icon-rotation: root.archived-expanded ? 90 : 0;
+                    label: "Archived address books";
+                    count: root.archived-books.length;
+                    clicked => {
+                        root.toggle-archived();
+                    }
+                }
+
+                if root.archived-expanded: VerticalLayout {
+                    spacing: 2px;
+                    for book in root.archived-books: AddressBookRow {
+                        book: book;
+                        archived: true;
+                        clicked => {
+                            root.select-book(book.id);
+                        }
+                    }
+                }
+
+                GroupDivider { }
+
+                SidebarRow {
+                    icon: @image-url("../../assets/icons/archive.svg");
+                    label: "Archived Contacts";
+                    count: root.archived-contacts-count;
+                    active: root.archived-contacts-active;
+                    clicked => {
+                        root.select-archived-contacts();
+                    }
+                }
+
+                GroupDivider { }
+
+                SidebarRow {
+                    icon: @image-url("../../assets/icons/trash.svg");
+                    label: "Trash";
+                    active: root.trash-active;
+                    clicked => {
+                        root.select-trash();
+                    }
+                }
+            }
+        }
+    }
+
+    VDivider {
+        x: parent.width - 1px;
+        height: parent.height;
+    }
+}

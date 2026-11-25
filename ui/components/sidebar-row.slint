@@ -1,0 +1,50 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+// A plain navigation row: leading icon, label and an optional count.
+export component SidebarRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <int> count: -1;
+    in property <bool> active;
+    in property <float> icon-rotation: 0;
+    callback clicked();
+
+    height: 32px;
+    border-radius: Theme.radius-lg;
+    background: root.active ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+
+        Icon {
+            source: root.icon;
+            tint: root.active || touch.has-hover ? Theme.text : Theme.mute;
+            rotation: root.icon-rotation * 1deg;
+        }
+        Text {
+            text: root.label;
+            horizontal-stretch: 1;
+            color: root.active || touch.has-hover ? Theme.text : Theme.mute;
+            font-size: Theme.text-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.count >= 0: Text {
+            text: root.count;
+            color: Theme.faint;
+            font-size: Theme.text-2xs;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}

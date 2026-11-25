@@ -1,0 +1,61 @@
+import { Theme } from "../theme.slint";
+import { ContactRow } from "../models.slint";
+import { Avatar } from "avatar.slint";
+import { Centred } from "centred.slint";
+
+export component ContactListRow inherits Rectangle {
+    in property <ContactRow> contact;
+    callback clicked();
+
+    height: 56px;
+    background: root.contact.selected ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
+
+    HorizontalLayout {
+        padding-left: Theme.gutter + 2px;
+        padding-right: Theme.gutter;
+        spacing: 12px;
+
+        Centred {
+            Avatar {
+                data: root.contact.avatar;
+                size: 36px;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.contact.name;
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                font-weight: Theme.weight-medium;
+                overflow: elide;
+            }
+            if root.contact.subtitle != "": Text {
+                text: root.contact.subtitle;
+                color: Theme.mute;
+                font-size: Theme.text-xs;
+                overflow: elide;
+            }
+        }
+    }
+
+    // Slint borders are all-sides, so the accent edge and row rule are their own rectangles.
+    if root.contact.selected: Rectangle {
+        x: 0;
+        width: 2px;
+        background: Theme.accent;
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.line-soft;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
