@@ -1,0 +1,50 @@
+import { Theme } from "../theme.slint";
+
+// A single-line field that runs `accepted` on Enter and then clears itself.
+export component QuickAdd inherits Rectangle {
+    in property <string> placeholder;
+    // Text the field starts with, for renaming.
+    in property <string> initial;
+    in property <bool> keep: false;
+    callback accepted(string);
+
+    height: 36px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent-dim : Theme.line-light;
+    background: Theme.bg;
+
+    init => {
+        input.text = root.initial;
+    }
+
+    Text {
+        x: 12px;
+        width: parent.width - 24px;
+        visible: input.text == "";
+        text: root.placeholder;
+        color: Theme.faint;
+        font-size: Theme.text-sm;
+        vertical-alignment: center;
+    }
+
+    input := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        height: parent.height;
+        color: Theme.text;
+        font-size: Theme.text-sm;
+        vertical-alignment: center;
+        single-line: true;
+        selection-background-color: Theme.accent-soft;
+        selection-foreground-color: Theme.text;
+        accepted => {
+            if self.text.character-count > 0 {
+                root.accepted(self.text);
+                if !root.keep {
+                    self.text = "";
+                }
+            }
+        }
+    }
+}

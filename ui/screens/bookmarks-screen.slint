@@ -1,0 +1,353 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { BookmarksBridge } from "../globals/bookmarks.slint";
+import { BookmarkRow } from "../models.slint";
+import { SidebarRow } from "../components/sidebar-row.slint";
+import { SectionLabel } from "../components/section-label.slint";
+import { IconButton } from "../components/icon-button.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { PaneHeader } from "../components/pane-header.slint";
+import { HDivider, VDivider } from "../components/divider.slint";
+import { Centred } from "../components/centred.slint";
+import { QuickAdd } from "../components/quick-add.slint";
+import { SearchField } from "../components/search-field.slint";
+import { Picker } from "../components/picker.slint";
+import { BookmarkDetail } from "../components/bookmark-detail.slint";
+
+component BookmarkListRow inherits Rectangle {
+    in property <BookmarkRow> bookmark;
+    in property <bool> selected;
+    in property <bool> show-collection;
+    callback opened();
+    callback open-link();
+    callback trash();
+
+    height: 60px;
+    background: root.selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.opened();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: 12px;
+        spacing: 12px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+            Text {
+                text: root.bookmark.title;
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                overflow: elide;
+            }
+            Text {
+                text: root.bookmark.host + (root.bookmark.tags != "" ? "  ·  " + root.bookmark.tags : "");
+                color: Theme.mute;
+                font-size: Theme.text-xs;
+                overflow: elide;
+            }
+        }
+        if root.show-collection: Text {
+            text: root.bookmark.collection-name;
+            color: Theme.faint;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: 140px;
+        }
+        Centred {
+            IconButton {
+                icon: @image-url("../../assets/icons/link.svg");
+                opacity: touch.has-hover || self.hovered ? 1 : 0;
+                clicked => {
+                    root.open-link();
+                }
+            }
+        }
+        Centred {
+            IconButton {
+                icon: @image-url("../../assets/icons/trash.svg");
+                opacity: touch.has-hover || self.hovered ? 1 : 0;
+                clicked => {
+                    root.trash();
+                }
+            }
+        }
+    }
+
+    HDivider {
+        y: parent.height - 1px;
+    }
+}
+
+export component BookmarksScreen inherits Rectangle {
+    property <bool> adding-collection;
+    property <bool> renaming;
+
+    background: Theme.bg;
+
+    HorizontalLayout {
+        Rectangle {
+            width: Theme.sidebar-width;
+            background: Theme.panel-tint;
+
+            VerticalLayout {
+                Rectangle {
+                    height: Theme.bar-height;
+                    background: Theme.bg.with-alpha(0.7);
+                    Text {
+                        x: 16px;
+                        text: "Bookmarks";
+                        color: Theme.text;
+                        font-size: Theme.text-base;
+                        font-weight: Theme.weight-semibold;
+                        vertical-alignment: center;
+                    }
+                }
+
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 2px;
+                    vertical-stretch: 1;
+                    alignment: start;
+
+                    SidebarRow {
+                        icon: @image-url("../../assets/icons/bookmark.svg");
+                        label: "All bookmarks";
+                        count: BookmarksBridge.all-count;
+                        active: BookmarksBridge.view-key == "all";
+                        clicked => {
+                            BookmarksBridge.select-view("all");
+                        }
+                    }
+
+                    Rectangle {
+                        height: 21px;
+                        HDivider {
+                            x: 8px;
+                            width: parent.width - 16px;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        height: 28px;
+                        SectionLabel {
+                            text: "COLLECTIONS";
+                            horizontal-stretch: 1;
+                        }
+                        Centred {
+                            IconButton {
+                                icon: @image-url("../../assets/icons/plus.svg");
+                                size: 24px;
+                                clicked => {
+                                    root.adding-collection = !root.adding-collection;
+                                }
+                            }
+                        }
+                    }
+
+                    if root.adding-collection: QuickAdd {
+                        placeholder: "Collection name";
+                        accepted(name) => {
+                            BookmarksBridge.add-collection(name);
+                            root.adding-collection = false;
+                        }
+                    }
+
+                    for collection in BookmarksBridge.collections: HorizontalLayout {
+                        padding-left: collection.depth * 16px;
+                        SidebarRow {
+                            icon: @image-url("../../assets/icons/page.svg");
+                            label: collection.hidden-from-all ? collection.name + " (hidden)" : collection.name;
+                            count: collection.count;
+                            active: BookmarksBridge.view-key == collection.id;
+                            clicked => {
+                                BookmarksBridge.select-view(collection.id);
+                            }
+                        }
+                    }
+
+                    if BookmarksBridge.archived-collections.length > 0: Rectangle {
+                        height: 28px;
+                        SectionLabel {
+                            text: "ARCHIVED";
+                            x: 8px;
+                        }
+                    }
+                    for collection in BookmarksBridge.archived-collections: SidebarRow {
+                        icon: @image-url("../../assets/icons/archive.svg");
+                        label: collection.name;
+                        count: collection.count;
+                        active: BookmarksBridge.view-key == collection.id;
+                        clicked => {
+                            BookmarksBridge.select-view(collection.id);
+                        }
+                    }
+                }
+            }
+
+            VDivider {
+                x: parent.width - 1px;
+                height: parent.height;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+
+            PaneHeader {
+                title: root.renaming ? "" : BookmarksBridge.title;
+                count: root.renaming ? -1 : BookmarksBridge.rows.length;
+
+                if root.renaming: QuickAdd {
+                    horizontal-stretch: 1;
+                    placeholder: "Collection name";
+                    initial: BookmarksBridge.collection-name;
+                    keep: true;
+                    accepted(name) => {
+                        BookmarksBridge.rename-collection(name);
+                        root.renaming = false;
+                    }
+                }
+                if BookmarksBridge.editable && !root.renaming: HorizontalLayout {
+                    spacing: 2px;
+                    Centred {
+                        IconButton {
+                            icon: @image-url("../../assets/icons/pencil.svg");
+                            clicked => {
+                                root.renaming = true;
+                            }
+                        }
+                    }
+                    Centred {
+                        IconButton {
+                            icon: @image-url("../../assets/icons/archive.svg");
+                            clicked => {
+                                BookmarksBridge.archive-collection();
+                            }
+                        }
+                    }
+                    Centred {
+                        IconButton {
+                            icon: @image-url("../../assets/icons/trash.svg");
+                            clicked => {
+                                BookmarksBridge.trash-collection();
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 52px;
+                HorizontalLayout {
+                    padding: Theme.gutter;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 8px;
+                    SearchField {
+                        horizontal-stretch: 1;
+                        placeholder: "Search bookmarks";
+                        text: BookmarksBridge.query;
+                        edited(text) => {
+                            BookmarksBridge.set-search(text);
+                        }
+                    }
+                    Picker {
+                        width: 150px;
+                        height: 32px;
+                        text: BookmarksBridge.tag-label;
+                        items: BookmarksBridge.tag-items;
+                        chosen(index) => {
+                            BookmarksBridge.pick-tag(index);
+                        }
+                    }
+                    Picker {
+                        width: 200px;
+                        height: 32px;
+                        text: BookmarksBridge.sort-label;
+                        items: BookmarksBridge.sort-items;
+                        chosen(index) => {
+                            BookmarksBridge.pick-sort(index);
+                        }
+                    }
+                }
+            }
+
+            if !BookmarksBridge.collection-archived: Rectangle {
+                height: 52px;
+                VerticalLayout {
+                    padding: Theme.gutter;
+                    padding-top: 4px;
+                    padding-bottom: 8px;
+                    QuickAdd {
+                        placeholder: "Paste an address and press Enter";
+                        accepted(url) => {
+                            BookmarksBridge.add-bookmark(url);
+                        }
+                    }
+                }
+            }
+
+            if BookmarksBridge.collection-archived: Rectangle {
+                height: 44px;
+                HorizontalLayout {
+                    padding-left: Theme.gutter;
+                    padding-right: Theme.gutter;
+                    spacing: 12px;
+                    Text {
+                        text: "This collection is archived.";
+                        horizontal-stretch: 1;
+                        color: Theme.mute;
+                        font-size: Theme.text-sm;
+                        vertical-alignment: center;
+                    }
+                    Centred {
+                        IconButton {
+                            icon: @image-url("../../assets/icons/refresh.svg");
+                            clicked => {
+                                BookmarksBridge.archive-collection();
+                            }
+                        }
+                    }
+                }
+            }
+
+            if BookmarksBridge.rows.length > 0: ListView {
+                vertical-stretch: 1;
+                for bookmark in BookmarksBridge.rows: BookmarkListRow {
+                    bookmark: bookmark;
+                    show-collection: BookmarksBridge.view-key == "all";
+                    selected: bookmark.id == BookmarksBridge.selected-id;
+                    opened => {
+                        BookmarksBridge.select-bookmark(bookmark.id);
+                    }
+                    open-link => {
+                        BookmarksBridge.open-link(bookmark.id);
+                    }
+                    trash => {
+                        BookmarksBridge.trash-bookmark(bookmark.id);
+                    }
+                }
+            }
+
+            if BookmarksBridge.rows.length == 0: EmptyState {
+                vertical-stretch: 1;
+                icon: @image-url("../../assets/icons/bookmark.svg");
+                title: BookmarksBridge.empty-text;
+            }
+        }
+
+        if BookmarksBridge.selected-id != "": BookmarkDetail {
+            width: 380px;
+        }
+    }
+}

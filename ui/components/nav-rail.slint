@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
 import { VDivider } from "divider.slint";
-import { ShellBridge, DialogKind } from "../globals/shell.slint";
+import { ShellBridge, DialogKind, Route } from "../globals/shell.slint";
 
 component RailButton inherits Rectangle {
     in property <image> icon;
@@ -62,16 +62,58 @@ export component NavRail inherits Rectangle {
         }
         Rectangle { height: 8px; }
 
-        RailButton { icon: @image-url("../../assets/icons/home.svg"); }
-        RailButton { icon: @image-url("../../assets/icons/user.svg"); active: true; }
-        RailButton { icon: @image-url("../../assets/icons/calendar.svg"); }
-        RailButton { icon: @image-url("../../assets/icons/page.svg"); }
-        RailButton { icon: @image-url("../../assets/icons/bookmark.svg"); }
-        RailButton { icon: @image-url("../../assets/icons/tasks.svg"); }
+        RailButton {
+            icon: @image-url("../../assets/icons/home.svg");
+            active: ShellBridge.route == Route.overview;
+            clicked => {
+                ShellBridge.route = Route.overview;
+            }
+        }
+        RailButton {
+            icon: @image-url("../../assets/icons/user.svg");
+            active: ShellBridge.route == Route.contacts;
+            clicked => {
+                ShellBridge.route = Route.contacts;
+            }
+        }
+        RailButton {
+            icon: @image-url("../../assets/icons/calendar.svg");
+            active: ShellBridge.route == Route.calendar;
+            clicked => {
+                ShellBridge.route = Route.calendar;
+            }
+        }
+        RailButton {
+            icon: @image-url("../../assets/icons/page.svg");
+            active: ShellBridge.route == Route.notes;
+            clicked => {
+                ShellBridge.route = Route.notes;
+            }
+        }
+        RailButton {
+            icon: @image-url("../../assets/icons/bookmark.svg");
+            active: ShellBridge.route == Route.bookmarks;
+            clicked => {
+                ShellBridge.route = Route.bookmarks;
+            }
+        }
+        RailButton {
+            icon: @image-url("../../assets/icons/tasks.svg");
+            active: ShellBridge.route == Route.tasks;
+            clicked => {
+                ShellBridge.route = Route.tasks;
+            }
+        }
 
         Rectangle { vertical-stretch: 1; }
 
-        RailButton { icon: @image-url("../../assets/icons/search.svg"); }
+        RailButton {
+            icon: @image-url("../../assets/icons/search.svg");
+            active: ShellBridge.route == Route.search;
+            clicked => {
+                ShellBridge.route = Route.search;
+            }
+        }
         RailButton { icon: @image-url("../../assets/icons/device-plus.svg"); }
         RailButton {
             icon: @image-url("../../assets/icons/refresh.svg");

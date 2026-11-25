@@ -14,7 +14,8 @@ use slint::{ComponentHandle, Model};
 
 use super::shots::save;
 use crate::{
-    AppWindow, AuthBridge, AuthStep, ContactForm, ContactsBridge, DialogKind, ShellBridge, Theme,
+    AppWindow, AuthBridge, AuthStep, ContactForm, ContactsBridge, DialogKind, Route, ShellBridge,
+    TasksBridge, Theme,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -33,6 +34,15 @@ pub enum Mode {
     Settings,
     /// Signs in, trashes an address book with a card in it, finds it in the trash and restores it.
     Books,
+    /// Signs in, creates a card named by `SEALBOOK_DRIVE_NAME`, then exits at once
+    /// (without a clean shutdown when `SEALBOOK_DRIVE_KILL` is set).
+    Write,
+    /// Signs in, adds a few cards, then screenshots light and dark in every accent.
+    Shots,
+    /// Signs in, opens Tasks, adds a list and tasks, then completes and trashes some.
+    Tasks,
+    /// Signs in, opens Bookmarks, adds collections and bookmarks, then edits, filters, hides, archives and trashes.
+    Bookmarks,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -195,8 +205,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                 }
                 Phase::SigningOut => {
                     let shell = ui.global::<ShellBridge>();
-                    if auth.get_step() != AuthStep::Main && shell.get_dialog() == DialogKind::None
-                    {
+                    if auth.get_step() != AuthStep::Main && shell.get_dialog() == DialogKind::None {
                         println!("drive: signed out");
                         let _ = save(&ui, &plan.dir, "7-signed-out");
                         let _ = slint::quit_event_loop();
@@ -214,12 +223,21 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                             shell.get_banner_text(),
                             shell.get_outbox_text()
                         );
+                        report(&ui, "held");
                         let _ = save(&ui, &plan.dir, "6-held");
                         let _ = slint::quit_event_loop();
                     }
                 }
                 Phase::Scripting => {
-                    let finished = if plan.mode == Mode::Books {
+                    let finished = if plan.mode == Mode::Bookmarks {
+                        bookmarks_step(&ui, &plan.dir, script)
+                    } else if plan.mode == Mode::Tasks {
+                        tasks_step(&ui, &plan.dir, script)
+                    } else if plan.mode == Mode::Shots {
+                        shots_step(&ui, &plan.dir, script)
+                    } else if plan.mode == Mode::Write {
+                        write_step(&ui, script)
+                    } else if plan.mode == Mode::Books {
                         books_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Settings {
                         settings_step(&ui, &plan.dir, script)
@@ -247,7 +265,14 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                         let shell = ui.global::<ShellBridge>();
                         if matches!(
                             plan.mode,
-                            Mode::Contacts | Mode::Linking | Mode::Settings | Mode::Books
+                            Mode::Contacts
+                                | Mode::Linking
+                                | Mode::Settings
+                                | Mode::Books
+                                | Mode::Write
+                                | Mode::Shots
+                                | Mode::Tasks
+                                | Mode::Bookmarks
                         ) {
                             phase = Phase::Scripting;
                         } else if plan.mode == Mode::Lifecycle && cycle == 0 {
@@ -460,6 +485,304 @@ fn script_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     false
 }
 
+fn tasks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    let tasks = ui.global::<TasksBridge>();
+    let report = |label: &str| {
+        let rows: Vec<String> = tasks
+            .get_rows()
+            .iter()
+            .map(|row| {
+                format!(
+                    "{}{}{} [{}]",
+                    "  ".repeat(row.depth as usize),
+                    if row.done { "x " } else { "" },
+                    row.title,
+                    row.due
+                )
+            })
+            .collect();
+        let lists: Vec<String> = tasks
+            .get_lists()
+            .iter()
+            .map(|list| format!("{} ({})", list.name, list.open_count))
+            .collect();
+        println!(
+            "drive: {label}: view {:?} title {:?} open {} done {} rows {rows:?} lists {lists:?}",
+            tasks.get_view_key(),
+            tasks.get_title(),
+            tasks.get_open_count(),
+            tasks.get_completed_count()
+        );
+    };
+    let list_id = |name: &str| {
+        tasks
+            .get_lists()
+            .iter()
+            .find(|list| list.name == name)
+            .map(|list| list.id)
+            .unwrap_or_default()
+    };
+    let row_id = |title: &str| {
+        tasks
+            .get_rows()
+            .iter()
+            .find(|row| row.title == title)
+            .map(|row| row.id)
+            .unwrap_or_default()
+    };
+    match step {
+        0 => {
+            ui.global::<ShellBridge>().set_route(Route::Tasks);
+            report("start");
+            tasks.invoke_add_list("Work".into());
+            tasks.invoke_add_task("Buy milk".into());
+        }
+        2 => {
+            report("added");
+            tasks.invoke_select_view(list_id("Work"));
+            tasks.invoke_add_task("Write report".into());
+        }
+        4 => {
+            report("work list");
+            let _ = save(ui, dir, "t1-work");
+            tasks.invoke_select_view("open".into());
+        }
+        5 => {
+            report("all");
+            tasks.invoke_toggle(row_id("Buy milk"));
+        }
+        7 => {
+            report("milk done");
+            let _ = save(ui, dir, "t2-all");
+            tasks.invoke_select_view("completed".into());
+        }
+        8 => {
+            report("completed");
+            let _ = save(ui, dir, "t3-completed");
+            tasks.invoke_toggle(row_id("Buy milk"));
+        }
+        10 => {
+            report("milk reopened");
+            tasks.invoke_select_view("open".into());
+        }
+        11 => {
+            tasks.invoke_select_task(row_id("Buy milk"));
+        }
+        12 => {
+            let detail = tasks.get_detail();
+            println!(
+                "drive: detail opened: id set {} title {:?} list {:?}",
+                !tasks.get_selected_id().is_empty(),
+                detail.title,
+                tasks.get_detail_list_name()
+            );
+            tasks.invoke_save_task(crate::TaskForm {
+                title: "Buy oat milk".into(),
+                notes: "Two cartons".into(),
+                due: "2026-12-24".into(),
+                priority: 3,
+                tags: "home, errands".into(),
+                list_id: list_id("Work"),
+                ..detail
+            });
+            tasks.invoke_add_subtask(tasks.get_selected_id(), "Check the fridge".into());
+        }
+        14 => {
+            report("saved");
+            println!(
+                "drive: detail now: subtasks {} error {:?}",
+                tasks.get_detail_subtasks(),
+                tasks.get_detail_error()
+            );
+            let _ = save(ui, dir, "t5-detail");
+            let mut bad = tasks.get_detail();
+            bad.due = "soon".into();
+            tasks.invoke_save_task(bad);
+        }
+        15 => {
+            println!("drive: bad due error {:?}", tasks.get_detail_error());
+            tasks.invoke_close_detail();
+            tasks.invoke_select_view(list_id("Work"));
+        }
+        16 => {
+            println!(
+                "drive: work list: selected {:?} editable {}",
+                tasks.get_selected_id(),
+                tasks.get_list_editable()
+            );
+            tasks.invoke_rename_list("Office".into());
+        }
+        18 => {
+            report("renamed");
+            tasks.invoke_select_view("upnext".into());
+        }
+        20 => {
+            report("up next");
+            let _ = save(ui, dir, "t6-upnext");
+            tasks.invoke_select_view(list_id("Office"));
+        }
+        21 => tasks.invoke_select_task(row_id("Check the fridge")),
+        22 => {
+            let choices: Vec<String> = tasks
+                .get_parent_choices()
+                .iter()
+                .map(|item| item.label.to_string())
+                .collect();
+            println!("drive: parent choices {choices:?}");
+            let at = choices.iter().position(|label| label == "Write report");
+            tasks.invoke_set_parent(at.unwrap_or(0) as i32);
+        }
+        24 => {
+            report("reparented");
+            tasks.invoke_select_task(row_id("Write report"));
+        }
+        25 => {
+            let mut form = tasks.get_detail();
+            form.due = "2026-12-01".into();
+            form.repeat = 2;
+            form.interval = "2".into();
+            tasks.invoke_save_task(form);
+        }
+        27 => {
+            report("repeating");
+            tasks.invoke_select_task(row_id("Buy oat milk"));
+        }
+        28 => {
+            tasks.invoke_select_task(row_id("Write report"));
+        }
+        29 => {
+            let form = tasks.get_detail();
+            println!(
+                "drive: repeat form: repeat {} interval {:?} due {:?}",
+                form.repeat, form.interval, form.due
+            );
+            let _ = save(ui, dir, "t7-repeat");
+            let mut bad = form;
+            bad.interval = "0".into();
+            tasks.invoke_save_task(bad);
+        }
+        30 => {
+            println!("drive: bad interval error {:?}", tasks.get_detail_error());
+            tasks.invoke_close_detail();
+            let text = crate::app::controller::tasks::export_text();
+            println!("drive: export {} bytes", text.len());
+            crate::app::controller::tasks::import_bytes(text.as_bytes());
+        }
+        32 => {
+            report("imported");
+            tasks.invoke_archive_list();
+        }
+        34 => {
+            println!(
+                "drive: archived lists {:?}",
+                tasks
+                    .get_archived_lists()
+                    .iter()
+                    .map(|list| list.name.to_string())
+                    .collect::<Vec<_>>()
+            );
+            tasks.invoke_select_view(
+                tasks
+                    .get_archived_lists()
+                    .iter()
+                    .next()
+                    .map(|list| list.id)
+                    .unwrap_or_default(),
+            );
+        }
+        35 => {
+            println!(
+                "drive: viewing archived: archived {} rows {}",
+                tasks.get_list_archived(),
+                tasks.get_rows().row_count()
+            );
+            let _ = save(ui, dir, "t8-archived");
+            tasks.invoke_archive_list();
+        }
+        37 => {
+            report("restored");
+            println!(
+                "drive: archived left {}",
+                tasks.get_archived_lists().row_count()
+            );
+            return true;
+        }
+        _ => {}
+    }
+    false
+}
+
+fn shots_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    const CARDS: [(&str, &str, &str); 3] = [
+        ("Grace Hopper", "grace@example.com", "Rear Admiral"),
+        ("Alan Turing", "alan@example.com", "Mathematician"),
+        ("Katherine Johnson", "kj@example.com", "Mathematician"),
+    ];
+    let contacts = ui.global::<ContactsBridge>();
+    let shell = ui.global::<ShellBridge>();
+    let book = contacts
+        .get_books()
+        .row_data(0)
+        .map(|book| book.id)
+        .unwrap_or_default();
+    let accents = super::accents::ACCENTS_DARK;
+    if step < CARDS.len() {
+        let (name, email, job) = CARDS[step];
+        contacts.invoke_new_contact();
+        contacts.invoke_save_form(form(name, email, job, &book));
+        return false;
+    }
+    // Two ticks per shot: the first applies the choice, the second draws and saves it.
+    let shot = (step - CARDS.len()) / 2;
+    if shot >= accents.len() * 2 {
+        return true;
+    }
+    let (dark, (accent, _)) = (shot < accents.len(), accents[shot % accents.len()]);
+    if (step - CARDS.len()).is_multiple_of(2) {
+        shell.invoke_set_theme_index(if dark { 2 } else { 1 });
+        shell.invoke_set_accent(accent.into());
+        if let Some(id) = first_row(ui) {
+            contacts.invoke_select_contact(id);
+        }
+    } else {
+        let _ = save(
+            ui,
+            dir,
+            &format!("{}-{accent}", if dark { "dark" } else { "light" }),
+        );
+    }
+    false
+}
+
+fn write_step(ui: &AppWindow, step: usize) -> bool {
+    let contacts = ui.global::<ContactsBridge>();
+    let shell = ui.global::<ShellBridge>();
+    match step {
+        0 => {
+            let book = contacts
+                .get_books()
+                .row_data(0)
+                .map(|book| book.id)
+                .unwrap_or_default();
+            let name =
+                std::env::var("SEALBOOK_DRIVE_NAME").unwrap_or_else(|_| "Drive Write".into());
+            contacts.invoke_new_contact();
+            contacts.invoke_save_form(form(&name, "", "", &book));
+        }
+        // The vault write lands a tick or two later, then the outbox counts it.
+        3 => {
+            report(ui, "written");
+            println!("drive: outbox {:?}", shell.get_outbox_text());
+            if std::env::var_os("SEALBOOK_DRIVE_KILL").is_some() {
+                std::process::exit(9);
+            }
+            return true;
+        }
+        _ => {}
+    }
+    false
+}
+
 fn friends_of(ui: &AppWindow) -> Vec<String> {
     ui.global::<ContactsBridge>()
         .get_detail()
@@ -470,7 +793,10 @@ fn friends_of(ui: &AppWindow) -> Vec<String> {
 }
 
 fn names(people: &slint::ModelRc<crate::LinkedPerson>) -> Vec<String> {
-    people.iter().map(|person| person.name.to_string()).collect()
+    people
+        .iter()
+        .map(|person| person.name.to_string())
+        .collect()
 }
 
 fn select_named(ui: &AppWindow, name: &str) {
@@ -701,6 +1027,182 @@ fn linking_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             let _ = save(ui, dir, "p1-photo");
             return true;
         }
+    }
+    false
+}
+
+fn bookmarks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    let bridge = ui.global::<crate::BookmarksBridge>();
+    let report = |label: &str| {
+        let rows: Vec<String> = bridge
+            .get_rows()
+            .iter()
+            .map(|row| format!("{} <{}> [{}]", row.title, row.host, row.tags))
+            .collect();
+        let collections: Vec<String> = bridge
+            .get_collections()
+            .iter()
+            .map(|entry| format!("{} ({})", entry.name, entry.count))
+            .collect();
+        let archived: Vec<String> = bridge
+            .get_archived_collections()
+            .iter()
+            .map(|entry| entry.name.to_string())
+            .collect();
+        println!(
+            "drive: {label}: view {:?} title {:?} all {} rows {rows:?} collections {collections:?} archived {archived:?}",
+            bridge.get_view_key(),
+            bridge.get_title(),
+            bridge.get_all_count()
+        );
+    };
+    let collection_id = |name: &str| {
+        bridge
+            .get_collections()
+            .iter()
+            .find(|entry| entry.name == name)
+            .map(|entry| entry.id)
+            .unwrap_or_default()
+    };
+    let row_id = |part: &str| {
+        bridge
+            .get_rows()
+            .iter()
+            .find(|row| row.title.contains(part))
+            .map(|row| row.id)
+            .unwrap_or_default()
+    };
+    match step {
+        0 => {
+            ui.global::<ShellBridge>().set_route(Route::Bookmarks);
+            report("start");
+            bridge.invoke_add_collection("Reading".into());
+            bridge.invoke_add_bookmark("example.com/start".into());
+        }
+        2 => {
+            report("added");
+            bridge.invoke_select_view(collection_id("Reading"));
+            bridge.invoke_add_bookmark("https://www.rust-lang.org/learn".into());
+            bridge.invoke_add_bookmark("javascript:alert(1)".into());
+        }
+        4 => {
+            report("reading");
+            bridge.invoke_add_bookmark("https://docs.rs/serde".into());
+        }
+        6 => {
+            report("three");
+            bridge.invoke_select_bookmark(row_id("rust-lang"));
+        }
+        7 => {
+            let form = bridge.get_detail();
+            println!(
+                "drive: detail: title {:?} url {:?} openable {}",
+                form.title,
+                form.url,
+                bridge.get_detail_openable()
+            );
+            bridge.invoke_save_bookmark(crate::BookmarkForm {
+                title: "The Rust book".into(),
+                notes: "Start here".into(),
+                tags: "rust, learning".into(),
+                ..form
+            });
+        }
+        9 => {
+            report("saved");
+            let _ = save(ui, dir, "b1-detail");
+            let mut bad = bridge.get_detail();
+            bad.url = "ftp://nope".into();
+            bridge.invoke_save_bookmark(bad);
+        }
+        10 => {
+            println!("drive: bad address error {:?}", bridge.get_detail_error());
+            bridge.invoke_close_detail();
+            bridge.invoke_select_view("all".into());
+        }
+        11 => {
+            report("all");
+            let tags: Vec<String> = bridge
+                .get_tag_items()
+                .iter()
+                .map(|item| item.label.to_string())
+                .collect();
+            println!(
+                "drive: tag menu {tags:?} sort {:?}",
+                bridge.get_sort_label()
+            );
+            bridge.invoke_pick_tag(tags.iter().position(|tag| tag == "rust").unwrap_or(0) as i32);
+        }
+        12 => {
+            report("tag rust");
+            bridge.invoke_pick_tag(0);
+            bridge.invoke_set_search("serde".into());
+        }
+        13 => {
+            report("search serde");
+            bridge.invoke_set_search("".into());
+            bridge.invoke_pick_sort(3);
+        }
+        14 => {
+            report("title a-z");
+            let _ = save(ui, dir, "b2-list");
+            bridge.invoke_select_view(collection_id("Reading"));
+        }
+        15 => {
+            bridge.invoke_hide_collection();
+        }
+        17 => {
+            report("hidden");
+            println!(
+                "drive: collection hidden {} editable {}",
+                bridge.get_collection_hidden(),
+                bridge.get_editable()
+            );
+            bridge.invoke_select_view("all".into());
+        }
+        18 => {
+            report("all without hidden");
+            bridge.invoke_select_view(collection_id("Reading"));
+        }
+        19 => {
+            bridge.invoke_hide_collection();
+        }
+        21 => {
+            report("unhidden");
+            bridge.invoke_archive_collection();
+        }
+        23 => {
+            report("archived");
+            let id = bridge
+                .get_archived_collections()
+                .iter()
+                .next()
+                .map(|entry| entry.id)
+                .unwrap_or_default();
+            bridge.invoke_select_view(id);
+        }
+        24 => {
+            println!(
+                "drive: viewing archived: archived {} rows {}",
+                bridge.get_collection_archived(),
+                bridge.get_rows().row_count()
+            );
+            let _ = save(ui, dir, "b3-archived");
+            bridge.invoke_archive_collection();
+        }
+        26 => {
+            report("restored");
+            bridge.invoke_trash_bookmark(row_id("serde"));
+        }
+        28 => {
+            report("serde trashed");
+            bridge.invoke_trash_collection();
+        }
+        30 => {
+            report("collection trashed");
+            return true;
+        }
+        _ => {}
     }
     false
 }

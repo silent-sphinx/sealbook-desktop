@@ -1,8 +1,10 @@
 mod app;
 mod auth;
+mod bookmarks;
 mod contacts;
 mod demo;
 mod display;
+mod tasks;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -163,6 +165,10 @@ fn drive_plan() -> Option<app::drive::Plan> {
             "books" => app::drive::Mode::Books,
             "settings" => app::drive::Mode::Settings,
             "linking" => app::drive::Mode::Linking,
+            "write" => app::drive::Mode::Write,
+            "shots" => app::drive::Mode::Shots,
+            "tasks" => app::drive::Mode::Tasks,
+            "bookmarks" => app::drive::Mode::Bookmarks,
             _ => app::drive::Mode::SignIn,
         },
         server: server.clone(),

@@ -1,0 +1,30 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+// A round tick box. The host decides what a click means, so `checked` is one-way.
+export component Checkbox inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled();
+
+    width: 20px;
+    height: 20px;
+    border-radius: 10px;
+    border-width: root.checked ? 0px : 1.5px;
+    border-color: touch.has-hover ? Theme.accent : Theme.line-light;
+    background: root.checked ? Theme.accent : transparent;
+
+    if root.checked: Icon {
+        source: @image-url("../../assets/icons/check.svg");
+        size: 14px;
+        tint: Theme.on-accent;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.toggled();
+        }
+    }
+}

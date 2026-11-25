@@ -3,7 +3,12 @@ import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { ContactsBridge } from "globals/contacts.slint";
 import { AuthBridge, AuthStep } from "globals/auth.slint";
-import { ShellBridge, BannerKind, DialogKind, AccentOption } from "globals/shell.slint";
+import { ShellBridge, BannerKind, DialogKind, AccentOption, Route } from "globals/shell.slint";
+import { TasksBridge } from "globals/tasks.slint";
+import { BookmarksBridge } from "globals/bookmarks.slint";
+import { BookmarksScreen } from "screens/bookmarks-screen.slint";
+import { TasksScreen } from "screens/tasks-screen.slint";
+import { ComingSoon } from "screens/coming-soon.slint";
 import { Banner } from "components/banner.slint";
 import { Toast } from "components/toast.slint";
 import { IdleNotice } from "components/idle-notice.slint";
@@ -23,8 +28,10 @@ export { Palette }
 export { Theme } from "theme.slint";
 export { ContactsBridge } from "globals/contacts.slint";
 export { AuthBridge, AuthStep } from "globals/auth.slint";
-export { ShellBridge, BannerKind, DialogKind, AccentOption } from "globals/shell.slint";
-export { ContactForm, AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData } from "models.slint";
+export { ShellBridge, BannerKind, DialogKind, AccentOption, Route } from "globals/shell.slint";
+export { TasksBridge } from "globals/tasks.slint";
+export { BookmarksBridge } from "globals/bookmarks.slint";
+export { ContactForm, AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData, TaskRow, TaskListItem, TaskForm, MenuItem, BookmarkRow, BookmarkCollectionItem, BookmarkForm } from "models.slint";
 
 export component AppWindow inherits Window {
     in property <string> account-initial;
@@ -57,133 +64,162 @@ export component AppWindow inherits Window {
             account-initial: root.account-initial;
         }
 
-        if root.sidebar-open: Sidebar {
-            books: ContactsBridge.books;
-            archived-books: ContactsBridge.archived-books;
-            archived-expanded: root.archived-expanded;
-            archived-contacts-count: ContactsBridge.archived-contacts-count;
-            archived-contacts-active: ContactsBridge.archived-contacts-active;
-            trash-active: ContactsBridge.trash-active;
-            select-book(id) => {
-                ContactsBridge.select-book(id);
-            }
-            select-archived-contacts => {
-                ContactsBridge.select-archived-contacts();
-            }
-            select-trash => {
-                ContactsBridge.select-trash();
-            }
-            toggle-archived => {
-                root.archived-expanded = !root.archived-expanded;
-            }
-            toggle-sidebar => {
-                root.sidebar-open = false;
-            }
-            new-book => {
-                ContactsBridge.new-book();
-            }
-            edit-book(id) => {
-                ContactsBridge.edit-book(id);
-            }
-        }
-
-        VerticalLayout {
+        if ShellBridge.route == Route.contacts: HorizontalLayout {
             horizontal-stretch: 1;
 
-            TopBar {
-                title: ContactsBridge.list-title;
-                count: ContactsBridge.contacts.length;
-                show-sidebar-toggle: !root.sidebar-open;
-                search-text <=> root.search-text;
-                search-edited(text) => {
-                    ContactsBridge.search-edited(text);
+            if root.sidebar-open: Sidebar {
+                books: ContactsBridge.books;
+                archived-books: ContactsBridge.archived-books;
+                archived-expanded: root.archived-expanded;
+                archived-contacts-count: ContactsBridge.archived-contacts-count;
+                archived-contacts-active: ContactsBridge.archived-contacts-active;
+                trash-active: ContactsBridge.trash-active;
+                select-book(id) => {
+                    ContactsBridge.select-book(id);
+                }
+                select-archived-contacts => {
+                    ContactsBridge.select-archived-contacts();
+                }
+                select-trash => {
+                    ContactsBridge.select-trash();
+                }
+                toggle-archived => {
+                    root.archived-expanded = !root.archived-expanded;
                 }
                 toggle-sidebar => {
-                    root.sidebar-open = true;
+                    root.sidebar-open = false;
                 }
-                new-contact => {
-                    ContactsBridge.new-contact();
+                new-book => {
+                    ContactsBridge.new-book();
+                }
+                edit-book(id) => {
+                    ContactsBridge.edit-book(id);
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+
+                TopBar {
+                    title: ContactsBridge.list-title;
+                    count: ContactsBridge.contacts.length;
+                    show-sidebar-toggle: !root.sidebar-open;
+                    search-text <=> root.search-text;
+                    search-edited(text) => {
+                        ContactsBridge.search-edited(text);
+                    }
+                    toggle-sidebar => {
+                        root.sidebar-open = true;
+                    }
+                    new-contact => {
+                        ContactsBridge.new-contact();
+                    }
+                }
+
+                HorizontalLayout {
+                    vertical-stretch: 1;
+
+                    ContactList {
+                        preferred-width: root.list-width;
+                        min-width: Theme.list-min-width;
+                        horizontal-stretch: 0;
+                        contacts: ContactsBridge.contacts;
+                        empty-text: ContactsBridge.empty-text;
+                        checked-count: ContactsBridge.checked-count;
+                        bulk-restores: ContactsBridge.bulk-restores;
+                        bulk-allowed: ContactsBridge.bulk-allowed;
+                        select-contact(id) => {
+                            ContactsBridge.select-contact(id);
+                        }
+                        toggle-check(id, shift) => {
+                            ContactsBridge.toggle-check(id, shift);
+                        }
+                        clear-checked => {
+                            ContactsBridge.clear-checked();
+                        }
+                        archive => {
+                            ContactsBridge.bulk-archive();
+                        }
+                        move-to => {
+                            ShellBridge.open-dialog(DialogKind.move-contacts);
+                        }
+                        trash => {
+                            ShellBridge.open-dialog(DialogKind.trash-contacts);
+                        }
+                    }
+
+                    Splitter {
+                        position <=> root.list-width;
+                        min-position: Theme.list-min-width;
+                        max-position: root.max-list-width;
+                    }
+
+                    DetailPanel {
+                        min-width: Theme.detail-min-width;
+                        horizontal-stretch: 1;
+                        detail: ContactsBridge.detail;
+                        has-detail: ContactsBridge.has-detail;
+                        close => {
+                            ContactsBridge.close-detail();
+                        }
+                        edit => {
+                            ContactsBridge.edit-contact();
+                        }
+                        archive => {
+                            ContactsBridge.archive-contact();
+                        }
+                        trash => {
+                            ContactsBridge.trash-contact();
+                        }
+                        restore => {
+                            ContactsBridge.restore-contact();
+                        }
+                        purge => {
+                            ContactsBridge.purge-contact();
+                        }
+                        photo => {
+                            ContactsBridge.change-photo();
+                        }
+                        remove-photo => {
+                            ContactsBridge.remove-photo();
+                        }
+                        unlink(kind, id) => {
+                            ContactsBridge.unlink(kind, id);
+                        }
+                        open-person(id) => {
+                            ContactsBridge.open-linked(id);
+                        }
+                        link(kind) => {
+                            ContactsBridge.open-link(kind);
+                        }
+                    }
                 }
             }
 
-            HorizontalLayout {
-                vertical-stretch: 1;
+        }
 
-                ContactList {
-                    preferred-width: root.list-width;
-                    min-width: Theme.list-min-width;
-                    horizontal-stretch: 0;
-                    contacts: ContactsBridge.contacts;
-                    empty-text: ContactsBridge.empty-text;
-                    checked-count: ContactsBridge.checked-count;
-                    bulk-restores: ContactsBridge.bulk-restores;
-                    bulk-allowed: ContactsBridge.bulk-allowed;
-                    select-contact(id) => {
-                        ContactsBridge.select-contact(id);
-                    }
-                    toggle-check(id, shift) => {
-                        ContactsBridge.toggle-check(id, shift);
-                    }
-                    clear-checked => {
-                        ContactsBridge.clear-checked();
-                    }
-                    archive => {
-                        ContactsBridge.bulk-archive();
-                    }
-                    move-to => {
-                        ShellBridge.open-dialog(DialogKind.move-contacts);
-                    }
-                    trash => {
-                        ShellBridge.open-dialog(DialogKind.trash-contacts);
-                    }
-                }
+        if ShellBridge.route == Route.tasks: TasksScreen {
+            horizontal-stretch: 1;
+        }
 
-                Splitter {
-                    position <=> root.list-width;
-                    min-position: Theme.list-min-width;
-                    max-position: root.max-list-width;
-                }
-
-                DetailPanel {
-                    min-width: Theme.detail-min-width;
-                    horizontal-stretch: 1;
-                    detail: ContactsBridge.detail;
-                    has-detail: ContactsBridge.has-detail;
-                    close => {
-                        ContactsBridge.close-detail();
-                    }
-                    edit => {
-                        ContactsBridge.edit-contact();
-                    }
-                    archive => {
-                        ContactsBridge.archive-contact();
-                    }
-                    trash => {
-                        ContactsBridge.trash-contact();
-                    }
-                    restore => {
-                        ContactsBridge.restore-contact();
-                    }
-                    purge => {
-                        ContactsBridge.purge-contact();
-                    }
-                    photo => {
-                        ContactsBridge.change-photo();
-                    }
-                    remove-photo => {
-                        ContactsBridge.remove-photo();
-                    }
-                    unlink(kind, id) => {
-                        ContactsBridge.unlink(kind, id);
-                    }
-                    open-person(id) => {
-                        ContactsBridge.open-linked(id);
-                    }
-                    link(kind) => {
-                        ContactsBridge.open-link(kind);
-                    }
-                }
-            }
+        if ShellBridge.route == Route.overview: ComingSoon {
+            title: "Overview";
+            icon: @image-url("../assets/icons/home.svg");
+        }
+        if ShellBridge.route == Route.calendar: ComingSoon {
+            title: "Calendar";
+            icon: @image-url("../assets/icons/calendar.svg");
+        }
+        if ShellBridge.route == Route.notes: ComingSoon {
+            title: "Notes";
+            icon: @image-url("../assets/icons/page.svg");
+        }
+        if ShellBridge.route == Route.bookmarks: BookmarksScreen {
+            horizontal-stretch: 1;
+        }
+        if ShellBridge.route == Route.search: ComingSoon {
+            title: "Search";
+            icon: @image-url("../assets/icons/search.svg");
         }
         }
     }

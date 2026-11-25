@@ -1,0 +1,38 @@
+import { Theme } from "../theme.slint";
+import { MenuItem } from "../models.slint";
+import { Menu } from "menu.slint";
+
+// A field-looking button that opens a menu of choices.
+export component Picker inherits Rectangle {
+    in property <string> text;
+    in property <[MenuItem]> items;
+    callback chosen(int);
+
+    height: 36px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.line-light;
+    background: touch.has-hover ? Theme.hover : Theme.bg;
+
+    Text {
+        x: 12px;
+        width: parent.width - 24px;
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.text-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            menu.open();
+        }
+    }
+    menu := Menu {
+        items: root.items;
+        chosen(index) => {
+            root.chosen(index);
+        }
+    }
+}

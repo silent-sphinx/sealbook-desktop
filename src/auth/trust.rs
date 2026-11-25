@@ -53,7 +53,8 @@ mod tests {
     use super::*;
 
     fn scratch(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("sealbook-trust-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("sealbook-trust-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -84,7 +85,10 @@ mod tests {
         save(&dir, "https://b.example", &second).unwrap();
         save(&dir, "https://a.example", &newer).unwrap();
         assert_eq!(standing(&dir, "https://a.example"), Standing::Pinned(newer));
-        assert_eq!(standing(&dir, "https://b.example"), Standing::Pinned(second));
+        assert_eq!(
+            standing(&dir, "https://b.example"),
+            Standing::Pinned(second)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -69,3 +69,61 @@ export struct MenuItem {
     label: string,
     danger: bool,
 }
+
+export struct TaskRow {
+    id: string,
+    title: string,
+    due: string,
+    overdue: bool,
+    done: bool,
+    depth: int,
+    list-name: string,
+    header: bool,
+}
+
+export struct TaskListItem {
+    id: string,
+    name: string,
+    open-count: int,
+    depth: int,
+}
+
+// The task detail pane's editable fields, copied from the bridge when a task opens and sent back on Save.
+export struct TaskForm {
+    id: string,
+    title: string,
+    notes: string,
+    due: string,
+    priority: int,
+    tags: string,
+    list-id: string,
+    repeat: int,
+    interval: string,
+    until: string,
+}
+
+export struct BookmarkRow {
+    id: string,
+    title: string,
+    host: string,
+    tags: string,
+    collection-name: string,
+}
+
+export struct BookmarkCollectionItem {
+    id: string,
+    name: string,
+    count: int,
+    depth: int,
+    hidden-from-all: bool,
+}
+
+// The bookmark detail pane's editable fields, copied from the bridge when a bookmark opens and sent back on Save.
+export struct BookmarkForm {
+    id: string,
+    title: string,
+    url: string,
+    notes: string,
+    tags: string,
+    collection-id: string,
+}

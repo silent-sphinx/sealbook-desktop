@@ -1,0 +1,50 @@
+import { BookmarkRow, BookmarkCollectionItem, BookmarkForm, MenuItem } from "../models.slint";
+
+// What the Bookmarks screen shows and the actions it can take. The host owns every decision.
+export global BookmarksBridge {
+    in property <[BookmarkRow]> rows;
+    in property <[BookmarkCollectionItem]> collections;
+    in property <[BookmarkCollectionItem]> archived-collections;
+    in property <string> title;
+    // "all" or a collection's id.
+    in property <string> view-key: "all";
+    in property <int> all-count;
+    in property <string> empty-text;
+    in property <string> query;
+
+    // True when the viewed collection can be renamed, archived, hidden or trashed (not the default one).
+    in property <bool> editable;
+    in property <string> collection-name;
+    in property <bool> collection-archived;
+    in property <bool> collection-hidden;
+
+    in property <string> sort-label;
+    in property <[MenuItem]> sort-items;
+    in property <string> tag-label;
+    in property <[MenuItem]> tag-items;
+
+    // The bookmark open in the detail pane, or "". `detail-revision` bumps when the pane should reload its fields.
+    in property <string> selected-id;
+    in property <BookmarkForm> detail;
+    in property <int> detail-revision;
+    in property <string> detail-collection-name;
+    in property <bool> detail-openable;
+    in property <string> detail-error;
+    in property <[MenuItem]> collection-choices;
+
+    callback select-view(string);
+    callback set-search(string);
+    callback pick-sort(int);
+    callback pick-tag(int);
+    callback add-bookmark(string);
+    callback select-bookmark(string);
+    callback close-detail();
+    callback save-bookmark(BookmarkForm);
+    callback open-link(string);
+    callback trash-bookmark(string);
+    callback add-collection(string);
+    callback rename-collection(string);
+    callback archive-collection();
+    callback hide-collection();
+    callback trash-collection();
+}

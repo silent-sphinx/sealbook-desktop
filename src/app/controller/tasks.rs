@@ -1,0 +1,525 @@
+//! The Tasks screen's half of the controller: what it shows and the writes its
+//! actions make.
+
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use sealbook_core::{
+    default_task_list_id, task_complete, task_export, task_import, task_move_plan,
+    task_relist_plan, task_reopen, CoreTask, CoreTaskClock, CoreTaskDraft, CoreTaskList,
+    CoreTaskListDraft,
+};
+use sealbook_vault::edits::new_id;
+use sealbook_vault::trash;
+
+use slint::ComponentHandle;
+
+use super::{report, toast, with_controller, Controller, Shared, Source};
+use crate::tasks::model::{self, TaskView};
+use crate::{AppWindow, TaskForm, TasksBridge};
+
+fn now_local() -> String {
+    jiff::Zoned::now().strftime("%Y-%m-%dT%H:%M").to_string()
+}
+
+/// Largest import file read, as the web's.
+const MAX_IMPORT_BYTES: usize = 32 * 1024 * 1024;
+
+impl Controller {
+    pub(super) fn refresh_tasks(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let mut detail = None;
+        let snapshot = match &self.source {
+            Source::Demo(_) => model::Snapshot::default(),
+            Source::Live(vault) => {
+                let tasks: Vec<&CoreTask> = vault.tasks().collect();
+                let lists: Vec<&CoreTaskList> = vault.task_lists().collect();
+                let hidden: HashSet<String> = trash::hidden(vault);
+                // The list being viewed may have been trashed on another device.
+                if let TaskView::List(id) = &self.task_view {
+                    if hidden.contains(id) {
+                        self.task_view = TaskView::Open;
+                    }
+                }
+                if let Some(id) = &self.selected_task {
+                    detail = tasks
+                        .iter()
+                        .find(|task| task.id == *id && !hidden.contains(&task.id))
+                        .map(|task| model::detail(task, &tasks, &lists));
+                }
+                model::build(&tasks, &lists, &hidden, &self.task_view, &now_local())
+            }
+        };
+        // A task trashed or purged elsewhere closes its pane.
+        if detail.is_none() {
+            self.selected_task = None;
+        }
+        self.parent_choices = detail
+            .as_ref()
+            .map(|data| {
+                data.parent_candidates
+                    .iter()
+                    .map(|(id, _)| id.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let reload = std::mem::take(&mut self.reload_task_detail);
+        self.tasks.show(&ui, &self.task_view.key(), &snapshot);
+        self.tasks.show_detail(&ui, detail.as_ref(), reload);
+    }
+
+    fn select_task(&mut self, id: String) {
+        self.selected_task = Some(id);
+        self.reload_task_detail = true;
+        self.refresh_tasks();
+    }
+
+    fn close_task_detail(&mut self) {
+        self.selected_task = None;
+        self.refresh_tasks();
+    }
+
+    fn save_task(&self, form: TaskForm) {
+        let Source::Live(vault) = &self.source else {
+            return;
+        };
+        let Some(task) = vault.tasks().find(|task| form.id == task.id) else {
+            return;
+        };
+        let draft = match model::apply_form(
+            task,
+            &model::Form {
+                title: form.title.into(),
+                notes: form.notes.into(),
+                due: form.due.into(),
+                priority: form.priority,
+                tags: form.tags.into(),
+                list_id: form.list_id.into(),
+                repeat: form.repeat,
+                interval: form.interval.into(),
+                until: form.until.into(),
+            },
+        ) {
+            Ok(draft) => draft,
+            Err(sentence) => {
+                self.set_detail_error(&sentence);
+                return;
+            }
+        };
+        self.set_detail_error("");
+        let id = form.id.to_string();
+        self.write(
+            "save task",
+            move |ctx| {
+                let all: Vec<CoreTask> = ctx.model.tasks().cloned().collect();
+                let relisted = all
+                    .iter()
+                    .find(|task| task.id == id)
+                    .is_some_and(|task| task.task_list_id != draft.task_list_id);
+                let mut writes = vec![ctx.editor.task(&id, &draft)?];
+                // Subtasks go along with a task that changes list.
+                if relisted {
+                    for follower in task_relist_plan(&all, &id, &draft.task_list_id).tasks {
+                        writes.push(ctx.editor.task(&follower.id, &follower.draft)?);
+                    }
+                }
+                Ok(writes)
+            },
+            report(&self.ui, "save the task"),
+        );
+    }
+
+    fn set_detail_error(&self, text: &str) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<TasksBridge>().set_detail_error(text.into());
+        }
+    }
+
+    fn add_subtask(&self, parent: String, title: String) {
+        let title = title.trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        self.write(
+            "add subtask",
+            move |ctx| {
+                let Some(parent_task) = ctx.model.tasks().find(|task| task.id == parent) else {
+                    return Ok(Vec::new());
+                };
+                let draft = CoreTaskDraft {
+                    title,
+                    task_list_id: parent_task.task_list_id.clone(),
+                    parent_id: Some(parent),
+                    ..Default::default()
+                };
+                Ok(vec![ctx.editor.task(&new_id(), &draft)?])
+            },
+            report(&self.ui, "add the subtask"),
+        );
+    }
+
+    /// Moves the open task under the `index`th menu entry: 0 is no parent.
+    fn set_task_parent(&self, index: usize) {
+        let Some(id) = self.selected_task.clone() else {
+            return;
+        };
+        let parent = index
+            .checked_sub(1)
+            .and_then(|slot| self.parent_choices.get(slot))
+            .cloned();
+        self.write(
+            "move task",
+            move |ctx| {
+                let all: Vec<CoreTask> = ctx.model.tasks().cloned().collect();
+                let plan = task_move_plan(&all, &id, parent);
+                plan.tasks
+                    .iter()
+                    .map(|write| ctx.editor.task(&write.id, &write.draft))
+                    .collect()
+            },
+            report(&self.ui, "move the task"),
+        );
+    }
+
+    fn viewed_list(&self) -> Option<String> {
+        match &self.task_view {
+            TaskView::List(id) if *id != default_task_list_id() => Some(id.clone()),
+            _ => None,
+        }
+    }
+
+    fn rename_task_list(&self, name: String) {
+        let (Some(id), name) = (self.viewed_list(), name.trim().to_string()) else {
+            return;
+        };
+        if name.is_empty() {
+            return;
+        }
+        self.write(
+            "rename list",
+            move |ctx| {
+                let Some(list) = ctx.model.task_lists().find(|list| list.id == id) else {
+                    return Ok(Vec::new());
+                };
+                let draft = CoreTaskListDraft {
+                    name,
+                    ..list.draft()
+                };
+                Ok(vec![ctx.editor.task_list(&id, &draft)?])
+            },
+            report(&self.ui, "rename the list"),
+        );
+    }
+
+    /// Archives the viewed list, or brings an archived one back.
+    fn archive_task_list(&mut self) {
+        let Some(id) = self.viewed_list() else { return };
+        let restoring = match &self.source {
+            Source::Live(vault) => vault
+                .task_lists()
+                .find(|list| list.id == id)
+                .is_some_and(|list| list.archived),
+            Source::Demo(_) => false,
+        };
+        if !restoring {
+            self.task_view = TaskView::Open;
+        }
+        self.write(
+            "archive list",
+            move |ctx| {
+                let Some(list) = ctx.model.task_lists().find(|list| list.id == id) else {
+                    return Ok(Vec::new());
+                };
+                let draft = CoreTaskListDraft {
+                    archived: !restoring,
+                    ..list.draft()
+                };
+                Ok(vec![ctx.editor.task_list(&id, &draft)?])
+            },
+            report(
+                &self.ui,
+                if restoring {
+                    "restore the list"
+                } else {
+                    "archive the list"
+                },
+            ),
+        );
+        self.refresh_tasks();
+    }
+
+    fn trash_task_list(&mut self) {
+        let Some(id) = self.viewed_list() else { return };
+        self.task_view = TaskView::Open;
+        self.write(
+            "trash list",
+            move |ctx| {
+                Ok(trash::trash(&ctx.editor, ctx.model, &id, ctx.now)?
+                    .into_iter()
+                    .collect())
+            },
+            report(&self.ui, "delete the list"),
+        );
+        self.refresh_tasks();
+    }
+
+    fn select_task_view(&mut self, key: &str) {
+        self.task_view = TaskView::from_key(key);
+        self.refresh_tasks();
+    }
+
+    fn add_task(&self, title: String) {
+        let title = title.trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        let task_list_id = match &self.task_view {
+            TaskView::List(id) => id.clone(),
+            _ => default_task_list_id(),
+        };
+        self.write(
+            "add task",
+            move |ctx| {
+                let draft = CoreTaskDraft {
+                    title,
+                    task_list_id,
+                    ..Default::default()
+                };
+                Ok(vec![ctx.editor.task(&new_id(), &draft)?])
+            },
+            report(&self.ui, "add the task"),
+        );
+    }
+
+    fn toggle_task(&self, id: String) {
+        self.write(
+            "toggle task",
+            move |ctx| {
+                let Some(task) = ctx.model.tasks().find(|task| task.id == id) else {
+                    return Ok(Vec::new());
+                };
+                if task.done {
+                    return Ok(vec![ctx.editor.task(&id, &task_reopen(task))?]);
+                }
+                let all: Vec<CoreTask> = ctx.model.tasks().cloned().collect();
+                let clock = CoreTaskClock {
+                    now: ctx.now.to_string(),
+                    today: now_local()[..10].to_string(),
+                    due_local: task.due_date.as_deref().and_then(model::due_local),
+                    anchor_local: task.recurrence_anchor.as_deref().and_then(model::due_local),
+                };
+                let completion = task_complete(task, &all, &clock);
+                let mut writes = vec![ctx.editor.task(&id, &completion.task)?];
+                for reopened in &completion.reopened {
+                    writes.push(ctx.editor.task(&reopened.id, &reopened.draft)?);
+                }
+                Ok(writes)
+            },
+            report(&self.ui, "update the task"),
+        );
+    }
+
+    fn trash_task(&self, id: String) {
+        self.write(
+            "trash task",
+            move |ctx| {
+                Ok(trash::trash(&ctx.editor, ctx.model, &id, ctx.now)?
+                    .into_iter()
+                    .collect())
+            },
+            report(&self.ui, "delete the task"),
+        );
+    }
+
+    fn add_task_list(&self, name: String) {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        self.write(
+            "add task list",
+            move |ctx| {
+                let draft = CoreTaskListDraft {
+                    name,
+                    ..Default::default()
+                };
+                Ok(vec![ctx.editor.task_list(&new_id(), &draft)?])
+            },
+            report(&self.ui, "add the list"),
+        );
+    }
+}
+
+impl Controller {
+    /// Every visible task as an export file, and how many tasks it holds.
+    fn export_document(&self) -> Option<(String, usize)> {
+        let Source::Live(vault) = &self.source else {
+            return None;
+        };
+        let hidden = trash::hidden(vault);
+        let tasks: Vec<CoreTask> = vault
+            .tasks()
+            .filter(|task| !hidden.contains(&task.id))
+            .cloned()
+            .collect();
+        let lists: Vec<CoreTaskList> = vault
+            .task_lists()
+            .filter(|list| !hidden.contains(&list.id))
+            .cloned()
+            .collect();
+        let now = jiff::Timestamp::now().to_string();
+        Some((task_export(&tasks, &lists, &now), tasks.len()))
+    }
+
+    /// Asks where to save, then writes the export file.
+    fn export_tasks(&self) {
+        let Some((text, count)) = self.export_document() else {
+            return;
+        };
+        let name = format!(
+            "sealbook-tasks-{}.json",
+            &jiff::Timestamp::now().to_string()[..10]
+        );
+        let ui = self.ui.clone();
+        let _ = slint::spawn_local(async move {
+            let Some(file) = rfd::AsyncFileDialog::new()
+                .set_title("Export tasks")
+                .set_file_name(name)
+                .add_filter("JSON", &["json"])
+                .save_file()
+                .await
+            else {
+                return;
+            };
+            match file.write(text.as_bytes()).await {
+                Ok(()) => toast(&ui, &format!("Exported {count} tasks"), false),
+                Err(error) => toast(&ui, &format!("Could not export the tasks: {error}"), true),
+            }
+        });
+    }
+
+    fn pick_task_import(&self) {
+        let _ = slint::spawn_local(async move {
+            let Some(file) = rfd::AsyncFileDialog::new()
+                .set_title("Import tasks")
+                .add_filter("JSON", &["json"])
+                .pick_file()
+                .await
+            else {
+                return;
+            };
+            let bytes = file.read().await;
+            with_controller(|controller| controller.import_tasks(&bytes));
+        });
+    }
+
+    /// Reads an export file and adds its tasks to the viewed list.
+    fn import_tasks(&self, bytes: &[u8]) {
+        if bytes.len() > MAX_IMPORT_BYTES {
+            toast(&self.ui, "Import files must be 32 MB or smaller.", true);
+            return;
+        }
+        let parsed = std::str::from_utf8(bytes)
+            .map_err(|_| "That file is not text.".to_string())
+            .and_then(|text| task_import(text).map_err(|error| error.to_string()));
+        let import = match parsed {
+            Ok(import) if !import.tasks.is_empty() => import,
+            Ok(_) => {
+                toast(&self.ui, "No tasks could be read from that file.", true);
+                return;
+            }
+            Err(message) => {
+                toast(&self.ui, &message, true);
+                return;
+            }
+        };
+        let target = match &self.task_view {
+            TaskView::List(id) => id.clone(),
+            _ => default_task_list_id(),
+        };
+        let count = import.tasks.len();
+        let skipped = import.skipped;
+        let ui = self.ui.clone();
+        self.write(
+            "import tasks",
+            move |ctx| {
+                model::import_drafts(import, &target, new_id)
+                    .iter()
+                    .map(|(id, draft)| ctx.editor.task(id, draft))
+                    .collect()
+            },
+            move |error| match error {
+                Some(error) => toast(&ui, &format!("Could not import the tasks: {error}"), true),
+                None => {
+                    let skipped_note = match skipped {
+                        0 => String::new(),
+                        n => format!(" {n} had no title and were skipped."),
+                    };
+                    toast(
+                        &ui,
+                        &format!("Imported {count} tasks.{skipped_note}"),
+                        false,
+                    );
+                }
+            },
+        );
+    }
+}
+
+pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
+    let bridge = ui.global::<TasksBridge>();
+    let shared = Rc::clone(controller);
+    bridge.on_select_view(move |key| shared.borrow_mut().select_task_view(&key));
+    let shared = Rc::clone(controller);
+    bridge.on_add_task(move |title| shared.borrow().add_task(title.into()));
+    let shared = Rc::clone(controller);
+    bridge.on_toggle(move |id| shared.borrow().toggle_task(id.into()));
+    let shared = Rc::clone(controller);
+    bridge.on_trash_task(move |id| shared.borrow().trash_task(id.into()));
+    let shared = Rc::clone(controller);
+    bridge.on_select_task(move |id| shared.borrow_mut().select_task(id.into()));
+    let shared = Rc::clone(controller);
+    bridge.on_close_detail(move || shared.borrow_mut().close_task_detail());
+    let shared = Rc::clone(controller);
+    bridge.on_save_task(move |form| shared.borrow().save_task(form));
+    let shared = Rc::clone(controller);
+    bridge.on_add_subtask(move |parent, title| {
+        shared.borrow().add_subtask(parent.into(), title.into());
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_set_parent(move |index| {
+        shared
+            .borrow()
+            .set_task_parent(usize::try_from(index).unwrap_or(0))
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_import_tasks(move || shared.borrow().pick_task_import());
+    let shared = Rc::clone(controller);
+    bridge.on_export_tasks(move || shared.borrow().export_tasks());
+    let shared = Rc::clone(controller);
+    bridge.on_rename_list(move |name| shared.borrow().rename_task_list(name.into()));
+    let shared = Rc::clone(controller);
+    bridge.on_archive_list(move || shared.borrow_mut().archive_task_list());
+    let shared = Rc::clone(controller);
+    bridge.on_trash_list(move || shared.borrow_mut().trash_task_list());
+    let shared = Rc::clone(controller);
+    bridge.on_add_list(move |name| shared.borrow().add_task_list(name.into()));
+}
+
+/// Debug-only helpers for `--drive`, which has no file dialog to press.
+#[cfg(debug_assertions)]
+pub fn export_text() -> String {
+    let mut text = String::new();
+    with_controller(|controller| {
+        text = controller
+            .export_document()
+            .map(|doc| doc.0)
+            .unwrap_or_default();
+    });
+    text
+}
+
+#[cfg(debug_assertions)]
+pub fn import_bytes(bytes: &[u8]) {
+    with_controller(|controller| controller.import_tasks(bytes));
+}

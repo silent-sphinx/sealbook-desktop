@@ -1,0 +1,37 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+// A centred icon and message for a pane with nothing to show.
+export component EmptyState inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> detail;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 8px;
+
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                size: 28px;
+                tint: Theme.faint;
+            }
+        }
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: Theme.text-base;
+            font-weight: Theme.weight-semibold;
+            horizontal-alignment: center;
+        }
+        if root.detail != "": Text {
+            text: root.detail;
+            color: Theme.mute;
+            font-size: Theme.text-sm;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}

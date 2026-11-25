@@ -1,0 +1,274 @@
+import { Theme } from "../theme.slint";
+import { TasksBridge } from "../globals/tasks.slint";
+import { TextField } from "text-field.slint";
+import { Segmented } from "segmented.slint";
+import { FormButton } from "form-button.slint";
+import { IconButton } from "icon-button.slint";
+import { Picker } from "picker.slint";
+import { QuickAdd } from "quick-add.slint";
+import { PaneHeader } from "pane-header.slint";
+import { VDivider } from "divider.slint";
+
+component Label inherits Text {
+    color: Theme.mute;
+    font-size: Theme.text-xs;
+    font-weight: Theme.weight-medium;
+}
+
+// The pane on the right of the task list. It copies the bridge's fields when a task opens, so typing never reaches the vault until Save.
+export component TaskDetail inherits Rectangle {
+    property <string> title;
+    property <string> notes;
+    property <string> due;
+    property <int> priority;
+    property <string> tags;
+    property <string> list-id;
+    property <string> list-label;
+    property <int> repeat;
+    property <string> interval;
+    property <string> until;
+    property <int> revision: TasksBridge.detail-revision;
+
+    background: Theme.bg;
+
+    function load() {
+        root.title = TasksBridge.detail.title;
+        root.notes = TasksBridge.detail.notes;
+        root.due = TasksBridge.detail.due;
+        root.priority = TasksBridge.detail.priority;
+        root.tags = TasksBridge.detail.tags;
+        root.list-id = TasksBridge.detail.list-id;
+        root.list-label = TasksBridge.detail-list-name;
+        root.repeat = TasksBridge.detail.repeat;
+        root.interval = TasksBridge.detail.interval;
+        root.until = TasksBridge.detail.until;
+    }
+
+    function save() {
+        TasksBridge.save-task({
+            id: TasksBridge.selected-id,
+            title: root.title,
+            notes: root.notes,
+            due: root.due,
+            priority: root.priority,
+            tags: root.tags,
+            list-id: root.list-id,
+            repeat: root.repeat,
+            interval: root.interval,
+            until: root.until,
+        });
+    }
+
+    init => {
+        root.load();
+    }
+
+    changed revision => {
+        root.load();
+    }
+
+    VerticalLayout {
+        PaneHeader {
+            title: "Task";
+            IconButton {
+                icon: @image-url("../../assets/icons/close.svg");
+                clicked => {
+                    TasksBridge.close-detail();
+                }
+            }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: Theme.gutter;
+                padding-top: 16px;
+                spacing: 14px;
+                alignment: start;
+
+                TextField {
+                    label: "Title";
+                    placeholder: "What needs doing";
+                    text <=> root.title;
+                    accepted => {
+                        root.save();
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Label {
+                        text: "Notes";
+                    }
+                    Rectangle {
+                        height: 96px;
+                        border-radius: Theme.radius-lg;
+                        border-width: 1px;
+                        border-color: notes-input.has-focus ? Theme.accent-dim : Theme.line-light;
+                        background: Theme.bg;
+                        notes-input := TextInput {
+                            x: 12px;
+                            y: 8px;
+                            width: parent.width - 24px;
+                            height: parent.height - 16px;
+                            text <=> root.notes;
+                            wrap: word-wrap;
+                            single-line: false;
+                            color: Theme.text;
+                            font-size: Theme.text-sm;
+                            selection-background-color: Theme.accent-soft;
+                            selection-foreground-color: Theme.text;
+                        }
+                    }
+                }
+
+                TextField {
+                    label: "Due";
+                    placeholder: "2026-11-25 or 2026-11-25T09:30";
+                    text <=> root.due;
+                    accepted => {
+                        root.save();
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Label {
+                        text: "Priority";
+                    }
+                    Segmented {
+                        labels: ["None", "Low", "Medium", "High"];
+                        current: root.priority;
+                        picked(index) => {
+                            root.priority = index;
+                        }
+                    }
+                }
+
+                TextField {
+                    label: "Tags";
+                    placeholder: "home, errands";
+                    text <=> root.tags;
+                    accepted => {
+                        root.save();
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Label {
+                        text: "List";
+                    }
+                    Picker {
+                        text: root.list-label;
+                        items: TasksBridge.list-choices;
+                        chosen(index) => {
+                            root.list-id = TasksBridge.lists[index].id;
+                            root.list-label = TasksBridge.lists[index].name;
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Label {
+                        text: "Parent task";
+                    }
+                    Picker {
+                        text: TasksBridge.detail-parent == "" ? "None" : TasksBridge.detail-parent;
+                        items: TasksBridge.parent-choices;
+                        chosen(index) => {
+                            TasksBridge.set-parent(index);
+                        }
+                    }
+                }
+
+                if root.repeat >= 0: VerticalLayout {
+                    spacing: 6px;
+                    Label {
+                        text: "Repeat";
+                    }
+                    Segmented {
+                        labels: ["Never", "Daily", "Weekly", "Monthly", "Yearly"];
+                        current: root.repeat;
+                        picked(index) => {
+                            root.repeat = index;
+                        }
+                    }
+                    if root.repeat > 0: HorizontalLayout {
+                        spacing: 12px;
+                        TextField {
+                            label: "Every";
+                            text <=> root.interval;
+                            accepted => {
+                                root.save();
+                            }
+                        }
+                        TextField {
+                            label: "Until";
+                            placeholder: "optional, 2026-12-31";
+                            text <=> root.until;
+                            accepted => {
+                                root.save();
+                            }
+                        }
+                    }
+                }
+
+                if root.repeat < 0 && TasksBridge.detail-repeats != "": Text {
+                    text: TasksBridge.detail-repeats;
+                    color: Theme.mute;
+                    font-size: Theme.text-xs;
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Label {
+                        text: TasksBridge.detail-subtasks == 0 ? "Subtasks" : "Subtasks (" + TasksBridge.detail-subtasks + ")";
+                    }
+                    QuickAdd {
+                        placeholder: "Add a subtask and press Enter";
+                        accepted(title) => {
+                            TasksBridge.add-subtask(TasksBridge.selected-id, title);
+                        }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            padding: Theme.gutter;
+            padding-top: 8px;
+            spacing: 10px;
+            if TasksBridge.detail-error != "": Text {
+                text: TasksBridge.detail-error;
+                color: Theme.danger;
+                font-size: Theme.text-sm;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                FormButton {
+                    width: 96px;
+                    text: "Close";
+                    secondary: true;
+                    clicked => {
+                        TasksBridge.close-detail();
+                    }
+                }
+                FormButton {
+                    width: 120px;
+                    text: "Save";
+                    clicked => {
+                        root.save();
+                    }
+                }
+            }
+        }
+    }
+    VDivider {
+        x: 0px;
+        height: parent.height;
+    }
+}

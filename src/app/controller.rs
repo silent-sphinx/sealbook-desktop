@@ -20,20 +20,26 @@ use sealbook_vault::{AccountEntry, EventSink, KeyChange, VaultEvent, VaultHandle
 use slint::ComponentHandle;
 use slint::{ModelRc, SharedString, VecModel};
 
+mod bookmarks;
+pub(crate) mod tasks;
+
 use super::accents::{ACCENTS_DARK, ACCENTS_LIGHT, DEFAULT_ACCENT};
 use super::idle::{self, Idle};
 use super::prefs::DevicePrefs;
 use super::status::Status;
 use super::theme::{self, ThemeMode};
+use crate::bookmarks::bridge::BookmarksView;
 use crate::contacts::books;
 use crate::contacts::bridge::ContactsView;
 use crate::contacts::edit::{self, ContactForm, Relation};
 use crate::contacts::model::{self, View, ViewState};
 use crate::contacts::photo;
 use crate::demo::DemoData;
+use crate::tasks::bridge::TasksView;
+use crate::tasks::model::TaskView;
 use crate::{
-    AccentOption, AppWindow, AuthBridge, ContactForm as FormRow, ContactsBridge,
-    DialogKind, ShellBridge,
+    AccentOption, AppWindow, AuthBridge, ContactForm as FormRow, ContactsBridge, DialogKind,
+    ShellBridge,
 };
 
 /// The data on screen: a made-up account, or the unlocked vault's model.
@@ -50,6 +56,13 @@ pub struct Controller {
     account: Option<AccountEntry>,
     status: Status,
     contacts: ContactsView,
+    tasks: TasksView,
+    bookmarks: BookmarksView,
+    bookmark_state: bookmarks::BookmarkState,
+    task_view: TaskView,
+    selected_task: Option<String>,
+    reload_task_detail: bool,
+    parent_choices: Vec<String>,
     state: ViewState,
     picker: Option<(Relation, String)>,
     dark: bool,
@@ -79,6 +92,13 @@ impl Controller {
             account: None,
             status: Status::default(),
             contacts: ContactsView::new(ui),
+            tasks: TasksView::new(ui),
+            bookmarks: BookmarksView::new(ui),
+            bookmark_state: bookmarks::BookmarkState::default(),
+            task_view: TaskView::default(),
+            selected_task: None,
+            reload_task_detail: false,
+            parent_choices: Vec::new(),
             state,
             picker: None,
             dark,
@@ -235,6 +255,8 @@ impl Controller {
         bridge.set_bulk_allowed(self.state.view != View::Trash);
         bridge.set_bulk_restores(self.state.view == View::ArchivedContacts);
         self.contacts.show(&ui, &snapshot, self.dark);
+        self.refresh_tasks();
+        self.refresh_bookmarks();
     }
 
     /// Routes what the vault reports to the views it affects.
@@ -257,11 +279,22 @@ impl Controller {
                     || changes.touches(CorePayloadKind::AddressBook)
                 {
                     self.refresh();
+                } else if changes.touches(CorePayloadKind::Task)
+                    || changes.touches(CorePayloadKind::TaskList)
+                {
+                    self.refresh_tasks();
+                }
+                if changes.touches(CorePayloadKind::Bookmark)
+                    || changes.touches(CorePayloadKind::BookmarkCollection)
+                {
+                    self.refresh_bookmarks();
                 }
             }
             VaultEvent::Locked => {
                 self.source = Source::Live(Arc::default());
                 self.state = ViewState::default();
+                self.task_view = TaskView::default();
+                self.bookmark_state = bookmarks::BookmarkState::default();
                 self.refresh();
                 if let Some(ui) = self.ui.upgrade() {
                     let shell = ui.global::<ShellBridge>();
@@ -1011,7 +1044,8 @@ pub fn signed_in(entry: AccountEntry) {
     CURRENT.with(|slot| {
         if let Some(controller) = slot.borrow().as_ref() {
             let mut controller = controller.borrow_mut();
-            if let (Some(ui), Some(first)) = (controller.ui.upgrade(), entry.username.chars().next())
+            if let (Some(ui), Some(first)) =
+                (controller.ui.upgrade(), entry.username.chars().next())
             {
                 ui.set_account_initial(first.to_uppercase().to_string().into());
             }
@@ -1061,6 +1095,8 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
 /// Connects the Contacts screen's callbacks to the controller.
 pub fn wire(ui: &AppWindow, controller: &Shared) {
     wire_shell(ui, controller);
+    tasks::wire(ui, controller);
+    bookmarks::wire(ui, controller);
     let bridge = ui.global::<ContactsBridge>();
 
     let shared = Rc::clone(controller);

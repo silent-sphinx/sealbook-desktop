@@ -96,12 +96,7 @@ pub fn show_home(ui: &AppWindow, data_root: &std::path::Path, prefer: Option<&Ac
 }
 
 impl Auth {
-    pub fn new(
-        ui: &AppWindow,
-        vault: VaultHandle,
-        data_root: PathBuf,
-        trust: ServerTrust,
-    ) -> Self {
+    pub fn new(ui: &AppWindow, vault: VaultHandle, data_root: PathBuf, trust: ServerTrust) -> Self {
         let flag_pin = trust.get();
         show_home(ui, &data_root, None);
         Self {
@@ -139,10 +134,11 @@ impl Auth {
     /// Points the network flows and the vault at the certificate saved for
     /// `server`, or at the command-line one when none is saved.
     fn use_server(&self, server: &str) {
-        self.trust.set(match trust::standing(&self.data_root, server) {
-            Standing::Pinned(cert) => Some(cert),
-            Standing::Unknown => self.flag_pin.clone(),
-        });
+        self.trust
+            .set(match trust::standing(&self.data_root, server) {
+                Standing::Pinned(cert) => Some(cert),
+                Standing::Unknown => self.flag_pin.clone(),
+            });
     }
 
     fn start(&self) {
@@ -257,9 +253,9 @@ fn sign_in(auth: &Shared, server: &str, username: &str, password: String) {
         .into_iter()
         .find(|account| account.server == server && account.username == username);
     let Some(account) = account else {
-        return auth.borrow().fail(
-            "That account is not on this device. Use a different account to add it.",
-        );
+        return auth
+            .borrow()
+            .fail("That account is not on this device. Use a different account to add it.");
     };
     auth.borrow().start();
     auth.borrow().use_server(&account.server);
@@ -520,7 +516,9 @@ fn failed(auth: &Shared, error: ClientError, server: &str, retry: Retry) {
             Ok(Err(error)) => auth
                 .borrow()
                 .fail(&format!("Could not reach {server}: {error}")),
-            Err(_) => auth.borrow().fail("Checking the server stopped unexpectedly."),
+            Err(_) => auth
+                .borrow()
+                .fail("Checking the server stopped unexpectedly."),
         }
     });
 }

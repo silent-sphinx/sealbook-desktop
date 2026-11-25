@@ -1,0 +1,49 @@
+import { Theme } from "../theme.slint";
+import { HDivider } from "divider.slint";
+
+// The bar above a pane: a title, an optional count, and the actions the screen puts in `@children`.
+export component PaneHeader inherits Rectangle {
+    in property <string> title;
+    in property <int> count: -1;
+
+    height: Theme.bar-height;
+    background: Theme.bg;
+
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: 12px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 8px;
+
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: Theme.text-base;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.count >= 0: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: max(22px, count-text.preferred-width + 12px);
+                height: 22px;
+                border-radius: Theme.radius-md;
+                background: Theme.elevated;
+                count-text := Text {
+                    text: root.count;
+                    color: Theme.mute;
+                    font-size: Theme.text-2xs;
+                    font-weight: Theme.weight-medium;
+                }
+            }
+        }
+        Rectangle { horizontal-stretch: 1; }
+        @children
+    }
+
+    HDivider {
+        y: parent.height - 1px;
+    }
+}

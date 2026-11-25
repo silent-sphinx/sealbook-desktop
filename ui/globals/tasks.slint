@@ -1,0 +1,49 @@
+import { TaskRow, TaskListItem, TaskForm, MenuItem } from "../models.slint";
+
+// What the Tasks screen shows and the actions it can take. The host owns every decision.
+export global TasksBridge {
+    in property <[TaskRow]> rows;
+    in property <[TaskListItem]> lists;
+    in property <string> title;
+    // "open", "completed" or a list's id.
+    in property <string> view-key: "open";
+    in property <[TaskListItem]> archived-lists;
+    in property <int> shown-count;
+    in property <bool> list-archived;
+    in property <int> open-count;
+    in property <int> completed-count;
+    in property <string> empty-text;
+
+    // True when the viewed list can be renamed, archived or trashed (not the default list).
+    in property <bool> list-editable;
+    in property <string> list-name;
+
+    // The task open in the detail pane, or "". `detail-revision` bumps when the pane should reload its fields.
+    in property <string> selected-id;
+    in property <TaskForm> detail;
+    in property <int> detail-revision;
+    in property <string> detail-list-name;
+    in property <string> detail-parent;
+    in property <string> detail-repeats;
+    in property <int> detail-subtasks;
+    in property <string> detail-error;
+    in property <[MenuItem]> list-choices;
+    // "No parent" first, then the tasks this one could go under.
+    in property <[MenuItem]> parent-choices;
+
+    callback select-view(string);
+    callback select-task(string);
+    callback close-detail();
+    callback save-task(TaskForm);
+    callback add-subtask(string, string);
+    callback set-parent(int);
+    callback import-tasks();
+    callback export-tasks();
+    callback rename-list(string);
+    callback archive-list();
+    callback trash-list();
+    callback add-task(string);
+    callback toggle(string);
+    callback trash-task(string);
+    callback add-list(string);
+}

@@ -1,0 +1,340 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { TasksBridge } from "../globals/tasks.slint";
+import { TaskRow } from "../models.slint";
+import { SidebarRow } from "../components/sidebar-row.slint";
+import { SectionLabel } from "../components/section-label.slint";
+import { IconButton } from "../components/icon-button.slint";
+import { Checkbox } from "../components/checkbox.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { PaneHeader } from "../components/pane-header.slint";
+import { HDivider, VDivider } from "../components/divider.slint";
+import { Centred } from "../components/centred.slint";
+import { FormButton } from "../components/form-button.slint";
+import { QuickAdd } from "../components/quick-add.slint";
+import { TaskDetail } from "../components/task-detail.slint";
+
+component TaskListRow inherits Rectangle {
+    in property <TaskRow> task;
+    in property <bool> show-list;
+    in property <bool> selected;
+    callback opened();
+    callback toggled();
+    callback trash();
+
+    height: 44px;
+    background: root.task.header ? transparent : root.selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+
+    touch := TouchArea {
+        enabled: !root.task.header;
+        mouse-cursor: root.task.header ? MouseCursor.default : MouseCursor.pointer;
+        clicked => {
+            root.opened();
+        }
+    }
+
+    if root.task.header: Text {
+        x: Theme.gutter;
+        width: parent.width - Theme.gutter * 2;
+        y: parent.height - 24px;
+        text: root.task.title.to-uppercase();
+        color: root.task.overdue ? Theme.danger : Theme.mute;
+        font-size: Theme.text-2xs;
+        font-weight: Theme.weight-semibold;
+        letter-spacing: 0.6px;
+    }
+
+    if !root.task.header: HorizontalLayout {
+        padding-left: Theme.gutter + root.task.depth * 24px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        Centred {
+            Checkbox {
+                checked: root.task.done;
+                toggled => {
+                    root.toggled();
+                }
+            }
+        }
+        Text {
+            text: root.task.title;
+            horizontal-stretch: 1;
+            color: root.task.done ? Theme.mute : Theme.text;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.show-list && root.task.list-name != "": Text {
+            text: root.task.list-name;
+            color: Theme.faint;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: 140px;
+        }
+        if root.task.due != "": Text {
+            text: root.task.due;
+            color: root.task.overdue ? Theme.danger : Theme.mute;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+        }
+        Centred {
+            IconButton {
+                icon: @image-url("../../assets/icons/trash.svg");
+                opacity: touch.has-hover || self.hovered ? 1 : 0;
+                clicked => {
+                    root.trash();
+                }
+            }
+        }
+    }
+
+    if !root.task.header: HDivider {
+        y: parent.height - 1px;
+    }
+}
+
+export component TasksScreen inherits Rectangle {
+    property <bool> adding-list;
+    property <bool> renaming;
+
+    background: Theme.bg;
+
+    HorizontalLayout {
+        Rectangle {
+            width: Theme.sidebar-width;
+            background: Theme.panel-tint;
+
+            VerticalLayout {
+                Rectangle {
+                    height: Theme.bar-height;
+                    background: Theme.bg.with-alpha(0.7);
+                    Text {
+                        x: 16px;
+                        text: "Tasks";
+                        color: Theme.text;
+                        font-size: Theme.text-base;
+                        font-weight: Theme.weight-semibold;
+                        vertical-alignment: center;
+                    }
+                }
+
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 2px;
+                    vertical-stretch: 1;
+                    alignment: start;
+
+                    SidebarRow {
+                        icon: @image-url("../../assets/icons/calendar.svg");
+                        label: "Up next";
+                        active: TasksBridge.view-key == "upnext";
+                        clicked => {
+                            TasksBridge.select-view("upnext");
+                        }
+                    }
+                    SidebarRow {
+                        icon: @image-url("../../assets/icons/tasks.svg");
+                        label: "All tasks";
+                        count: TasksBridge.open-count;
+                        active: TasksBridge.view-key == "open";
+                        clicked => {
+                            TasksBridge.select-view("open");
+                        }
+                    }
+                    SidebarRow {
+                        icon: @image-url("../../assets/icons/check.svg");
+                        label: "Completed";
+                        count: TasksBridge.completed-count;
+                        active: TasksBridge.view-key == "completed";
+                        clicked => {
+                            TasksBridge.select-view("completed");
+                        }
+                    }
+
+                    Rectangle {
+                        height: 21px;
+                        HDivider {
+                            x: 8px;
+                            width: parent.width - 16px;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        height: 28px;
+                        SectionLabel {
+                            text: "LISTS";
+                            horizontal-stretch: 1;
+                        }
+                        Centred {
+                            IconButton {
+                                icon: @image-url("../../assets/icons/plus.svg");
+                                size: 24px;
+                                clicked => {
+                                    root.adding-list = !root.adding-list;
+                                }
+                            }
+                        }
+                    }
+
+                    if root.adding-list: QuickAdd {
+                        placeholder: "List name";
+                        accepted(name) => {
+                            TasksBridge.add-list(name);
+                            root.adding-list = false;
+                        }
+                    }
+
+                    for list in TasksBridge.lists: HorizontalLayout {
+                        padding-left: list.depth * 16px;
+                        SidebarRow {
+                            icon: @image-url("../../assets/icons/page.svg");
+                            label: list.name;
+                            count: list.open-count;
+                            active: TasksBridge.view-key == list.id;
+                            clicked => {
+                                TasksBridge.select-view(list.id);
+                            }
+                        }
+                    }
+
+                    if TasksBridge.archived-lists.length > 0: Rectangle {
+                        height: 28px;
+                        SectionLabel {
+                            text: "ARCHIVED";
+                            x: 8px;
+                        }
+                    }
+                    for list in TasksBridge.archived-lists: SidebarRow {
+                        icon: @image-url("../../assets/icons/archive.svg");
+                        label: list.name;
+                        count: list.open-count;
+                        active: TasksBridge.view-key == list.id;
+                        clicked => {
+                            TasksBridge.select-view(list.id);
+                        }
+                    }
+                }
+            }
+
+            VDivider {
+                x: parent.width - 1px;
+                height: parent.height;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+
+            PaneHeader {
+                title: root.renaming ? "" : TasksBridge.title;
+                count: root.renaming ? -1 : TasksBridge.shown-count;
+
+                if root.renaming: QuickAdd {
+                    horizontal-stretch: 1;
+                    placeholder: "List name";
+                    initial: TasksBridge.list-name;
+                    keep: true;
+                    accepted(name) => {
+                        TasksBridge.rename-list(name);
+                        root.renaming = false;
+                    }
+                }
+                if !root.renaming: Centred {
+                    FormButton {
+                        width: 70px;
+                        height: 28px;
+                        secondary: true;
+                        text: "Import";
+                        clicked => {
+                            TasksBridge.import-tasks();
+                        }
+                    }
+                }
+                if !root.renaming: Centred {
+                    FormButton {
+                        width: 70px;
+                        height: 28px;
+                        secondary: true;
+                        text: "Export";
+                        clicked => {
+                            TasksBridge.export-tasks();
+                        }
+                    }
+                }
+                if TasksBridge.list-editable && !root.renaming: HorizontalLayout {
+                    spacing: 2px;
+                    Centred {
+                        IconButton {
+                            icon: @image-url("../../assets/icons/pencil.svg");
+                            clicked => {
+                                root.renaming = true;
+                            }
+                        }
+                    }
+                    Centred {
+                        IconButton {
+                            icon: @image-url("../../assets/icons/archive.svg");
+                            clicked => {
+                                TasksBridge.archive-list();
+                            }
+                        }
+                    }
+                    Centred {
+                        IconButton {
+                            icon: @image-url("../../assets/icons/trash.svg");
+                            clicked => {
+                                TasksBridge.trash-list();
+                            }
+                        }
+                    }
+                }
+            }
+
+            if TasksBridge.view-key != "completed" && TasksBridge.view-key != "upnext" && !TasksBridge.list-archived: Rectangle {
+                height: 60px;
+                VerticalLayout {
+                    padding: Theme.gutter;
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    QuickAdd {
+                        placeholder: "Add a task and press Enter";
+                        accepted(title) => {
+                            TasksBridge.add-task(title);
+                        }
+                    }
+                }
+            }
+
+            if TasksBridge.rows.length > 0: ListView {
+                vertical-stretch: 1;
+                for task in TasksBridge.rows: TaskListRow {
+                    task: task;
+                    show-list: TasksBridge.view-key == "open" || TasksBridge.view-key == "completed";
+                    selected: task.id == TasksBridge.selected-id;
+                    opened => {
+                        TasksBridge.select-task(task.id);
+                    }
+                    toggled => {
+                        TasksBridge.toggle(task.id);
+                    }
+                    trash => {
+                        TasksBridge.trash-task(task.id);
+                    }
+                }
+            }
+
+            if TasksBridge.rows.length == 0: EmptyState {
+                vertical-stretch: 1;
+                icon: @image-url("../../assets/icons/tasks.svg");
+                title: TasksBridge.empty-text;
+            }
+        }
+
+        if TasksBridge.selected-id != "": TaskDetail {
+            width: 380px;
+        }
+    }
+}

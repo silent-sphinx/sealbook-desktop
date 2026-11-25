@@ -1,0 +1,190 @@
+import { Theme } from "../theme.slint";
+import { BookmarksBridge } from "../globals/bookmarks.slint";
+import { TextField } from "text-field.slint";
+import { FormButton } from "form-button.slint";
+import { IconButton } from "icon-button.slint";
+import { Picker } from "picker.slint";
+import { PaneHeader } from "pane-header.slint";
+import { VDivider } from "divider.slint";
+
+component Label inherits Text {
+    color: Theme.mute;
+    font-size: Theme.text-xs;
+    font-weight: Theme.weight-medium;
+}
+
+// The pane on the right of the bookmark list. It copies the bridge's fields when a bookmark opens, so typing never reaches the vault until Save.
+export component BookmarkDetail inherits Rectangle {
+    property <string> title;
+    property <string> url;
+    property <string> notes;
+    property <string> tags;
+    property <string> collection-id;
+    property <string> collection-label;
+    property <int> revision: BookmarksBridge.detail-revision;
+
+    background: Theme.bg;
+
+    function load() {
+        root.title = BookmarksBridge.detail.title;
+        root.url = BookmarksBridge.detail.url;
+        root.notes = BookmarksBridge.detail.notes;
+        root.tags = BookmarksBridge.detail.tags;
+        root.collection-id = BookmarksBridge.detail.collection-id;
+        root.collection-label = BookmarksBridge.detail-collection-name;
+    }
+
+    function save() {
+        BookmarksBridge.save-bookmark({
+            id: BookmarksBridge.selected-id,
+            title: root.title,
+            url: root.url,
+            notes: root.notes,
+            tags: root.tags,
+            collection-id: root.collection-id,
+        });
+    }
+
+    init => {
+        root.load();
+    }
+
+    changed revision => {
+        root.load();
+    }
+
+    VerticalLayout {
+        PaneHeader {
+            title: "Bookmark";
+            IconButton {
+                icon: @image-url("../../assets/icons/close.svg");
+                clicked => {
+                    BookmarksBridge.close-detail();
+                }
+            }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: Theme.gutter;
+                padding-top: 16px;
+                spacing: 14px;
+                alignment: start;
+
+                TextField {
+                    label: "Title";
+                    placeholder: "Shown instead of the address";
+                    text <=> root.title;
+                    accepted => {
+                        root.save();
+                    }
+                }
+                TextField {
+                    label: "Address";
+                    placeholder: "https://example.com";
+                    text <=> root.url;
+                    accepted => {
+                        root.save();
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Label {
+                        text: "Notes";
+                    }
+                    Rectangle {
+                        height: 96px;
+                        border-radius: Theme.radius-lg;
+                        border-width: 1px;
+                        border-color: notes-input.has-focus ? Theme.accent-dim : Theme.line-light;
+                        background: Theme.bg;
+                        notes-input := TextInput {
+                            x: 12px;
+                            y: 8px;
+                            width: parent.width - 24px;
+                            height: parent.height - 16px;
+                            text <=> root.notes;
+                            wrap: word-wrap;
+                            single-line: false;
+                            color: Theme.text;
+                            font-size: Theme.text-sm;
+                            selection-background-color: Theme.accent-soft;
+                            selection-foreground-color: Theme.text;
+                        }
+                    }
+                }
+
+                TextField {
+                    label: "Tags";
+                    placeholder: "reading, reference";
+                    text <=> root.tags;
+                    accepted => {
+                        root.save();
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Label {
+                        text: "Collection";
+                    }
+                    Picker {
+                        text: root.collection-label;
+                        items: BookmarksBridge.collection-choices;
+                        chosen(index) => {
+                            root.collection-id = BookmarksBridge.collections[index].id;
+                            root.collection-label = BookmarksBridge.collections[index].name;
+                        }
+                    }
+                }
+            }
+        }
+
+        VerticalLayout {
+            padding: Theme.gutter;
+            padding-top: 8px;
+            spacing: 10px;
+            if BookmarksBridge.detail-error != "": Text {
+                text: BookmarksBridge.detail-error;
+                color: Theme.danger;
+                font-size: Theme.text-sm;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                FormButton {
+                    width: 84px;
+                    text: "Open";
+                    secondary: true;
+                    enabled: BookmarksBridge.detail-openable;
+                    clicked => {
+                        BookmarksBridge.open-link(BookmarksBridge.selected-id);
+                    }
+                }
+                FormButton {
+                    width: 84px;
+                    text: "Close";
+                    secondary: true;
+                    clicked => {
+                        BookmarksBridge.close-detail();
+                    }
+                }
+                FormButton {
+                    width: 110px;
+                    text: "Save";
+                    clicked => {
+                        root.save();
+                    }
+                }
+            }
+        }
+    }
+
+    VDivider {
+        x: 0px;
+        height: parent.height;
+    }
+}
