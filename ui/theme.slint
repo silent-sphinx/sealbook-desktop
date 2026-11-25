@@ -19,6 +19,9 @@ export global Theme {
     out property <color> danger: dark ? #d27a7a : #b3403c;
 
     out property <color> on-accent: dark ? bg : #ffffff;
+    // Neighbouring hues of the accent, so gradients follow whichever accent the account picked.
+    out property <color> accent-alt: hsv(mod(accent.to-hsv().hue + 38, 360), accent.to-hsv().saturation, accent.to-hsv().value);
+    out property <color> accent-warm: hsv(mod(accent.to-hsv().hue + 310, 360), accent.to-hsv().saturation * 0.9, accent.to-hsv().value);
     out property <color> faint: mute.mix(bg, 0.72);
     out property <color> hover: text.with-alpha(0.05);
     out property <color> pressed: text.with-alpha(0.08);
@@ -34,6 +37,8 @@ export global Theme {
     out property <length> text-sm: 13px;
     out property <length> text-base: 15px;
     out property <length> text-xl: 20px;
+    out property <length> text-2xl: 26px;
+    out property <length> text-display: 40px;
     out property <int> weight-medium: 500;
     out property <int> weight-semibold: 600;
     out property <length> label-tracking: 0.9px;

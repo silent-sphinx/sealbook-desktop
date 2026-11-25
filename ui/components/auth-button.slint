@@ -1,0 +1,84 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+import { Centred } from "centred.slint";
+import { Spinner } from "spinner.slint";
+
+export enum AuthButtonKind { primary, secondary, link }
+
+// The auth screens' buttons: a lifted gradient for the main action, an outlined one beside it, or a text link.
+export component AuthButton inherits Rectangle {
+    in property <string> text;
+    in property <AuthButtonKind> kind: AuthButtonKind.primary;
+    in property <bool> enabled: true;
+    in property <bool> busy;
+    in property <image> leading;
+    in property <image> trailing;
+    callback clicked();
+
+    property <bool> primary: root.kind == AuthButtonKind.primary;
+    property <bool> live: root.enabled && !root.busy;
+    property <bool> hot: touch.has-hover && root.live;
+    property <color> ink: root.primary ? Theme.on-accent : root.kind == AuthButtonKind.link ? (root.hot ? Theme.text : Theme.accent) : Theme.text;
+
+    height: root.kind == AuthButtonKind.link ? 32px : 44px;
+    border-radius: 11px;
+    opacity: root.enabled || root.busy ? 1 : 0.5;
+    background: root.primary ? @linear-gradient(100deg, Theme.accent 0%, Theme.accent-alt 100%) : root.kind == AuthButtonKind.secondary ? (root.hot ? Theme.surface.mix(Theme.text, 0.94) : Theme.surface) : transparent;
+    border-width: root.kind == AuthButtonKind.secondary ? 1px : 0px;
+    border-color: root.hot ? Theme.line-light.mix(Theme.mute, 0.6) : Theme.line-light;
+    drop-shadow-color: root.primary ? Theme.accent.with-alpha(root.hot ? 0.45 : 0.25) : transparent;
+    drop-shadow-blur: root.hot ? 22px : 12px;
+    drop-shadow-offset-y: root.hot ? 7px : 3px;
+    transform-scale: touch.pressed && root.live ? 0.975 : 1;
+    animate drop-shadow-color, drop-shadow-blur, drop-shadow-offset-y, border-color, transform-scale {
+        duration: 180ms;
+        easing: ease-out;
+    }
+
+    if root.primary: Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: parent.border-radius;
+        background: #ffffff.with-alpha(root.hot ? 0.14 : 0);
+        animate background { duration: 180ms; }
+    }
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        padding-left: root.kind == AuthButtonKind.link ? 4px : 16px;
+        padding-right: root.kind == AuthButtonKind.link ? 4px : 16px;
+
+        if root.busy: Centred {
+            Spinner {
+                tint: root.ink;
+            }
+        }
+        if !root.busy && root.leading.width > 0: Icon {
+            source: root.leading;
+            size: 15px;
+            tint: root.ink;
+        }
+        Text {
+            text: root.text;
+            color: root.ink;
+            font-size: Theme.text-sm;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+            animate color { duration: 150ms; }
+        }
+        if root.trailing.width > 0: Icon {
+            source: root.trailing;
+            size: 15px;
+            tint: root.ink;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.live;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}

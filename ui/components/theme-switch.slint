@@ -1,0 +1,54 @@
+import { Theme } from "../theme.slint";
+import { ShellBridge } from "../globals/shell.slint";
+import { Icon } from "icon.slint";
+
+// System, light or dark, in the order the settings dialog lists them.
+export component ThemeSwitch inherits Rectangle {
+    property <int> index: ShellBridge.theme-index;
+    property <length> cell: 32px;
+
+    width: 3 * root.cell + 8px;
+    height: 38px;
+    border-radius: 19px;
+    background: Theme.surface.with-alpha(0.8);
+    border-width: 1px;
+    border-color: Theme.line;
+    animate background, border-color { duration: 250ms; }
+
+    Rectangle {
+        x: 4px + root.index * root.cell;
+        y: 4px;
+        width: root.cell;
+        height: parent.height - 8px;
+        border-radius: self.height / 2;
+        background: Theme.accent-soft;
+        animate x {
+            duration: 320ms;
+            easing: cubic-bezier(0.34, 1.4, 0.5, 1);
+        }
+    }
+
+    for glyph[i] in [
+        @image-url("../../assets/icons/monitor.svg"),
+        @image-url("../../assets/icons/sun.svg"),
+        @image-url("../../assets/icons/moon.svg"),
+    ]: Rectangle {
+        x: 4px + i * root.cell;
+        y: 4px;
+        width: root.cell;
+        height: parent.height - 8px;
+
+        Icon {
+            source: glyph;
+            size: 15px;
+            tint: i == root.index ? Theme.accent : touch.has-hover ? Theme.text : Theme.mute;
+        }
+
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                ShellBridge.set-theme-index(i);
+            }
+        }
+    }
+}

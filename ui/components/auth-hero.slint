@@ -1,0 +1,216 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+import { Centred } from "centred.slint";
+
+// A soft disc of colour that fades to nothing at its edge.
+component Orb inherits Rectangle {
+    in property <color> tint;
+    in property <length> size;
+    in property <length> cx;
+    in property <length> cy;
+
+    x: root.cx - root.size / 2;
+    y: root.cy - root.size / 2;
+    width: root.size;
+    height: root.size;
+    background: @radial-gradient(circle, root.tint 0%, root.tint.with-alpha(0) 70%);
+}
+
+component Feature inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <color> ink;
+
+    height: 46px;
+    border-radius: 13px;
+    background: root.ink.with-alpha(Theme.dark ? 0.06 : 0.04);
+    border-width: 1px;
+    border-color: root.ink.with-alpha(Theme.dark ? 0.1 : 0.08);
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 14px;
+        spacing: 12px;
+
+        Centred {
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 8px;
+                background: @linear-gradient(135deg, Theme.accent 0%, Theme.accent-alt 100%);
+
+                Icon {
+                    source: root.icon;
+                    size: 15px;
+                    tint: Theme.on-accent;
+                }
+            }
+        }
+
+        Text {
+            text: root.text;
+            color: root.ink;
+            font-size: Theme.text-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The brand side of the auth screens: drifting colour behind a pulsing seal, with what Sealbook is for.
+export component AuthHero inherits Rectangle {
+    property <float> t: animation-tick() / 1s;
+    property <color> ink: Theme.dark ? #f4f5f8 : Theme.text;
+    property <color> ink-mute: Theme.dark ? #f4f5f8.with-alpha(0.66) : Theme.mute;
+    property <color> base: Theme.dark ? Theme.accent.mix(#0a0b10, 0.1) : Theme.accent.mix(#ffffff, 0.1);
+    property <length> seal-x: root.width * 0.7;
+    property <length> seal-y: root.height * 0.3;
+
+    border-radius: 22px;
+    clip: true;
+    background: root.base;
+    animate background { duration: 250ms; }
+
+    Orb {
+        tint: Theme.accent.with-alpha(Theme.dark ? 0.55 : 0.4);
+        size: root.height * 0.95;
+        cx: root.width * (0.22 + 0.12 * sin(root.t * 11deg));
+        cy: root.height * (0.2 + 0.1 * cos(root.t * 9deg));
+    }
+
+    Orb {
+        tint: Theme.accent-alt.with-alpha(Theme.dark ? 0.5 : 0.38);
+        size: root.height * 0.85;
+        cx: root.width * (0.88 + 0.1 * cos(root.t * 7deg));
+        cy: root.height * (0.55 + 0.12 * sin(root.t * 13deg));
+    }
+
+    Orb {
+        tint: Theme.accent-warm.with-alpha(Theme.dark ? 0.38 : 0.3);
+        size: root.height * 0.75;
+        cx: root.width * (0.35 + 0.15 * sin(root.t * 5deg + 40deg));
+        cy: root.height * (0.98 + 0.06 * cos(root.t * 8deg));
+    }
+
+    // Keeps the copy at the bottom readable over the brightest colour.
+    Rectangle {
+        background: @linear-gradient(180deg, root.base.with-alpha(0) 35%, root.base.with-alpha(0.8) 100%);
+    }
+
+    for i in 3: Rectangle {
+        property <float> p: mod(root.t / 4.5 + i / 3, 1.0);
+        width: 140px + self.p * 320px;
+        height: self.width;
+        x: root.seal-x - self.width / 2;
+        y: root.seal-y - self.height / 2;
+        border-radius: self.width / 2;
+        border-width: 1.5px;
+        border-color: root.ink.with-alpha((1 - self.p) * 0.3);
+    }
+
+    Rectangle {
+        width: 116px;
+        height: 116px;
+        x: root.seal-x - self.width / 2;
+        y: root.seal-y - self.height / 2;
+        border-radius: self.width / 2;
+        background: Theme.dark ? root.ink.with-alpha(0.08) : #ffffff.with-alpha(0.6);
+        border-width: 1px;
+        border-color: root.ink.with-alpha(0.18);
+        drop-shadow-blur: 40px;
+        drop-shadow-color: Theme.accent.with-alpha(0.45);
+        transform-scale: 1 + 0.03 * sin(root.t * 80deg);
+
+        Image {
+            source: @image-url("../../assets/logo.png");
+            width: 54px;
+            height: 54px;
+            colorize: root.ink;
+        }
+    }
+
+    VerticalLayout {
+        padding: 44px;
+
+        HorizontalLayout {
+            alignment: start;
+            spacing: 10px;
+
+            Image {
+                source: @image-url("../../assets/logo.png");
+                width: 26px;
+                height: 26px;
+                colorize: root.ink;
+            }
+
+            Text {
+                text: "Sealbook";
+                color: root.ink;
+                font-size: 18px;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+        }
+
+        VerticalLayout {
+            spacing: 2px;
+
+            Text {
+                text: "Everything you keep,";
+                color: root.ink;
+                font-size: Theme.text-display;
+                font-weight: Theme.weight-semibold;
+                letter-spacing: -0.8px;
+            }
+
+            Text {
+                text: "sealed.";
+                color: @linear-gradient(90deg, Theme.accent 0%, Theme.accent-alt 60%, Theme.accent-warm 100%);
+                font-size: Theme.text-display;
+                font-weight: Theme.weight-semibold;
+                letter-spacing: -0.8px;
+            }
+        }
+
+        Rectangle {
+            height: 14px;
+        }
+
+        Text {
+            text: "Contacts, tasks and bookmarks, encrypted on your devices and kept in sync through a server you choose.";
+            color: root.ink-mute;
+            font-size: Theme.text-base;
+            wrap: word-wrap;
+        }
+
+        Rectangle {
+            height: 28px;
+        }
+
+        VerticalLayout {
+            spacing: 10px;
+
+            Feature {
+                icon: @image-url("../../assets/icons/lock.svg");
+                text: "End-to-end encrypted";
+                ink: root.ink;
+            }
+
+            Feature {
+                icon: @image-url("../../assets/icons/server.svg");
+                text: "Your own server";
+                ink: root.ink;
+            }
+
+            Feature {
+                icon: @image-url("../../assets/icons/refresh.svg");
+                text: "Every device in step";
+                ink: root.ink;
+            }
+        }
+    }
+}

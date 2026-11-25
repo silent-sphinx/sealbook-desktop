@@ -1,0 +1,121 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+// The auth screens' larger field: a leading icon, a focus ring and, for passwords, a show/hide toggle.
+export component AuthField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <image> icon;
+    in property <bool> password;
+    in property <bool> enabled: true;
+    in-out property <string> text <=> input.text;
+    callback accepted();
+
+    property <bool> revealed;
+
+    spacing: 7px;
+
+    Text {
+        text: root.label;
+        color: input.has-focus ? Theme.text : Theme.mute;
+        font-size: Theme.text-xs;
+        font-weight: Theme.weight-medium;
+        animate color { duration: 160ms; }
+    }
+
+    Rectangle {
+        height: 44px;
+        border-radius: 11px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.accent : area.has-hover ? Theme.line-light.mix(Theme.mute, 0.6) : Theme.line-light;
+        opacity: root.enabled ? 1 : 0.6;
+        animate border-color, background { duration: 160ms; }
+
+        Rectangle {
+            x: -4px;
+            y: -4px;
+            width: parent.width + 8px;
+            height: parent.height + 8px;
+            border-radius: 15px;
+            border-width: 4px;
+            border-color: Theme.accent.with-alpha(input.has-focus ? 0.2 : 0);
+            animate border-color { duration: 200ms; }
+        }
+
+        area := TouchArea {
+            mouse-cursor: MouseCursor.text;
+            clicked => {
+                input.focus();
+            }
+        }
+
+        HorizontalLayout {
+            padding-left: 14px;
+            padding-right: root.password ? 6px : 14px;
+            spacing: 10px;
+
+            Icon {
+                source: root.icon;
+                size: 16px;
+                tint: input.has-focus ? Theme.accent : Theme.faint;
+            }
+
+            Rectangle {
+                horizontal-stretch: 1;
+
+                Text {
+                    width: parent.width;
+                    height: parent.height;
+                    visible: input.text == "";
+                    text: root.placeholder;
+                    color: Theme.faint;
+                    font-size: Theme.text-sm;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+
+                input := TextInput {
+                    width: parent.width;
+                    height: parent.height;
+                    enabled: root.enabled;
+                    input-type: root.password && !root.revealed ? InputType.password : InputType.text;
+                    color: Theme.text;
+                    font-size: Theme.text-sm;
+                    vertical-alignment: center;
+                    single-line: true;
+                    selection-background-color: Theme.accent-soft;
+                    selection-foreground-color: Theme.text;
+                    accepted => {
+                        root.accepted();
+                    }
+                }
+            }
+
+            if root.password: Rectangle {
+                width: 32px;
+
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    border-radius: 8px;
+                    background: eye.has-hover ? Theme.hover : transparent;
+                    animate background { duration: 120ms; }
+                }
+
+                Icon {
+                    source: root.revealed ? @image-url("../../assets/icons/eye-off.svg") : @image-url("../../assets/icons/eye.svg");
+                    size: 16px;
+                    tint: eye.has-hover ? Theme.text : Theme.mute;
+                }
+
+                eye := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.revealed = !root.revealed;
+                    }
+                }
+            }
+        }
+    }
+}

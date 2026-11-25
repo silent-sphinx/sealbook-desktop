@@ -56,7 +56,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let system_dark = theme::system_is_dark(&ui);
     ui.set_account_initial(ACCOUNT_INITIAL.into());
 
-    let demo = flag("--demo") || flag_value("--shots").is_some();
+    let demo =
+        flag("--demo") || flag_value("--shots").is_some() || flag_value("--auth-shots").is_some();
     let session = if demo {
         None
     } else {
@@ -136,9 +137,10 @@ fn main() -> Result<(), slint::PlatformError> {
             .borrow_mut()
             .configure_device(prefs, system_dark, Some(idle));
     }
-    let result = match flag_value("--shots") {
-        Some(dir) => app::shots::run(&ui, dir, &controller),
-        None => match drive_plan() {
+    let result = match (flag_value("--shots"), flag_value("--auth-shots")) {
+        (Some(dir), _) => app::shots::run(&ui, dir, &controller),
+        (None, Some(dir)) => app::shots::auth(&ui, dir),
+        (None, None) => match drive_plan() {
             #[cfg(debug_assertions)]
             Some(plan) => app::drive::run(&ui, plan),
             _ => ui.run(),
