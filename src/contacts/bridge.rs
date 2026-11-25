@@ -158,6 +158,8 @@ fn detail(photos: &mut PhotoCache, data: &DetailData, dark: bool) -> ContactDeta
         colleagues: people(photos, &data.colleagues, dark),
         created: data.created.as_str().into(),
         modified: SharedString::from(data.modified.as_str()),
+        archived: data.archived,
+        trashed: data.trashed,
     }
 }
 

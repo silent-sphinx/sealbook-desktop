@@ -3,6 +3,10 @@ import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { ContactsBridge } from "globals/contacts.slint";
 import { AuthBridge, AuthStep } from "globals/auth.slint";
+import { ShellBridge, BannerKind, DialogKind } from "globals/shell.slint";
+import { Banner } from "components/banner.slint";
+import { DialogHost } from "components/dialog-host.slint";
+import { ContactEditor } from "components/contact-editor.slint";
 import { AuthScreen } from "screens/auth-screen.slint";
 import { NavRail } from "components/nav-rail.slint";
 import { Sidebar } from "components/sidebar.slint";
@@ -15,7 +19,8 @@ export { Palette }
 export { Theme } from "theme.slint";
 export { ContactsBridge } from "globals/contacts.slint";
 export { AuthBridge, AuthStep } from "globals/auth.slint";
-export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData } from "models.slint";
+export { ShellBridge, BannerKind, DialogKind } from "globals/shell.slint";
+export { ContactForm, AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData } from "models.slint";
 
 export component AppWindow inherits Window {
     in property <string> account-initial;
@@ -40,7 +45,10 @@ export component AppWindow inherits Window {
         height: root.height;
     }
 
-    if AuthBridge.step == AuthStep.main: HorizontalLayout {
+    if AuthBridge.step == AuthStep.main: VerticalLayout {
+        if ShellBridge.banner-kind != BannerKind.none: Banner { }
+
+        HorizontalLayout {
         NavRail {
             account-initial: root.account-initial;
         }
@@ -83,6 +91,9 @@ export component AppWindow inherits Window {
                 toggle-sidebar => {
                     root.sidebar-open = true;
                 }
+                new-contact => {
+                    ContactsBridge.new-contact();
+                }
             }
 
             HorizontalLayout {
@@ -113,11 +124,37 @@ export component AppWindow inherits Window {
                     close => {
                         ContactsBridge.close-detail();
                     }
+                    edit => {
+                        ContactsBridge.edit-contact();
+                    }
+                    archive => {
+                        ContactsBridge.archive-contact();
+                    }
+                    trash => {
+                        ContactsBridge.trash-contact();
+                    }
+                    restore => {
+                        ContactsBridge.restore-contact();
+                    }
+                    purge => {
+                        ContactsBridge.purge-contact();
+                    }
                     unlink(kind, id) => {
                         ContactsBridge.unlink(kind, id);
                     }
                 }
             }
         }
+        }
+    }
+
+    if AuthBridge.step == AuthStep.main && ContactsBridge.editor-open: ContactEditor {
+        width: root.width;
+        height: root.height;
+    }
+
+    if AuthBridge.step == AuthStep.main && ShellBridge.dialog != DialogKind.none: DialogHost {
+        width: root.width;
+        height: root.height;
     }
 }

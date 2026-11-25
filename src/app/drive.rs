@@ -13,7 +13,9 @@ use std::time::{Duration, Instant};
 use slint::{ComponentHandle, Model};
 
 use super::shots::save;
-use crate::{AppWindow, AuthBridge, AuthStep, ContactsBridge};
+use crate::{
+    AppWindow, AuthBridge, AuthStep, ContactForm, ContactsBridge, DialogKind, ShellBridge,
+};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mode {
@@ -21,6 +23,10 @@ pub enum Mode {
     SignIn,
     Join,
     Recover,
+    /// Signs in, locks, signs in again, then signs out.
+    Lifecycle,
+    /// Signs in, then creates, edits, archives, trashes, restores and deletes a card.
+    Contacts,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -30,6 +36,10 @@ enum Phase {
     Phrase,
     Check,
     Entering,
+    Locking,
+    SigningOut,
+    Holding,
+    Scripting,
     Done,
 }
 
@@ -57,6 +67,12 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
     let started = Instant::now();
     let mut phase = Phase::Start;
     let mut settled = 0;
+    let mut cycle = 0;
+    let mut script = 0;
+    let hold: Option<u64> = std::env::var("SEALBOOK_DRIVE_HOLD")
+        .ok()
+        .and_then(|text| text.parse().ok());
+    let mut held_since = None::<Instant>;
     let timer = slint::Timer::default();
     timer.start(
         slint::TimerMode::Repeated,
@@ -150,6 +166,45 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                         phase = Phase::Done;
                     }
                 }
+                Phase::Locking => {
+                    if auth.get_step() == AuthStep::Signin {
+                        let _ = save(&ui, &plan.dir, "5-locked");
+                        auth.invoke_sign_in(server, user, password);
+                        settled = 0;
+                        phase = Phase::Entering;
+                    }
+                }
+                Phase::SigningOut => {
+                    let shell = ui.global::<ShellBridge>();
+                    if auth.get_step() == AuthStep::Signin && shell.get_dialog() == DialogKind::None
+                    {
+                        println!("drive: signed out");
+                        let _ = save(&ui, &plan.dir, "7-signed-out");
+                        let _ = slint::quit_event_loop();
+                    }
+                }
+                Phase::Holding => {
+                    let shell = ui.global::<ShellBridge>();
+                    let waited = held_since
+                        .map(|since| since.elapsed().as_secs())
+                        .unwrap_or(0);
+                    if waited >= hold.unwrap_or(0) {
+                        println!(
+                            "drive: banner {:?} text {:?}; outbox {:?}",
+                            shell.get_banner_kind() as i32,
+                            shell.get_banner_text(),
+                            shell.get_outbox_text()
+                        );
+                        let _ = save(&ui, &plan.dir, "6-held");
+                        let _ = slint::quit_event_loop();
+                    }
+                }
+                Phase::Scripting => {
+                    if script_step(&ui, &plan.dir, script) {
+                        let _ = slint::quit_event_loop();
+                    }
+                    script += 1;
+                }
                 Phase::Done => {
                     // Let the first snapshot arrive and draw before looking.
                     settled += 1;
@@ -161,11 +216,167 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                             contacts.get_contacts().row_count()
                         );
                         let _ = save(&ui, &plan.dir, "4-main");
-                        let _ = slint::quit_event_loop();
+                        let shell = ui.global::<ShellBridge>();
+                        if plan.mode == Mode::Contacts {
+                            phase = Phase::Scripting;
+                        } else if plan.mode == Mode::Lifecycle && cycle == 0 {
+                            cycle = 1;
+                            shell.invoke_lock();
+                            phase = Phase::Locking;
+                        } else if plan.mode == Mode::Lifecycle {
+                            shell.invoke_open_dialog(DialogKind::SignOut);
+                            let _ = save(&ui, &plan.dir, "6-signout-dialog");
+                            shell.invoke_sign_out();
+                            phase = Phase::SigningOut;
+                        } else if hold.is_some() {
+                            held_since = Some(Instant::now());
+                            shell.invoke_sync_now();
+                            phase = Phase::Holding;
+                        } else {
+                            let _ = slint::quit_event_loop();
+                        }
                     }
                 }
             }
         },
     );
     ui.run()
+}
+
+fn form(name: &str, email: &str, job: &str, book: &str) -> ContactForm {
+    ContactForm {
+        name: name.into(),
+        nickname: "".into(),
+        email: email.into(),
+        phone: "".into(),
+        organisation: "Analytical Engines".into(),
+        job_title: job.into(),
+        book_id: book.into(),
+    }
+}
+
+fn report(ui: &AppWindow, label: &str) {
+    let contacts = ui.global::<ContactsBridge>();
+    let names: Vec<String> = contacts
+        .get_contacts()
+        .iter()
+        .map(|row| row.name.to_string())
+        .collect();
+    println!(
+        "drive: {label}: view {:?} rows {names:?} archived {} detail {:?} editor-open {} error {:?}",
+        contacts.get_list_title(),
+        contacts.get_archived_contacts_count(),
+        contacts.get_detail().name,
+        contacts.get_editor_open(),
+        contacts.get_form_error(),
+    );
+}
+
+fn first_row(ui: &AppWindow) -> Option<slint::SharedString> {
+    ui.global::<ContactsBridge>()
+        .get_contacts()
+        .row_data(0)
+        .map(|row| row.id)
+}
+
+/// One step of the contacts script; true when it has finished. Each step is a
+/// tick apart so the vault's snapshot lands before the next one looks.
+fn script_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    let contacts = ui.global::<ContactsBridge>();
+    let book = contacts
+        .get_books()
+        .row_data(0)
+        .map(|book| book.id)
+        .unwrap_or_default();
+    match step {
+        0 => report(ui, "start"),
+        1 => {
+            contacts.invoke_new_contact();
+            contacts.invoke_save_form(form("", "", "", &book));
+        }
+        2 => {
+            report(ui, "empty name refused");
+            let _ = save(ui, dir, "c1-new-refused");
+            contacts.invoke_save_form(form("Ada Driver", "ada@example.com", "Engineer", &book));
+        }
+        3 => report(ui, "created"),
+        4 => {
+            let _ = save(ui, dir, "c2-created");
+            contacts.invoke_edit_contact();
+        }
+        5 => {
+            let _ = save(ui, dir, "c3-edit");
+            contacts.invoke_save_form(form("Ada Driver", "ada@new.example", "Director", &book));
+        }
+        6 => {
+            report(ui, "edited");
+            let _ = save(ui, dir, "c4-edited");
+            contacts.invoke_archive_contact();
+        }
+        7 => {
+            report(ui, "archived");
+            contacts.invoke_select_archived_contacts();
+        }
+        8 => {
+            report(ui, "archive view");
+            if let Some(id) = first_row(ui) {
+                contacts.invoke_select_contact(id);
+            }
+        }
+        9 => {
+            let _ = save(ui, dir, "c5-archived");
+            contacts.invoke_archive_contact();
+        }
+        10 => {
+            report(ui, "unarchived");
+            contacts.invoke_select_book(book.clone());
+        }
+        11 => {
+            report(ui, "book view");
+            if let Some(id) = first_row(ui) {
+                contacts.invoke_select_contact(id);
+            }
+        }
+        12 => contacts.invoke_trash_contact(),
+        13 => {
+            report(ui, "trashed");
+            contacts.invoke_select_trash();
+        }
+        14 => {
+            report(ui, "trash view");
+            if let Some(id) = first_row(ui) {
+                contacts.invoke_select_contact(id);
+            }
+        }
+        15 => {
+            let _ = save(ui, dir, "c6-trash");
+            contacts.invoke_restore_contact();
+        }
+        16 => {
+            report(ui, "restored");
+            contacts.invoke_select_book(book.clone());
+        }
+        17 => {
+            if let Some(id) = first_row(ui) {
+                contacts.invoke_select_contact(id);
+            }
+        }
+        18 => contacts.invoke_trash_contact(),
+        19 => contacts.invoke_select_trash(),
+        20 => {
+            if let Some(id) = first_row(ui) {
+                contacts.invoke_select_contact(id);
+            }
+        }
+        21 => {
+            contacts.invoke_purge_contact();
+            let _ = save(ui, dir, "c7-purge-dialog");
+        }
+        22 => ui.global::<ShellBridge>().invoke_confirm_purge(),
+        _ => {
+            report(ui, "purged");
+            return true;
+        }
+    }
+    false
 }

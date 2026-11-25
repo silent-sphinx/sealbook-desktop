@@ -49,4 +49,16 @@ export struct ContactDetail {
     colleagues: [LinkedPerson],
     created: string,
     modified: string,
+    archived: bool,
+    trashed: bool,
+}
+
+export struct ContactForm {
+    name: string,
+    nickname: string,
+    email: string,
+    phone: string,
+    organisation: string,
+    job-title: string,
+    book-id: string,
 }

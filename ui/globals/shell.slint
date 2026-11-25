@@ -1,0 +1,27 @@
+export enum BannerKind { none, offline, halted, sign-in, rotation }
+export enum DialogKind { none, reconnect, rotation, phrase, sign-out, purge-contact }
+
+// What the window frame shows: the sync banner, the outbox summary and the dialogs the vault's state can ask for. The host owns every decision.
+export global ShellBridge {
+    in property <BannerKind> banner-kind: BannerKind.none;
+    in property <string> banner-text;
+    // Writes waiting for the server, and writes it refused.
+    in property <string> outbox-text;
+    in property <int> outbox-failed;
+    in property <bool> syncing;
+
+    in-out property <DialogKind> dialog: DialogKind.none;
+    in property <bool> dialog-busy;
+    in property <string> dialog-error;
+    // The recovery phrase a key rotation issued, one "n. word" per entry.
+    in property <[string]> new-phrase-words;
+
+    callback sync-now();
+    callback reconnect(string);
+    callback rotate();
+    callback lock();
+    callback sign-out();
+    callback confirm-purge();
+    callback open-dialog(DialogKind);
+    callback close-dialog();
+}

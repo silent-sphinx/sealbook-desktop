@@ -49,13 +49,12 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_account_initial(ACCOUNT_INITIAL.into());
 
     let demo = flag("--demo") || flag_value("--shots").is_some();
-    let vault = if demo {
+    let session = if demo {
         None
     } else {
         let root = flag_value("--data-dir")
             .or_else(store::default_data_root)
             .ok_or_else(|| slint::PlatformError::Other("no data folder for this user".into()))?;
-        let accounts = store::read_accounts(&root);
         // For a self-hosted server whose certificate is not from a public authority.
         let pinned = match flag_value("--server-cert") {
             Some(path) => {
@@ -71,7 +70,7 @@ fn main() -> Result<(), slint::PlatformError> {
         };
         let vault = VaultHandle::spawn(
             VaultConfig {
-                data_root: root,
+                data_root: root.clone(),
                 pinned_certificate: pinned.clone(),
                 // The core has no desktop device kind yet.
                 device_kind: CoreDeviceKind::Unknown,
@@ -83,12 +82,13 @@ fn main() -> Result<(), slint::PlatformError> {
         let auth = Rc::new(RefCell::new(auth::screen::Auth::new(
             &ui,
             vault.clone(),
-            accounts,
+            root.clone(),
             pinned,
         )));
         auth::screen::wire(&ui, &auth);
-        Some(vault)
+        Some((vault, root))
     };
+    let vault = session.as_ref().map(|(vault, _)| vault.clone());
 
     let controller = if demo {
         ui.global::<AuthBridge>().set_step(AuthStep::Main);
@@ -97,10 +97,11 @@ fn main() -> Result<(), slint::PlatformError> {
             selected: Some(demo::START_CONTACT.into()),
             search: String::new(),
         };
-        Controller::new(&ui, Source::Demo(demo::data()), None, state, dark)
+        Controller::new(&ui, Source::Demo(demo::data()), None, None, state, dark)
     } else {
         let source = Source::Live(Arc::<VaultModel>::default());
-        Controller::new(&ui, source, vault.clone(), ViewState::default(), dark)
+        let root = session.map(|(_, root)| root);
+        Controller::new(&ui, source, vault.clone(), root, ViewState::default(), dark)
     };
     let controller = Rc::new(RefCell::new(controller));
     controller::wire(&ui, &controller);
@@ -133,6 +134,8 @@ fn drive_plan() -> Option<app::drive::Plan> {
             "register" => app::drive::Mode::Register,
             "join" => app::drive::Mode::Join,
             "recover" => app::drive::Mode::Recover,
+            "lifecycle" => app::drive::Mode::Lifecycle,
+            "contacts" => app::drive::Mode::Contacts,
             _ => app::drive::Mode::SignIn,
         },
         server: server.clone(),

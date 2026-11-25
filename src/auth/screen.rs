@@ -2,6 +2,7 @@
 //! for, runs the flow, and moves the screen to its next step.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -11,6 +12,7 @@ use sealbook_client::LocalState;
 use sealbook_core::{
     normalize_username, phrase_check_positions, phrase_word_matches, PHRASE_CHECK_ATTEMPTS,
 };
+use sealbook_vault::store;
 use sealbook_vault::{AccountEntry, VaultError, VaultHandle};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -42,7 +44,7 @@ const RECOVER_INTRO: &str = "Your account is recovered. The phrase you used no l
 pub struct Auth {
     ui: slint::Weak<AppWindow>,
     vault: VaultHandle,
-    accounts: Vec<AccountEntry>,
+    data_root: PathBuf,
     pinned: Option<CertificateDer<'static>>,
     pending: Option<Pending>,
     joining: Option<Joining>,
@@ -59,18 +61,18 @@ impl Auth {
     pub fn new(
         ui: &AppWindow,
         vault: VaultHandle,
-        accounts: Vec<AccountEntry>,
+        data_root: PathBuf,
         pinned: Option<CertificateDer<'static>>,
     ) -> Self {
         let bridge = ui.global::<AuthBridge>();
-        if let Some(latest) = accounts.first() {
+        if let Some(latest) = store::read_accounts(&data_root).first() {
             bridge.set_server_hint(latest.server.as_str().into());
             bridge.set_username_hint(latest.username.as_str().into());
         }
         Self {
             ui: ui.as_weak(),
             vault,
-            accounts,
+            data_root,
             pinned,
             pending: None,
             joining: None,
@@ -104,7 +106,8 @@ impl Auth {
         });
     }
 
-    fn enter_app(&mut self) {
+    fn enter_app(&mut self, entry: AccountEntry) {
+        crate::app::controller::signed_in(entry);
         self.pending = None;
         self.with_bridge(|bridge| {
             bridge.set_busy(false);
@@ -204,12 +207,9 @@ fn sign_in(auth: &Shared, server: &str, username: &str, password: String) {
         Err(message) => return auth.borrow().fail(message),
     };
     let username = normalize_username(username);
-    let account = auth
-        .borrow()
-        .accounts
-        .iter()
-        .find(|account| account.server == server && account.username == username)
-        .cloned();
+    let account = store::read_accounts(&auth.borrow().data_root)
+        .into_iter()
+        .find(|account| account.server == server && account.username == username);
     let Some(account) = account else {
         return auth.borrow().fail(
             "This device is not set up for that account yet. Create an account, or join this \
@@ -221,7 +221,7 @@ fn sign_in(auth: &Shared, server: &str, username: &str, password: String) {
     let auth = Rc::clone(auth);
     let _ = slint::spawn_local(async move {
         match reply.await {
-            Ok(Ok(_)) => auth.borrow_mut().enter_app(),
+            Ok(Ok(entry)) => auth.borrow_mut().enter_app(entry),
             Ok(Err(error)) => auth.borrow().fail(&describe(&error)),
             Err(_) => auth
                 .borrow()
@@ -337,7 +337,7 @@ fn join(auth: &Shared, server: &str, username: &str, password: &str) {
                 let Some(password) = password else { return };
                 let reply = auth.borrow().vault.adopt(*state, password);
                 match reply.await {
-                    Ok(Ok(_)) => auth.borrow_mut().enter_app(),
+                    Ok(Ok(entry)) => auth.borrow_mut().enter_app(entry),
                     Ok(Err(error)) => auth.borrow_mut().end_join(&describe(&error)),
                     Err(_) => auth
                         .borrow_mut()
@@ -385,7 +385,7 @@ fn confirm_words(auth: &Shared, typed: [String; 3]) {
     let auth = Rc::clone(auth);
     let _ = slint::spawn_local(async move {
         match reply.await {
-            Ok(Ok(_)) => auth.borrow_mut().enter_app(),
+            Ok(Ok(entry)) => auth.borrow_mut().enter_app(entry),
             Ok(Err(error)) => auth.borrow().fail(&describe(&error)),
             Err(_) => auth
                 .borrow()

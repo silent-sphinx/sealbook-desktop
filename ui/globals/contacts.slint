@@ -1,4 +1,4 @@
-import { AddressBookItem, ContactRow, ContactDetail } from "../models.slint";
+import { AddressBookItem, ContactRow, ContactDetail, ContactForm } from "../models.slint";
 
 // Everything the Contacts screen shows and asks for. The host fills it in and answers the callbacks.
 export global ContactsBridge {
@@ -13,6 +13,20 @@ export global ContactsBridge {
     in property <ContactDetail> detail;
     in property <bool> has-detail;
 
+    // The card editor: `form` is what it opens with, `form-error` what a refused save says.
+    in-out property <bool> editor-open;
+    in property <bool> editor-new;
+    in property <ContactForm> form;
+    in property <string> form-error;
+
+    callback new-contact();
+    callback edit-contact();
+    callback save-form(ContactForm);
+    callback close-editor();
+    callback archive-contact();
+    callback trash-contact();
+    callback restore-contact();
+    callback purge-contact();
     callback select-book(string);
     callback select-archived-contacts();
     callback select-trash();

@@ -1,10 +1,13 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
 import { VDivider } from "divider.slint";
+import { ShellBridge, DialogKind } from "../globals/shell.slint";
 
 component RailButton inherits Rectangle {
     in property <image> icon;
     in property <bool> active;
+    in property <bool> busy;
+    callback clicked();
 
     width: 40px;
     height: 40px;
@@ -28,6 +31,9 @@ component RailButton inherits Rectangle {
 
     touch := TouchArea {
         mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
     }
 }
 
@@ -67,12 +73,29 @@ export component NavRail inherits Rectangle {
 
         RailButton { icon: @image-url("../../assets/icons/search.svg"); }
         RailButton { icon: @image-url("../../assets/icons/device-plus.svg"); }
-        RailButton { icon: @image-url("../../assets/icons/refresh.svg"); }
+        RailButton {
+            icon: @image-url("../../assets/icons/refresh.svg");
+            active: ShellBridge.syncing;
+            clicked => {
+                ShellBridge.sync-now();
+            }
+        }
         RailButton { icon: @image-url("../../assets/icons/settings.svg"); }
-        RailButton { icon: @image-url("../../assets/icons/lock.svg"); }
+        RailButton {
+            icon: @image-url("../../assets/icons/lock.svg");
+            clicked => {
+                ShellBridge.lock();
+            }
+        }
 
         Rectangle {
             height: 44px;
+            account-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    account-menu.show();
+                }
+            }
             Rectangle {
                 width: 32px;
                 height: 32px;
@@ -83,6 +106,57 @@ export component NavRail inherits Rectangle {
                     color: Theme.accent;
                     font-size: Theme.text-xs;
                     font-weight: Theme.weight-semibold;
+                }
+            }
+        }
+    }
+
+    account-menu := PopupWindow {
+        x: root.width;
+        y: root.height - 150px;
+        width: 260px;
+
+        Rectangle {
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.line-light;
+            background: Theme.elevated;
+
+            VerticalLayout {
+                padding: 8px;
+                spacing: 2px;
+
+                Text {
+                    text: ShellBridge.outbox-text;
+                    color: ShellBridge.outbox-failed > 0 ? Theme.danger : Theme.mute;
+                    font-size: Theme.text-xs;
+                    wrap: word-wrap;
+                    height: 28px;
+                    vertical-alignment: center;
+                    horizontal-alignment: left;
+                }
+
+                for entry in [{ label: "Sync now", action: 0 }, { label: "Sign out...", action: 1 }]: Rectangle {
+                    height: 32px;
+                    border-radius: Theme.radius-md;
+                    background: row-touch.has-hover ? Theme.hover : transparent;
+                    Text {
+                        x: 8px;
+                        text: entry.label;
+                        color: Theme.text;
+                        font-size: Theme.text-sm;
+                        vertical-alignment: center;
+                    }
+                    row-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if entry.action == 0 {
+                                ShellBridge.sync-now();
+                            } else {
+                                ShellBridge.open-dialog(DialogKind.sign-out);
+                            }
+                        }
+                    }
                 }
             }
         }

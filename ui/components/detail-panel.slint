@@ -29,6 +29,11 @@ component FooterStamp inherits HorizontalLayout {
 component DetailHeader inherits Rectangle {
     in property <ContactDetail> detail;
     callback close();
+    callback edit();
+    callback archive();
+    callback trash();
+    callback restore();
+    callback purge();
 
     height: 88px;
 
@@ -92,16 +97,39 @@ component DetailHeader inherits Rectangle {
             alignment: start;
             horizontal-stretch: 0;
             spacing: 4px;
-            IconButton {
+            if !root.detail.trashed: IconButton {
                 icon: @image-url("../../assets/icons/pencil.svg");
+                clicked => {
+                    root.edit();
+                }
             }
-            IconButton {
+            if !root.detail.trashed: IconButton {
                 icon: @image-url("../../assets/icons/archive.svg");
+                clicked => {
+                    root.archive();
+                }
             }
-            IconButton {
+            if !root.detail.trashed: IconButton {
                 icon: @image-url("../../assets/icons/trash.svg");
                 tint: Theme.danger;
                 hover-tint: Theme.danger.brighter(0.15);
+                clicked => {
+                    root.trash();
+                }
+            }
+            if root.detail.trashed: IconButton {
+                icon: @image-url("../../assets/icons/refresh.svg");
+                clicked => {
+                    root.restore();
+                }
+            }
+            if root.detail.trashed: IconButton {
+                icon: @image-url("../../assets/icons/trash.svg");
+                tint: Theme.danger;
+                hover-tint: Theme.danger.brighter(0.15);
+                clicked => {
+                    root.purge();
+                }
             }
             Rectangle {
                 width: 9px;
@@ -123,6 +151,11 @@ export component DetailPanel inherits Rectangle {
     in property <ContactDetail> detail;
     in property <bool> has-detail;
     callback close();
+    callback edit();
+    callback archive();
+    callback trash();
+    callback restore();
+    callback purge();
     callback unlink(string, string);
 
     background: Theme.bg;
@@ -141,6 +174,21 @@ export component DetailPanel inherits Rectangle {
                 detail: root.detail;
                 close => {
                     root.close();
+                }
+                edit => {
+                    root.edit();
+                }
+                archive => {
+                    root.archive();
+                }
+                trash => {
+                    root.trash();
+                }
+                restore => {
+                    root.restore();
+                }
+                purge => {
+                    root.purge();
                 }
             }
 

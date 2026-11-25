@@ -4,4 +4,5 @@ pub mod controller;
 pub mod drive;
 pub mod keyed_model;
 pub mod shots;
+pub mod status;
 pub mod theme;

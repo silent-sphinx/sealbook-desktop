@@ -1,0 +1,53 @@
+import { Theme } from "../theme.slint";
+import { BannerKind, DialogKind, ShellBridge } from "../globals/shell.slint";
+
+// A strip across the top of the window saying why sync is not running, with the one thing that can be done about it.
+export component Banner inherits Rectangle {
+    height: 40px;
+    background: ShellBridge.banner-kind == BannerKind.halted ? Theme.danger.with-alpha(0.16) : Theme.accent-soft;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 12px;
+        spacing: 12px;
+
+        Text {
+            text: ShellBridge.banner-text;
+            color: ShellBridge.banner-kind == BannerKind.halted ? Theme.danger : Theme.text;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+
+        if ShellBridge.banner-kind != BannerKind.halted: Rectangle {
+            width: action-label.preferred-width + 24px;
+            height: 26px;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-lg;
+            background: action-touch.has-hover ? Theme.pressed : Theme.hover;
+
+            action-label := Text {
+                text: ShellBridge.banner-kind == BannerKind.sign-in ? "Sign in" : ShellBridge.banner-kind == BannerKind.rotation ? "Rotate key" : "Try again";
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                font-weight: Theme.weight-medium;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            action-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if ShellBridge.banner-kind == BannerKind.sign-in {
+                        ShellBridge.open-dialog(DialogKind.reconnect);
+                    } else if ShellBridge.banner-kind == BannerKind.rotation {
+                        ShellBridge.open-dialog(DialogKind.rotation);
+                    } else {
+                        ShellBridge.sync-now();
+                    }
+                }
+            }
+        }
+    }
+}
