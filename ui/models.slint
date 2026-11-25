@@ -16,6 +16,10 @@ export struct AddressBookItem {
 export struct ContactRow {
     id: string,
     name: string,
+    nickname: string,
+    // The card's address book, empty when the list is drawn from one book.
+    book-name: string,
+    book-tone: color,
     subtitle: string,
     avatar: AvatarData,
     selected: bool,
@@ -23,18 +27,35 @@ export struct ContactRow {
 }
 
 // An email or a phone number; label is its kind (Home, Work, Mobile or a custom one).
+// `label` is for reading; the form's dropdown works on `kind` (home, work, like) and edits `custom-label`.
 export struct ChannelRow {
     value: string,
     label: string,
+    kind: string,
+    custom-label: string,
 }
 
+// When a workplace or address ran. `index` is its place on the card, which the shown order need not keep; `period` is the range in words.
 export struct WorkRow {
+    index: int,
     organisation: string,
     title: string,
+    note: string,
+    start: string,
+    end: string,
+    current: bool,
+    period: string,
 }
 
 export struct AddressRow {
+    index: int,
+    start: string,
+    end: string,
+    current: bool,
+    period: string,
     label: string,
+    kind: string,
+    custom-label: string,
     street1: string,
     street2: string,
     locality: string,
@@ -46,8 +67,11 @@ export struct AddressRow {
 // custom: the label is typed rather than a stock kind (Birthday, Anniversary).
 export struct DateRow {
     label: string,
+    kind: string,
     custom: bool,
     value: string,
+    // The date in words, for reading.
+    shown: string,
 }
 
 export struct PetRow {
@@ -61,6 +85,7 @@ export struct RelationshipRow {
     start: string,
     end: string,
     current: bool,
+    period: string,
 }
 
 export struct EventRow {
@@ -77,6 +102,40 @@ export struct CustomRow {
 export struct SocialRow {
     platform: string,
     handle: string,
+}
+
+// A file on the open card. `thumb` is its stored preview, when it has one.
+export struct AttachmentRow {
+    id: string,
+    name: string,
+    is-image: bool,
+    has-thumb: bool,
+    thumb: image,
+}
+
+// One contact on the network map: its centre and diameter in pane pixels, and whether it is outside the hovered contact's neighbourhood.
+export struct NetworkNode {
+    id: string,
+    name: string,
+    avatar: AvatarData,
+    x: length,
+    y: length,
+    size: length,
+    dim: bool,
+}
+
+// All the map's lines of one kind at one emphasis, as path commands in pane pixels.
+export struct NetworkPath {
+    commands: string,
+    color: color,
+    width: length,
+}
+
+// A legend entry: the kind's name, colour and a short sample of its dash.
+export struct NetworkLegend {
+    label: string,
+    color: color,
+    sample: string,
 }
 
 export struct LinkedPerson {

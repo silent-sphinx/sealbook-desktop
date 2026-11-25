@@ -1,0 +1,317 @@
+import { Theme } from "../theme.slint";
+import { ContactsBridge } from "../globals/contacts.slint";
+import { SectionHeader } from "section-header.slint";
+import { IconButton } from "icon-button.slint";
+import { Icon } from "icon.slint";
+
+// The open card's files as a grid of tiles: a preview, a picture icon, or a file icon and name. A tile opens the viewer.
+export component ContactAttachments inherits VerticalLayout {
+    property <int> columns: 5;
+    property <length> tile: 80px;
+    property <length> gap: 8px;
+    property <int> tiles: ContactsBridge.attachments.length + (ContactsBridge.attachments-busy ? 1 : 0);
+    property <int> rows: (root.tiles + root.columns - 1) / root.columns;
+
+    SectionHeader {
+        title: "Photos & Attachments";
+        if !ContactsBridge.attachments-readonly: IconButton {
+            icon: @image-url("../../assets/icons/plus.svg");
+            size: 24px;
+            clicked => {
+                if !ContactsBridge.attachments-busy {
+                    ContactsBridge.add-attachments();
+                }
+            }
+        }
+    }
+
+    if ContactsBridge.attachments-error != "": Rectangle {
+        background: Theme.danger.with-alpha(0.1);
+        HorizontalLayout {
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            Text {
+                text: ContactsBridge.attachments-error;
+                color: Theme.danger;
+                font-size: Theme.text-xs;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    if root.tiles == 0: Rectangle {
+        height: 56px;
+        HorizontalLayout {
+            padding-left: Theme.gutter;
+            Text {
+                text: ContactsBridge.attachments-readonly ? "No attachments." : "Add photos or files";
+                color: ContactsBridge.attachments-readonly ? Theme.mute : add-touch.has-hover ? Theme.accent.brighter(0.15) : Theme.accent;
+                font-size: Theme.text-sm;
+                vertical-alignment: center;
+                add-touch := TouchArea {
+                    enabled: !ContactsBridge.attachments-readonly;
+                    mouse-cursor: ContactsBridge.attachments-readonly ? default : pointer;
+                    clicked => {
+                        ContactsBridge.add-attachments();
+                    }
+                }
+            }
+        }
+    }
+
+    if root.tiles > 0: Rectangle {
+        height: root.rows * (root.tile + root.gap) - root.gap + 24px;
+
+        for file[index] in ContactsBridge.attachments: Rectangle {
+            x: Theme.gutter + mod(index, root.columns) * (root.tile + root.gap);
+            y: 12px + floor(index / root.columns) * (root.tile + root.gap);
+            width: root.tile;
+            height: root.tile;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: tile-touch.has-hover ? Theme.accent-dim : Theme.line;
+            background: Theme.surface;
+            clip: true;
+
+            if file.has-thumb: Image {
+                width: parent.width;
+                height: parent.height;
+                source: file.thumb;
+                image-fit: cover;
+            }
+            if !file.has-thumb && file.is-image: Icon {
+                source: @image-url("../../assets/icons/image.svg");
+                size: 24px;
+                tint: Theme.mute.with-alpha(0.5);
+            }
+            if !file.has-thumb && !file.is-image: VerticalLayout {
+                padding: 6px;
+                spacing: 4px;
+                alignment: center;
+                HorizontalLayout {
+                    alignment: center;
+                    Icon {
+                        source: @image-url("../../assets/icons/file.svg");
+                        size: 24px;
+                        tint: Theme.mute.with-alpha(0.6);
+                    }
+                }
+                Text {
+                    text: file.name;
+                    color: Theme.mute;
+                    font-size: Theme.text-2xs;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+            tile-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    ContactsBridge.open-attachment(index);
+                }
+            }
+        }
+
+        if ContactsBridge.attachments-busy: Rectangle {
+            x: Theme.gutter + mod(ContactsBridge.attachments.length, root.columns) * (root.tile + root.gap);
+            y: 12px + floor(ContactsBridge.attachments.length / root.columns) * (root.tile + root.gap);
+            width: root.tile;
+            height: root.tile;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.line;
+            background: Theme.surface.with-alpha(0.5);
+            Text {
+                text: "Uploading";
+                color: Theme.mute;
+                font-size: Theme.text-2xs;
+            }
+        }
+
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.line-soft;
+        }
+    }
+}
+
+// The full-window viewer over one file: its picture, or a file card, with download, delete, close and stepping through the card's files.
+export component AttachmentViewer inherits Rectangle {
+    background: #000000f2;
+
+    keys := FocusScope {
+        init => {
+            self.focus();
+        }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                ContactsBridge.close-viewer();
+                return accept;
+            }
+            if event.text == Key.LeftArrow {
+                ContactsBridge.viewer-step(-1);
+                return accept;
+            }
+            if event.text == Key.RightArrow {
+                ContactsBridge.viewer-step(1);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // Swallows clicks so nothing under the viewer reacts; a click on the backdrop closes it.
+    TouchArea {
+        clicked => {
+            ContactsBridge.close-viewer();
+        }
+    }
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 12px;
+            padding-left: 16px;
+            spacing: 6px;
+            Text {
+                text: ContactsBridge.viewer-name;
+                color: #ffffffcc;
+                font-size: Theme.text-sm;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                icon: @image-url("../../assets/icons/download.svg");
+                tint: #ffffffb0;
+                hover-tint: #ffffff;
+                clicked => {
+                    ContactsBridge.download-attachment();
+                }
+            }
+            if !ContactsBridge.attachments-readonly: IconButton {
+                icon: @image-url("../../assets/icons/trash.svg");
+                tint: Theme.danger;
+                hover-tint: Theme.danger.brighter(0.2);
+                clicked => {
+                    ContactsBridge.delete-attachment();
+                }
+            }
+            IconButton {
+                icon: @image-url("../../assets/icons/close.svg");
+                tint: #ffffffb0;
+                hover-tint: #ffffff;
+                clicked => {
+                    ContactsBridge.close-viewer();
+                }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+
+            if ContactsBridge.viewer-loading: Text {
+                text: "Loading";
+                color: #ffffff80;
+                font-size: Theme.text-sm;
+            }
+            if !ContactsBridge.viewer-loading && ContactsBridge.viewer-failed: Text {
+                text: "Could not load attachment.";
+                color: #ffffff80;
+                font-size: Theme.text-sm;
+            }
+            if !ContactsBridge.viewer-loading && ContactsBridge.viewer-has-image: Image {
+                x: 16px;
+                y: 16px;
+                width: parent.width - 32px;
+                height: parent.height - 32px;
+                source: ContactsBridge.viewer-image;
+                image-fit: contain;
+            }
+            if !ContactsBridge.viewer-loading && !ContactsBridge.viewer-failed && !ContactsBridge.viewer-has-image: VerticalLayout {
+                alignment: center;
+                spacing: 12px;
+                HorizontalLayout {
+                    alignment: center;
+                    Icon {
+                        source: @image-url("../../assets/icons/file.svg");
+                        size: 64px;
+                        tint: #ffffff80;
+                    }
+                }
+                Text {
+                    text: ContactsBridge.viewer-name;
+                    color: #ffffffb0;
+                    font-size: Theme.text-sm;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: ContactsBridge.viewer-mime;
+                    color: #ffffff70;
+                    font-size: Theme.text-xs;
+                    horizontal-alignment: center;
+                }
+            }
+
+            if ContactsBridge.attachments.length > 1: Rectangle {
+                x: 8px;
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: prev-touch.has-hover ? #00000099 : #00000066;
+                Icon {
+                    source: @image-url("../../assets/icons/chevron.svg");
+                    rotation: 180deg;
+                    size: 20px;
+                    tint: #ffffffcc;
+                }
+                prev-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        ContactsBridge.viewer-step(-1);
+                    }
+                }
+            }
+            if ContactsBridge.attachments.length > 1: Rectangle {
+                x: parent.width - 48px;
+                width: 40px;
+                height: 40px;
+                border-radius: 20px;
+                background: next-touch.has-hover ? #00000099 : #00000066;
+                Icon {
+                    source: @image-url("../../assets/icons/chevron.svg");
+                    size: 20px;
+                    tint: #ffffffcc;
+                }
+                next-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        ContactsBridge.viewer-step(1);
+                    }
+                }
+            }
+        }
+
+        if ContactsBridge.attachments.length > 1: HorizontalLayout {
+            padding: 12px;
+            spacing: 6px;
+            alignment: center;
+            for file[index] in ContactsBridge.attachments: Rectangle {
+                y: 0;
+                width: index == ContactsBridge.viewer-index ? 16px : 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: index == ContactsBridge.viewer-index ? #ffffff : #ffffff66;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        ContactsBridge.open-attachment(index);
+                    }
+                }
+            }
+        }
+    }
+}

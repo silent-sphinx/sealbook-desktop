@@ -45,6 +45,13 @@ pub enum Mode {
     Inline,
     /// Signs in, opens Bookmarks, adds collections and bookmarks, then edits, filters, hides, archives and trashes.
     Bookmarks,
+    /// Signs in, then checks the Contacts behaviour matched to the web: row badges,
+    /// the row menu, the discard prompt, select all, moving to a new book, empty
+    /// states, the trash prompt and detailed mode.
+    Parity,
+    /// Signs in, links a few cards in two clusters, then works the network map:
+    /// hover, drag, zoom, every contact, and opening a card from it.
+    Network,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -241,6 +248,10 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                         write_step(&ui, script)
                     } else if plan.mode == Mode::Inline {
                         inline_step(&ui, &plan.dir, script)
+                    } else if plan.mode == Mode::Parity {
+                        parity_step(&ui, &plan.dir, script)
+                    } else if plan.mode == Mode::Network {
+                        network_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Books {
                         books_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Settings {
@@ -274,6 +285,8 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                                 | Mode::Settings
                                 | Mode::Books
                                 | Mode::Inline
+                                | Mode::Parity
+                                | Mode::Network
                                 | Mode::Write
                                 | Mode::Shots
                                 | Mode::Tasks
@@ -371,7 +384,7 @@ fn inline_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 "notes".into(),
                 "Met at the engine demo.\n\nLikes poetry.".into(),
             );
-            contacts.invoke_cycle_kind("email".into(), 1);
+            contacts.invoke_set_kind("email".into(), 1, "work".into());
             contacts.invoke_edit_text("how_we_met".into(), "At the engine demo.".into());
             contacts.invoke_add_entry("interest".into(), "Poetry".into(), "".into());
             contacts.invoke_add_entry("music".into(), "Baroque".into(), "".into());
@@ -391,11 +404,17 @@ fn inline_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             // The profile sits below the fold, so look at it in a window tall enough to hold it.
             ui.window()
                 .set_size(slint::LogicalSize::new(1000.0, 1900.0));
+            contacts.invoke_add_entry("phone".into(), "".into(), "".into());
             contacts.invoke_edit_entry("email".into(), 1, "value".into(), "not-an-email".into());
-            contacts.invoke_edit_text("name".into(), "  ".into());
+            contacts.invoke_save_edit();
         }
         6 => {
-            report_inline(ui, "refused edits left it alone");
+            report_inline(ui, "save refused a bad email");
+            println!(
+                "drive: form error {:?}, still editing {}",
+                contacts.get_form_error(),
+                contacts.get_editing()
+            );
             let _ = save(ui, dir, "i1b-profile");
             let contacts = ui.global::<ContactsBridge>();
             println!(
@@ -410,16 +429,24 @@ fn inline_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 contacts.get_custom().row_count(),
             );
             contacts.invoke_edit_text("name".into(), "Ada Lovelace".into());
+            contacts.invoke_edit_entry(
+                "email".into(),
+                1,
+                "value".into(),
+                "ada@lovelace.example".into(),
+            );
             contacts.invoke_edit_entry("email".into(), 0, "value".into(), "".into());
             contacts.invoke_remove_entry("phone".into(), 0);
             contacts.invoke_remove_entry("social".into(), 0);
         }
         7 => {
-            report_inline(ui, "renamed, trimmed");
+            report_inline(ui, "renamed, one email cleared");
             let _ = save(ui, dir, "i2-edited");
             contacts.invoke_save_edit();
         }
-        8 => {
+        // The vault answers the write a tick or two later.
+        8 | 9 => {}
+        10 => {
             report_inline(ui, "saved");
             println!("drive: editing after save: {}", contacts.get_editing());
             let _ = save(ui, dir, "i2b-saved-read-only");
@@ -432,19 +459,19 @@ fn inline_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                     delta_y: -700.0,
                 });
         }
-        9 => {
+        11 => {
             let _ = save(ui, dir, "i2c-scrolled");
-            contacts.invoke_trash_contact();
+            trash_open_card(ui);
         }
-        10 => {
+        12 => {
             contacts.invoke_select_trash();
         }
-        11 => {
+        13 => {
             if let Some(id) = first_row(ui) {
                 contacts.invoke_select_contact(id);
             }
         }
-        12 => {
+        14 => {
             let _ = save(ui, dir, "i3-trashed-read-only");
             return true;
         }
@@ -561,7 +588,7 @@ fn script_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 contacts.invoke_select_contact(id);
             }
         }
-        12 => contacts.invoke_trash_contact(),
+        12 => trash_open_card(ui),
         13 => {
             report(ui, "trashed");
             contacts.invoke_select_trash();
@@ -585,7 +612,7 @@ fn script_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 contacts.invoke_select_contact(id);
             }
         }
-        18 => contacts.invoke_trash_contact(),
+        18 => trash_open_card(ui),
         19 => contacts.invoke_select_trash(),
         20 => {
             if let Some(id) = first_row(ui) {
@@ -600,11 +627,11 @@ fn script_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         23 => {
             report(ui, "purged");
             contacts.invoke_new_book();
-            contacts.invoke_save_book("".into(), " ".into());
+            contacts.invoke_save_book("".into(), " ".into(), "".into());
         }
         24 => {
             println!("drive: book error {:?}", contacts.get_book_error());
-            contacts.invoke_save_book("".into(), "Work".into());
+            contacts.invoke_save_book("".into(), "Work".into(), "".into());
         }
         25 => {
             report_books(ui);
@@ -616,7 +643,7 @@ fn script_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         26 => {
             let _ = save(ui, dir, "c9-book-editor");
             let id = contacts.get_book_editor_id();
-            contacts.invoke_save_book(id, "Work (renamed)".into());
+            contacts.invoke_save_book(id, "Work (renamed)".into(), "".into());
         }
         27 => {
             report_books(ui);
@@ -970,7 +997,7 @@ fn books_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             .unwrap_or_default()
     };
     match step {
-        0 => contacts.invoke_save_book("".into(), "Book Club".into()),
+        0 => contacts.invoke_save_book("".into(), "Book Club".into(), "".into()),
         1 => {
             report(ui, "book made");
             create_card(
@@ -1370,6 +1397,468 @@ fn bookmarks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         }
         30 => {
             report("collection trashed");
+            return true;
+        }
+        _ => {}
+    }
+    false
+}
+
+/// Presses the open card's trash button and agrees to the prompt it raises.
+fn trash_open_card(ui: &AppWindow) {
+    ui.global::<ContactsBridge>().invoke_trash_contact();
+    let shell = ui.global::<ShellBridge>();
+    if shell.get_dialog() == DialogKind::TrashContact {
+        shell.invoke_confirm_trash();
+    }
+}
+
+fn parity_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    let contacts = ui.global::<ContactsBridge>();
+    let shell = ui.global::<ShellBridge>();
+    let rows = || -> Vec<String> {
+        contacts
+            .get_contacts()
+            .iter()
+            .map(|row| format!("{} \"{}\" [{}]", row.name, row.nickname, row.book_name))
+            .collect()
+    };
+    let id_of = |name: &str| -> String {
+        contacts
+            .get_contacts()
+            .iter()
+            .find(|row| row.name == name)
+            .map(|row| row.id.to_string())
+            .unwrap_or_default()
+    };
+    let menu = |id: &str| -> Vec<String> {
+        contacts
+            .invoke_row_menu(id.into())
+            .iter()
+            .map(|item| item.label.to_string())
+            .collect()
+    };
+    let book = contacts
+        .get_books()
+        .row_data(0)
+        .map(|book| book.id)
+        .unwrap_or_default();
+    match step {
+        0 => {
+            shell.invoke_set_contacts_detailed(false);
+            create_card(
+                &contacts,
+                "Ada Parity",
+                "ada@example.com",
+                "Engineer",
+                &book,
+            );
+        }
+        1 => create_card(
+            &contacts,
+            "Grace Parity",
+            "grace@example.com",
+            "Admiral",
+            &book,
+        ),
+        2 => {}
+        3 => {
+            println!(
+                "drive: rows {:?} empty {:?}",
+                rows(),
+                contacts.get_empty_title()
+            );
+            contacts.invoke_select_contact(id_of("Ada Parity").into());
+            contacts.invoke_begin_edit();
+            contacts.invoke_edit_text("nickname".into(), "Countess".into());
+            contacts.invoke_add_entry("address".into(), "1 Analytical Row".into(), "".into());
+            // Leaving with a draft open asks first.
+            contacts.invoke_select_contact(id_of("Grace Parity").into());
+            println!(
+                "drive: leaving while editing: dialog {:?} still editing {}",
+                shell.get_dialog(),
+                contacts.get_editing()
+            );
+            let _ = save(ui, dir, "p1-discard-prompt");
+            shell.invoke_close_dialog();
+            println!(
+                "drive: kept: editing {} detail {:?}",
+                contacts.get_editing(),
+                contacts.get_detail().name
+            );
+            contacts.invoke_save_edit();
+        }
+        4 => {}
+        5 => {
+            println!("drive: after save rows {:?}", rows());
+            contacts.invoke_begin_edit();
+            contacts.invoke_edit_text("notes".into(), "Typed, then dropped".into());
+            contacts.invoke_select_contact(id_of("Grace Parity").into());
+            shell.invoke_discard_edit();
+            println!(
+                "drive: discarded: dialog {:?} editing {} detail {:?}",
+                shell.get_dialog(),
+                contacts.get_editing(),
+                contacts.get_detail().name
+            );
+            let ada = id_of("Ada Parity");
+            println!("drive: row menu {:?}", menu(&ada));
+            contacts.invoke_row_chosen(ada.into(), 1);
+        }
+        6 => {}
+        7 => {
+            println!(
+                "drive: archived from menu: rows {:?} archived {}",
+                rows(),
+                contacts.get_archived_contacts_count()
+            );
+            contacts.invoke_select_archived_contacts();
+            let ada = id_of("Ada Parity");
+            println!("drive: archive row menu {:?}", menu(&ada));
+            contacts.invoke_row_chosen(ada.into(), 1);
+        }
+        8 => {}
+        9 => {
+            println!(
+                "drive: archive after restore: rows {:?} empty {:?} action {:?}",
+                rows(),
+                contacts.get_empty_title(),
+                contacts.get_empty_action_label()
+            );
+            let _ = save(ui, dir, "p2-archive-empty");
+            contacts.invoke_run_empty_action(contacts.get_empty_action());
+            contacts.invoke_check_all();
+            println!("drive: ctrl+a ticks {}", contacts.get_checked_count());
+            let ada = id_of("Ada Parity");
+            println!("drive: menu on a ticked row {:?}", menu(&ada));
+            let _ = save(ui, dir, "p3-all-ticked");
+            shell.invoke_open_dialog(DialogKind::MoveContacts);
+            let _ = save(ui, dir, "p4-move-dialog");
+            contacts.invoke_bulk_move_new("Parity Book".into());
+        }
+        10 | 11 => {}
+        12 => {
+            println!(
+                "drive: moved to a new book: rows {:?} ticks {}",
+                rows(),
+                contacts.get_checked_count()
+            );
+            contacts.invoke_search_edited("zzz".into());
+            println!(
+                "drive: search empty {:?} action {:?}",
+                contacts.get_empty_title(),
+                contacts.get_empty_action_label()
+            );
+            contacts.invoke_run_empty_action(contacts.get_empty_action());
+            println!(
+                "drive: cleared search: rows {}",
+                contacts.get_contacts().row_count()
+            );
+            let grace = id_of("Grace Parity");
+            contacts.invoke_row_chosen(grace.into(), 2);
+            println!(
+                "drive: delete from menu asks: dialog {:?}",
+                shell.get_dialog()
+            );
+            let _ = save(ui, dir, "p5-trash-prompt");
+            shell.invoke_confirm_trash();
+        }
+        13 | 14 => {}
+        15 => {
+            println!("drive: after trash rows {:?}", rows());
+            contacts.invoke_select_contact(id_of("Ada Parity").into());
+            let _ = save(ui, dir, "p6-basic-detail");
+            shell.invoke_set_contacts_detailed(true);
+        }
+        16 | 17 => {}
+        18 => {
+            println!("drive: detailed {}", contacts.get_detailed());
+            contacts.invoke_begin_edit();
+            contacts.invoke_add_entry("work".into(), "Old Mill".into(), "Clerk".into());
+            let index = contacts.get_work().row_count() as i32 - 1;
+            contacts.invoke_edit_entry("work".into(), index, "start".into(), "2010-04".into());
+            contacts.invoke_edit_entry("work".into(), index, "end".into(), "2014".into());
+            contacts.invoke_edit_entry("work".into(), 0, "start".into(), "2019".into());
+            contacts.invoke_toggle_current("work".into(), 0);
+            contacts.invoke_edit_entry("address".into(), 0, "start".into(), "2021-06".into());
+            let _ = save(ui, dir, "p7-detailed-form");
+            contacts.invoke_save_edit();
+        }
+        19 | 20 => {}
+        21 => {
+            let work: Vec<String> = contacts
+                .get_work()
+                .iter()
+                .map(|row| format!("{} ({})", row.organisation, row.period))
+                .collect();
+            let addresses: Vec<String> = contacts
+                .get_addresses()
+                .iter()
+                .map(|row| format!("{} ({})", row.street1, row.period))
+                .collect();
+            println!("drive: detailed read: work {work:?} addresses {addresses:?}");
+            let _ = save(ui, dir, "p8-detailed-read");
+            shell.invoke_set_contacts_detailed(false);
+        }
+        22 | 23 => {}
+        24 => {
+            let work: Vec<String> = contacts
+                .get_work()
+                .iter()
+                .map(|row| row.organisation.to_string())
+                .collect();
+            println!(
+                "drive: basic again: detailed {} work {work:?}",
+                contacts.get_detailed()
+            );
+            let parity = contacts
+                .get_books()
+                .iter()
+                .find(|book| book.name == "Parity Book")
+                .map(|book| book.id)
+                .unwrap_or_default();
+            contacts.invoke_edit_book(parity.clone());
+            println!(
+                "drive: editor colour {:?}",
+                contacts.get_book_editor_color()
+            );
+            contacts.set_book_editor_color("#c95a6e".into());
+            let _ = save(ui, dir, "p9-book-colour");
+            contacts.invoke_save_book(parity, "Parity Book".into(), "#c95a6e".into());
+        }
+        25 | 26 => {}
+        27 => {
+            let tones: Vec<String> = contacts
+                .get_books()
+                .iter()
+                .map(|book| format!("{} {:?}", book.name, book.tone))
+                .collect();
+            println!("drive: book tones {tones:?}");
+            contacts.invoke_go_home();
+            let ada = id_of("Ada Parity");
+            contacts.invoke_select_contact(ada.into());
+            let picture = dir.join("sunset.png");
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_fn(900, 600, |x, y| {
+                image::Rgba([(x / 4) as u8, (y / 3) as u8, 160, 255])
+            })
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+            std::fs::write(&picture, png.get_ref()).unwrap();
+            let text = dir.join("notes.txt");
+            std::fs::write(&text, "met at the engine works").unwrap();
+            crate::app::controller::drive_upload(vec![picture, text]);
+        }
+        28..=33 => {}
+        34 => {
+            let files: Vec<String> = contacts
+                .get_attachments()
+                .iter()
+                .map(|file| {
+                    format!(
+                        "{} image {} thumb {}",
+                        file.name, file.is_image, file.has_thumb
+                    )
+                })
+                .collect();
+            println!(
+                "drive: attachments {files:?} busy {} error {:?} readonly {}",
+                contacts.get_attachments_busy(),
+                contacts.get_attachments_error(),
+                contacts.get_attachments_readonly()
+            );
+            let _ = save(ui, dir, "p10-attachments");
+            contacts.invoke_open_attachment(0);
+        }
+        35 | 36 => {}
+        37 => {
+            println!(
+                "drive: viewer open {} name {:?} loading {} image {} failed {}",
+                contacts.get_viewer_open(),
+                contacts.get_viewer_name(),
+                contacts.get_viewer_loading(),
+                contacts.get_viewer_has_image(),
+                contacts.get_viewer_failed()
+            );
+            let _ = save(ui, dir, "p11-viewer");
+            contacts.invoke_viewer_step(1);
+        }
+        38 | 39 => {
+            println!(
+                "drive: stepped: name {:?} loading {} image {}",
+                contacts.get_viewer_name(),
+                contacts.get_viewer_loading(),
+                contacts.get_viewer_has_image()
+            );
+            if step == 39 {
+                contacts.invoke_delete_attachment();
+                println!("drive: delete asks: dialog {:?}", shell.get_dialog());
+                shell.invoke_confirm_delete_attachment();
+            }
+        }
+        40..=42 => {}
+        43 => {
+            let files: Vec<String> = contacts
+                .get_attachments()
+                .iter()
+                .map(|file| file.name.to_string())
+                .collect();
+            println!(
+                "drive: after delete: attachments {files:?} dialog {:?} viewer {} on {:?}",
+                shell.get_dialog(),
+                contacts.get_viewer_open(),
+                contacts.get_viewer_name()
+            );
+            contacts.invoke_close_viewer();
+            return true;
+        }
+        _ => return true,
+    }
+    false
+}
+
+fn network_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    let contacts = ui.global::<ContactsBridge>();
+    let shell = ui.global::<ShellBridge>();
+    let book = contacts
+        .get_books()
+        .row_data(0)
+        .map(|book| book.id)
+        .unwrap_or_default();
+    let names = [
+        "Hub Net",
+        "Kim Net",
+        "Lee Net",
+        "Max Net",
+        "Pat Net",
+        "Quinn Net",
+        "Solo Net",
+    ];
+    // (from, kind, to): Hub links three people, Lee in two kinds; Pat and Quinn are a cluster of their own.
+    let links = [
+        ("Hub Net", "family", "Kim Net"),
+        ("Hub Net", "friends", "Lee Net"),
+        ("Hub Net", "colleagues", "Lee Net"),
+        ("Hub Net", "colleagues", "Max Net"),
+        ("Pat Net", "family", "Quinn Net"),
+    ];
+    let node = |name: &str| {
+        contacts
+            .get_network_nodes()
+            .iter()
+            .find(|node| node.name == name)
+    };
+    let report = |label: &str| {
+        let lines: Vec<usize> = contacts
+            .get_network_paths()
+            .iter()
+            .map(|path| path.commands.matches('M').count())
+            .collect();
+        let legend: Vec<String> = contacts
+            .get_network_legend()
+            .iter()
+            .map(|entry| entry.label.to_string())
+            .collect();
+        println!(
+            "drive: {label}: shown {} nodes {} path pieces {lines:?} legend {legend:?} label {:?} empty {:?}",
+            contacts.get_network_shown(),
+            contacts.get_network_nodes().row_count(),
+            contacts.get_network_label(),
+            contacts.get_network_empty(),
+        );
+    };
+    let made = names.len();
+    match step {
+        0 => {
+            shell.invoke_set_contacts_detailed(true);
+            create_card(&contacts, names[0], "", "", &book);
+        }
+        step if step < made => create_card(&contacts, names[step], "", "", &book),
+        step if step < made + links.len() * 2 => {
+            let at = step - made;
+            if at % 2 == 1 {
+                return false;
+            }
+            let (from, kind, to) = links[at / 2];
+            select_named(ui, from);
+            contacts.invoke_open_link(kind.into());
+            contacts.invoke_link_search(to.into());
+            match contacts.get_picker_rows().row_data(0) {
+                Some(row) => contacts.invoke_link_to(row.id),
+                None => println!("drive: no one to link {from} to {to}"),
+            }
+        }
+        step if step == made + links.len() * 2 => {
+            contacts.invoke_close_detail();
+        }
+        step if step == made + links.len() * 2 + 3 => {
+            report("map");
+            let _ = save(ui, dir, "n1-map");
+            if let Some(hub) = node("Hub Net") {
+                contacts.invoke_network_hover(hub.id, true);
+            }
+        }
+        step if step == made + links.len() * 2 + 4 => {
+            let dimmed: Vec<String> = contacts
+                .get_network_nodes()
+                .iter()
+                .filter(|node| node.dim)
+                .map(|node| node.name.to_string())
+                .collect();
+            report("hover hub");
+            println!("drive: dimmed {dimmed:?}");
+            let _ = save(ui, dir, "n2-hover");
+            if let Some(hub) = node("Hub Net") {
+                contacts.invoke_network_hover(hub.id.clone(), false);
+                println!("drive: hub before drag at {:.0},{:.0}", hub.x, hub.y);
+                contacts.invoke_network_node_down(hub.id, hub.x, hub.y);
+                contacts.invoke_network_move(hub.x + 60.0, hub.y + 20.0);
+                contacts.invoke_network_move(hub.x + 120.0, hub.y + 40.0);
+            }
+        }
+        step if step == made + links.len() * 2 + 8 => {
+            if let Some(hub) = node("Hub Net") {
+                println!("drive: hub held at {:.0},{:.0}", hub.x, hub.y);
+            }
+            contacts.invoke_network_up();
+        }
+        step if step == made + links.len() * 2 + 14 => {
+            let _ = save(ui, dir, "n3-dragged");
+            contacts.invoke_network_zoom(1.3);
+            println!(
+                "drive: zoomed: can reset {} zoom in {}",
+                contacts.get_network_can_reset(),
+                contacts.get_network_can_zoom_in()
+            );
+            contacts.invoke_network_reset();
+            println!(
+                "drive: reset: can reset {}",
+                contacts.get_network_can_reset()
+            );
+            contacts.invoke_network_every_contact(true);
+        }
+        step if step == made + links.len() * 2 + 18 => {
+            report("every contact");
+            let _ = save(ui, dir, "n4-every");
+            if let Some(kim) = node("Kim Net") {
+                contacts.invoke_network_node_down(kim.id, kim.x, kim.y);
+                contacts.invoke_network_up();
+            }
+        }
+        step if step == made + links.len() * 2 + 19 => {
+            println!(
+                "drive: clicked an avatar: detail {:?} map shown {}",
+                contacts.get_detail().name,
+                contacts.get_network_shown()
+            );
+            shell.invoke_set_contacts_detailed(false);
+        }
+        step if step == made + links.len() * 2 + 21 => {
+            contacts.invoke_close_detail();
+            println!(
+                "drive: basic mode: map shown {}",
+                contacts.get_network_shown()
+            );
             return true;
         }
         _ => {}

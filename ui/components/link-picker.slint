@@ -36,7 +36,8 @@ export component LinkPicker inherits Modal {
         ContactList {
             vertical-stretch: 1;
             contacts: ContactsBridge.picker-rows;
-            empty-text: "No one to link";
+            empty-title: "No one to link";
+            bulk-allowed: false;
             select-contact(id) => {
                 ContactsBridge.link-to(id);
             }

@@ -1,14 +1,22 @@
-import { AddressBookItem, ContactRow, ContactDetail, ChannelRow, WorkRow, AddressRow, DateRow, SocialRow, PetRow, RelationshipRow, EventRow, CustomRow } from "../models.slint";
+import { AccentOption } from "shell.slint";
+import { MenuItem, AttachmentRow, NetworkNode, NetworkPath, NetworkLegend, AddressBookItem, ContactRow, ContactDetail, ChannelRow, WorkRow, AddressRow, DateRow, SocialRow, PetRow, RelationshipRow, EventRow, CustomRow } from "../models.slint";
 
 // Everything the Contacts screen shows and asks for. The host fills it in and answers the callbacks.
 export global ContactsBridge {
     in property <[AddressBookItem]> books;
+    // The books a card can be filed in, as the form's dropdown lists them, and their ids in the same order.
+    in property <[MenuItem]> book-choices;
+    in property <[string]> book-choice-ids;
     in property <[AddressBookItem]> archived-books;
     in property <int> archived-contacts-count;
     in property <bool> archived-contacts-active;
     in property <bool> trash-active;
     in property <string> list-title;
-    in property <string> empty-text;
+    // What an empty list says, and the way out it offers (`empty-action` is a key handed back to `run-empty-action`).
+    in property <string> empty-title;
+    in property <string> empty-detail;
+    in property <string> empty-action-label;
+    in property <string> empty-action;
     in property <[ContactRow]> contacts;
     in property <ContactDetail> detail;
     in property <bool> has-detail;
@@ -27,6 +35,35 @@ export global ContactsBridge {
     in property <[RelationshipRow]> relationships;
     in property <[EventRow]> events;
     in property <[CustomRow]> custom;
+    // The open card's files, and the section's state: adding is off offline, in the demo and in the trash.
+    in property <[AttachmentRow]> attachments;
+    in property <bool> attachments-busy;
+    in property <bool> attachments-readonly;
+    in property <string> attachments-error;
+    // The full-window viewer over one file.
+    in property <bool> viewer-open;
+    in property <int> viewer-index;
+    in property <string> viewer-name;
+    in property <string> viewer-mime;
+    in property <bool> viewer-loading;
+    in property <bool> viewer-failed;
+    in property <bool> viewer-has-image;
+    in property <image> viewer-image;
+    // The network map, shown in the detail pane in detailed mode while no card is open.
+    in property <bool> network-shown;
+    in property <[NetworkNode]> network-nodes;
+    in property <[NetworkPath]> network-paths;
+    in property <[NetworkLegend]> network-legend;
+    in property <string> network-label;
+    in property <length> network-label-x;
+    in property <length> network-label-y;
+    // Every contact, or only those with links.
+    in property <bool> network-every;
+    in property <string> network-empty;
+    in property <string> network-note;
+    in property <bool> network-can-zoom-in;
+    in property <bool> network-can-zoom-out;
+    in property <bool> network-can-reset;
     // Counts refused edits, so a field that kept its typed text goes back to the card's value.
     in property <int> edit-reset;
     // How many cards are ticked for a bulk change, and which way the list leans.
@@ -37,6 +74,10 @@ export global ContactsBridge {
     // Whether the detail pane is a form on a draft (editing), and whether that draft is a card not yet saved.
     in property <bool> editing;
     in property <bool> editing-new;
+    // Why Save was refused, shown above the form until the next edit.
+    in property <string> form-error;
+    // The account's detailed contacts mode: profile, people, and dates on workplaces and addresses.
+    in property <bool> detailed;
 
     // The address book editor. An empty id is a new book.
     in-out property <bool> book-editor-open;
@@ -45,10 +86,14 @@ export global ContactsBridge {
     in property <bool> book-editor-archived;
     in property <bool> book-editor-protected;
     in property <string> book-error;
+    // The colours a book can take, one row per shade (key is the hex to store), and the one picked in the editor.
+    in property <[[AccentOption]]> book-palette;
+    in-out property <string> book-editor-color;
 
     callback new-book();
     callback edit-book(string);
-    callback save-book(string, string);
+    // Id, name and the picked colour.
+    callback save-book(string, string, string);
     callback toggle-book-archive(string);
     callback trash-book(string);
     callback close-book-editor();
@@ -66,12 +111,16 @@ export global ContactsBridge {
     callback save-edit();
     callback cancel-edit();
     callback choose-book(string);
-    // Edits to the draft the detail pane is showing. `section` is email, phone, work, address, date or social.
+    // Edits to the draft the contact form is showing. `section` is email, phone, work, address, date, social or a profile list.
+    // `add-entry` with empty values adds a blank row.
     callback edit-text(string, string);
     callback edit-entry(string, int, string, string);
     callback add-entry(string, string, string);
     callback remove-entry(string, int);
-    callback cycle-kind(string, int);
+    // Picks an entry's kind from its dropdown: home, work, mobile, custom; birthday, anniversary; like, dislike.
+    callback set-kind(string, int, string);
+    // Marks a workplace, address or relationship as ongoing (dropping its end) or finished.
+    callback toggle-current(string, int);
     callback archive-contact();
     callback trash-contact();
     callback restore-contact();
@@ -93,4 +142,32 @@ export global ContactsBridge {
     callback close-detail();
     callback unlink(string, string);
     callback search-edited(string);
+    // The map's pointer and controls, all in pane pixels.
+    callback network-resized(length, length);
+    callback network-node-down(string, length, length);
+    callback network-pan-start(length, length);
+    callback network-move(length, length);
+    callback network-up();
+    callback network-hover(string, bool);
+    callback network-wheel(length, length, length);
+    callback network-zoom(float);
+    callback network-reset();
+    callback network-every-contact(bool);
+    callback add-attachments();
+    callback open-attachment(int);
+    callback viewer-step(int);
+    callback close-viewer();
+    callback download-attachment();
+    // Asks before deleting the file the viewer shows.
+    callback delete-attachment();
+    // A row's context menu: its entries, asked for on right-click, and the one chosen.
+    pure callback row-menu(string) -> [MenuItem];
+    callback row-chosen(string, int);
+    // Ctrl+A and the bulk bar's tick: every listed card, or none once all are.
+    callback check-all();
+    callback run-empty-action(string);
+    // The sidebar title: the address books, no search, no card open.
+    callback go-home();
+    // Makes an address book with this name and moves the ticked cards into it.
+    callback bulk-move-new(string);
 }

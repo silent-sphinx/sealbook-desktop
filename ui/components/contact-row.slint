@@ -3,16 +3,39 @@ import { ContactRow } from "../models.slint";
 import { Avatar } from "avatar.slint";
 import { Centred } from "centred.slint";
 import { Icon } from "icon.slint";
+import { Pill } from "pill.slint";
+import { ContextMenu } from "context-menu.slint";
+import { MenuItem } from "../models.slint";
 
 export component ContactListRow inherits Rectangle {
     in property <ContactRow> contact;
     // Ticking is offered in book and archive lists only.
     in property <bool> can-check: true;
-    callback clicked();
+    // Ctrl or Cmd held on the click adds the row to the selection instead of opening it.
+    callback clicked(bool);
     callback toggle-check(bool);
+    // A right-click asks the host what the row's menu offers.
+    callback menu-items() -> [MenuItem];
+    callback menu-chosen(int);
 
     height: 56px;
     background: root.contact.checked ? Theme.accent.with-alpha(0.12) : root.contact.selected ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
+
+    // Under the row's content, so the avatar's own touch area, drawn later, takes its clicks.
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && self.has-hover {
+                root.clicked(event.modifiers.control || event.modifiers.meta);
+            }
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                menu.items = root.menu-items();
+                if menu.items.length > 0 {
+                    menu.open-at(self.mouse-x, self.mouse-y);
+                }
+            }
+        }
+    }
 
     HorizontalLayout {
         padding-left: Theme.gutter + 2px;
@@ -50,18 +73,43 @@ export component ContactListRow inherits Rectangle {
         VerticalLayout {
             alignment: center;
             spacing: 2px;
-            Text {
-                text: root.contact.name;
-                color: Theme.text;
-                font-size: Theme.text-sm;
-                font-weight: Theme.weight-medium;
-                overflow: elide;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: root.contact.name;
+                    color: Theme.text;
+                    font-size: Theme.text-sm;
+                    font-weight: Theme.weight-medium;
+                    overflow: elide;
+                    horizontal-stretch: 0;
+                }
+                if root.contact.nickname != "": Text {
+                    text: "\"" + root.contact.nickname + "\"";
+                    color: Theme.mute;
+                    font-size: Theme.text-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                // Keeps the name at its own width when there is no nickname to take the rest.
+                if root.contact.nickname == "": Rectangle {
+                    horizontal-stretch: 1;
+                }
             }
             if root.contact.subtitle != "": Text {
                 text: root.contact.subtitle;
                 color: Theme.mute;
                 font-size: Theme.text-xs;
                 overflow: elide;
+            }
+        }
+        if root.contact.book-name != "": Centred {
+            Pill {
+                small: true;
+                max-width: 120px;
+                text: root.contact.book-name;
+                tone: root.contact.book-tone;
             }
         }
     }
@@ -78,10 +126,11 @@ export component ContactListRow inherits Rectangle {
         background: Theme.line-soft;
     }
 
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
-            root.clicked();
+    menu := ContextMenu {
+        x: 0;
+        y: 0;
+        chosen(index) => {
+            root.menu-chosen(index);
         }
     }
 }

@@ -32,7 +32,42 @@ export component BookEditor inherits Modal {
             label: "Name";
             text <=> root.name;
             accepted => {
-                ContactsBridge.save-book(ContactsBridge.book-editor-id, root.name);
+                ContactsBridge.save-book(ContactsBridge.book-editor-id, root.name, ContactsBridge.book-editor-color);
+            }
+        }
+
+        Text {
+            text: "COLOUR";
+            color: Theme.mute;
+            font-size: Theme.text-2xs;
+            font-weight: Theme.weight-semibold;
+            letter-spacing: 0.6px;
+        }
+        // Eleven hues a row, light to deep, as the web's palette lays them out.
+        VerticalLayout {
+            spacing: 6px;
+            for shade in ContactsBridge.book-palette: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for option in shade: Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 13px;
+                    border-width: 2px;
+                    border-color: option.key == ContactsBridge.book-editor-color ? Theme.text : transparent;
+                    Rectangle {
+                        width: 18px;
+                        height: 18px;
+                        border-radius: 9px;
+                        background: option.color;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            ContactsBridge.book-editor-color = option.key;
+                        }
+                    }
+                }
             }
         }
 
@@ -78,7 +113,7 @@ export component BookEditor inherits Modal {
                 width: 120px;
                 text: "Save";
                 clicked => {
-                    ContactsBridge.save-book(ContactsBridge.book-editor-id, root.name);
+                    ContactsBridge.save-book(ContactsBridge.book-editor-id, root.name, ContactsBridge.book-editor-color);
                 }
             }
         }

@@ -1,0 +1,60 @@
+import { Theme } from "../theme.slint";
+import { MenuItem } from "../models.slint";
+
+// A popup list opened where the pointer is, which a click outside closes.
+export component ContextMenu {
+    in-out property <[MenuItem]> items;
+    callback chosen(int);
+
+    property <length> at-x;
+    property <length> at-y;
+
+    public function open-at(x: length, y: length) {
+        root.at-x = x;
+        root.at-y = y;
+        popup.show();
+    }
+
+    width: 0px;
+    height: 0px;
+
+    popup := PopupWindow {
+        x: root.at-x;
+        y: root.at-y;
+        width: 200px;
+
+        Rectangle {
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.line-light;
+            background: Theme.elevated;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: #00000040;
+
+            VerticalLayout {
+                padding: 4px;
+                spacing: 2px;
+                for item[index] in root.items: Rectangle {
+                    height: 30px;
+                    border-radius: Theme.radius-md;
+                    background: touch.has-hover ? (item.danger ? Theme.danger.with-alpha(0.1) : Theme.hover) : transparent;
+                    Text {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        text: item.label;
+                        color: item.danger ? Theme.danger : Theme.text;
+                        font-size: Theme.text-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.chosen(index);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

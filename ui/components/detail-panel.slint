@@ -8,13 +8,14 @@ import { IconButton } from "icon-button.slint";
 import { Pill } from "pill.slint";
 import { Centred } from "centred.slint";
 import { FormButton } from "form-button.slint";
-import { BookChip } from "book-chip.slint";
+import { ContactForm } from "contact-form.slint";
 import { SectionHeader } from "section-header.slint";
-import { InlineText } from "inline-text.slint";
-import { ContactLeftColumn, ContactRightColumn, ContactNotes } from "contact-fields.slint";
+import { ContactLeftColumn, ContactRightColumn } from "contact-fields.slint";
 import { ContactProfileLeft, ContactProfileRight, ContactCustomSections } from "contact-profile.slint";
 import { ContactsBridge } from "../globals/contacts.slint";
 import { PersonColumn } from "person-column.slint";
+import { ContactAttachments } from "contact-attachments.slint";
+import { NetworkMap } from "network-map.slint";
 import { HDivider, VDivider } from "divider.slint";
 
 component FooterStamp inherits HorizontalLayout {
@@ -106,23 +107,51 @@ component DetailHeader inherits Rectangle {
             alignment: center;
             spacing: 4px;
             horizontal-stretch: 1;
-            // The stored name, edited where it stands. A card with none shows what the list calls it, as a hint.
-            InlineText {
-                value: root.detail.full-name;
-                placeholder: ContactsBridge.editing-new ? "Full name" : root.detail.name;
-                required: true;
-                editable: ContactsBridge.editing;
+            Text {
+                text: root.detail.name;
+                color: Theme.text;
                 font-size: Theme.text-xl;
                 font-weight: Theme.weight-semibold;
-                committed(text) => {
-                    ContactsBridge.edit-text("name", text);
-                }
+                overflow: elide;
             }
-            if !ContactsBridge.editing: HorizontalLayout {
+            // Pronouns, nickname, book, archived and the editing mark, as the web header has them.
+            HorizontalLayout {
                 alignment: start;
-                Pill {
-                    text: root.detail.book-name;
-                    tone: root.detail.book-tone;
+                spacing: 10px;
+                if !root.detail.is-book && root.detail.pronouns != "": Centred {
+                    Pill {
+                        small: true;
+                        text: root.detail.pronouns;
+                        tone: Theme.mute;
+                    }
+                }
+                if !root.detail.is-book && root.detail.nickname != "": Text {
+                    text: "\"" + root.detail.nickname + "\"";
+                    color: Theme.mute;
+                    font-size: Theme.text-xs;
+                    vertical-alignment: center;
+                }
+                Centred {
+                    Pill {
+                        small: true;
+                        max-width: 200px;
+                        text: root.detail.book-name;
+                        tone: root.detail.book-tone;
+                    }
+                }
+                if root.detail.archived && !root.detail.trashed: Centred {
+                    Pill {
+                        small: true;
+                        text: "Archived";
+                        tone: Theme.mute;
+                    }
+                }
+                if ContactsBridge.editing: Text {
+                    text: "Editing contact";
+                    color: Theme.accent;
+                    font-size: Theme.text-xs;
+                    font-weight: Theme.weight-semibold;
+                    vertical-alignment: center;
                 }
             }
         }
@@ -186,13 +215,14 @@ component DetailHeader inherits Rectangle {
                     root.purge();
                 }
             }
-            Rectangle {
+            // Leaving an edit goes through Cancel or Save, as on the web.
+            if !ContactsBridge.editing: Rectangle {
                 width: 9px;
                 VDivider {
                     height: 20px;
                 }
             }
-            IconButton {
+            if !ContactsBridge.editing: IconButton {
                 icon: @image-url("../../assets/icons/close.svg");
                 clicked => {
                     root.close();
@@ -218,11 +248,16 @@ export component DetailPanel inherits Rectangle {
 
     background: Theme.bg;
 
-    if !root.has-detail: VerticalLayout {
+    if !root.has-detail && ContactsBridge.network-shown: NetworkMap {
+        width: root.width;
+        height: root.height;
+    }
+
+    if !root.has-detail && !ContactsBridge.network-shown: VerticalLayout {
         padding: 24px;
         alignment: center;
         Text {
-            text: "Select a contact to see their details";
+            text: "Select a contact to view their details.";
             color: Theme.mute;
             font-size: Theme.text-sm;
             horizontal-alignment: center;
@@ -230,12 +265,64 @@ export component DetailPanel inherits Rectangle {
         }
     }
 
-    if root.has-detail: ScrollView {
+    if root.has-detail && ContactsBridge.editing: VerticalLayout {
+        // Repeated over the draft's id, so a new form never starts from the last one's fields.
+        for card-id in ContactsBridge.editing-new ? ["new"] : [root.detail.id]: VerticalLayout {
+            Rectangle {
+                background: Theme.accent.with-alpha(0.05);
+                DetailHeader {
+                    detail: root.detail;
+                    close => {
+                        root.close();
+                    }
+                    photo => {
+                        root.photo();
+                    }
+                    remove-photo => {
+                        root.remove-photo();
+                    }
+                }
+                HDivider {
+                    y: parent.height - 1px;
+                    background: Theme.accent-dim.with-alpha(0.5);
+                }
+            }
+            if ContactsBridge.form-error != "": Rectangle {
+                height: error-text.preferred-height + 20px;
+                background: Theme.danger.with-alpha(0.1);
+                error-text := Text {
+                    x: Theme.gutter;
+                    width: parent.width - Theme.gutter * 2;
+                    text: ContactsBridge.form-error;
+                    color: Theme.danger;
+                    font-size: Theme.text-xs;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+                HDivider {
+                    y: parent.height - 1px;
+                    background: Theme.danger.with-alpha(0.3);
+                }
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                horizontal-scrollbar-policy: always-off;
+                VerticalLayout {
+                    alignment: start;
+                    ContactForm {
+                        available-width: root.width;
+                    }
+                }
+            }
+        }
+    }
+
+    if root.has-detail && !ContactsBridge.editing: ScrollView {
         horizontal-scrollbar-policy: always-off;
         VerticalLayout {
             alignment: start;
             // Repeated over the card's id so opening another card builds its fields afresh. The repeater sits inside a layout of its own because a ScrollView measures its content from its direct child.
-            for card-id in ContactsBridge.editing-new ? ["new"] : [root.detail.id]: VerticalLayout {
+            for card-id in [root.detail.id]: VerticalLayout {
                 alignment: start;
 
             DetailHeader {
@@ -263,39 +350,6 @@ export component DetailPanel inherits Rectangle {
                 }
             }
 
-            if ContactsBridge.editing: Rectangle {
-                height: 52px;
-                background: Theme.section-bg;
-                HorizontalLayout {
-                    padding-left: Theme.gutter;
-                    padding-right: Theme.gutter;
-                    spacing: 8px;
-                    alignment: start;
-                    Text {
-                        text: "ADDRESS BOOK";
-                        color: Theme.mute;
-                        font-size: Theme.text-2xs;
-                        font-weight: Theme.weight-semibold;
-                        letter-spacing: 0.6px;
-                        vertical-alignment: center;
-                    }
-                    for book in ContactsBridge.books: Centred {
-                        BookChip {
-                            text: book.name;
-                            tone: book.tone;
-                            chosen: book.id == root.detail.book-id;
-                            clicked => {
-                                ContactsBridge.choose-book(book.id);
-                            }
-                        }
-                    }
-                }
-                HDivider {
-                    y: parent.height - 1px;
-                    background: Theme.line-soft;
-                }
-            }
-
             // A trashed address book has only its header: no fields, links or attachments.
             if !root.detail.is-book: VerticalLayout {
                 // Explicit fractions keep the columns even whatever their content. The
@@ -303,36 +357,27 @@ export component DetailPanel inherits Rectangle {
                 HorizontalLayout {
                     ContactLeftColumn {
                         width: (root.width - 1px) / 2;
-                        editable: ContactsBridge.editing;
                     }
                     VDivider { }
                     ContactRightColumn {
                         horizontal-stretch: 1;
-                        editable: ContactsBridge.editing;
                     }
                 }
 
-                ContactNotes {
-                    editable: ContactsBridge.editing;
-                }
-
-                HorizontalLayout {
+                // The profile and people are detailed mode's; basic mode keeps them on the card unseen.
+                if ContactsBridge.detailed: HorizontalLayout {
                     ContactProfileLeft {
                         width: (root.width - 1px) / 2;
-                        editable: ContactsBridge.editing;
                     }
                     VDivider { }
                     ContactProfileRight {
                         horizontal-stretch: 1;
-                        editable: ContactsBridge.editing;
                     }
                 }
 
-                ContactCustomSections {
-                    editable: ContactsBridge.editing;
-                }
+                if ContactsBridge.detailed: ContactCustomSections { }
 
-                if !ContactsBridge.editing: HorizontalLayout {
+                if ContactsBridge.detailed: HorizontalLayout {
                     PersonColumn {
                         width: (root.width - 2px) / 3;
                         title: "Family";
@@ -379,35 +424,9 @@ export component DetailPanel inherits Rectangle {
                     }
                 }
 
-                if !ContactsBridge.editing: SectionHeader {
-                    title: "Photos & Attachments";
-                    IconButton {
-                        icon: @image-url("../../assets/icons/plus.svg");
-                        size: 24px;
-                    }
-                }
+                ContactAttachments { }
 
-                if !ContactsBridge.editing: Rectangle {
-                    height: 56px;
-                    HorizontalLayout {
-                        padding-left: Theme.gutter;
-                        Text {
-                            text: "Add photos or files";
-                            color: add-touch.has-hover ? Theme.accent.brighter(0.15) : Theme.accent;
-                            font-size: Theme.text-sm;
-                            vertical-alignment: center;
-                            add-touch := TouchArea {
-                                mouse-cursor: pointer;
-                            }
-                        }
-                    }
-                    HDivider {
-                        y: parent.height - 1px;
-                        background: Theme.line-soft;
-                    }
-                }
-
-                if !ContactsBridge.editing: HorizontalLayout {
+                HorizontalLayout {
                     padding-left: Theme.gutter;
                     padding-right: Theme.gutter;
                     padding-top: 12px;

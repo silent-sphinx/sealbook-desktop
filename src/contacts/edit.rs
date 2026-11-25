@@ -117,7 +117,7 @@ fn text(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_string())
 }
 
-/// The parts of a card the detail pane edits in place, one list each.
+/// The parts of a card the contact form lists, one list each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
     Email,
@@ -156,10 +156,12 @@ impl Section {
     }
 }
 
-/// One edit made on the open card from the detail pane.
+/// One edit made in the contact form. The draft keeps what was typed, blank rows
+/// included, so a field being cleared to retype does not vanish; [`Editing::finish`]
+/// tidies and checks it on Save.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Change {
-    /// A single-value field: `name`, `nickname`, `pronouns` or `notes`.
+    /// A single-value field: `name`, `nickname`, `pronouns`, `notes` or `how_we_met`.
     Text {
         field: String,
         value: String,
@@ -171,7 +173,8 @@ pub enum Change {
         field: String,
         value: String,
     },
-    /// A new entry. `first` and `second` are what the add row asked for.
+    /// A new entry at the end of the section, blank unless `first` and `second`
+    /// fill in its leading fields.
     Add {
         section: Section,
         first: String,
@@ -181,8 +184,17 @@ pub enum Change {
         section: Section,
         index: usize,
     },
-    /// Steps an entry's kind (Home, Work, Mobile; Birthday, Anniversary, Custom).
-    CycleKind {
+    /// An entry's kind as the form's dropdown names it: `home`, `work`, `mobile`
+    /// or `custom` for emails, phones and addresses; `birthday`, `anniversary` or
+    /// `custom` for dates; `like` or `dislike` for food.
+    Kind {
+        section: Section,
+        index: usize,
+        kind: String,
+    },
+    /// Marks a workplace, address or relationship as still going on, which
+    /// drops its end date, or as finished.
+    ToggleCurrent {
         section: Section,
         index: usize,
     },
@@ -212,42 +224,9 @@ pub fn is_partial_date(value: &str) -> bool {
     }
 }
 
-fn check_channel(section: Section, value: &str) -> Result<(), &'static str> {
-    if section == Section::Email && !value.is_empty() && !value.contains('@') {
-        return Err("That email address needs an @.");
-    }
-    Ok(())
-}
-
-fn check_date(value: &str) -> Result<(), &'static str> {
-    if is_partial_date(value) {
-        Ok(())
-    } else {
-        Err("Dates look like 2026, 2026-11 or 2026-11-25.")
-    }
-}
-
-fn next_channel_kind(kind: CoreChannelKind) -> CoreChannelKind {
-    match kind {
-        CoreChannelKind::Home => CoreChannelKind::Work,
-        CoreChannelKind::Work => CoreChannelKind::Mobile,
-        CoreChannelKind::Mobile | CoreChannelKind::Custom => CoreChannelKind::Home,
-    }
-}
-
-fn next_address_kind(kind: CoreChannelKind) -> CoreChannelKind {
-    match kind {
-        CoreChannelKind::Home => CoreChannelKind::Work,
-        _ => CoreChannelKind::Home,
-    }
-}
-
-fn next_date_kind(kind: CoreContactDateKind) -> CoreContactDateKind {
-    match kind {
-        CoreContactDateKind::Birthday => CoreContactDateKind::Anniversary,
-        CoreContactDateKind::Anniversary => CoreContactDateKind::Custom,
-        CoreContactDateKind::Custom => CoreContactDateKind::Birthday,
-    }
+/// What was typed into an optional field: nothing at all is none.
+fn typed(value: &str) -> Option<String> {
+    (!value.is_empty()).then(|| value.to_string())
 }
 
 /// The date kind a typed label stands for: "birthday" and "anniversary" are the
@@ -257,6 +236,16 @@ fn date_kind_for(label: &str) -> (CoreContactDateKind, Option<String>) {
         "" | "birthday" => (CoreContactDateKind::Birthday, None),
         "anniversary" => (CoreContactDateKind::Anniversary, None),
         _ => (CoreContactDateKind::Custom, text(label)),
+    }
+}
+
+fn channel_kind(kind: &str) -> Option<CoreChannelKind> {
+    match kind {
+        "home" => Some(CoreChannelKind::Home),
+        "work" => Some(CoreChannelKind::Work),
+        "mobile" => Some(CoreChannelKind::Mobile),
+        "custom" => Some(CoreChannelKind::Custom),
+        _ => None,
     }
 }
 
@@ -271,51 +260,45 @@ fn channels_mut(
     }
 }
 
-fn set_text_field(draft: &mut CoreContactDraft, field: &str, value: &str) -> Result<(), String> {
-    match field {
-        "name" => {
-            if value.trim().is_empty() {
-                return Err("Give the contact a name.".into());
-            }
-            draft.name = value.trim().to_string();
-        }
-        "nickname" => draft.nickname = text(value),
-        "pronouns" => draft.pronouns = text(value),
-        // Notes keep their inner spacing; only an all-blank note is dropped.
-        "notes" => draft.notes = (!value.trim().is_empty()).then(|| value.trim_end().to_string()),
-        "how_we_met" => {
-            let profile = draft.profile.get_or_insert_with(Default::default);
-            profile.how_we_met = (!value.trim().is_empty()).then(|| value.trim_end().to_string());
-        }
-        other => return Err(format!("Unknown field {other}.")),
-    }
-    Ok(())
-}
-
 fn profile_mut(draft: &mut CoreContactDraft) -> &mut CoreContactProfile {
     draft.profile.get_or_insert_with(Default::default)
 }
 
-/// An optional partial date typed into a profile field: blank clears it.
-fn optional_date(value: &str) -> Result<Option<String>, &'static str> {
-    if value.is_empty() {
-        return Ok(None);
-    }
-    check_date(value)?;
-    Ok(Some(value.to_string()))
+fn unknown(field: &str) -> String {
+    format!("Unknown field {field}.")
 }
 
-/// Edits one field of a profile entry; true when the entry is now empty and should go.
+fn missing() -> String {
+    "That entry is gone.".into()
+}
+
+fn set_text_field(draft: &mut CoreContactDraft, field: &str, value: &str) -> Result<(), String> {
+    match field {
+        "name" => draft.name = value.to_string(),
+        "nickname" => draft.nickname = typed(value),
+        "pronouns" => draft.pronouns = typed(value),
+        "notes" => draft.notes = typed(value),
+        "how_we_met" => profile_mut(draft).how_we_met = typed(value),
+        other => return Err(unknown(other)),
+    }
+    Ok(())
+}
+
+/// Sets an end date, which finishes an entry that was marked as ongoing.
+fn set_end(end: &mut Option<String>, current: &mut bool, value: &str) {
+    *end = typed(value);
+    if end.is_some() {
+        *current = false;
+    }
+}
+
 fn set_profile_field(
-    draft: &mut CoreContactDraft,
+    profile: &mut CoreContactProfile,
     section: Section,
     index: usize,
     field: &str,
     value: &str,
 ) -> Result<(), String> {
-    let missing = || "That entry is gone.".to_string();
-    let unknown = |field: &str| format!("Unknown field {field}.");
-    let profile = profile_mut(draft);
     match section {
         Section::Interest | Section::Music => {
             let list = if section == Section::Interest {
@@ -323,30 +306,18 @@ fn set_profile_field(
             } else {
                 &mut profile.music
             };
-            let entry = list.get_mut(index).ok_or_else(missing)?;
-            if value.is_empty() {
-                list.remove(index);
-            } else {
-                *entry = value.to_string();
-            }
+            *list.get_mut(index).ok_or_else(missing)? = value.to_string();
         }
         Section::Food => {
-            let entry = profile.food.get_mut(index).ok_or_else(missing)?;
-            if value.is_empty() {
-                profile.food.remove(index);
-            } else {
-                entry.value = value.to_string();
-            }
+            profile.food.get_mut(index).ok_or_else(missing)?.value = value.to_string();
         }
         Section::Pet => {
             let pet = profile.pets.get_mut(index).ok_or_else(missing)?;
             match field {
                 "name" => pet.name = value.to_string(),
-                "species" => pet.species = text(value),
+                "species" => pet.species = typed(value),
+                "note" => pet.note = typed(value),
                 other => return Err(unknown(other)),
-            }
-            if pet.name.is_empty() && pet.species.is_none() {
-                profile.pets.remove(index);
             }
         }
         Section::Relationship => {
@@ -354,40 +325,26 @@ fn set_profile_field(
             match field {
                 "name" => item.name = value.to_string(),
                 "kind" => item.kind = value.to_string(),
-                "start" => item.start = optional_date(value)?,
-                "end" => {
-                    item.end = optional_date(value)?;
-                    if item.end.is_some() {
-                        item.current = false;
-                    }
-                }
+                "start" => item.start = typed(value),
+                "end" => set_end(&mut item.end, &mut item.current, value),
                 other => return Err(unknown(other)),
-            }
-            if item.name.is_empty() {
-                profile.relationships.remove(index);
             }
         }
         Section::Event => {
             let event = profile.timeline.get_mut(index).ok_or_else(missing)?;
             match field {
                 "title" => event.title = value.to_string(),
-                "date" => event.date = optional_date(value)?,
-                "description" => event.description = text(value),
+                "date" => event.date = typed(value),
+                "description" => event.description = typed(value),
                 other => return Err(unknown(other)),
-            }
-            if event.title.is_empty() {
-                profile.timeline.remove(index);
             }
         }
         Section::Custom => {
             let item = profile.custom.get_mut(index).ok_or_else(missing)?;
             match field {
                 "title" => item.title = value.to_string(),
-                "text" => item.text = value.trim_end().to_string(),
+                "text" => item.text = value.to_string(),
                 other => return Err(unknown(other)),
-            }
-            if item.title.is_empty() && item.text.is_empty() {
-                profile.custom.remove(index);
             }
         }
         _ => return Err(unknown(field)),
@@ -402,12 +359,6 @@ fn set_entry_field(
     field: &str,
     value: &str,
 ) -> Result<(), String> {
-    let missing = || "That entry is gone.".to_string();
-    let value = if matches!(section, Section::Custom) && field == "text" {
-        value
-    } else {
-        value.trim()
-    };
     match section {
         Section::Interest
         | Section::Music
@@ -415,33 +366,26 @@ fn set_entry_field(
         | Section::Pet
         | Section::Relationship
         | Section::Event
-        | Section::Custom => set_profile_field(draft, section, index, field, value)?,
+        | Section::Custom => set_profile_field(profile_mut(draft), section, index, field, value)?,
         Section::Email | Section::Phone => {
-            check_channel(section, value)?;
             let channel = channels_mut(draft, section)
                 .and_then(|list| list.get_mut(index))
                 .ok_or_else(missing)?;
             match field {
-                "value" if value.is_empty() => {
-                    channels_mut(draft, section).map(|list| list.remove(index));
-                }
                 "value" => channel.value = value.to_string(),
-                "label" => {
-                    channel.kind = CoreChannelKind::Custom;
-                    channel.label = text(value);
-                }
-                other => return Err(format!("Unknown field {other}.")),
+                "label" => channel.label = typed(value),
+                other => return Err(unknown(other)),
             }
         }
         Section::Work => {
             let work = draft.work.get_mut(index).ok_or_else(missing)?;
             match field {
                 "organisation" => work.organization = value.to_string(),
-                "title" => work.title = text(value),
-                other => return Err(format!("Unknown field {other}.")),
-            }
-            if work.organization.is_empty() && work.title.is_none() {
-                draft.work.remove(index);
+                "title" => work.title = typed(value),
+                "note" => work.note = typed(value),
+                "start" => work.start = typed(value),
+                "end" => set_end(&mut work.end, &mut work.current, value),
+                other => return Err(unknown(other)),
             }
         }
         Section::Address => {
@@ -453,25 +397,22 @@ fn set_entry_field(
                 "region" => &mut address.region,
                 "postcode" => &mut address.postcode,
                 "country" => &mut address.country,
-                other => return Err(format!("Unknown field {other}.")),
+                "label" => &mut address.label,
+                "start" => &mut address.start,
+                "end" => {
+                    set_end(&mut address.end, &mut address.current, value);
+                    return Ok(());
+                }
+                other => return Err(unknown(other)),
             };
-            *line = text(value);
-            if address.is_blank() {
-                draft.addresses.remove(index);
-            }
+            *line = typed(value);
         }
         Section::Date => {
             let date = draft.dates.get_mut(index).ok_or_else(missing)?;
             match field {
-                "value" if value.is_empty() => {
-                    draft.dates.remove(index);
-                }
-                "value" => {
-                    check_date(value)?;
-                    date.date = value.to_string();
-                }
-                "label" => date.label = text(value),
-                other => return Err(format!("Unknown field {other}.")),
+                "value" => date.date = value.to_string(),
+                "label" => date.label = typed(value),
+                other => return Err(unknown(other)),
             }
         }
         Section::Social => {
@@ -479,55 +420,42 @@ fn set_entry_field(
             match field {
                 "platform" => social.platform = value.to_string(),
                 "handle" => social.handle = value.to_string(),
-                other => return Err(format!("Unknown field {other}.")),
-            }
-            if social.handle.is_empty() {
-                draft.socials.remove(index);
+                other => return Err(unknown(other)),
             }
         }
     }
     Ok(())
 }
 
-fn add_entry(
-    draft: &mut CoreContactDraft,
-    section: Section,
-    first: &str,
-    second: &str,
-) -> Result<(), String> {
-    let (first, second) = (first.trim(), second.trim());
-    if first.is_empty() && second.is_empty() {
-        return Ok(());
-    }
+fn add_entry(draft: &mut CoreContactDraft, section: Section, first: &str, second: &str) {
+    let channel = |kind| CoreContactChannel {
+        kind,
+        label: None,
+        value: first.to_string(),
+        extra: None,
+    };
     match section {
-        Section::Email | Section::Phone => {
-            check_channel(section, first)?;
-            let kind = if section == Section::Email {
-                CoreChannelKind::Home
-            } else {
-                CoreChannelKind::Mobile
-            };
-            if let Some(list) = channels_mut(draft, section) {
-                list.push(CoreContactChannel {
-                    kind,
-                    label: None,
-                    value: first.to_string(),
-                    extra: None,
-                });
-            }
-        }
+        Section::Email => draft.emails.push(channel(CoreChannelKind::Home)),
+        Section::Phone => draft.phones.push(channel(CoreChannelKind::Mobile)),
         Section::Work => draft.work.push(CoreContactWork {
             organization: first.to_string(),
-            title: text(second),
+            title: typed(second),
             ..Default::default()
         }),
-        Section::Address => draft.addresses.push(CoreContactAddress {
-            kind: CoreChannelKind::Home,
-            street1: text(first),
-            ..Default::default()
-        }),
+        // The first address is home and the rest work, as on the web.
+        Section::Address => {
+            let kind = if draft.addresses.is_empty() {
+                CoreChannelKind::Home
+            } else {
+                CoreChannelKind::Work
+            };
+            draft.addresses.push(CoreContactAddress {
+                kind,
+                street1: typed(first),
+                ..Default::default()
+            });
+        }
         Section::Date => {
-            check_date(second)?;
             let (kind, label) = date_kind_for(first);
             draft.dates.push(CoreContactDate {
                 kind,
@@ -536,6 +464,11 @@ fn add_entry(
                 extra: None,
             });
         }
+        Section::Social => draft.socials.push(CoreContactSocial {
+            platform: first.to_string(),
+            handle: second.to_string(),
+            extra: None,
+        }),
         Section::Interest => profile_mut(draft).interests.push(first.to_string()),
         Section::Music => profile_mut(draft).music.push(first.to_string()),
         Section::Food => profile_mut(draft).food.push(CoreProfileFood {
@@ -549,54 +482,27 @@ fn add_entry(
         }),
         Section::Pet => profile_mut(draft).pets.push(CoreProfilePet {
             name: first.to_string(),
-            species: text(second),
+            species: typed(second),
             note: None,
         }),
-        Section::Relationship => {
-            if first.is_empty() {
-                return Err("A relationship needs a name.".into());
-            }
-            profile_mut(draft)
-                .relationships
-                .push(CoreProfileRelationship {
-                    name: first.to_string(),
-                    kind: second.to_string(),
-                    current: true,
-                    ..Default::default()
-                });
-        }
-        Section::Event => {
-            if first.is_empty() {
-                return Err("A life event needs a title.".into());
-            }
-            let date = optional_date(second)?;
-            profile_mut(draft).timeline.push(CoreProfileLifeEvent {
-                title: first.to_string(),
-                date,
-                description: None,
-            });
-        }
-        Section::Custom => {
-            if first.is_empty() {
-                return Err("A custom section needs a title.".into());
-            }
-            profile_mut(draft).custom.push(CoreProfileCustom {
-                title: first.to_string(),
-                text: second.to_string(),
-            });
-        }
-        Section::Social => {
-            if second.is_empty() {
-                return Err("A social needs a handle.".into());
-            }
-            draft.socials.push(CoreContactSocial {
-                platform: first.to_string(),
-                handle: second.to_string(),
-                extra: None,
-            });
-        }
+        Section::Relationship => profile_mut(draft)
+            .relationships
+            .push(CoreProfileRelationship {
+                name: first.to_string(),
+                kind: second.to_string(),
+                current: true,
+                ..Default::default()
+            }),
+        Section::Event => profile_mut(draft).timeline.push(CoreProfileLifeEvent {
+            title: first.to_string(),
+            date: typed(second),
+            description: None,
+        }),
+        Section::Custom => profile_mut(draft).custom.push(CoreProfileCustom {
+            title: first.to_string(),
+            text: second.to_string(),
+        }),
     }
-    Ok(())
 }
 
 fn remove_entry(draft: &mut CoreContactDraft, section: Section, index: usize) {
@@ -622,44 +528,91 @@ fn remove_entry(draft: &mut CoreContactDraft, section: Section, index: usize) {
     }
 }
 
-fn cycle_kind(draft: &mut CoreContactDraft, section: Section, index: usize) {
+/// A custom label belongs to the custom kind only, so leaving it drops the label.
+fn set_kind(
+    draft: &mut CoreContactDraft,
+    section: Section,
+    index: usize,
+    kind: &str,
+) -> Result<(), String> {
+    let refused = || format!("Unknown kind {kind}.");
     match section {
         Section::Email | Section::Phone => {
-            if let Some(channel) = channels_mut(draft, section).and_then(|list| list.get_mut(index))
-            {
-                channel.kind = next_channel_kind(channel.kind);
+            let kind = channel_kind(kind).ok_or_else(refused)?;
+            let channel = channels_mut(draft, section)
+                .and_then(|list| list.get_mut(index))
+                .ok_or_else(missing)?;
+            channel.kind = kind;
+            if kind != CoreChannelKind::Custom {
                 channel.label = None;
             }
         }
         Section::Address => {
-            if let Some(address) = draft.addresses.get_mut(index) {
-                address.kind = next_address_kind(address.kind);
+            let kind = channel_kind(kind)
+                .filter(|kind| *kind != CoreChannelKind::Mobile)
+                .ok_or_else(refused)?;
+            let address = draft.addresses.get_mut(index).ok_or_else(missing)?;
+            address.kind = kind;
+            if kind != CoreChannelKind::Custom {
                 address.label = None;
             }
         }
         Section::Date => {
-            if let Some(date) = draft.dates.get_mut(index) {
-                date.kind = next_date_kind(date.kind);
-                if date.kind != CoreContactDateKind::Custom {
-                    date.label = None;
-                }
+            let kind = match kind {
+                "birthday" => CoreContactDateKind::Birthday,
+                "anniversary" => CoreContactDateKind::Anniversary,
+                "custom" => CoreContactDateKind::Custom,
+                _ => return Err(refused()),
+            };
+            let date = draft.dates.get_mut(index).ok_or_else(missing)?;
+            date.kind = kind;
+            if kind != CoreContactDateKind::Custom {
+                date.label = None;
             }
         }
         Section::Food => {
-            if let Some(food) = profile_mut(draft).food.get_mut(index) {
-                food.polarity = match food.polarity {
-                    CoreFoodPolarity::Like => CoreFoodPolarity::Dislike,
-                    CoreFoodPolarity::Dislike => CoreFoodPolarity::Like,
-                };
+            let polarity = match kind {
+                "like" => CoreFoodPolarity::Like,
+                "dislike" => CoreFoodPolarity::Dislike,
+                _ => return Err(refused()),
+            };
+            profile_mut(draft)
+                .food
+                .get_mut(index)
+                .ok_or_else(missing)?
+                .polarity = polarity;
+        }
+        _ => return Err(refused()),
+    }
+    Ok(())
+}
+
+/// An entry is either ongoing or has an end; ongoing drops the end date.
+fn toggle_current(draft: &mut CoreContactDraft, section: Section, index: usize) {
+    fn flip(current: &mut bool, end: &mut Option<String>) {
+        *current = !*current;
+        if *current {
+            *end = None;
+        }
+    }
+    match section {
+        Section::Work => {
+            if let Some(work) = draft.work.get_mut(index) {
+                flip(&mut work.current, &mut work.end);
             }
         }
-        // A relationship is either ongoing or has an end; ongoing drops the end date.
+        Section::Address => {
+            if let Some(address) = draft.addresses.get_mut(index) {
+                flip(&mut address.current, &mut address.end);
+            }
+        }
         Section::Relationship => {
-            if let Some(item) = profile_mut(draft).relationships.get_mut(index) {
-                item.current = !item.current;
-                if item.current {
-                    item.end = None;
-                }
+            if let Some(item) = draft
+                .profile
+                .as_mut()
+                .and_then(|profile| profile.relationships.get_mut(index))
+            {
+                flip(&mut item.current, &mut item.end);
             }
         }
         _ => {}
@@ -681,21 +634,189 @@ pub fn apply_change(draft: &mut CoreContactDraft, change: &Change) -> Result<(),
             section,
             first,
             second,
-        } => add_entry(&mut next, *section, first, second)?,
+        } => add_entry(&mut next, *section, first, second),
         Change::Remove { section, index } => remove_entry(&mut next, *section, *index),
-        Change::CycleKind { section, index } => cycle_kind(&mut next, *section, *index),
+        Change::Kind {
+            section,
+            index,
+            kind,
+        } => set_kind(&mut next, *section, *index, kind)?,
+        Change::ToggleCurrent { section, index } => toggle_current(&mut next, *section, *index),
         Change::Avatar(uri) => next.avatar = uri.clone(),
         Change::Book(id) => next.address_book_id = id.clone(),
     }
-    // Touching a section of a card with no profile must not leave an empty one behind.
-    if next
-        .profile
-        .as_ref()
-        .is_some_and(CoreContactProfile::is_empty)
-    {
-        next.profile = None;
-    }
     *draft = next;
+    Ok(())
+}
+
+/// Trims an optional field, dropping one left blank.
+fn tidy(value: &mut Option<String>) {
+    *value = value.as_deref().and_then(text);
+}
+
+/// Prose keeps its inner spacing; only trailing space goes, and an all-blank text.
+fn tidy_prose(value: &mut Option<String>) {
+    *value = value
+        .as_deref()
+        .filter(|prose| !prose.trim().is_empty())
+        .map(|prose| prose.trim_end().to_string());
+}
+
+fn trim(value: &mut String) {
+    *value = value.trim().to_string();
+}
+
+/// The draft as Save writes it: every value trimmed, every blank entry dropped,
+/// and an empty profile not written at all.
+fn tidied(mut draft: CoreContactDraft) -> CoreContactDraft {
+    trim(&mut draft.name);
+    tidy(&mut draft.nickname);
+    tidy(&mut draft.pronouns);
+    tidy_prose(&mut draft.notes);
+    for channels in [&mut draft.emails, &mut draft.phones] {
+        for channel in channels.iter_mut() {
+            trim(&mut channel.value);
+            tidy(&mut channel.label);
+            if channel.kind != CoreChannelKind::Custom {
+                channel.label = None;
+            }
+        }
+        channels.retain(|channel| !channel.value.is_empty());
+    }
+    for work in &mut draft.work {
+        trim(&mut work.organization);
+        for field in [
+            &mut work.title,
+            &mut work.note,
+            &mut work.start,
+            &mut work.end,
+        ] {
+            tidy(field);
+        }
+    }
+    draft
+        .work
+        .retain(|work| !work.organization.is_empty() || work.title.is_some());
+    for address in &mut draft.addresses {
+        for field in [
+            &mut address.street1,
+            &mut address.street2,
+            &mut address.locality,
+            &mut address.region,
+            &mut address.postcode,
+            &mut address.country,
+            &mut address.label,
+            &mut address.start,
+            &mut address.end,
+        ] {
+            tidy(field);
+        }
+        if address.kind != CoreChannelKind::Custom {
+            address.label = None;
+        }
+    }
+    draft.addresses.retain(|address| !address.is_blank());
+    for date in &mut draft.dates {
+        trim(&mut date.date);
+        tidy(&mut date.label);
+    }
+    draft.dates.retain(|date| !date.date.is_empty());
+    for social in &mut draft.socials {
+        trim(&mut social.platform);
+        trim(&mut social.handle);
+    }
+    draft.socials.retain(|social| !social.handle.is_empty());
+    if let Some(profile) = &mut draft.profile {
+        tidy_prose(&mut profile.how_we_met);
+        for list in [&mut profile.interests, &mut profile.music] {
+            list.iter_mut().for_each(trim);
+            list.retain(|value| !value.is_empty());
+        }
+        profile
+            .food
+            .iter_mut()
+            .for_each(|food| trim(&mut food.value));
+        profile.food.retain(|food| !food.value.is_empty());
+        for pet in &mut profile.pets {
+            trim(&mut pet.name);
+            tidy(&mut pet.species);
+            tidy(&mut pet.note);
+        }
+        profile
+            .pets
+            .retain(|pet| !pet.name.is_empty() || pet.species.is_some());
+        for item in &mut profile.relationships {
+            trim(&mut item.name);
+            trim(&mut item.kind);
+            tidy(&mut item.start);
+            tidy(&mut item.end);
+        }
+        profile.relationships.retain(|item| !item.name.is_empty());
+        for event in &mut profile.timeline {
+            trim(&mut event.title);
+            tidy(&mut event.date);
+            tidy_prose(&mut event.description);
+        }
+        profile.timeline.retain(|event| !event.title.is_empty());
+        for item in &mut profile.custom {
+            trim(&mut item.title);
+            item.text = item.text.trim_end().to_string();
+        }
+        profile
+            .custom
+            .retain(|item| !item.title.is_empty() || !item.text.trim().is_empty());
+        if profile.is_empty() {
+            draft.profile = None;
+        }
+    }
+    draft
+}
+
+fn check_date(value: &str) -> Result<(), String> {
+    if is_partial_date(value) {
+        Ok(())
+    } else {
+        Err(format!(
+            "\u{201c}{value}\u{201d} is not a date. Dates look like 2026, 2026-11 or 2026-11-25."
+        ))
+    }
+}
+
+fn check_optional_date(value: &Option<String>) -> Result<(), String> {
+    value.as_deref().map_or(Ok(()), check_date)
+}
+
+/// Why a tidied draft cannot be saved, naming the first value at fault.
+fn check(draft: &CoreContactDraft) -> Result<(), String> {
+    if draft.name.is_empty() {
+        return Err("Give the contact a name.".into());
+    }
+    if let Some(email) = draft.emails.iter().find(|email| !email.value.contains('@')) {
+        return Err(format!(
+            "\u{201c}{}\u{201d} needs an @ to be an email address.",
+            email.value
+        ));
+    }
+    for date in &draft.dates {
+        check_date(&date.date)?;
+    }
+    for work in &draft.work {
+        check_optional_date(&work.start)?;
+        check_optional_date(&work.end)?;
+    }
+    for address in &draft.addresses {
+        check_optional_date(&address.start)?;
+        check_optional_date(&address.end)?;
+    }
+    if let Some(profile) = &draft.profile {
+        for item in &profile.relationships {
+            check_optional_date(&item.start)?;
+            check_optional_date(&item.end)?;
+        }
+        for event in &profile.timeline {
+            check_optional_date(&event.date)?;
+        }
+    }
     Ok(())
 }
 
@@ -706,28 +827,28 @@ pub struct Editing {
     pub id: String,
     pub is_new: bool,
     pub draft: CoreContactDraft,
-    /// The draft as a card, for the pane to show; kept in step with `draft`.
+    /// The draft as a card, blank rows and all, for the pane to lay the form out from.
     pub preview: CoreContact,
 }
 
 impl Editing {
-    fn from_draft(id: &str, is_new: bool, draft: CoreContactDraft) -> Result<Self, String> {
-        let preview = preview_of(id, &draft)?;
-        Ok(Self {
+    fn from_draft(id: &str, is_new: bool, draft: CoreContactDraft) -> Self {
+        let preview = preview_of(id, &draft);
+        Self {
             id: id.to_string(),
             is_new,
             draft,
             preview,
-        })
+        }
     }
 
     /// Edits the stored card.
-    pub fn open(card: &CoreContact) -> Result<Self, String> {
+    pub fn open(card: &CoreContact) -> Self {
         Self::from_draft(&card.id, false, card.draft())
     }
 
     /// Makes a new card in `book_id`.
-    pub fn create(id: &str, book_id: &str) -> Result<Self, String> {
+    pub fn create(id: &str, book_id: &str) -> Self {
         let draft = CoreContactDraft {
             address_book_id: book_id.to_string(),
             ..Default::default()
@@ -737,28 +858,51 @@ impl Editing {
 
     /// Applies one edit to the draft and the preview together, or neither.
     pub fn apply(&mut self, change: &Change) -> Result<(), String> {
-        let mut draft = self.draft.clone();
-        apply_change(&mut draft, change)?;
-        self.preview = preview_of(&self.id, &draft)?;
-        self.draft = draft;
+        apply_change(&mut self.draft, change)?;
+        self.preview = preview_of(&self.id, &self.draft);
         Ok(())
     }
 
-    /// Whether the card may be saved: it needs a name.
-    pub fn validate(&self) -> Result<(), &'static str> {
-        if self.draft.name.trim().is_empty() {
-            Err("Give the contact a name.")
-        } else {
-            Ok(())
-        }
+    /// The draft to write, tidied, or why it cannot be saved yet.
+    pub fn finish(&self) -> Result<CoreContactDraft, String> {
+        let draft = tidied(self.draft.clone());
+        check(&draft)?;
+        Ok(draft)
     }
 }
 
-fn preview_of(id: &str, draft: &CoreContactDraft) -> Result<CoreContact, String> {
-    let now = jiff::Timestamp::now().to_string();
-    sealbook_core::contact_write(draft, &now)
-        .map(|raw| sealbook_core::contact_parse(id, &raw))
-        .map_err(|error| error.to_string())
+/// The draft as a card without a write and read back, which would drop the
+/// blank rows the form is showing.
+fn preview_of(id: &str, draft: &CoreContactDraft) -> CoreContact {
+    let name = draft.name.trim();
+    CoreContact {
+        id: id.to_string(),
+        name: draft.name.clone(),
+        display_name: if name.is_empty() {
+            "New contact".into()
+        } else {
+            name.to_string()
+        },
+        nickname: draft.nickname.clone(),
+        pronouns: draft.pronouns.clone(),
+        emails: draft.emails.clone(),
+        phones: draft.phones.clone(),
+        addresses: draft.addresses.clone(),
+        work: draft.work.clone(),
+        dates: draft.dates.clone(),
+        socials: draft.socials.clone(),
+        notes: draft.notes.clone(),
+        avatar: draft.avatar.clone(),
+        profile: draft.profile.clone(),
+        attachments: draft.attachments.clone(),
+        address_book_id: draft.address_book_id.clone(),
+        archived: draft.archived,
+        created_at: draft.created_at.clone(),
+        updated_at: None,
+        trashed_at: None,
+        readable: true,
+        raw: draft.raw.clone().unwrap_or_default(),
+    }
 }
 
 /// The card moved into or out of the archive; its book is kept so restoring puts it back.
@@ -889,12 +1033,6 @@ mod tests {
         assert_eq!(Relation::parse("friends"), Some(Relation::Friends));
         assert_eq!(Relation::parse("enemies"), None);
     }
-    /// The draft one edit of `card` would write, `None` when it changes nothing.
-    fn change(card: &CoreContact, edit: &Change) -> Result<Option<CoreContactDraft>, String> {
-        let mut draft = card.draft();
-        apply_change(&mut draft, edit)?;
-        Ok((draft != card.draft()).then_some(draft))
-    }
 
     fn rich_card() -> CoreContact {
         contact_parse(
@@ -906,6 +1044,13 @@ mod tests {
             })
             .to_string(),
         )
+    }
+
+    fn text(field: &str, value: &str) -> Change {
+        Change::Text {
+            field: field.into(),
+            value: value.into(),
+        }
     }
 
     fn entry(section: Section, index: usize, field: &str, value: &str) -> Change {
@@ -923,6 +1068,22 @@ mod tests {
             first: first.into(),
             second: second.into(),
         }
+    }
+
+    fn kind(section: Section, index: usize, kind: &str) -> Change {
+        Change::Kind {
+            section,
+            index,
+            kind: kind.into(),
+        }
+    }
+
+    fn session(changes: &[Change]) -> Editing {
+        let mut session = Editing::open(&rich_card());
+        for change in changes {
+            session.apply(change).unwrap();
+        }
+        session
     }
 
     #[test]
@@ -944,248 +1105,270 @@ mod tests {
     }
 
     #[test]
-    fn a_text_edit_sets_trims_and_clears() {
-        let card = rich_card();
-        let text = |field: &str, value: &str| Change::Text {
-            field: field.into(),
-            value: value.into(),
-        };
-        let draft = change(&card, &text("nickname", "  Ad ")).unwrap().unwrap();
-        assert_eq!(draft.nickname.as_deref(), Some("Ad"));
-        let draft = change(&card, &text("notes", "line one\n\nline two\n"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(draft.notes.as_deref(), Some("line one\n\nline two"));
-        assert!(change(&card, &text("name", "  ")).is_err());
-        assert!(change(&card, &text("name", "Ada")).unwrap().is_none());
-        assert!(change(&card, &text("pronouns", "")).unwrap().is_none());
+    fn typing_keeps_what_was_typed_and_save_trims_it() {
+        let session = session(&[
+            text("nickname", "  Ad "),
+            text("notes", "line one\n\nline two\n"),
+            text("pronouns", ""),
+        ]);
+        assert_eq!(session.draft.nickname.as_deref(), Some("  Ad "));
+        assert_eq!(session.draft.pronouns, None);
+        let saved = session.finish().unwrap();
+        assert_eq!(saved.nickname.as_deref(), Some("Ad"));
+        assert_eq!(saved.notes.as_deref(), Some("line one\n\nline two"));
     }
 
     #[test]
-    fn editing_an_email_keeps_the_others_and_refuses_a_bad_one() {
-        let mut draft = rich_card().draft();
-        draft.emails.push(CoreContactChannel {
-            kind: CoreChannelKind::Work,
-            label: None,
-            value: "ada@work.example".into(),
-            extra: None,
-        });
-        let card = contact_parse(
-            "ada",
-            &sealbook_core::contact_write(&draft, "2026-01-01T00:00:00Z").unwrap(),
-        );
-        let edited = change(&card, &entry(Section::Email, 1, "value", "a@new.example"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(edited.emails[0].value, "ada@old.example");
-        assert_eq!(edited.emails[1].value, "a@new.example");
-        assert_eq!(edited.emails[1].kind, CoreChannelKind::Work);
-        assert!(change(&card, &entry(Section::Email, 1, "value", "nope")).is_err());
-        let emptied = change(&card, &entry(Section::Email, 0, "value", " "))
-            .unwrap()
-            .unwrap();
-        assert_eq!(emptied.emails.len(), 1);
-        assert_eq!(emptied.emails[0].value, "ada@work.example");
+    fn a_cleared_name_is_kept_while_typing_and_refused_on_save() {
+        let mut session = session(&[text("name", "  ")]);
+        assert_eq!(session.draft.name, "  ");
+        assert_eq!(session.preview.display_name, "New contact");
+        assert_eq!(session.finish().unwrap_err(), "Give the contact a name.");
+        session.apply(&text("name", " Grace ")).unwrap();
+        assert_eq!(session.finish().unwrap().name, "Grace");
     }
 
     #[test]
-    fn adding_and_removing_entries() {
-        let card = rich_card();
-        let added = change(&card, &add(Section::Phone, "0999", ""))
-            .unwrap()
-            .unwrap();
-        assert_eq!(added.phones.len(), 2);
-        assert_eq!(added.phones[1].kind, CoreChannelKind::Mobile);
-        assert!(change(&card, &add(Section::Email, "no-at", "")).is_err());
-        assert!(change(&card, &add(Section::Phone, " ", " "))
-            .unwrap()
-            .is_none());
-
-        let work = change(&card, &add(Section::Work, "Acme", "Engineer"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(work.work[0].organization, "Acme");
-        assert_eq!(work.work[0].title.as_deref(), Some("Engineer"));
-
-        let removed = change(
-            &card,
-            &Change::Remove {
-                section: Section::Phone,
-                index: 0,
-            },
-        )
-        .unwrap()
-        .unwrap();
-        assert!(removed.phones.is_empty());
-        assert!(change(
-            &card,
-            &Change::Remove {
-                section: Section::Phone,
-                index: 5
-            }
-        )
-        .unwrap()
-        .is_none());
+    fn a_cleared_row_stays_in_the_form_and_is_dropped_on_save() {
+        let session = session(&[entry(Section::Email, 0, "value", "")]);
+        assert_eq!(session.draft.emails.len(), 1);
+        assert_eq!(session.preview.emails.len(), 1);
+        assert!(session.finish().unwrap().emails.is_empty());
     }
 
     #[test]
-    fn dates_take_a_stock_or_custom_label_and_must_parse() {
-        let card = rich_card();
-        let birthday = change(&card, &add(Section::Date, "Birthday", "1990-04-02"))
-            .unwrap()
+    fn add_makes_a_blank_row_which_save_drops_unless_filled() {
+        let mut session = session(&[
+            add(Section::Email, "", ""),
+            add(Section::Address, "", ""),
+            add(Section::Address, "", ""),
+            add(Section::Work, "", ""),
+            add(Section::Date, "", ""),
+            add(Section::Social, "", ""),
+            add(Section::Interest, "", ""),
+            add(Section::Pet, "", ""),
+            add(Section::Custom, "", ""),
+        ]);
+        assert_eq!(session.draft.emails.len(), 2);
+        assert_eq!(session.draft.emails[1].kind, CoreChannelKind::Home);
+        assert_eq!(session.draft.addresses[0].kind, CoreChannelKind::Home);
+        assert_eq!(session.draft.addresses[1].kind, CoreChannelKind::Work);
+        assert_eq!(session.draft.dates[0].kind, CoreContactDateKind::Birthday);
+        let saved = session.finish().unwrap();
+        assert_eq!(saved.emails.len(), 1);
+        assert!(saved.addresses.is_empty() && saved.work.is_empty() && saved.dates.is_empty());
+        assert!(saved.socials.is_empty());
+        assert!(saved.profile.is_none());
+
+        session
+            .apply(&entry(Section::Address, 1, "locality", " Leeds "))
             .unwrap();
-        assert_eq!(birthday.dates[0].kind, CoreContactDateKind::Birthday);
-        assert!(birthday.dates[0].label.is_none());
-        let custom = change(&card, &add(Section::Date, "Met", "2019-06"))
-            .unwrap()
+        session
+            .apply(&entry(Section::Social, 0, "handle", "@ada"))
             .unwrap();
-        assert_eq!(custom.dates[0].kind, CoreContactDateKind::Custom);
-        assert_eq!(custom.dates[0].label.as_deref(), Some("Met"));
-        assert!(change(&card, &add(Section::Date, "Birthday", "April")).is_err());
+        session
+            .apply(&entry(Section::Interest, 0, "value", "Chess"))
+            .unwrap();
+        let saved = session.finish().unwrap();
+        assert_eq!(saved.addresses.len(), 1);
+        assert_eq!(saved.addresses[0].locality.as_deref(), Some("Leeds"));
+        assert_eq!(saved.addresses[0].kind, CoreChannelKind::Work);
+        assert_eq!(saved.socials[0].handle, "@ada");
+        assert_eq!(saved.profile.unwrap().interests, ["Chess"]);
     }
 
     #[test]
-    fn an_address_drops_out_once_every_line_is_cleared() {
-        let card = rich_card();
-        let with = change(&card, &add(Section::Address, "1 High St", ""))
-            .unwrap()
-            .unwrap();
-        let card = contact_parse(
-            "ada",
-            &sealbook_core::contact_write(&with, "2026-01-01T00:00:00Z").unwrap(),
-        );
-        let city = change(&card, &entry(Section::Address, 0, "locality", "Leeds"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(city.addresses[0].locality.as_deref(), Some("Leeds"));
-        assert_eq!(city.addresses[0].street1.as_deref(), Some("1 High St"));
-        let cleared = change(&card, &entry(Section::Address, 0, "street1", ""))
-            .unwrap()
-            .unwrap();
-        assert!(cleared.addresses.is_empty());
-    }
-
-    #[test]
-    fn cycling_a_kind_steps_and_wraps() {
-        let card = rich_card();
-        let cycle = |card: &CoreContact| {
-            change(
-                card,
-                &Change::CycleKind {
-                    section: Section::Email,
-                    index: 0,
-                },
-            )
-            .unwrap()
-            .unwrap()
-        };
-        let first = cycle(&card);
-        assert_eq!(first.emails[0].kind, CoreChannelKind::Work);
+    fn add_can_fill_in_the_leading_fields() {
+        let session = session(&[
+            add(Section::Phone, "0999", ""),
+            add(Section::Work, "Acme", "Engineer"),
+            add(Section::Date, "Met", "2019-06"),
+            add(Section::Food, "Olives", "dislike"),
+        ]);
+        let saved = session.finish().unwrap();
+        assert_eq!(saved.phones[1].value, "0999");
+        assert_eq!(saved.phones[1].kind, CoreChannelKind::Mobile);
+        assert_eq!(saved.work[0].title.as_deref(), Some("Engineer"));
+        assert_eq!(saved.dates[0].kind, CoreContactDateKind::Custom);
+        assert_eq!(saved.dates[0].label.as_deref(), Some("Met"));
         assert_eq!(
-            next_channel_kind(CoreChannelKind::Work),
-            CoreChannelKind::Mobile
-        );
-        assert_eq!(
-            next_channel_kind(CoreChannelKind::Mobile),
-            CoreChannelKind::Home
-        );
-        assert_eq!(
-            next_date_kind(CoreContactDateKind::Custom),
-            CoreContactDateKind::Birthday
+            saved.profile.unwrap().food[0].polarity,
+            CoreFoodPolarity::Dislike
         );
     }
 
     #[test]
-    fn profile_entries_add_edit_cycle_and_remove() {
-        let card = rich_card();
-        let with = |card: &CoreContact, edit: Change| {
-            let draft = change(card, &edit).unwrap().unwrap();
-            contact_parse(
-                "ada",
-                &sealbook_core::contact_write(&draft, "2026-01-01T00:00:00Z").unwrap(),
-            )
-        };
-        let card = with(&card, add(Section::Food, "Olives", "dislike"));
-        let profile = card.profile.clone().unwrap();
-        assert_eq!(profile.food[0].polarity, CoreFoodPolarity::Dislike);
-        let card = with(
-            &card,
-            Change::CycleKind {
-                section: Section::Food,
-                index: 0,
-            },
-        );
-        assert_eq!(
-            card.profile.clone().unwrap().food[0].polarity,
-            CoreFoodPolarity::Like
-        );
+    fn save_names_the_first_bad_email_or_date() {
+        let bad_email = session(&[add(Section::Email, "nope", "")]);
+        assert!(bad_email.finish().unwrap_err().contains("nope"));
+        let bad_date = session(&[add(Section::Date, "Birthday", "April")]);
+        assert!(bad_date.finish().unwrap_err().contains("April"));
+        let bad_start = session(&[
+            add(Section::Work, "Acme", ""),
+            entry(Section::Work, 0, "start", "spring"),
+        ]);
+        assert!(bad_start.finish().unwrap_err().contains("spring"));
+        let bad_event = session(&[add(Section::Event, "Moved", "soon")]);
+        assert!(bad_event.finish().unwrap_err().contains("soon"));
+        // A bad date on a row Save drops is no reason to refuse it.
+        let dropped = session(&[
+            add(Section::Work, "", ""),
+            entry(Section::Work, 0, "start", "spring"),
+        ]);
+        assert!(dropped.finish().is_ok());
+    }
 
-        let card = with(&card, add(Section::Relationship, "Sam", "Partner"));
-        assert!(card.profile.clone().unwrap().relationships[0].current);
-        let card = with(&card, entry(Section::Relationship, 0, "end", "2020-05"));
-        let item = card.profile.clone().unwrap().relationships[0].clone();
-        assert_eq!(item.end.as_deref(), Some("2020-05"));
-        assert!(!item.current);
-        assert!(change(&card, &entry(Section::Relationship, 0, "start", "soon")).is_err());
-
-        let card = with(&card, add(Section::Event, "Moved to Leeds", "2019"));
+    #[test]
+    fn kinds_are_set_by_name_and_a_custom_label_goes_with_its_kind() {
+        let mut session = session(&[
+            kind(Section::Email, 0, "custom"),
+            entry(Section::Email, 0, "label", "Club"),
+        ]);
         assert_eq!(
-            card.profile.clone().unwrap().timeline[0].date.as_deref(),
-            Some("2019")
+            session.finish().unwrap().emails[0].label.as_deref(),
+            Some("Club")
         );
-        let card = with(&card, add(Section::Pet, "Rex", "dog"));
-        let card = with(&card, add(Section::Interest, "Chess", ""));
-        let card = with(&card, add(Section::Custom, "Allergies", "Nuts"));
-        let card = with(
-            &card,
-            Change::Text {
-                field: "how_we_met".into(),
-                value: "At uni".into(),
-            },
+        session.apply(&kind(Section::Email, 0, "work")).unwrap();
+        let saved = session.finish().unwrap();
+        assert_eq!(saved.emails[0].kind, CoreChannelKind::Work);
+        assert_eq!(saved.emails[0].label, None);
+
+        assert!(session.apply(&kind(Section::Email, 0, "pager")).is_err());
+        assert!(session.apply(&kind(Section::Address, 0, "work")).is_err());
+        session
+            .apply(&add(Section::Address, "1 High St", ""))
+            .unwrap();
+        assert!(session.apply(&kind(Section::Address, 0, "mobile")).is_err());
+        session.apply(&kind(Section::Address, 0, "work")).unwrap();
+        assert_eq!(session.draft.addresses[0].kind, CoreChannelKind::Work);
+
+        session.apply(&add(Section::Date, "", "1990")).unwrap();
+        session
+            .apply(&kind(Section::Date, 0, "anniversary"))
+            .unwrap();
+        assert_eq!(
+            session.draft.dates[0].kind,
+            CoreContactDateKind::Anniversary
         );
-        let profile = card.profile.clone().unwrap();
+        session.apply(&add(Section::Food, "Figs", "")).unwrap();
+        session.apply(&kind(Section::Food, 0, "dislike")).unwrap();
+        assert_eq!(
+            session.draft.profile.as_ref().unwrap().food[0].polarity,
+            CoreFoodPolarity::Dislike
+        );
+    }
+
+    #[test]
+    fn workplaces_and_addresses_carry_dates_and_marking_one_current_drops_its_end() {
+        let mut session = session(&[
+            add(Section::Work, "Acme", "Engineer"),
+            add(Section::Address, "1 High St", ""),
+            entry(Section::Work, 0, "start", "2019-03"),
+            entry(Section::Work, 0, "end", "2022"),
+            entry(Section::Work, 0, "note", " Night shift "),
+        ]);
+        let work = &session.finish().unwrap().work[0];
+        assert_eq!(
+            (
+                work.start.as_deref(),
+                work.end.as_deref(),
+                work.note.as_deref()
+            ),
+            (Some("2019-03"), Some("2022"), Some("Night shift"))
+        );
+        let current = |section| Change::ToggleCurrent { section, index: 0 };
+        session.apply(&current(Section::Work)).unwrap();
+        assert!(session.draft.work[0].current);
+        assert_eq!(session.draft.work[0].end, None);
+        // Giving an end again finishes it.
+        session
+            .apply(&entry(Section::Work, 0, "end", "2023"))
+            .unwrap();
+        assert!(!session.draft.work[0].current);
+
+        session
+            .apply(&entry(Section::Address, 0, "end", "2024-06"))
+            .unwrap();
+        session.apply(&current(Section::Address)).unwrap();
+        assert!(session.draft.addresses[0].current);
+        assert_eq!(session.draft.addresses[0].end, None);
+        // A date alone does not keep an address whose lines are all cleared.
+        session
+            .apply(&entry(Section::Address, 0, "start", "2020"))
+            .unwrap();
+        session
+            .apply(&entry(Section::Address, 0, "street1", ""))
+            .unwrap();
+        assert!(session.finish().unwrap().addresses.is_empty());
+    }
+
+    #[test]
+    fn profile_entries_add_edit_and_remove() {
+        let mut session = session(&[
+            add(Section::Relationship, "Sam", "Partner"),
+            entry(Section::Relationship, 0, "end", "2020-05"),
+            add(Section::Event, "Moved to Leeds", "2019"),
+            add(Section::Pet, "Rex", "dog"),
+            add(Section::Interest, "Chess", ""),
+            add(Section::Music, "", ""),
+            add(Section::Custom, "Allergies", "Nuts\n"),
+            text("how_we_met", "At uni\n"),
+        ]);
+        let profile = session.finish().unwrap().profile.unwrap();
         assert_eq!(profile.how_we_met.as_deref(), Some("At uni"));
         assert_eq!(profile.interests, ["Chess"]);
+        assert!(profile.music.is_empty());
         assert_eq!(profile.pets[0].species.as_deref(), Some("dog"));
         assert_eq!(profile.custom[0].text, "Nuts");
+        assert_eq!(profile.timeline[0].date.as_deref(), Some("2019"));
+        let item = &profile.relationships[0];
+        assert_eq!(item.end.as_deref(), Some("2020-05"));
+        assert!(!item.current);
 
-        let card = with(&card, entry(Section::Interest, 0, "value", ""));
-        assert!(card.profile.unwrap().interests.is_empty());
+        session
+            .apply(&Change::Remove {
+                section: Section::Pet,
+                index: 0,
+            })
+            .unwrap();
+        assert!(session.draft.profile.as_ref().unwrap().pets.is_empty());
+        // Removing past the end changes nothing.
+        let before = session.draft.clone();
+        session
+            .apply(&Change::Remove {
+                section: Section::Pet,
+                index: 5,
+            })
+            .unwrap();
+        assert_eq!(session.draft, before);
     }
 
     #[test]
-    fn touching_a_missing_profile_does_not_invent_one() {
-        let card = rich_card();
-        assert!(change(
-            &card,
-            &Change::Remove {
-                section: Section::Pet,
-                index: 0
-            }
-        )
-        .unwrap()
-        .is_none());
+    fn touching_a_missing_profile_does_not_save_one() {
+        let session = session(&[Change::Remove {
+            section: Section::Pet,
+            index: 0,
+        }]);
+        assert!(session.finish().unwrap().profile.is_none());
     }
 
     #[test]
     fn an_editing_session_keeps_draft_and_preview_together_and_refuses_bad_edits() {
-        let mut session = Editing::create("new", "home").unwrap();
-        assert!(session.validate().is_err());
-        let text = |field: &str, value: &str| Change::Text {
-            field: field.into(),
-            value: value.into(),
-        };
+        let mut session = Editing::create("new", "home");
+        assert!(session.finish().is_err());
         session.apply(&text("name", " Grace ")).unwrap();
         session
             .apply(&add(Section::Email, "g@example.com", ""))
             .unwrap();
-        assert!(session.validate().is_ok());
-        assert_eq!(session.preview.name, "Grace");
+        assert_eq!(session.preview.display_name, "Grace");
         assert_eq!(session.preview.emails[0].value, "g@example.com");
         assert_eq!(session.preview.address_book_id, "home");
 
         let before = session.draft.clone();
-        assert!(session.apply(&add(Section::Email, "nope", "")).is_err());
+        assert!(session
+            .apply(&entry(Section::Email, 4, "value", "x"))
+            .is_err());
+        assert!(session.apply(&text("colour", "red")).is_err());
         assert_eq!(session.draft, before);
 
         session.apply(&Change::Book("work".into())).unwrap();
@@ -1196,23 +1379,17 @@ mod tests {
         assert!(session.preview.avatar.is_some());
         session.apply(&Change::Avatar(None)).unwrap();
         assert!(session.preview.avatar.is_none());
+        let saved = session.finish().unwrap();
+        assert_eq!(saved.name, "Grace");
+        assert_eq!(saved.address_book_id, "work");
     }
 
     #[test]
-    fn opening_a_card_starts_from_its_own_draft() {
+    fn opening_a_card_starts_from_its_own_draft_and_saves_it_unchanged() {
         let card = rich_card();
-        let session = Editing::open(&card).unwrap();
+        let session = Editing::open(&card);
         assert!(!session.is_new);
         assert_eq!(session.draft, card.draft());
-    }
-
-    #[test]
-    fn socials_need_a_handle_and_disappear_without_one() {
-        let card = rich_card();
-        assert!(change(&card, &add(Section::Social, "Mastodon", "")).is_err());
-        let added = change(&card, &add(Section::Social, "Mastodon", "@ada"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(added.socials[0].platform, "Mastodon");
+        assert_eq!(session.finish().unwrap(), card.draft());
     }
 }

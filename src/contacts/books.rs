@@ -2,6 +2,34 @@
 
 use sealbook_core::{default_address_book_id, CoreAddressBook, CoreAddressBookDraft};
 
+/// The colours a book can be given, as sealbook-web's `COLLECTION_PALETTE`:
+/// light, base and deep shades of eleven hues, one row per shade. The base row
+/// holds the tones core falls back to, so an uncoloured book's tone is a swatch.
+pub const PALETTE: [[&str; 11]; 3] = [
+    [
+        "#f7a8b8", "#ffc199", "#f2d29b", "#c3e88d", "#a8eadb", "#b4e5ff", "#b4c8fb", "#c8c7fb",
+        "#d7c4fb", "#f5b8e6", "#c0caf5",
+    ],
+    [
+        "#f7768e", "#ff9e64", "#e0af68", "#9ece6a", "#73daca", "#7dcfff", "#7aa2f7", "#9d9cf7",
+        "#bb9af7", "#f08fcf", "#a9b1d6",
+    ],
+    [
+        "#c95a6e", "#d27b45", "#b4884b", "#78a44e", "#4fae9f", "#58a3d4", "#5a7fcf", "#7473cf",
+        "#9377cf", "#c06aa6", "#787c99",
+    ],
+];
+
+/// The colour to store after the editor closes on `picked`: none when it is
+/// what the book already shows, so opening and saving never pins a derived tone.
+pub fn chosen_colour(book: Option<&CoreAddressBook>, id: &str, picked: &str) -> Option<String> {
+    let shown = book
+        .and_then(|book| book.color.clone())
+        .unwrap_or_else(|| sealbook_core::address_book_tone(id, None));
+    let picked = picked.trim().to_lowercase();
+    (!picked.is_empty() && picked != shown.to_lowercase()).then_some(picked)
+}
+
 pub fn validate_name(name: &str) -> Result<(), &'static str> {
     if name.trim().is_empty() {
         Err("Give the address book a name.")
@@ -51,6 +79,29 @@ mod tests {
     use sealbook_core::address_book_parse;
 
     use super::*;
+
+    #[test]
+    fn the_palette_is_hex_and_holds_every_derived_tone() {
+        let all: Vec<&str> = PALETTE.iter().flatten().copied().collect();
+        assert!(all
+            .iter()
+            .all(|hex| hex.len() == 7 && u32::from_str_radix(&hex[1..], 16).is_ok()));
+        for id in ["a", "b", "work", "00000000-0000-0000-0000-000000000001"] {
+            let tone = sealbook_core::address_book_tone(id, None);
+            assert!(PALETTE[1].contains(&tone.as_str()), "{tone}");
+        }
+    }
+
+    #[test]
+    fn keeping_the_shown_colour_stores_nothing() {
+        let tone = sealbook_core::address_book_tone("work", None);
+        assert_eq!(chosen_colour(None, "work", &tone), None);
+        assert_eq!(chosen_colour(None, "work", ""), None);
+        assert_eq!(
+            chosen_colour(None, "work", "#C95A6E"),
+            Some("#c95a6e".into())
+        );
+    }
 
     #[test]
     fn a_name_is_required() {

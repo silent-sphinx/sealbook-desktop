@@ -1,0 +1,704 @@
+import { Theme } from "../theme.slint";
+import { ContactsBridge } from "../globals/contacts.slint";
+import { ChannelRow } from "../models.slint";
+import { FormSection, FieldLabel, FormInput, KindSelect, ValueRow, EntryCard, DateRangeFields } from "form-controls.slint";
+
+// The contact form the detail pane shows while a card is being edited or made, laid out as sealbook-web's ContactForm.
+// Every field reports each keystroke to the draft; nothing reaches the vault until Save.
+
+component ChannelList inherits VerticalLayout {
+    in property <[ChannelRow]> rows;
+    in property <string> section;
+    in property <string> noun;
+
+    spacing: 8px;
+    for row[index] in root.rows: ValueRow {
+        remove => {
+            ContactsBridge.remove-entry(root.section, index);
+        }
+        KindSelect {
+            width: 112px;
+            text: row.kind == "custom" ? "Custom" : row.label;
+            items: [{ label: "Work" }, { label: "Home" }, { label: "Mobile" }, { label: "Custom" }];
+            keys: ["work", "home", "mobile", "custom"];
+            chosen(kind) => {
+                ContactsBridge.set-kind(root.section, index, kind);
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            FormInput {
+                value: row.value;
+                placeholder: root.noun;
+                edited(text) => {
+                    ContactsBridge.edit-entry(root.section, index, "value", text);
+                }
+            }
+            if row.kind == "custom": FormInput {
+                pill: "Label";
+                value: row.custom-label;
+                edited(text) => {
+                    ContactsBridge.edit-entry(root.section, index, "label", text);
+                }
+            }
+        }
+    }
+}
+
+// Who they are: the address book, the name, the nickname and pronouns.
+component IdentitySection inherits FormSection {
+    title: "Identity";
+    first: true;
+    addable: false;
+
+    VerticalLayout {
+        spacing: 12px;
+        VerticalLayout {
+            spacing: 6px;
+            FieldLabel {
+                text: "Address book";
+            }
+            KindSelect {
+                text: ContactsBridge.detail.book-name;
+                items: ContactsBridge.book-choices;
+                keys: ContactsBridge.book-choice-ids;
+                chosen(id) => {
+                    ContactsBridge.choose-book(id);
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 6px;
+            FieldLabel {
+                text: "Full name";
+            }
+            FormInput {
+                value: ContactsBridge.detail.full-name;
+                edited(text) => {
+                    ContactsBridge.edit-text("name", text);
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 6px;
+                FieldLabel {
+                    text: "Nickname";
+                }
+                FormInput {
+                    value: ContactsBridge.detail.nickname;
+                    edited(text) => {
+                        ContactsBridge.edit-text("nickname", text);
+                    }
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 6px;
+                FieldLabel {
+                    text: "Pronouns";
+                }
+                FormInput {
+                    value: ContactsBridge.detail.pronouns;
+                    placeholder: "e.g. they/them";
+                    edited(text) => {
+                        ContactsBridge.edit-text("pronouns", text);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// How to reach them: emails, phones and social profiles.
+component ReachSections inherits VerticalLayout {
+    FormSection {
+        title: "Emails";
+        add => {
+            ContactsBridge.add-entry("email", "", "");
+        }
+        if ContactsBridge.emails.length > 0: ChannelList {
+            rows: ContactsBridge.emails;
+            section: "email";
+            noun: "Email";
+        }
+    }
+    FormSection {
+        title: "Phones";
+        add => {
+            ContactsBridge.add-entry("phone", "", "");
+        }
+        if ContactsBridge.phones.length > 0: ChannelList {
+            rows: ContactsBridge.phones;
+            section: "phone";
+            noun: "Phone";
+        }
+    }
+    FormSection {
+        title: "Social profiles";
+        add => {
+            ContactsBridge.add-entry("social", "", "");
+        }
+        if ContactsBridge.socials.length > 0: VerticalLayout {
+            spacing: 8px;
+            for row[index] in ContactsBridge.socials: ValueRow {
+                remove => {
+                    ContactsBridge.remove-entry("social", index);
+                }
+                FormInput {
+                    width: 112px;
+                    value: row.platform;
+                    placeholder: "Platform";
+                    edited(text) => {
+                        ContactsBridge.edit-entry("social", index, "platform", text);
+                    }
+                }
+                FormInput {
+                    horizontal-stretch: 1;
+                    value: row.handle;
+                    placeholder: "Username or handle";
+                    edited(text) => {
+                        ContactsBridge.edit-entry("social", index, "handle", text);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Where they live, the dates that matter, where they work, and the notes. Without detailed contacts only ongoing workplaces and addresses are listed; finished ones stay on the card.
+component DetailSections inherits VerticalLayout {
+    in property <bool> first;
+
+    FormSection {
+        title: "Addresses";
+        first: root.first;
+        add => {
+            ContactsBridge.add-entry("address", "", "");
+        }
+        if ContactsBridge.addresses.length > 0: VerticalLayout {
+            spacing: 8px;
+            for row in ContactsBridge.addresses: EntryCard {
+                remove => {
+                    ContactsBridge.remove-entry("address", row.index);
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    KindSelect {
+                        width: 112px;
+                        text: row.kind == "custom" ? "Custom" : row.label;
+                        items: [{ label: "Home" }, { label: "Work" }, { label: "Custom" }];
+                        keys: ["home", "work", "custom"];
+                        chosen(kind) => {
+                            ContactsBridge.set-kind("address", row.index, kind);
+                        }
+                    }
+                    if row.kind == "custom": FormInput {
+                        horizontal-stretch: 1;
+                        pill: "Label";
+                        value: row.custom-label;
+                        edited(text) => {
+                            ContactsBridge.edit-entry("address", row.index, "label", text);
+                        }
+                    }
+                }
+                FormInput {
+                    pill: "Street";
+                    value: row.street1;
+                    edited(text) => {
+                        ContactsBridge.edit-entry("address", row.index, "street1", text);
+                    }
+                }
+                FormInput {
+                    pill: "Line 2";
+                    value: row.street2;
+                    edited(text) => {
+                        ContactsBridge.edit-entry("address", row.index, "street2", text);
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    FormInput {
+                        horizontal-stretch: 1;
+                        pill: "City";
+                        value: row.locality;
+                        edited(text) => {
+                            ContactsBridge.edit-entry("address", row.index, "locality", text);
+                        }
+                    }
+                    FormInput {
+                        horizontal-stretch: 1;
+                        pill: "Region";
+                        value: row.region;
+                        edited(text) => {
+                            ContactsBridge.edit-entry("address", row.index, "region", text);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    FormInput {
+                        horizontal-stretch: 1;
+                        pill: "Postcode";
+                        value: row.postcode;
+                        edited(text) => {
+                            ContactsBridge.edit-entry("address", row.index, "postcode", text);
+                        }
+                    }
+                    FormInput {
+                        horizontal-stretch: 1;
+                        pill: "Country";
+                        value: row.country;
+                        edited(text) => {
+                            ContactsBridge.edit-entry("address", row.index, "country", text);
+                        }
+                    }
+                }
+                if ContactsBridge.detailed: DateRangeFields {
+                    section: "address";
+                    index: row.index;
+                    start-date: row.start;
+                    end-date: row.end;
+                    current: row.current;
+                    start-label: "Moved in";
+                    end-label: "Departed";
+                    current-label: "Current address";
+                }
+            }
+        }
+    }
+
+    FormSection {
+        title: "Dates";
+        add => {
+            ContactsBridge.add-entry("date", "", "");
+        }
+        if ContactsBridge.dates.length > 0: VerticalLayout {
+            spacing: 8px;
+            for row[index] in ContactsBridge.dates: ValueRow {
+                remove => {
+                    ContactsBridge.remove-entry("date", index);
+                }
+                KindSelect {
+                    width: 112px;
+                    text: row.custom ? "Custom" : row.label;
+                    items: [{ label: "Birthday" }, { label: "Anniversary" }, { label: "Custom" }];
+                    keys: ["birthday", "anniversary", "custom"];
+                    chosen(kind) => {
+                        ContactsBridge.set-kind("date", index, kind);
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 8px;
+                    FormInput {
+                        value: row.value;
+                        placeholder: "YYYY-MM-DD";
+                        edited(text) => {
+                            ContactsBridge.edit-entry("date", index, "value", text);
+                        }
+                    }
+                    if row.custom: FormInput {
+                        pill: "Label";
+                        value: row.label;
+                        placeholder: "e.g. Graduation";
+                        edited(text) => {
+                            ContactsBridge.edit-entry("date", index, "label", text);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    FormSection {
+        title: "Workplace";
+        add => {
+            ContactsBridge.add-entry("work", "", "");
+        }
+        if ContactsBridge.work.length > 0: VerticalLayout {
+            spacing: 8px;
+            for row in ContactsBridge.work: EntryCard {
+                remove => {
+                    ContactsBridge.remove-entry("work", row.index);
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    FormInput {
+                        horizontal-stretch: 1;
+                        pill: "Org";
+                        value: row.organisation;
+                        placeholder: "Workplace";
+                        edited(text) => {
+                            ContactsBridge.edit-entry("work", row.index, "organisation", text);
+                        }
+                    }
+                    FormInput {
+                        horizontal-stretch: 1;
+                        pill: "Role";
+                        value: row.title;
+                        placeholder: "Occupation";
+                        edited(text) => {
+                            ContactsBridge.edit-entry("work", row.index, "title", text);
+                        }
+                    }
+                }
+                if ContactsBridge.detailed: DateRangeFields {
+                    section: "work";
+                    index: row.index;
+                    start-date: row.start;
+                    end-date: row.end;
+                    current: row.current;
+                    current-label: "Current workplace";
+                }
+                if ContactsBridge.detailed: FormInput {
+                    pill: "Note";
+                    value: row.note;
+                    placeholder: "Optional";
+                    edited(text) => {
+                        ContactsBridge.edit-entry("work", row.index, "note", text);
+                    }
+                }
+            }
+        }
+    }
+
+    FormSection {
+        title: "Notes";
+        addable: false;
+        FormInput {
+            multiline: true;
+            min-lines-height: 96px;
+            value: ContactsBridge.detail.notes;
+            placeholder: "Add notes, context, or meeting reminders";
+            edited(text) => {
+                ContactsBridge.edit-text("notes", text);
+            }
+        }
+        if !ContactsBridge.detailed: Text {
+            text: "Keeping history on people? Turn on detailed contacts in Settings.";
+            color: Theme.mute;
+            font-size: Theme.text-2xs;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// A list of single values, such as interests: one field and a remove button each.
+component ValueList inherits VerticalLayout {
+    in property <[ChannelRow]> rows;
+    in property <string> section;
+    in property <string> placeholder;
+
+    spacing: 8px;
+    for row[index] in root.rows: ValueRow {
+        remove => {
+            ContactsBridge.remove-entry(root.section, index);
+        }
+        FormInput {
+            horizontal-stretch: 1;
+            value: row.value;
+            placeholder: root.placeholder;
+            edited(text) => {
+                ContactsBridge.edit-entry(root.section, index, "value", text);
+            }
+        }
+    }
+}
+
+// Detailed mode's profile: how they came into your life, what they like, who matters to them.
+component ProfileSections inherits VerticalLayout {
+    in property <bool> first;
+
+    FormSection {
+        title: "How we met";
+        first: root.first;
+        addable: false;
+        FormInput {
+            multiline: true;
+            value: ContactsBridge.detail.how-we-met;
+            placeholder: "Where you met, who introduced you, what you talked about";
+            edited(text) => {
+                ContactsBridge.edit-text("how_we_met", text);
+            }
+        }
+    }
+
+    FormSection {
+        title: "Interests";
+        add => {
+            ContactsBridge.add-entry("interest", "", "");
+        }
+        if ContactsBridge.interests.length > 0: ValueList {
+            rows: ContactsBridge.interests;
+            section: "interest";
+            placeholder: "e.g. Rock climbing";
+        }
+    }
+
+    FormSection {
+        title: "Music tastes";
+        add => {
+            ContactsBridge.add-entry("music", "", "");
+        }
+        if ContactsBridge.music.length > 0: ValueList {
+            rows: ContactsBridge.music;
+            section: "music";
+            placeholder: "e.g. Talking Heads";
+        }
+    }
+
+    FormSection {
+        title: "Food likes & dislikes";
+        add => {
+            ContactsBridge.add-entry("food", "", "");
+        }
+        if ContactsBridge.food.length > 0: VerticalLayout {
+            spacing: 8px;
+            for row[index] in ContactsBridge.food: ValueRow {
+                remove => {
+                    ContactsBridge.remove-entry("food", index);
+                }
+                KindSelect {
+                    width: 112px;
+                    text: row.label;
+                    items: [{ label: "Like" }, { label: "Dislike" }];
+                    keys: ["like", "dislike"];
+                    chosen(kind) => {
+                        ContactsBridge.set-kind("food", index, kind);
+                    }
+                }
+                FormInput {
+                    horizontal-stretch: 1;
+                    value: row.value;
+                    placeholder: "e.g. Olives";
+                    edited(text) => {
+                        ContactsBridge.edit-entry("food", index, "value", text);
+                    }
+                }
+            }
+        }
+    }
+
+    FormSection {
+        title: "Pets";
+        add => {
+            ContactsBridge.add-entry("pet", "", "");
+        }
+        if ContactsBridge.pets.length > 0: VerticalLayout {
+            spacing: 8px;
+            for row[index] in ContactsBridge.pets: EntryCard {
+                remove => {
+                    ContactsBridge.remove-entry("pet", index);
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    FormInput {
+                        horizontal-stretch: 1;
+                        pill: "Name";
+                        value: row.name;
+                        edited(text) => {
+                            ContactsBridge.edit-entry("pet", index, "name", text);
+                        }
+                    }
+                    FormInput {
+                        horizontal-stretch: 1;
+                        pill: "Kind";
+                        value: row.species;
+                        placeholder: "Dog, cat, tortoise";
+                        edited(text) => {
+                            ContactsBridge.edit-entry("pet", index, "species", text);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    FormSection {
+        title: "Relationship history";
+        add => {
+            ContactsBridge.add-entry("relationship", "", "");
+        }
+        if ContactsBridge.relationships.length > 0: VerticalLayout {
+            spacing: 8px;
+            for row[index] in ContactsBridge.relationships: EntryCard {
+                remove => {
+                    ContactsBridge.remove-entry("relationship", index);
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    FormInput {
+                        horizontal-stretch: 1;
+                        pill: "Name";
+                        value: row.name;
+                        placeholder: "Full name";
+                        edited(text) => {
+                            ContactsBridge.edit-entry("relationship", index, "name", text);
+                        }
+                    }
+                    FormInput {
+                        horizontal-stretch: 1;
+                        pill: "Status";
+                        value: row.kind;
+                        placeholder: "Partner, spouse, ex";
+                        edited(text) => {
+                            ContactsBridge.edit-entry("relationship", index, "kind", text);
+                        }
+                    }
+                }
+                DateRangeFields {
+                    section: "relationship";
+                    index: index;
+                    start-date: row.start;
+                    end-date: row.end;
+                    current: row.current;
+                }
+            }
+        }
+    }
+
+    FormSection {
+        title: "Life events";
+        add => {
+            ContactsBridge.add-entry("event", "", "");
+        }
+        if ContactsBridge.events.length > 0: VerticalLayout {
+            spacing: 8px;
+            for row[index] in ContactsBridge.events: EntryCard {
+                remove => {
+                    ContactsBridge.remove-entry("event", index);
+                }
+                FormInput {
+                    pill: "Event";
+                    value: row.title;
+                    placeholder: "What happened";
+                    edited(text) => {
+                        ContactsBridge.edit-entry("event", index, "title", text);
+                    }
+                }
+                FormInput {
+                    pill: "When";
+                    value: row.date;
+                    placeholder: "YYYY-MM-DD";
+                    edited(text) => {
+                        ContactsBridge.edit-entry("event", index, "date", text);
+                    }
+                }
+                FormInput {
+                    multiline: true;
+                    min-lines-height: 64px;
+                    value: row.description;
+                    placeholder: "Description (optional)";
+                    edited(text) => {
+                        ContactsBridge.edit-entry("event", index, "description", text);
+                    }
+                }
+            }
+        }
+    }
+
+    for row[index] in ContactsBridge.custom: FormSection {
+        title: "Custom section";
+        addable: false;
+        removable: true;
+        remove => {
+            ContactsBridge.remove-entry("custom", index);
+        }
+        FormInput {
+            pill: "Title";
+            value: row.title;
+            placeholder: "Section title";
+            edited(text) => {
+                ContactsBridge.edit-entry("custom", index, "title", text);
+            }
+        }
+        FormInput {
+            multiline: true;
+            value: row.text;
+            placeholder: "Anything you want to keep under this heading";
+            edited(text) => {
+                ContactsBridge.edit-entry("custom", index, "text", text);
+            }
+        }
+    }
+
+    // Custom sections stay on offer however many there are.
+    Rectangle {
+        height: 1px;
+        background: Theme.line;
+    }
+    HorizontalLayout {
+        padding-top: 12px;
+        alignment: start;
+        Rectangle {
+            height: 28px;
+            width: add-custom.preferred-width + 16px;
+            border-radius: Theme.radius-lg;
+            background: custom-touch.has-hover ? Theme.hover : transparent;
+            add-custom := Text {
+                x: 8px;
+                text: "+ Add custom section";
+                color: custom-touch.has-hover ? Theme.accent.brighter(0.15) : Theme.accent;
+                font-size: Theme.text-xs;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+            }
+            custom-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    ContactsBridge.add-entry("custom", "", "");
+                }
+            }
+        }
+    }
+}
+
+component MainColumn inherits VerticalLayout {
+    alignment: start;
+    IdentitySection { }
+    ReachSections { }
+    if ContactsBridge.detailed: DetailSections { }
+}
+
+component SecondColumn inherits VerticalLayout {
+    in property <bool> stacked;
+    alignment: start;
+    // Stacked under the first column, it continues it and so needs the rule a following section has.
+    if ContactsBridge.detailed: ProfileSections {
+        first: !root.stacked;
+    }
+    if !ContactsBridge.detailed: DetailSections {
+        first: !root.stacked;
+    }
+}
+
+// Two columns once the pane is wide enough for them, as the web form's container query does; one below that.
+export component ContactForm inherits VerticalLayout {
+    in property <length> available-width;
+    property <bool> wide: root.available-width >= 760px;
+
+    padding: 20px;
+    alignment: start;
+
+    if root.wide: HorizontalLayout {
+        spacing: 40px;
+        MainColumn {
+            width: (root.available-width - 40px - 40px) / 2;
+        }
+        SecondColumn {
+            horizontal-stretch: 1;
+            stacked: false;
+        }
+    }
+    if !root.wide: VerticalLayout {
+        MainColumn { }
+        SecondColumn {
+            stacked: true;
+        }
+    }
+}

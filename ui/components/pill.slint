@@ -4,21 +4,24 @@ import { Theme } from "../theme.slint";
 export component Pill inherits Rectangle {
     in property <string> text;
     in property <color> tone: Theme.accent;
+    // The list row's badge: shorter, smaller type.
+    in property <bool> small;
 
-    height: 24px;
+    height: root.small ? 20px : 24px;
     border-radius: Theme.radius-md;
     border-width: 1px;
     border-color: root.tone.with-alpha(0.22);
     background: root.tone.with-alpha(0.06);
 
     HorizontalLayout {
-        padding-left: 8px;
-        padding-right: 8px;
+        padding-left: root.small ? 6px : 8px;
+        padding-right: root.small ? 6px : 8px;
         Text {
             text: root.text;
             color: root.tone.mix(Theme.mute, 0.55);
-            font-size: Theme.text-sm;
+            font-size: root.small ? Theme.text-2xs : Theme.text-sm;
             vertical-alignment: center;
+            overflow: elide;
         }
     }
 }

@@ -110,6 +110,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = ViewState {
             view: View::Contacts,
             selected: Some(demo::START_CONTACT.into()),
+            // The demo shows everything a card can hold.
+            detailed: true,
             ..ViewState::default()
         };
         Controller::new(&ui, Source::Demo(demo::data()), None, None, state, dark)
@@ -170,6 +172,8 @@ fn drive_plan() -> Option<app::drive::Plan> {
             "shots" => app::drive::Mode::Shots,
             "tasks" => app::drive::Mode::Tasks,
             "bookmarks" => app::drive::Mode::Bookmarks,
+            "parity" => app::drive::Mode::Parity,
+            "network" => app::drive::Mode::Network,
             _ => app::drive::Mode::SignIn,
         },
         server: server.clone(),

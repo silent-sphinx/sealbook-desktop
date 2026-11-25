@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use base64::Engine;
 use slint::{
-    Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
+    Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
+    VecModel,
 };
 
 use sealbook_core::CoreContact;
@@ -16,12 +17,13 @@ use super::model::{
     self, AvatarData as Avatar, BookRow, ChannelData, ContactRowData, DetailData, LinkedData,
     Snapshot,
 };
+use super::network::{self, Frame, Graph};
 use crate::app::keyed_model::{sync_rows, KeyedModel};
 use crate::display::{avatar_colours, tone_on_surface, Rgb};
 use crate::{
-    AddressBookItem, AddressRow, AppWindow, AvatarData, ChannelRow, ContactDetail, ContactRow,
-    ContactsBridge, CustomRow, DateRow, EventRow, LinkedPerson, PetRow, RelationshipRow, SocialRow,
-    WorkRow,
+    AddressBookItem, AddressRow, AppWindow, AttachmentRow, AvatarData, ChannelRow, ContactDetail,
+    ContactRow, ContactsBridge, CustomRow, DateRow, EventRow, LinkedPerson, MenuItem,
+    NetworkLegend, NetworkNode, NetworkPath, PetRow, RelationshipRow, SocialRow, WorkRow,
 };
 
 /// `#rrggbb`, which is how a tone is stored. Anything else is a neutral grey, so
@@ -35,6 +37,11 @@ fn tone(hex: &str, dark: bool) -> Color {
         }
         _ => Color::from_rgb_u8(0x88, 0x88, 0x88),
     }
+}
+
+fn link_colour(kind: network::LinkKind, opacity: f64) -> Color {
+    let Rgb(r, g, b) = Rgb::from_hex(network::kind_colour(kind));
+    Color::from_argb_u8((opacity.clamp(0.0, 1.0) * 255.0).round() as u8, r, g, b)
 }
 
 /// Decodes a stored photo: a `data:` URI holding an SVG or a raster image.
@@ -117,6 +124,13 @@ fn contact_row(photos: &mut PhotoCache, row: &ContactRowData, dark: bool) -> Con
     ContactRow {
         id: row.id.as_str().into(),
         name: row.name.as_str().into(),
+        nickname: row.nickname.as_str().into(),
+        book_name: row.book_name.as_str().into(),
+        book_tone: if row.book_tone.is_empty() {
+            Color::default()
+        } else {
+            tone(&row.book_tone, dark)
+        },
         subtitle: row.subtitle.as_str().into(),
         avatar: avatar(photos, &row.avatar, dark),
         selected: row.selected,
@@ -141,6 +155,8 @@ fn channels(list: &[ChannelData]) -> Vec<ChannelRow> {
         .map(|channel| ChannelRow {
             value: channel.value.as_str().into(),
             label: channel.label.as_str().into(),
+            kind: channel.kind.as_str().into(),
+            custom_label: channel.custom_label.as_str().into(),
         })
         .collect()
 }
@@ -186,6 +202,9 @@ pub struct ContactsView {
     relationships: Rc<VecModel<RelationshipRow>>,
     events: Rc<VecModel<EventRow>>,
     custom: Rc<VecModel<CustomRow>>,
+    attachments: Rc<VecModel<AttachmentRow>>,
+    network_nodes: Rc<VecModel<NetworkNode>>,
+    network_paths: Rc<VecModel<NetworkPath>>,
     photos: PhotoCache,
 }
 
@@ -208,6 +227,9 @@ impl ContactsView {
             relationships: Rc::default(),
             events: Rc::default(),
             custom: Rc::default(),
+            attachments: Rc::default(),
+            network_nodes: Rc::default(),
+            network_paths: Rc::default(),
             photos: PhotoCache::default(),
         };
         let bridge = ui.global::<ContactsBridge>();
@@ -227,7 +249,90 @@ impl ContactsView {
         bridge.set_relationships(ModelRc::from(view.relationships.clone()));
         bridge.set_events(ModelRc::from(view.events.clone()));
         bridge.set_custom(ModelRc::from(view.custom.clone()));
+        bridge.set_attachments(ModelRc::from(view.attachments.clone()));
+        bridge.set_network_nodes(ModelRc::from(view.network_nodes.clone()));
+        bridge.set_network_paths(ModelRc::from(view.network_paths.clone()));
         view
+    }
+
+    /// The map's contacts, legend and notes, set when the graph changes. Avatars
+    /// are decoded here, once, so a frame only moves them.
+    pub fn show_network_graph(&mut self, ui: &AppWindow, graph: &Graph, every: bool, dark: bool) {
+        let photos = &mut self.photos;
+        let rows: Vec<NetworkNode> = graph
+            .nodes
+            .iter()
+            .map(|node| NetworkNode {
+                id: node.id.as_str().into(),
+                name: node.name.as_str().into(),
+                avatar: avatar(photos, &node.avatar, dark),
+                x: 0.0,
+                y: 0.0,
+                size: 0.0,
+                dim: false,
+            })
+            .collect();
+        self.network_nodes.set_vec(rows);
+        let legend: Vec<NetworkLegend> = network::kinds_shown(graph)
+            .into_iter()
+            .map(|kind| {
+                let mut sample = String::new();
+                let (on, off) = match kind {
+                    network::LinkKind::Family => (0.0, 0.0),
+                    network::LinkKind::Friends => (3.0, 3.0),
+                    network::LinkKind::Colleagues => (1.5, 2.5),
+                };
+                network::dashed((1.0, 2.0), (15.0, 2.0), on, off, &mut sample);
+                NetworkLegend {
+                    label: kind.label().into(),
+                    color: link_colour(kind, 1.0),
+                    sample: sample.into(),
+                }
+            })
+            .collect();
+        let bridge = ui.global::<ContactsBridge>();
+        bridge.set_network_legend(ModelRc::new(VecModel::from(legend)));
+        bridge.set_network_every(every);
+        bridge.set_network_empty(network::empty_text(every).into());
+        bridge.set_network_note(network::cut_note(graph, every).into());
+    }
+
+    /// One frame of the map: where each contact is and the lines between them.
+    pub fn show_network_frame(&self, ui: &AppWindow, frame: &Frame) {
+        for (index, drawn) in frame.nodes.iter().enumerate() {
+            let Some(mut row) = self.network_nodes.row_data(index) else {
+                continue;
+            };
+            let (x, y, size) = (drawn.x as f32, drawn.y as f32, drawn.size as f32);
+            if (row.x, row.y, row.size, row.dim) != (x, y, size, drawn.dim) {
+                (row.x, row.y, row.size, row.dim) = (x, y, size, drawn.dim);
+                self.network_nodes.set_row_data(index, row);
+            }
+        }
+        let paths: Vec<NetworkPath> = frame
+            .paths
+            .iter()
+            .map(|path| NetworkPath {
+                // An empty path is not valid, so a kind with no lines draws a dot nobody sees.
+                commands: if path.commands.is_empty() {
+                    "M -10 -10".into()
+                } else {
+                    path.commands.as_str().into()
+                },
+                color: link_colour(path.kind, path.opacity),
+                width: path.width as f32,
+            })
+            .collect();
+        sync_rows(&self.network_paths, paths);
+        let bridge = ui.global::<ContactsBridge>();
+        match &frame.label {
+            Some((name, x, y)) => {
+                bridge.set_network_label(name.as_str().into());
+                bridge.set_network_label_x(*x as f32);
+                bridge.set_network_label_y(*y as f32);
+            }
+            None => bridge.set_network_label("".into()),
+        }
     }
 
     /// The link picker's list: not keyed, since it is rebuilt as the search changes.
@@ -260,18 +365,55 @@ impl ContactsView {
                 .map(|row| contact_row(photos, row, dark))
                 .collect(),
         );
+        bridge.set_book_choices(ModelRc::new(VecModel::from(
+            snapshot
+                .books
+                .iter()
+                .map(|row| MenuItem {
+                    label: row.name.as_str().into(),
+                    danger: false,
+                })
+                .collect::<Vec<_>>(),
+        )));
+        bridge.set_book_choice_ids(ModelRc::new(VecModel::from(
+            snapshot
+                .books
+                .iter()
+                .map(|row| SharedString::from(row.id.as_str()))
+                .collect::<Vec<_>>(),
+        )));
         bridge.set_checked_count(snapshot.checked_count as i32);
         bridge.set_archived_contacts_count(snapshot.archived_count as i32);
         bridge.set_archived_contacts_active(snapshot.archived_active);
         bridge.set_trash_active(snapshot.trash_active);
         bridge.set_list_title(snapshot.title.as_str().into());
-        bridge.set_empty_text(snapshot.empty_text.into());
+        bridge.set_empty_title(snapshot.empty.title.as_str().into());
+        bridge.set_empty_detail(snapshot.empty.detail.as_str().into());
+        bridge.set_empty_action_label(snapshot.empty.action_label.as_str().into());
+        bridge.set_empty_action(snapshot.empty.action.key().into());
         bridge.set_has_detail(snapshot.detail.is_some());
         // Cleared when nothing is selected, so the panel never holds the last card's text.
         bridge.set_detail(match &snapshot.detail {
             Some(data) => detail(photos, data, dark),
             None => ContactDetail::default(),
         });
+        let files: Vec<AttachmentRow> = snapshot
+            .detail
+            .as_ref()
+            .map_or(&[][..], |d| &d.attachments)
+            .iter()
+            .map(|file| {
+                let thumb = file.thumbnail.as_deref().and_then(|uri| photos.get(uri));
+                AttachmentRow {
+                    id: file.id.as_str().into(),
+                    name: file.name.as_str().into(),
+                    is_image: file.is_image,
+                    has_thumb: thumb.is_some(),
+                    thumb: thumb.unwrap_or_default(),
+                }
+            })
+            .collect();
+        sync_rows(&self.attachments, files);
         self.photos.sweep();
         self.show_lists(snapshot.detail.as_ref());
     }
@@ -287,8 +429,14 @@ impl ContactsView {
                 .map_or(&[][..], |d| &d.work)
                 .iter()
                 .map(|work| WorkRow {
+                    index: work.span.index as i32,
                     organisation: work.organisation.as_str().into(),
                     title: work.title.as_str().into(),
+                    note: work.note.as_str().into(),
+                    start: work.span.start.as_str().into(),
+                    end: work.span.end.as_str().into(),
+                    current: work.span.current,
+                    period: work.span.period.as_str().into(),
                 })
                 .collect(),
         );
@@ -301,7 +449,14 @@ impl ContactsView {
                     let [street1, street2, locality, region, postcode, country] =
                         address.lines.clone().map(SharedString::from);
                     AddressRow {
+                        index: address.span.index as i32,
+                        start: address.span.start.as_str().into(),
+                        end: address.span.end.as_str().into(),
+                        current: address.span.current,
+                        period: address.span.period.as_str().into(),
                         label: address.label.as_str().into(),
+                        kind: address.kind.as_str().into(),
+                        custom_label: address.custom_label.as_str().into(),
                         street1,
                         street2,
                         locality,
@@ -319,8 +474,10 @@ impl ContactsView {
                 .iter()
                 .map(|date| DateRow {
                     label: date.label.as_str().into(),
+                    kind: date.kind.as_str().into(),
                     custom: date.custom,
                     value: date.value.as_str().into(),
+                    shown: date.shown.as_str().into(),
                 })
                 .collect(),
         );
@@ -363,6 +520,7 @@ impl ContactsView {
                     start: item.start.as_str().into(),
                     end: item.end.as_str().into(),
                     current: item.current,
+                    period: item.period.as_str().into(),
                 })
                 .collect(),
         );

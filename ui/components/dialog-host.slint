@@ -12,23 +12,46 @@ import { SettingsDialog } from "settings-dialog.slint";
 export component DialogHost inherits Rectangle {
     in-out property <string> password;
 
-    property <bool> confirms: ShellBridge.dialog == DialogKind.sign-out || ShellBridge.dialog == DialogKind.purge-contact || ShellBridge.dialog == DialogKind.trash-contacts;
+    property <DialogKind> kind: ShellBridge.dialog;
+    property <bool> confirms: kind == DialogKind.sign-out || kind == DialogKind.purge-contact || kind == DialogKind.trash-contacts || kind == DialogKind.trash-contact || kind == DialogKind.discard-edit || kind == DialogKind.delete-attachment;
+    property <int> ticked: ContactsBridge.checked-count;
 
     if root.confirms: ConfirmDialog {
-        title: ShellBridge.dialog == DialogKind.purge-contact ? (ContactsBridge.detail.is-book ? "Delete this address book for good" : "Delete this contact for good") : ShellBridge.dialog == DialogKind.trash-contacts ? (ContactsBridge.checked-count == 1 ? "Move 1 contact to the trash?" : "Move " + ContactsBridge.checked-count + " contacts to the trash?") : "Sign out of this device";
-        body: ShellBridge.dialog == DialogKind.purge-contact ? (ContactsBridge.detail.is-book ? "The address book and the contacts in it are removed from the trash and from your other devices. This cannot be undone." : "The contact is removed from the trash and from your other devices. This cannot be undone.") : ShellBridge.dialog == DialogKind.trash-contacts ? "They stay in the trash for a while, and you can restore them from there." : "This removes the saved copy of your account from this device. Your data stays on the server, and you can join again from another device or with your recovery phrase.";
-        confirm-text: ShellBridge.dialog == DialogKind.purge-contact ? "Delete for good" : ShellBridge.dialog == DialogKind.trash-contacts ? "Move to trash" : "Sign out";
-        danger: ShellBridge.dialog != DialogKind.trash-contacts;
+        title: kind == DialogKind.purge-contact ? (ContactsBridge.detail.is-book ? "Delete this address book for good" : "Delete this contact for good")
+            : kind == DialogKind.trash-contacts ? (ticked == 1 ? "Move 1 contact to the trash?" : "Move " + ticked + " contacts to the trash?")
+            : kind == DialogKind.trash-contact ? "Move this contact to the trash?"
+            : kind == DialogKind.discard-edit ? "Discard your changes to this contact?"
+            : kind == DialogKind.delete-attachment ? "Delete \"" + ContactsBridge.viewer-name + "\"?"
+            : "Sign out of this device";
+        body: kind == DialogKind.purge-contact ? (ContactsBridge.detail.is-book ? "The address book and the contacts in it are removed from the trash and from your other devices. This cannot be undone." : "The contact is removed from the trash and from your other devices. This cannot be undone.")
+            : kind == DialogKind.trash-contacts ? "They stay in the trash for a while, and you can restore them from there."
+            : kind == DialogKind.trash-contact ? "It stays in the trash for a while, and you can restore it from there. Cards that link to it keep the link for a restore."
+            : kind == DialogKind.discard-edit ? "The contact is still open for editing. Anything you have typed since you started is lost, and the saved contact is left as it was."
+            : kind == DialogKind.delete-attachment ? "The file is removed from this contact and deleted from your encrypted vault on every paired device. This cannot be undone."
+            : "This removes the saved copy of your account from this device. Your data stays on the server, and you can join again from another device or with your recovery phrase.";
+        confirm-text: kind == DialogKind.purge-contact ? "Delete for good"
+            : kind == DialogKind.trash-contacts || kind == DialogKind.trash-contact ? "Move to trash"
+            : kind == DialogKind.discard-edit ? "Discard changes"
+            : kind == DialogKind.delete-attachment ? (ShellBridge.dialog-busy ? "Deleting" : "Delete")
+            : "Sign out";
+        cancel-text: kind == DialogKind.discard-edit ? "Keep editing" : "Cancel";
+        danger: kind != DialogKind.trash-contacts && kind != DialogKind.trash-contact;
         busy: ShellBridge.dialog-busy;
         error: ShellBridge.dialog-error;
         dismiss => {
             ShellBridge.close-dialog();
         }
         confirm => {
-            if ShellBridge.dialog == DialogKind.purge-contact {
+            if kind == DialogKind.purge-contact {
                 ShellBridge.confirm-purge();
-            } else if ShellBridge.dialog == DialogKind.trash-contacts {
+            } else if kind == DialogKind.trash-contacts {
                 ContactsBridge.bulk-trash();
+            } else if kind == DialogKind.trash-contact {
+                ShellBridge.confirm-trash();
+            } else if kind == DialogKind.discard-edit {
+                ShellBridge.discard-edit();
+            } else if kind == DialogKind.delete-attachment {
+                ShellBridge.confirm-delete-attachment();
             } else {
                 ShellBridge.sign-out();
             }
@@ -121,6 +144,14 @@ export component DialogHost inherits Rectangle {
                         clicked => {
                             ContactsBridge.bulk-move(book.id);
                         }
+                    }
+                }
+                Rectangle { height: 8px; }
+                new-book := TextField {
+                    label: "New address book";
+                    placeholder: "Address book name, then Enter";
+                    accepted => {
+                        ContactsBridge.bulk-move-new(new-book.text);
                     }
                 }
             }

@@ -1,7 +1,7 @@
 export enum BannerKind { none, offline, halted, sign-in, rotation }
 export struct AccentOption { key: string, color: color }
 export enum Route { contacts, overview, calendar, notes, bookmarks, tasks, search }
-export enum DialogKind { none, settings, reconnect, rotation, phrase, sign-out, purge-contact, trash-contacts, move-contacts }
+export enum DialogKind { none, settings, reconnect, rotation, phrase, sign-out, purge-contact, trash-contacts, move-contacts, trash-contact, discard-edit, delete-attachment }
 
 // What the window frame shows: the sync banner, the outbox summary and the dialogs the vault's state can ask for. The host owns every decision.
 export global ShellBridge {
@@ -30,6 +30,8 @@ export global ShellBridge {
     in property <int> auto-lock-index;
     in property <string> accent-key;
     in property <[AccentOption]> accent-options;
+    // The account's contacts mode, which follows the account like the accent.
+    in property <bool> contacts-detailed;
 
     in property <string> toast-text;
     in property <bool> toast-error;
@@ -41,9 +43,13 @@ export global ShellBridge {
     callback set-theme-index(int);
     callback set-auto-lock-index(int);
     callback set-accent(string);
+    callback set-contacts-detailed(bool);
     callback lock();
     callback sign-out();
     callback confirm-purge();
+    callback confirm-trash();
+    callback discard-edit();
+    callback confirm-delete-attachment();
     callback open-dialog(DialogKind);
     callback close-dialog();
 }

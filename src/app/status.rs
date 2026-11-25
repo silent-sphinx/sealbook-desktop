@@ -96,6 +96,12 @@ impl Status {
         }
     }
 
+    /// No server to reach, or no session to reach it with: attachments, which
+    /// need the server, are read-only.
+    pub fn offline(&self) -> bool {
+        self.sign_in_needed || matches!(self.sync, SyncStatus::Offline)
+    }
+
     pub fn syncing(&self) -> bool {
         matches!(self.sync, SyncStatus::Syncing)
     }

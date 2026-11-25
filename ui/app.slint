@@ -22,6 +22,7 @@ import { TopBar } from "components/top-bar.slint";
 import { ContactList } from "components/contact-list.slint";
 import { Splitter } from "components/splitter.slint";
 import { DetailPanel } from "components/detail-panel.slint";
+import { AttachmentViewer } from "components/contact-attachments.slint";
 
 export { Palette }
 export { Theme } from "theme.slint";
@@ -97,6 +98,9 @@ export component AppWindow inherits Window {
                 edit-book(id) => {
                     ContactsBridge.edit-book(id);
                 }
+                go-home => {
+                    ContactsBridge.go-home();
+                }
             }
 
             VerticalLayout {
@@ -126,7 +130,21 @@ export component AppWindow inherits Window {
                         min-width: Theme.list-min-width;
                         horizontal-stretch: 0;
                         contacts: ContactsBridge.contacts;
-                        empty-text: ContactsBridge.empty-text;
+                        empty-title: ContactsBridge.empty-title;
+                        empty-detail: ContactsBridge.empty-detail;
+                        empty-action-label: ContactsBridge.empty-action-label;
+                        empty-action => {
+                            ContactsBridge.run-empty-action(ContactsBridge.empty-action);
+                        }
+                        check-all => {
+                            ContactsBridge.check-all();
+                        }
+                        row-menu(id) => {
+                            ContactsBridge.row-menu(id)
+                        }
+                        row-chosen(id, index) => {
+                            ContactsBridge.row-chosen(id, index);
+                        }
                         checked-count: ContactsBridge.checked-count;
                         bulk-restores: ContactsBridge.bulk-restores;
                         bulk-allowed: ContactsBridge.bulk-allowed;
@@ -229,6 +247,11 @@ export component AppWindow inherits Window {
     }
 
     if AuthBridge.step == AuthStep.main && ContactsBridge.book-editor-open: BookEditor {
+        width: root.width;
+        height: root.height;
+    }
+
+    if AuthBridge.step == AuthStep.main && ContactsBridge.viewer-open: AttachmentViewer {
         width: root.width;
         height: root.height;
     }

@@ -32,6 +32,8 @@ export component Sidebar inherits Rectangle {
     callback toggle-sidebar();
     callback new-book();
     callback edit-book(string);
+    // The title: back to the address books, with no search and no card open.
+    callback go-home();
 
     width: Theme.sidebar-width;
     background: Theme.panel-tint;
@@ -46,10 +48,16 @@ export component Sidebar inherits Rectangle {
                 Text {
                     text: "Contacts";
                     horizontal-stretch: 1;
-                    color: Theme.text;
+                    color: title-touch.has-hover ? Theme.accent : Theme.text;
                     font-size: Theme.text-base;
                     font-weight: Theme.weight-semibold;
                     vertical-alignment: center;
+                    title-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.go-home();
+                        }
+                    }
                 }
                 Centred {
                     IconButton {
@@ -125,31 +133,34 @@ export component Sidebar inherits Rectangle {
 
                 GroupDivider { }
 
-                SidebarRow {
-                    icon: @image-url("../../assets/icons/chevron.svg");
-                    icon-rotation: root.archived-expanded ? 90 : 0;
-                    label: "Archived address books";
-                    count: root.archived-books.length;
-                    clicked => {
-                        root.toggle-archived();
-                    }
-                }
-
-                if root.archived-expanded: VerticalLayout {
-                    spacing: 2px;
-                    for book in root.archived-books: AddressBookRow {
-                        book: book;
-                        archived: true;
+                // Left out when there are none, as on the web.
+                if root.archived-books.length > 0: VerticalLayout {
+                    SidebarRow {
+                        icon: @image-url("../../assets/icons/chevron.svg");
+                        icon-rotation: root.archived-expanded ? 90 : 0;
+                        label: "Archived address books";
+                        count: root.archived-books.length;
                         clicked => {
-                            root.select-book(book.id);
-                        }
-                        edit => {
-                            root.edit-book(book.id);
+                            root.toggle-archived();
                         }
                     }
-                }
 
-                GroupDivider { }
+                    if root.archived-expanded: VerticalLayout {
+                        spacing: 2px;
+                        for book in root.archived-books: AddressBookRow {
+                            book: book;
+                            archived: true;
+                            clicked => {
+                                root.select-book(book.id);
+                            }
+                            edit => {
+                                root.edit-book(book.id);
+                            }
+                        }
+                    }
+
+                    GroupDivider { }
+                }
 
                 SidebarRow {
                     icon: @image-url("../../assets/icons/archive.svg");

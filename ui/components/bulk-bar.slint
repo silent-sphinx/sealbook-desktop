@@ -2,13 +2,17 @@ import { Theme } from "../theme.slint";
 import { IconButton } from "icon-button.slint";
 import { FormButton } from "form-button.slint";
 import { HDivider } from "divider.slint";
+import { Checkbox } from "checkbox.slint";
 
 // Above the list while cards are ticked: how many, and the changes that apply to all of them.
 export component BulkBar inherits Rectangle {
     in property <int> count;
     // An archive list offers Restore where a book offers Archive.
     in property <bool> restores;
+    // Every listed card is ticked.
+    in property <bool> all;
     callback clear();
+    callback toggle-all();
     callback archive();
     callback move-to();
     callback trash();
@@ -27,6 +31,15 @@ export component BulkBar inherits Rectangle {
                 icon: @image-url("../../assets/icons/close.svg");
                 clicked => {
                     root.clear();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Checkbox {
+                checked: root.all;
+                toggled => {
+                    root.toggle-all();
                 }
             }
         }

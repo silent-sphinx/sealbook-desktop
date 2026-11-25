@@ -21,6 +21,7 @@ use slint::ComponentHandle;
 use slint::{ModelRc, SharedString, VecModel};
 
 mod bookmarks;
+mod network;
 pub(crate) mod tasks;
 
 use super::accents::{ACCENTS_DARK, ACCENTS_LIGHT, DEFAULT_ACCENT};
@@ -29,6 +30,7 @@ use super::prefs::DevicePrefs;
 use super::status::Status;
 use super::theme::{self, ThemeMode};
 use crate::bookmarks::bridge::BookmarksView;
+use crate::contacts::attachments;
 use crate::contacts::books;
 use crate::contacts::bridge::ContactsView;
 use crate::contacts::edit::{self, Change, Editing, Relation, Section};
@@ -37,7 +39,35 @@ use crate::contacts::photo;
 use crate::demo::DemoData;
 use crate::tasks::bridge::TasksView;
 use crate::tasks::model::TaskView;
-use crate::{AccentOption, AppWindow, AuthBridge, ContactsBridge, DialogKind, ShellBridge};
+use crate::{
+    AccentOption, AppWindow, AuthBridge, ContactsBridge, DialogKind, MenuItem, ShellBridge,
+};
+
+/// Somewhere to go that would drop an open draft, held while the person is
+/// asked whether to discard it.
+#[derive(Clone, Debug)]
+enum Nav {
+    View(View),
+    Linked(String),
+    Contact(String),
+    NewContact,
+    Book(String),
+    ShowAllBooks,
+    Home,
+    Edit(String),
+}
+
+/// What a contact row's context menu can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowAction {
+    Edit,
+    Archive,
+    Trash,
+    Restore,
+    Purge,
+    BulkArchive,
+    BulkTrash,
+}
 
 /// The data on screen: a made-up account, or the unlocked vault's model.
 pub enum Source {
@@ -64,6 +94,13 @@ pub struct Controller {
     /// The card being edited or made in the detail pane, if any.
     editing: Option<Editing>,
     picker: Option<(Relation, String)>,
+    /// Where to go once the person agrees to drop the open draft.
+    pending_nav: Option<Nav>,
+    /// The card a "Move to trash?" prompt is asking about.
+    pending_trash: Option<String>,
+    /// The file the attachment viewer shows: its card and its id.
+    viewer: Option<(String, String)>,
+    network: network::NetworkState,
     dark: bool,
     prefs: DevicePrefs,
     /// What the OS reports, tracked because Slint cannot hand it back once the palette is overridden.
@@ -101,6 +138,10 @@ impl Controller {
             state,
             editing: None,
             picker: None,
+            pending_nav: None,
+            pending_trash: None,
+            viewer: None,
+            network: network::NetworkState::default(),
             dark,
             prefs: DevicePrefs::default(),
             system_dark: dark,
@@ -163,6 +204,7 @@ impl Controller {
             shell.set_auto_lock_labels(ModelRc::new(VecModel::from(labels)));
             shell.set_auto_lock_index(lock_index as i32);
             shell.set_theme_index(theme_index as i32);
+            shell.set_contacts_detailed(self.state.detailed);
         });
     }
 
@@ -227,6 +269,34 @@ impl Controller {
         );
     }
 
+    /// Detailed or basic contacts, for the whole account like the accent.
+    fn choose_contact_mode(&mut self, detailed: bool) {
+        if self.vault.is_none() {
+            self.state.detailed = detailed;
+            self.show_prefs();
+            self.refresh();
+            return;
+        }
+        let ui = self.ui.clone();
+        self.write(
+            "save contact mode",
+            move |context| {
+                let mut draft = context.model.settings().draft();
+                draft.contact_mode = if detailed { "detailed" } else { "basic" }.into();
+                Ok(vec![context.editor.settings(&draft)?])
+            },
+            move |error| {
+                if let Some(error) = error {
+                    toast(
+                        &ui,
+                        &format!("Could not change the contact detail: {error}"),
+                        true,
+                    );
+                }
+            },
+        );
+    }
+
     pub fn set_dark(&mut self, dark: bool) {
         self.dark = dark;
         self.refresh();
@@ -246,14 +316,23 @@ impl Controller {
         let mut snapshot = model::build(&contacts, &books, &self.state);
         // The pane shows the draft while one is open, so a sync never overwrites what was typed.
         if let Some(editing) = &self.editing {
-            snapshot.detail = Some(model::detail(&editing.preview, &contacts, &books));
+            snapshot.detail = Some(model::detail(
+                &editing.preview,
+                &contacts,
+                &books,
+                self.state.detailed,
+                false,
+            ));
         }
         let bridge = ui.global::<ContactsBridge>();
         bridge.set_editing(self.editing.is_some());
         bridge.set_editing_new(self.editing.as_ref().is_some_and(|editing| editing.is_new));
         bridge.set_bulk_allowed(self.state.view != View::Trash);
         bridge.set_bulk_restores(self.state.view == View::ArchivedContacts);
+        bridge.set_detailed(self.state.detailed);
+        self.show_attachments_access();
         self.contacts.show(&ui, &snapshot, self.dark);
+        self.refresh_network();
         self.refresh_tasks();
         self.refresh_bookmarks();
     }
@@ -269,12 +348,19 @@ impl Controller {
                     .touches(CorePayloadKind::AccountSettings)
                     .then(|| model.settings().accent)
                     .filter(|accent| *accent != self.accent);
+                let detailed = model.settings().contact_mode == "detailed";
+                let mode_changed = detailed != self.state.detailed;
+                self.state.detailed = detailed;
+                if mode_changed {
+                    self.show_prefs();
+                }
                 self.source = Source::Live(model);
                 if let Some(accent) = accent {
                     self.accent = accent;
                     self.restyle();
                 }
-                if changes.touches(CorePayloadKind::Contact)
+                if mode_changed
+                    || changes.touches(CorePayloadKind::Contact)
                     || changes.touches(CorePayloadKind::AddressBook)
                 {
                     self.refresh();
@@ -291,6 +377,8 @@ impl Controller {
             }
             VaultEvent::Locked => {
                 self.editing = None;
+                self.close_viewer();
+                self.network = network::NetworkState::default();
                 self.source = Source::Live(Arc::default());
                 self.state = ViewState::default();
                 self.task_view = TaskView::default();
@@ -320,6 +408,7 @@ impl Controller {
         shell.set_outbox_text(self.status.outbox_text().into());
         shell.set_outbox_failed(self.status.failed() as i32);
         shell.set_syncing(self.status.syncing());
+        self.show_attachments_access();
     }
 
     fn with_shell(&self, apply: impl FnOnce(&ShellBridge<'_>)) {
@@ -370,18 +459,69 @@ impl Controller {
         }
     }
 
-    /// True, with a word to the user, while a card is open for editing: the
-    /// draft would be lost by going anywhere else.
-    fn editing_blocks(&self) -> bool {
-        let blocked = self.editing.is_some();
-        if blocked {
-            toast(&self.ui, "Save or cancel your changes first.", true);
+    /// True while a card is open for editing, after asking whether to discard
+    /// the draft: going to `nav` would lose it. Discarding goes there.
+    fn editing_blocks(&mut self, nav: Nav) -> bool {
+        if self.editing.is_none() {
+            return false;
         }
-        blocked
+        self.pending_nav = Some(nav);
+        self.open_dialog(DialogKind::DiscardEdit);
+        true
+    }
+
+    /// Drops the draft and goes where the person was heading.
+    fn discard_and_go(&mut self) {
+        self.close_dialog();
+        self.editing = None;
+        match self.pending_nav.take() {
+            Some(nav) => self.go(nav),
+            None => self.refresh(),
+        }
+    }
+
+    fn go(&mut self, nav: Nav) {
+        match nav {
+            Nav::View(view) => self.select_view(view),
+            Nav::Linked(id) => self.open_linked(&id),
+            Nav::Contact(id) => self.select_contact(&id),
+            Nav::NewContact => self.new_contact(),
+            Nav::Book(id) => self.toggle_book(&id),
+            Nav::ShowAllBooks => self.show_all_books(),
+            Nav::Home => self.go_home(),
+            Nav::Edit(id) => self.edit_contact(&id),
+        }
+    }
+
+    fn clear_search(&mut self) {
+        self.state.search.clear();
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_search_text("".into());
+        }
+        self.refresh();
+    }
+
+    /// The sidebar title: back to the address books, with no search and no card open.
+    fn go_home(&mut self) {
+        if self.editing_blocks(Nav::Home) {
+            return;
+        }
+        self.state.select_view(View::Contacts);
+        self.state.selected = None;
+        self.clear_search();
+    }
+
+    /// Opens a card straight into editing, as the row menu's "Edit contact" does.
+    fn edit_contact(&mut self, id: &str) {
+        if self.editing_blocks(Nav::Edit(id.to_string())) {
+            return;
+        }
+        self.state.selected = Some(id.to_string());
+        self.begin_edit();
     }
 
     fn select_view(&mut self, view: View) {
-        if self.editing_blocks() {
+        if self.editing_blocks(Nav::View(view.clone())) {
             return;
         }
         self.state.select_view(view);
@@ -390,7 +530,7 @@ impl Controller {
 
     /// Opens a linked person's card, in whichever list holds it.
     fn open_linked(&mut self, id: &str) {
-        if self.editing_blocks() {
+        if self.editing_blocks(Nav::Linked(id.to_string())) {
             return;
         }
         let view = match &self.source {
@@ -410,7 +550,7 @@ impl Controller {
     }
 
     fn select_contact(&mut self, id: &str) {
-        if self.editing_blocks() {
+        if self.editing_blocks(Nav::Contact(id.to_string())) {
             return;
         }
         self.state.selected = Some(id.to_string());
@@ -425,6 +565,107 @@ impl Controller {
             self.state.toggle_checked(id);
         }
         self.refresh();
+    }
+
+    /// Ctrl+A and the bulk bar's tick: every listed card, or none once all are.
+    fn check_all(&mut self) {
+        if self.state.view == View::Trash || self.editing.is_some() {
+            return;
+        }
+        let order = self.listed_ids();
+        self.state.check_all(&order);
+        self.refresh();
+    }
+
+    /// The row menu's entries for one card: the whole selection's when the card
+    /// is part of a larger one, else that card's own.
+    fn row_actions(&self, id: &str) -> Vec<(String, bool, RowAction)> {
+        let count = self.state.checked.len();
+        if count > 1 && self.state.checked.iter().any(|checked| checked == id) {
+            let noun = format!("{count} contacts");
+            let archive = if self.state.view == View::ArchivedContacts {
+                format!("Restore {noun} from archive")
+            } else {
+                format!("Archive {noun}")
+            };
+            return vec![
+                (archive, false, RowAction::BulkArchive),
+                (format!("Delete {noun}"), true, RowAction::BulkTrash),
+            ];
+        }
+        let Some(card) = self.card(id) else {
+            return Vec::new();
+        };
+        if card.trashed_at.is_some() {
+            return vec![
+                ("Restore contact".into(), false, RowAction::Restore),
+                ("Delete for good".into(), true, RowAction::Purge),
+            ];
+        }
+        let archive = if card.archived {
+            "Restore from archive"
+        } else {
+            "Archive contact"
+        };
+        vec![
+            ("Edit contact".into(), false, RowAction::Edit),
+            (archive.into(), false, RowAction::Archive),
+            ("Delete contact".into(), true, RowAction::Trash),
+        ]
+    }
+
+    fn row_menu(&self, id: &str) -> ModelRc<MenuItem> {
+        let items: Vec<MenuItem> = self
+            .row_actions(id)
+            .into_iter()
+            .map(|(label, danger, _)| MenuItem {
+                label: label.into(),
+                danger,
+            })
+            .collect();
+        ModelRc::new(VecModel::from(items))
+    }
+
+    fn row_chosen(&mut self, id: &str, index: usize) {
+        let Some((_, _, action)) = self.row_actions(id).get(index).cloned() else {
+            return;
+        };
+        let guarded = matches!(
+            action,
+            RowAction::Archive | RowAction::Restore | RowAction::Purge
+        );
+        if guarded && self.editing_blocks(Nav::Contact(id.to_string())) {
+            return;
+        }
+        match action {
+            RowAction::Edit => self.edit_contact(id),
+            RowAction::Archive => self.archive_contact(id),
+            RowAction::Restore => self.restore_contact(id),
+            RowAction::Trash => self.ask_trash(id),
+            RowAction::Purge => {
+                self.state.selected = Some(id.to_string());
+                self.refresh();
+                self.open_dialog(DialogKind::PurgeContact);
+            }
+            RowAction::BulkArchive => self.bulk_archive(),
+            RowAction::BulkTrash => self.open_dialog(DialogKind::TrashContacts),
+        }
+    }
+
+    /// Asks before moving one card to the trash.
+    fn ask_trash(&mut self, id: &str) {
+        if self.editing_blocks(Nav::Contact(id.to_string())) {
+            return;
+        }
+        self.pending_trash = Some(id.to_string());
+        self.open_dialog(DialogKind::TrashContact);
+    }
+
+    fn card(&self, id: &str) -> Option<&CoreContact> {
+        match &self.source {
+            Source::Demo(data) => data.contacts.iter().find(|card| card.id == id),
+            Source::Live(model) => model.contacts().find(|card| card.id == id),
+        }
     }
 
     fn listed_ids(&self) -> Vec<String> {
@@ -496,6 +737,339 @@ impl Controller {
         );
     }
 
+    /// Makes an address book and moves the ticked cards into it, in one write.
+    fn bulk_move_new(&mut self, name: String) {
+        if let Err(message) = books::validate_name(&name) {
+            self.dialog_failed(message);
+            return;
+        }
+        self.close_dialog();
+        let book_id = new_id();
+        let ids = std::mem::take(&mut self.state.checked);
+        self.state.anchor = None;
+        self.refresh();
+        self.write(
+            "move contacts",
+            move |ctx| {
+                let draft = books::draft(None, None, &name, false);
+                let mut writes = vec![ctx.editor.address_book(&book_id, &draft)?];
+                for id in &ids {
+                    let card = ctx.model.contacts().find(|card| card.id == *id);
+                    if let Some(draft) = card.and_then(|card| edit::moved_to_book(card, &book_id)) {
+                        writes.push(ctx.editor.contact(id, &draft)?);
+                    }
+                }
+                Ok(writes)
+            },
+            report(&self.ui, "move contacts"),
+        );
+    }
+
+    /// Attachments need the server, so they are read-only offline, in the demo
+    /// and on a card in the trash.
+    fn show_attachments_access(&self) {
+        let trashed = self
+            .state
+            .selected
+            .as_deref()
+            .and_then(|id| self.card(id))
+            .is_some_and(|card| card.trashed_at.is_some());
+        let readonly = self.vault.is_none() || self.status.offline() || trashed;
+        self.with_contacts(|bridge| bridge.set_attachments_readonly(readonly));
+    }
+
+    fn set_attachments_state(&self, busy: bool, error: &str) {
+        self.with_contacts(|bridge| {
+            bridge.set_attachments_busy(busy);
+            bridge.set_attachments_error(error.into());
+        });
+    }
+
+    /// Asks for files and uploads them to the open card.
+    fn add_attachments(&self) {
+        if self.state.selected.is_none() || self.vault.is_none() {
+            return;
+        }
+        if self.status.offline() {
+            toast(
+                &self.ui,
+                "Attachments need the server. Try again once you are online.",
+                true,
+            );
+            return;
+        }
+        let _ = slint::spawn_local(async move {
+            let Some(files) = rfd::AsyncFileDialog::new()
+                .set_title("Add photos or files")
+                .pick_files()
+                .await
+            else {
+                return;
+            };
+            let paths = files.iter().map(|file| file.path().to_path_buf()).collect();
+            with_controller(|controller| controller.upload_paths(paths));
+        });
+    }
+
+    /// Uploads files to the open card one at a time. Each is recorded on the
+    /// card as it lands, so a failure part way keeps the ones before it; files
+    /// over the limit are skipped and named.
+    pub(crate) fn upload_paths(&self, paths: Vec<PathBuf>) {
+        let (Some(card_id), Some(vault)) = (self.state.selected.clone(), self.vault.clone()) else {
+            return;
+        };
+        self.set_attachments_state(true, "");
+        let _ = slint::spawn_local(async move {
+            let mut oversized = Vec::new();
+            let mut failure = None;
+            for path in paths {
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "file".into());
+                let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+                if size > attachments::max_size() {
+                    oversized.push(name);
+                    continue;
+                }
+                let bytes = match std::fs::read(&path) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        failure = Some(format!("Could not read \"{name}\": {error}"));
+                        break;
+                    }
+                };
+                let mime = attachments::mime_for(&path);
+                let preview = attachments::is_image(mime)
+                    .then(|| attachments::preview(&bytes))
+                    .flatten();
+                let uploaded = match vault.upload_attachment(bytes).await {
+                    Ok(Ok(uploaded)) => uploaded,
+                    Ok(Err(error)) => {
+                        failure = Some(format!("Could not upload \"{name}\": {error}"));
+                        break;
+                    }
+                    Err(_) => {
+                        failure = Some("The vault is not running.".to_string());
+                        break;
+                    }
+                };
+                let entry = attachments::entry(&name, mime, &uploaded, preview);
+                let id = card_id.clone();
+                let recorded = vault
+                    .edit(move |ctx| {
+                        let card = ctx.model.contacts().find(|card| card.id == id);
+                        match card.and_then(|card| attachments::with_added(card, entry)) {
+                            Some(draft) => Ok(vec![ctx.editor.contact(&id, &draft)?]),
+                            None => Ok(Vec::new()),
+                        }
+                    })
+                    .await;
+                if !matches!(recorded, Ok(Ok(_))) {
+                    failure = Some("The upload could not be recorded on this contact.".into());
+                    break;
+                }
+            }
+            let message: Vec<String> = attachments::oversized_message(&oversized)
+                .into_iter()
+                .chain(failure)
+                .collect();
+            with_controller(|controller| {
+                controller.set_attachments_state(false, &message.join(" "));
+            });
+        });
+    }
+
+    /// The viewer's file, and where it sits in its card's list.
+    fn viewed_attachment(&self) -> Option<(usize, usize, sealbook_core::CoreNoteAttachment)> {
+        let (card_id, id) = self.viewer.as_ref()?;
+        let card = self.card(card_id)?;
+        let index = card.attachments.iter().position(|entry| entry.id == *id)?;
+        Some((
+            index,
+            card.attachments.len(),
+            card.attachments[index].clone(),
+        ))
+    }
+
+    fn open_attachment(&mut self, index: usize) {
+        let Some(card) = self.state.selected.as_deref().and_then(|id| self.card(id)) else {
+            return;
+        };
+        let Some(entry) = card.attachments.get(index) else {
+            return;
+        };
+        self.viewer = Some((card.id.clone(), entry.id.clone()));
+        self.load_viewer();
+    }
+
+    fn step_viewer(&mut self, delta: i32) {
+        let Some((index, len, _)) = self.viewed_attachment() else {
+            return;
+        };
+        self.open_attachment(attachments::step(index, delta, len));
+    }
+
+    fn close_viewer(&mut self) {
+        self.viewer = None;
+        self.with_contacts(|bridge| {
+            bridge.set_viewer_open(false);
+            bridge.set_viewer_image(slint::Image::default());
+        });
+    }
+
+    /// Shows the viewer's file, fetching it from the cache or the server. A
+    /// download that lands after the viewer moved on is dropped.
+    fn load_viewer(&self) {
+        let Some((index, _, entry)) = self.viewed_attachment() else {
+            return;
+        };
+        self.with_contacts(|bridge| {
+            bridge.set_viewer_open(true);
+            bridge.set_viewer_index(index as i32);
+            bridge.set_viewer_name(entry.filename.as_str().into());
+            bridge.set_viewer_mime(entry.mime_type.as_str().into());
+            bridge.set_viewer_loading(true);
+            bridge.set_viewer_failed(false);
+            bridge.set_viewer_has_image(false);
+            bridge.set_viewer_image(slint::Image::default());
+        });
+        let (Some(vault), Some(reference)) =
+            (self.vault.clone(), attachments::reference_of(&entry))
+        else {
+            self.with_contacts(|bridge| {
+                bridge.set_viewer_loading(false);
+                bridge.set_viewer_failed(true);
+            });
+            return;
+        };
+        let _ = slint::spawn_local(async move {
+            let bytes = match vault.attachment(reference).await {
+                Ok(Ok(bytes)) => Some(bytes),
+                Ok(Err(error)) => {
+                    eprintln!("open attachment: {error}");
+                    None
+                }
+                Err(_) => None,
+            };
+            with_controller(|controller| {
+                if controller.viewer.as_ref().map(|(_, id)| id) != Some(&entry.id) {
+                    return;
+                }
+                let image = bytes
+                    .as_deref()
+                    .filter(|_| attachments::is_image(&entry.mime_type))
+                    .and_then(|bytes| {
+                        let pixels = image::load_from_memory(bytes).ok()?.into_rgba8();
+                        let buffer =
+                            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
+                                pixels.as_raw(),
+                                pixels.width(),
+                                pixels.height(),
+                            );
+                        Some(slint::Image::from_rgba8(buffer))
+                    });
+                controller.with_contacts(|bridge| {
+                    bridge.set_viewer_loading(false);
+                    bridge.set_viewer_failed(bytes.is_none());
+                    bridge.set_viewer_has_image(image.is_some());
+                    bridge.set_viewer_image(image.unwrap_or_default());
+                });
+            });
+        });
+    }
+
+    /// Saves the viewer's file where the person chooses.
+    fn download_attachment(&self) {
+        let (Some((_, _, entry)), Some(vault)) = (self.viewed_attachment(), self.vault.clone())
+        else {
+            return;
+        };
+        let Some(reference) = attachments::reference_of(&entry) else {
+            return;
+        };
+        let ui = self.ui.clone();
+        let _ = slint::spawn_local(async move {
+            let Some(target) = rfd::AsyncFileDialog::new()
+                .set_title("Save attachment")
+                .set_file_name(&entry.filename)
+                .save_file()
+                .await
+            else {
+                return;
+            };
+            let result = match vault.attachment(reference).await {
+                Ok(Ok(bytes)) => target
+                    .write(&bytes)
+                    .await
+                    .map_err(|error| error.to_string()),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(_) => Err("The vault is not running.".into()),
+            };
+            match result {
+                Ok(()) => toast(&ui, &format!("Saved {}", entry.filename), false),
+                Err(error) => toast(&ui, &format!("Could not save the file: {error}"), true),
+            }
+        });
+    }
+
+    fn ask_delete_attachment(&self) {
+        if self.viewed_attachment().is_some() {
+            self.open_dialog(DialogKind::DeleteAttachment);
+        }
+    }
+
+    /// Takes the viewer's file off its card, then deletes the stored bytes. The
+    /// card goes first: if the second step fails the file is an orphan for a
+    /// sweep, never a reference to nothing.
+    fn delete_attachment(&mut self) {
+        let Some((index, len, entry)) = self.viewed_attachment() else {
+            return;
+        };
+        let (Some((card_id, _)), Some(vault)) = (self.viewer.clone(), self.vault.clone()) else {
+            return;
+        };
+        self.dialog_working();
+        let id = entry.id.clone();
+        let removed = id.clone();
+        self.write(
+            "delete attachment",
+            move |ctx| {
+                let card = ctx.model.contacts().find(|card| card.id == card_id);
+                match card.and_then(|card| attachments::with_removed(card, &removed)) {
+                    Some(draft) => Ok(vec![ctx.editor.contact(&card_id, &draft)?]),
+                    None => Ok(Vec::new()),
+                }
+            },
+            move |error| {
+                with_controller(|controller| {
+                    if let Some(error) = error {
+                        controller.dialog_failed(&format!(
+                            "The change could not be saved on this contact: {error}"
+                        ));
+                        return;
+                    }
+                    controller.with_shell(|shell| {
+                        shell.set_dialog_busy(false);
+                        shell.set_dialog(DialogKind::None);
+                    });
+                    match attachments::index_after_delete(index, len) {
+                        Some(next) => controller.open_attachment(next),
+                        None => controller.close_viewer(),
+                    }
+                });
+                if let Ok(uuid) = id.parse() {
+                    let reply = vault.delete_attachment(uuid);
+                    let _ = slint::spawn_local(async move {
+                        if let Ok(Err(error)) = reply.await {
+                            eprintln!("delete attachment: left for a sweep: {error}");
+                        }
+                    });
+                }
+            },
+        );
+    }
+
     /// The open card, from whichever source is showing.
     fn selected_card(&self) -> Option<&CoreContact> {
         let id = self.state.selected.as_deref()?;
@@ -513,20 +1087,16 @@ impl Controller {
 
     /// Opens an empty card in the detail pane, filed in the one book showing or the default.
     fn new_contact(&mut self) {
-        if self.editing_blocks() {
+        if self.editing_blocks(Nav::NewContact) {
             return;
         }
         let book_id = self
             .sole_shown_book()
             .unwrap_or_else(default_address_book_id);
-        match Editing::create(&new_id(), &book_id) {
-            Ok(editing) => {
-                self.state.selected = None;
-                self.editing = Some(editing);
-                self.refresh();
-            }
-            Err(message) => toast(&self.ui, &message, true),
-        }
+        self.state.selected = None;
+        self.editing = Some(Editing::create(&new_id(), &book_id));
+        self.show_form_error("");
+        self.refresh();
     }
 
     /// Opens the selected card in the detail pane for editing.
@@ -538,13 +1108,9 @@ impl Controller {
             toast(&self.ui, "This contact can't be edited.", true);
             return;
         }
-        match Editing::open(card) {
-            Ok(editing) => {
-                self.editing = Some(editing);
-                self.refresh();
-            }
-            Err(message) => toast(&self.ui, &message, true),
-        }
+        self.editing = Some(Editing::open(card));
+        self.show_form_error("");
+        self.refresh();
     }
 
     /// Drops the draft. A card that was never saved leaves nothing selected.
@@ -595,7 +1161,23 @@ impl Controller {
         let book = self.book(id);
         let name = book.map(|book| book.name.clone()).unwrap_or_default();
         let archived = book.is_some_and(|book| book.archived);
+        let colour = book
+            .and_then(|book| book.color.clone())
+            .unwrap_or_else(|| sealbook_core::address_book_tone(id, None))
+            .to_lowercase();
+        let swatch = |hex: &&str| AccentOption {
+            key: (*hex).into(),
+            color: u32::from_str_radix(&hex[1..], 16)
+                .map(|value| slint::Color::from_argb_encoded(0xff00_0000 | value))
+                .unwrap_or_default(),
+        };
+        let palette: Vec<ModelRc<AccentOption>> = books::PALETTE
+            .iter()
+            .map(|shade| ModelRc::new(VecModel::from(shade.iter().map(swatch).collect::<Vec<_>>())))
+            .collect();
         self.with_contacts(|bridge| {
+            bridge.set_book_palette(ModelRc::new(VecModel::from(palette)));
+            bridge.set_book_editor_color(if id.is_empty() { "" } else { colour.as_str() }.into());
             bridge.set_book_editor_id(id.into());
             bridge.set_book_editor_name(name.into());
             bridge.set_book_editor_archived(archived);
@@ -606,7 +1188,14 @@ impl Controller {
     }
 
     /// Writes a book from the editor and closes it, or says why it could not.
-    fn change_book(&self, id: String, name: Option<String>, archive: Option<bool>, leave: bool) {
+    fn change_book(
+        &self,
+        id: String,
+        name: Option<String>,
+        archive: Option<bool>,
+        colour: Option<String>,
+        leave: bool,
+    ) {
         if let Some(name) = &name {
             if let Err(message) = books::validate_name(name) {
                 self.with_contacts(|bridge| bridge.set_book_error(message.into()));
@@ -626,7 +1215,13 @@ impl Controller {
                     .or_else(|| book.map(|book| book.name.clone()))
                     .unwrap_or_default();
                 let archived = archive.unwrap_or_else(|| book.is_some_and(|book| book.archived));
-                let draft = books::draft(book, raw, &name, archived);
+                let mut draft = books::draft(book, raw, &name, archived);
+                if let Some(colour) = colour
+                    .as_deref()
+                    .and_then(|colour| books::chosen_colour(book, &target, colour))
+                {
+                    draft.color = Some(colour);
+                }
                 Ok(vec![ctx.editor.address_book(&target, &draft)?])
             },
             move |error| {
@@ -672,7 +1267,7 @@ impl Controller {
     /// or the trash a click only returns to the list, as on the web, so the book
     /// landed on is not switched off by the same click.
     fn toggle_book(&mut self, id: &str) {
-        if self.editing_blocks() {
+        if self.editing_blocks(Nav::Book(id.to_string())) {
             return;
         }
         if self.state.view != View::Contacts {
@@ -693,7 +1288,7 @@ impl Controller {
 
     /// Switches every live book that is off back on.
     fn show_all_books(&mut self) {
-        if self.editing_blocks() {
+        if self.editing_blocks(Nav::ShowAllBooks) {
             return;
         }
         self.state.select_view(View::Contacts);
@@ -759,16 +1354,20 @@ impl Controller {
     }
 
     /// A change to the open card that leaves it out of the current list.
+    /// Writes a change that takes `id` out of the list it is in, closing it if open.
     fn leave_card(
         &mut self,
+        id: &str,
         what: &'static str,
         build: impl FnOnce(&EditContext<'_>, &str) -> Result<Vec<PendingWrite>, CoreError>
             + Send
             + 'static,
     ) {
-        let Some(id) = self.state.selected.take() else {
-            return;
-        };
+        let id = id.to_string();
+        if self.state.selected.as_deref() == Some(id.as_str()) {
+            self.state.selected = None;
+        }
+        self.state.checked.retain(|checked| *checked != id);
         self.refresh();
         self.write(what, move |ctx| build(ctx, &id), report(&self.ui, what));
     }
@@ -807,11 +1406,11 @@ impl Controller {
         self.change_card(Change::Avatar(None));
     }
 
-    fn archive_contact(&mut self) {
-        let Some(archive) = self.selected_card().map(|card| !card.archived) else {
+    fn archive_contact(&mut self, id: &str) {
+        let Some(archive) = self.card(id).map(|card| !card.archived) else {
             return;
         };
-        self.leave_card("archive contact", move |ctx, id| {
+        self.leave_card(id, "archive contact", move |ctx, id| {
             let card = ctx.model.contacts().find(|card| card.id == id);
             match card.and_then(|card| edit::archived(card, archive)) {
                 Some(draft) => Ok(vec![ctx.editor.contact(id, &draft)?]),
@@ -820,24 +1419,24 @@ impl Controller {
         });
     }
 
-    fn trash_contact(&mut self) {
-        self.leave_card("trash contact", |ctx, id| {
+    fn trash_contact(&mut self, id: &str) {
+        self.leave_card(id, "trash contact", |ctx, id| {
             Ok(trash::trash(&ctx.editor, ctx.model, id, ctx.now)?
                 .into_iter()
                 .collect())
         });
     }
 
-    fn restore_contact(&mut self) {
-        self.leave_card("restore contact", |ctx, id| {
+    fn restore_contact(&mut self, id: &str) {
+        self.leave_card(id, "restore contact", |ctx, id| {
             Ok(trash::restore(&ctx.editor, ctx.model, id)?
                 .into_iter()
                 .collect())
         });
     }
 
-    fn purge_contact(&mut self) {
-        self.leave_card("delete contact", |ctx, id| {
+    fn purge_contact(&mut self, id: &str) {
+        self.leave_card(id, "delete contact", |ctx, id| {
             Ok(trash::purge(&ctx.editor, ctx.model, &[id.to_string()]))
         });
     }
@@ -875,6 +1474,11 @@ impl Controller {
         }
     }
 
+    /// What stops the form being saved, shown above it until the next edit.
+    fn show_form_error(&self, message: &str) {
+        self.with_contacts(|bridge| bridge.set_form_error(message.into()));
+    }
+
     /// Applies one edit to the draft. A refused one says why and sends every
     /// field back to the draft's value.
     fn change_card(&mut self, change: Change) {
@@ -882,7 +1486,10 @@ impl Controller {
             return;
         };
         match editing.apply(&change) {
-            Ok(()) => self.refresh(),
+            Ok(()) => {
+                self.show_form_error("");
+                self.refresh();
+            }
             Err(message) => {
                 toast(&self.ui, &message, true);
                 reset_fields(&self.ui);
@@ -892,18 +1499,21 @@ impl Controller {
 
     /// Writes the draft to the vault and shows the saved card.
     fn save_edit(&mut self) {
-        let Some(editing) = self.editing.clone() else {
+        let Some(editing) = &self.editing else {
             return;
         };
-        if let Err(message) = editing.validate() {
-            toast(&self.ui, message, true);
-            return;
-        }
+        let draft = match editing.finish() {
+            Ok(draft) => draft,
+            Err(message) => {
+                self.show_form_error(&message);
+                return;
+            }
+        };
         let id = editing.id.clone();
         match &mut self.source {
             Source::Demo(data) => {
                 let now = jiff::Timestamp::now().to_string();
-                match contact_write(&editing.draft, &now) {
+                match contact_write(&draft, &now) {
                     Ok(raw) => {
                         let card = contact_parse(&id, &raw);
                         match data.contacts.iter_mut().find(|slot| slot.id == id) {
@@ -916,7 +1526,6 @@ impl Controller {
                 }
             }
             Source::Live(_) => {
-                let draft = editing.draft;
                 let written = id.clone();
                 let write_id = id;
                 self.write(
@@ -1164,6 +1773,10 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
     let shared = Rc::clone(controller);
     shell.on_set_accent(move |key| shared.borrow_mut().choose_accent(&key));
     let shared = Rc::clone(controller);
+    shell.on_set_contacts_detailed(move |detailed| {
+        shared.borrow_mut().choose_contact_mode(detailed);
+    });
+    let shared = Rc::clone(controller);
     shell.on_lock(move || shared.borrow().lock());
     let shared = Rc::clone(controller);
     shell.on_open_dialog(move |kind| shared.borrow().open_dialog(kind));
@@ -1186,8 +1799,22 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
     shell.on_confirm_purge(move || {
         let mut controller = shared.borrow_mut();
         controller.close_dialog();
-        controller.purge_contact();
+        if let Some(id) = controller.state.selected.clone() {
+            controller.purge_contact(&id);
+        }
     });
+    let shared = Rc::clone(controller);
+    shell.on_confirm_trash(move || {
+        let mut controller = shared.borrow_mut();
+        controller.close_dialog();
+        if let Some(id) = controller.pending_trash.take() {
+            controller.trash_contact(&id);
+        }
+    });
+    let shared = Rc::clone(controller);
+    shell.on_confirm_delete_attachment(move || shared.borrow_mut().delete_attachment());
+    let shared = Rc::clone(controller);
+    shell.on_discard_edit(move || shared.borrow_mut().discard_and_go());
 }
 
 /// Connects the Contacts screen's callbacks to the controller.
@@ -1195,6 +1822,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     wire_shell(ui, controller);
     tasks::wire(ui, controller);
     bookmarks::wire(ui, controller);
+    network::wire(ui, controller);
     let bridge = ui.global::<ContactsBridge>();
 
     let shared = Rc::clone(controller);
@@ -1297,11 +1925,22 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
         });
     });
     let shared = Rc::clone(controller);
-    bridge.on_cycle_kind(move |section, index| {
+    bridge.on_set_kind(move |section, index, kind| {
         let Some(section) = Section::parse(&section) else {
             return;
         };
-        shared.borrow_mut().change_card(Change::CycleKind {
+        shared.borrow_mut().change_card(Change::Kind {
+            section,
+            index: index.max(0) as usize,
+            kind: kind.into(),
+        });
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_toggle_current(move |section, index| {
+        let Some(section) = Section::parse(&section) else {
+            return;
+        };
+        shared.borrow_mut().change_card(Change::ToggleCurrent {
             section,
             index: index.max(0) as usize,
         });
@@ -1328,10 +1967,14 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     let shared = Rc::clone(controller);
     bridge.on_edit_book(move |id| shared.borrow().open_book_editor(&id));
     let shared = Rc::clone(controller);
-    bridge.on_save_book(move |id, name| {
-        shared
-            .borrow()
-            .change_book(id.into(), Some(name.into()), None, false);
+    bridge.on_save_book(move |id, name, colour| {
+        shared.borrow().change_book(
+            id.into(),
+            Some(name.into()),
+            None,
+            Some(colour.into()),
+            false,
+        );
     });
     let shared = Rc::clone(controller);
     bridge.on_toggle_book_archive(move |id| {
@@ -1339,7 +1982,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
         let archive = controller.book(&id).map(|book| !book.archived);
         // Archiving the book being viewed leaves it; unarchiving one stays on it.
         let leave = archive == Some(true);
-        controller.change_book(id.into(), None, archive, leave);
+        controller.change_book(id.into(), None, archive, None, leave);
     });
     let shared = Rc::clone(controller);
     bridge.on_trash_book(move |id| shared.borrow().trash_book(id.into()));
@@ -1350,11 +1993,63 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
             .with_contacts(|b| b.set_book_editor_open(false));
     });
     let shared = Rc::clone(controller);
-    bridge.on_archive_contact(move || shared.borrow_mut().archive_contact());
+    bridge.on_archive_contact(move || {
+        let mut controller = shared.borrow_mut();
+        if let Some(id) = controller.state.selected.clone() {
+            controller.archive_contact(&id);
+        }
+    });
     let shared = Rc::clone(controller);
-    bridge.on_trash_contact(move || shared.borrow_mut().trash_contact());
+    bridge.on_trash_contact(move || {
+        let mut controller = shared.borrow_mut();
+        if let Some(id) = controller.state.selected.clone() {
+            controller.ask_trash(&id);
+        }
+    });
     let shared = Rc::clone(controller);
-    bridge.on_restore_contact(move || shared.borrow_mut().restore_contact());
+    bridge.on_restore_contact(move || {
+        let mut controller = shared.borrow_mut();
+        if let Some(id) = controller.state.selected.clone() {
+            controller.restore_contact(&id);
+        }
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_add_attachments(move || shared.borrow().add_attachments());
+    let shared = Rc::clone(controller);
+    bridge.on_open_attachment(move |index| {
+        shared.borrow_mut().open_attachment(index.max(0) as usize);
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_viewer_step(move |delta| shared.borrow_mut().step_viewer(delta));
+    let shared = Rc::clone(controller);
+    bridge.on_close_viewer(move || shared.borrow_mut().close_viewer());
+    let shared = Rc::clone(controller);
+    bridge.on_download_attachment(move || shared.borrow().download_attachment());
+    let shared = Rc::clone(controller);
+    bridge.on_delete_attachment(move || shared.borrow().ask_delete_attachment());
+    let shared = Rc::clone(controller);
+    bridge.on_row_menu(move |id| shared.borrow().row_menu(&id));
+    let shared = Rc::clone(controller);
+    bridge.on_row_chosen(move |id, index| {
+        shared.borrow_mut().row_chosen(&id, index.max(0) as usize);
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_run_empty_action(move |key| {
+        let mut controller = shared.borrow_mut();
+        match model::EmptyAction::parse(&key) {
+            model::EmptyAction::ClearSearch => controller.clear_search(),
+            model::EmptyAction::LeaveArchive => controller.select_view(View::Contacts),
+            model::EmptyAction::NewContact => controller.new_contact(),
+            model::EmptyAction::ShowAllBooks => controller.show_all_books(),
+            model::EmptyAction::None => {}
+        }
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_check_all(move || shared.borrow_mut().check_all());
+    let shared = Rc::clone(controller);
+    bridge.on_go_home(move || shared.borrow_mut().go_home());
+    let shared = Rc::clone(controller);
+    bridge.on_bulk_move_new(move |name| shared.borrow_mut().bulk_move_new(name.into()));
     let shared = Rc::clone(controller);
     bridge.on_purge_contact(move || shared.borrow().open_dialog(DialogKind::PurgeContact));
     let shared = Rc::clone(controller);
@@ -1408,6 +2103,12 @@ fn report(
             toast(&ui, &format!("Could not {what}: {error}"), true);
         }
     }
+}
+
+/// For the debug driver, which has no file picker to press.
+#[cfg(debug_assertions)]
+pub fn drive_upload(paths: Vec<PathBuf>) {
+    with_controller(|controller| controller.upload_paths(paths));
 }
 
 fn with_controller(apply: impl FnOnce(&mut Controller)) {

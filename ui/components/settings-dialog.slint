@@ -65,6 +65,24 @@ export component SettingsDialog inherits Modal {
         }
 
         Rectangle { height: 8px; }
+        Heading { text: "CONTACT DETAIL (ALL YOUR DEVICES)"; }
+        Segmented {
+            labels: ["Basic", "Detailed"];
+            current: ShellBridge.contacts-detailed ? 1 : 0;
+            picked(index) => {
+                ShellBridge.set-contacts-detailed(index == 1);
+            }
+        }
+        Text {
+            text: ShellBridge.contacts-detailed
+                ? "Everything in basic, plus how you met, interests, food, music, pets, workplace and address history, relationships, life events, family, friends and colleagues."
+                : "Names, channels, dates, socials, work, address and notes. Switching from detailed hides the extra sections without deleting anything.";
+            color: Theme.mute;
+            font-size: Theme.text-xs;
+            wrap: word-wrap;
+        }
+
+        Rectangle { height: 8px; }
         Heading { text: "LOCK AFTER NO ACTIVITY (THIS DEVICE)"; }
         Segmented {
             labels: ShellBridge.auto-lock-labels;

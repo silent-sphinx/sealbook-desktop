@@ -1,0 +1,352 @@
+import { Theme } from "../theme.slint";
+import { ContactsBridge } from "../globals/contacts.slint";
+import { MenuItem } from "../models.slint";
+import { Icon } from "icon.slint";
+import { IconButton } from "icon-button.slint";
+import { Menu } from "menu.slint";
+import { Checkbox } from "checkbox.slint";
+import { SectionLabel } from "section-label.slint";
+
+// A form section, as the web's contact form has them: a rule above (except the first), the title, and Add or Remove on the right.
+export component FormSection inherits Rectangle {
+    in property <string> title;
+    in property <bool> first;
+    in property <bool> addable: true;
+    in property <bool> removable;
+    callback add();
+    callback remove();
+
+    if !root.first: Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.line;
+    }
+
+    VerticalLayout {
+        padding-top: root.first ? 0px : 16px;
+        padding-bottom: 4px;
+        spacing: 10px;
+        HorizontalLayout {
+            height: 28px;
+            spacing: 4px;
+            SectionLabel {
+                text: root.title.to-uppercase();
+                horizontal-stretch: 1;
+            }
+            if root.addable: Rectangle {
+                width: add-row.preferred-width + 16px;
+                border-radius: Theme.radius-lg;
+                background: add-touch.has-hover ? Theme.hover : transparent;
+                add-row := HorizontalLayout {
+                    x: 8px;
+                    spacing: 4px;
+                    VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            source: @image-url("../../assets/icons/plus.svg");
+                            size: 12px;
+                            tint: add-touch.has-hover ? Theme.text : Theme.mute;
+                        }
+                    }
+                    Text {
+                        text: "Add";
+                        color: add-touch.has-hover ? Theme.text : Theme.mute;
+                        font-size: Theme.text-xs;
+                        font-weight: Theme.weight-medium;
+                        vertical-alignment: center;
+                    }
+                }
+                add-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.add();
+                    }
+                }
+            }
+            if root.removable: IconButton {
+                icon: @image-url("../../assets/icons/trash.svg");
+                tint: Theme.mute;
+                hover-tint: Theme.danger;
+                clicked => {
+                    root.remove();
+                }
+            }
+        }
+        @children
+    }
+}
+
+// A caption over a field, as the identity fields have.
+export component FieldLabel inherits Text {
+    color: Theme.mute;
+    font-size: Theme.text-xs;
+    font-weight: Theme.weight-medium;
+}
+
+// A bordered text field. `pill` puts a small label inside on the left, so the field reads without a caption.
+// It keeps its own text while focused and reports every keystroke through `edited`, so Save always has the latest.
+export component FormInput inherits Rectangle {
+    in property <string> value;
+    in property <string> placeholder;
+    in property <string> pill;
+    in property <bool> multiline;
+    in property <length> min-lines-height: 72px;
+    callback edited(string);
+
+    property <int> reset: ContactsBridge.edit-reset;
+    property <length> text-x: root.pill != "" ? pill-box.width + 12px : 10px;
+
+    min-width: 64px;
+    height: root.multiline ? max(root.min-lines-height, input.preferred-height + 18px) : 32px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent-dim : Theme.line-light;
+    background: Theme.bg;
+
+    init => {
+        input.text = root.value;
+    }
+    changed value => {
+        if !input.has-focus {
+            input.text = root.value;
+        }
+    }
+    changed reset => {
+        input.text = root.value;
+    }
+
+    // Behind the input, so a click anywhere in the box lands in it.
+    TouchArea {
+        mouse-cursor: text;
+        clicked => {
+            input.focus();
+        }
+    }
+
+    pill-box := Rectangle {
+        x: 5px;
+        y: (32px - self.height) / 2;
+        visible: root.pill != "";
+        width: root.pill != "" ? pill-text.preferred-width + 14px : 0px;
+        height: 22px;
+        border-radius: Theme.radius-md;
+        background: Theme.surface;
+        pill-text := Text {
+            text: root.pill.to-uppercase();
+            color: Theme.mute.with-alpha(0.8);
+            font-size: 10px;
+            font-weight: Theme.weight-semibold;
+            letter-spacing: 0.6px;
+            vertical-alignment: center;
+        }
+    }
+
+    Text {
+        x: root.text-x;
+        y: root.multiline ? 9px : 0px;
+        width: parent.width - root.text-x - 10px;
+        height: root.multiline ? self.preferred-height : parent.height;
+        visible: input.text == "";
+        text: root.placeholder;
+        color: Theme.faint;
+        font-size: Theme.text-sm;
+        vertical-alignment: root.multiline ? top : center;
+        overflow: elide;
+    }
+
+    input := TextInput {
+        x: root.text-x;
+        y: root.multiline ? 9px : 0px;
+        width: parent.width - root.text-x - 10px;
+        height: root.multiline ? self.preferred-height : parent.height;
+        single-line: !root.multiline;
+        wrap: root.multiline ? word-wrap : no-wrap;
+        vertical-alignment: root.multiline ? top : center;
+        color: Theme.text;
+        font-size: Theme.text-sm;
+        selection-background-color: Theme.accent-soft;
+        selection-foreground-color: Theme.text;
+        edited => {
+            root.edited(self.text);
+        }
+    }
+}
+
+// A field-looking button over a menu of kinds (Home, Work; Birthday). `keys` match `items` one to one; `chosen` hands back the key.
+export component KindSelect inherits Rectangle {
+    in property <string> text;
+    in property <[MenuItem]> items;
+    in property <[string]> keys;
+    callback chosen(string);
+
+    height: 32px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.line-light;
+    background: touch.has-hover ? Theme.hover : Theme.bg;
+
+    Text {
+        x: 10px;
+        width: parent.width - 34px;
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.text-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Rectangle {
+        x: parent.width - 24px;
+        width: 14px;
+        Icon {
+            source: @image-url("../../assets/icons/chevron.svg");
+            size: 12px;
+            tint: Theme.mute;
+            transform-rotation: 90deg;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            menu.open();
+        }
+    }
+    menu := Menu {
+        items: root.items;
+        chosen(index) => {
+            root.chosen(root.keys[index]);
+        }
+    }
+}
+
+// The cross that removes one entry.
+export component RemoveButton inherits IconButton {
+    icon: @image-url("../../assets/icons/close.svg");
+    size: 32px;
+    icon-size: 14px;
+    tint: Theme.mute;
+    hover-tint: Theme.danger;
+}
+
+// One labelled value: a kind on the left, the value (children) in the middle, and a remove button.
+export component ValueRow inherits HorizontalLayout {
+    callback remove();
+
+    spacing: 8px;
+    alignment: stretch;
+    @children
+    VerticalLayout {
+        alignment: start;
+        RemoveButton {
+            clicked => {
+                root.remove();
+            }
+        }
+    }
+}
+
+// A record of several fields, boxed so they read as one entry, with its remove button in the corner.
+export component EntryCard inherits Rectangle {
+    callback remove();
+
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.line.with-alpha(0.6);
+    background: Theme.surface.with-alpha(0.4);
+
+    HorizontalLayout {
+        padding: 10px;
+        spacing: 8px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            @children
+        }
+        VerticalLayout {
+            alignment: start;
+            IconButton {
+                icon: @image-url("../../assets/icons/close.svg");
+                size: 26px;
+                icon-size: 13px;
+                tint: Theme.mute;
+                hover-tint: Theme.danger;
+                clicked => {
+                    root.remove();
+                }
+            }
+        }
+    }
+}
+
+// A start and finish date with a Current toggle. A current entry has no finish date, so the toggle hides that field.
+export component DateRangeFields inherits VerticalLayout {
+    in property <string> section;
+    in property <int> index;
+    in property <string> start-date;
+    in property <string> end-date;
+    in property <bool> current;
+    in property <string> start-label: "Started";
+    in property <string> end-label: "Finished";
+    in property <string> current-label: "Current";
+
+    spacing: 8px;
+    HorizontalLayout {
+        spacing: 8px;
+        FormInput {
+            horizontal-stretch: 1;
+            pill: root.start-label;
+            placeholder: "YYYY-MM-DD";
+            value: root.start-date;
+            edited(text) => {
+                ContactsBridge.edit-entry(root.section, root.index, "start", text);
+            }
+        }
+        if !root.current: FormInput {
+            horizontal-stretch: 1;
+            pill: root.end-label;
+            placeholder: "YYYY-MM-DD";
+            value: root.end-date;
+            edited(text) => {
+                ContactsBridge.edit-entry(root.section, root.index, "end", text);
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        Rectangle {
+            height: 28px;
+            width: toggle-row.preferred-width + 16px;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: root.current ? Theme.accent-dim.with-alpha(0.6) : Theme.line.with-alpha(0.6);
+            background: root.current ? Theme.accent.with-alpha(0.1) : transparent;
+            toggle-row := HorizontalLayout {
+                x: 8px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Checkbox {
+                        width: 14px;
+                        height: 14px;
+                        checked: root.current;
+                        toggled => {
+                            ContactsBridge.toggle-current(root.section, root.index);
+                        }
+                    }
+                }
+                Text {
+                    text: root.current-label;
+                    color: root.current ? Theme.text : Theme.mute;
+                    font-size: Theme.text-xs;
+                    font-weight: Theme.weight-medium;
+                    vertical-alignment: center;
+                }
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    ContactsBridge.toggle-current(root.section, root.index);
+                }
+            }
+        }
+    }
+}

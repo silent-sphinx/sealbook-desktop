@@ -142,6 +142,83 @@ pub fn format_timestamp(unix_seconds: i64) -> String {
     )
 }
 
+const MONTHS_LONG: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+
+/// The numeric parts of a stored partial date (`YYYY`, `YYYY-MM`, `YYYY-MM-DD`),
+/// also taking a month or day typed without its leading zero.
+fn partial_date_parts(value: &str) -> Option<(u32, Option<u32>, Option<u32>)> {
+    let mut parts = value.trim().split('-');
+    let year = parts.next().filter(|year| year.len() == 4)?;
+    let number = |part: &str| {
+        (!part.is_empty() && part.len() <= 2 && part.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| part.parse::<u32>().ok())
+            .flatten()
+    };
+    let year = year
+        .bytes()
+        .all(|b| b.is_ascii_digit())
+        .then(|| year.parse().ok())??;
+    let month = match parts.next() {
+        Some(part) => Some(number(part)?),
+        None => None,
+    };
+    let day = match parts.next() {
+        Some(part) => Some(number(part)?),
+        None => None,
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((year, month, day))
+}
+
+/// "25 November 2026", "November 2026" or "2026", as the web's
+/// `formatPartialDate` shows a stored partial date in en-GB. Anything else is
+/// shown as typed.
+pub fn format_partial_date(value: &str) -> String {
+    let text = value.trim();
+    match partial_date_parts(text) {
+        Some((year, None, _)) => year.to_string(),
+        Some((year, Some(month @ 1..=12), None)) => {
+            format!("{} {year}", MONTHS_LONG[month as usize - 1])
+        }
+        Some((year, Some(month @ 1..=12), Some(day @ 1..=31))) => {
+            format!("{day} {} {year}", MONTHS_LONG[month as usize - 1])
+        }
+        _ => text.to_string(),
+    }
+}
+
+/// `start` to `end` as one label; an open end reads as "Present".
+pub fn format_date_range(start: &str, end: &str) -> String {
+    let (from, to) = (format_partial_date(start), format_partial_date(end));
+    match (from.is_empty(), to.is_empty()) {
+        (false, false) => format!("{from} - {to}"),
+        (false, true) => format!("{from} - Present"),
+        _ => to,
+    }
+}
+
+/// A chronological key for a partial date, so `2026-11` sorts with November
+/// rather than after every full date. None when nothing datelike is there.
+pub fn date_order(value: &str) -> Option<u32> {
+    let (year, month, day) = partial_date_parts(value)?;
+    Some(year * 10_000 + month.unwrap_or(0) * 100 + day.unwrap_or(0))
+}
+
 /// Howard Hinnant's days-to-civil algorithm, so no date crate is needed for mock data.
 fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
@@ -226,6 +303,32 @@ mod tests {
         assert_eq!(subtitle([" "], ["a@example.org"], org), "a@example.org");
         assert_eq!(subtitle([], [], org), "Example University");
         assert_eq!(subtitle([], [], None), "");
+    }
+
+    #[test]
+    fn partial_dates_read_in_words_and_anything_else_is_left_alone() {
+        assert_eq!(format_partial_date("2026-11-05"), "5 November 2026");
+        assert_eq!(format_partial_date("2026-11"), "November 2026");
+        assert_eq!(format_partial_date(" 2026 "), "2026");
+        assert_eq!(format_partial_date("2026-13"), "2026-13");
+        assert_eq!(format_partial_date("last spring"), "last spring");
+        assert_eq!(format_partial_date(""), "");
+    }
+
+    #[test]
+    fn ranges_run_to_the_present_when_open() {
+        assert_eq!(format_date_range("2019-03", "2022"), "March 2019 - 2022");
+        assert_eq!(format_date_range("2019", ""), "2019 - Present");
+        assert_eq!(format_date_range("", "2022"), "2022");
+        assert_eq!(format_date_range("", ""), "");
+    }
+
+    #[test]
+    fn partial_dates_order_at_the_start_of_their_period() {
+        assert!(date_order("2026-11") < date_order("2026-11-01"));
+        assert!(date_order("2026-9-1") < date_order("2026-10"));
+        assert_eq!(date_order("2026"), Some(20_260_000));
+        assert_eq!(date_order("soon"), None);
     }
 
     #[test]

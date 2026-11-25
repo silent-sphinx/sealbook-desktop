@@ -1,72 +1,127 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { ContactRow } from "../models.slint";
+import { ContactRow, MenuItem } from "../models.slint";
 import { ContactListRow } from "contact-row.slint";
 import { BulkBar } from "bulk-bar.slint";
+import { FormButton } from "form-button.slint";
 
 export component ContactList inherits Rectangle {
     in property <[ContactRow]> contacts;
-    in property <string> empty-text: "No contacts";
+    in property <string> empty-title;
+    in property <string> empty-detail;
+    in property <string> empty-action-label;
     in property <int> checked-count;
     in property <bool> bulk-restores;
     in property <bool> bulk-allowed: true;
     callback select-contact(string);
     callback toggle-check(string, bool);
     callback clear-checked();
+    callback check-all();
     callback archive();
     callback move-to();
     callback trash();
+    callback empty-action();
+    pure callback row-menu(string) -> [MenuItem];
+    callback row-chosen(string, int);
 
     // An empty list has nothing to size it, and would otherwise shrink the whole screen to its text.
     max-height: 100000px;
     background: Theme.panel-tint;
 
-    VerticalLayout {
-        if root.checked-count > 0: BulkBar {
-            count: root.checked-count;
-            restores: root.bulk-restores;
-            clear => {
+    // Takes focus when a row is clicked, so Escape and Ctrl/Cmd+A act on the list and not on a field elsewhere.
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape && root.checked-count > 0 {
                 root.clear-checked();
+                return accept;
             }
-            archive => {
-                root.archive();
+            if (event.modifiers.control || event.modifiers.meta) && !event.modifiers.alt && (event.text == "a" || event.text == "A") && root.bulk-allowed && root.contacts.length > 0 {
+                root.check-all();
+                return accept;
             }
-            move-to => {
-                root.move-to();
-            }
-            trash => {
-                root.trash();
-            }
+            reject
         }
 
-        if root.contacts.length > 0: ListView {
-            vertical-stretch: 1;
-            for contact in root.contacts: ContactListRow {
-                contact: contact;
-                can-check: root.bulk-allowed;
-                clicked => {
-                    if root.checked-count > 0 {
-                        root.toggle-check(contact.id, false);
-                    } else {
-                        root.select-contact(contact.id);
+        VerticalLayout {
+            if root.checked-count > 0: BulkBar {
+                count: root.checked-count;
+                all: root.checked-count == root.contacts.length;
+                restores: root.bulk-restores;
+                clear => {
+                    root.clear-checked();
+                }
+                toggle-all => {
+                    root.check-all();
+                }
+                archive => {
+                    root.archive();
+                }
+                move-to => {
+                    root.move-to();
+                }
+                trash => {
+                    root.trash();
+                }
+            }
+
+            if root.contacts.length > 0: ListView {
+                vertical-stretch: 1;
+                for contact in root.contacts: ContactListRow {
+                    contact: contact;
+                    can-check: root.bulk-allowed;
+                    clicked(adding) => {
+                        keys.focus();
+                        if root.bulk-allowed && (root.checked-count > 0 || adding) {
+                            root.toggle-check(contact.id, false);
+                        } else {
+                            root.select-contact(contact.id);
+                        }
+                    }
+                    toggle-check(shift) => {
+                        keys.focus();
+                        root.toggle-check(contact.id, shift);
+                    }
+                    menu-items => {
+                        root.row-menu(contact.id)
+                    }
+                    menu-chosen(index) => {
+                        root.row-chosen(contact.id, index);
                     }
                 }
-                toggle-check(shift) => {
-                    root.toggle-check(contact.id, shift);
-                }
             }
         }
-    }
 
-    if root.contacts.length == 0: VerticalLayout {
-        padding: 24px;
-        alignment: center;
-        Text {
-            text: root.empty-text;
-            color: Theme.mute;
-            font-size: Theme.text-sm;
-            horizontal-alignment: center;
-            wrap: word-wrap;
+        if root.contacts.length == 0: VerticalLayout {
+            padding: 24px;
+            spacing: 8px;
+            alignment: center;
+            Text {
+                text: root.empty-title;
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                font-weight: Theme.weight-semibold;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if root.empty-detail != "": Text {
+                text: root.empty-detail;
+                color: Theme.mute;
+                font-size: Theme.text-xs;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+            if root.empty-action-label != "": HorizontalLayout {
+                alignment: center;
+                padding-top: 4px;
+                FormButton {
+                    text: root.empty-action-label;
+                    secondary: true;
+                    height: 30px;
+                    clicked => {
+                        root.empty-action();
+                    }
+                }
+            }
         }
     }
 }
