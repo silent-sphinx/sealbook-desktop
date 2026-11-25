@@ -1,0 +1,206 @@
+//! A fictional account for `--demo` and the screenshots, built through the same
+//! core writers a real edit uses so it parses back exactly as a vault's would.
+
+use base64::Engine;
+use sealbook_core::{
+    address_book_parse, address_book_write, contact_parse, contact_write, CoreAddressBook,
+    CoreAddressBookDraft, CoreChannelKind, CoreContact, CoreContactChannel, CoreContactDraft,
+    CoreContactProfile, CoreContactWork, CoreProfilePerson,
+};
+
+pub struct DemoData {
+    pub contacts: Vec<CoreContact>,
+    pub books: Vec<CoreAddressBook>,
+}
+
+pub const START_BOOK: &str = "example-university";
+pub const START_CONTACT: &str = "owen-marsh";
+
+const CREATED: &str = "2026-09-29T15:21:00Z";
+const MODIFIED: &str = "2026-10-20T19:45:00Z";
+const UNIVERSITY: &str = "Example University";
+
+#[derive(Clone, Copy)]
+enum Photo {
+    Amber,
+    Teal,
+    Rose,
+    Slate,
+}
+
+impl Photo {
+    fn uri(self) -> String {
+        let svg: &[u8] = match self {
+            Photo::Amber => include_bytes!("../assets/avatars/photo-amber.svg"),
+            Photo::Teal => include_bytes!("../assets/avatars/photo-teal.svg"),
+            Photo::Rose => include_bytes!("../assets/avatars/photo-rose.svg"),
+            Photo::Slate => include_bytes!("../assets/avatars/photo-slate.svg"),
+        };
+        format!(
+            "data:image/svg+xml;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(svg)
+        )
+    }
+}
+
+fn channel(kind: CoreChannelKind, value: &str) -> CoreContactChannel {
+    CoreContactChannel {
+        kind,
+        label: None,
+        value: value.into(),
+        extra: None,
+    }
+}
+
+fn person(id: &str) -> CoreProfilePerson {
+    CoreProfilePerson {
+        name: id.into(),
+        contact_id: Some(id.into()),
+        ..CoreProfilePerson::default()
+    }
+}
+
+/// One card's worth of the fields the demo varies.
+#[derive(Default)]
+struct Card {
+    email: Option<(CoreChannelKind, &'static str)>,
+    phone: Option<&'static str>,
+    work: Option<(&'static str, &'static str)>,
+    photo: Option<Photo>,
+    family: &'static [&'static str],
+    friends: &'static [&'static str],
+    colleagues: &'static [&'static str],
+    archived: bool,
+    trashed: bool,
+    modified: bool,
+}
+
+fn build(id: &str, name: &str, book: &str, card: Card) -> CoreContact {
+    let links = |ids: &[&str]| ids.iter().map(|id| person(id)).collect();
+    let profile = CoreContactProfile {
+        family: links(card.family),
+        friends: links(card.friends),
+        colleagues: links(card.colleagues),
+        extra: "{}".into(),
+        ..CoreContactProfile::default()
+    };
+    let draft = CoreContactDraft {
+        name: name.into(),
+        emails: card
+            .email
+            .map(|(kind, value)| channel(kind, value))
+            .into_iter()
+            .collect(),
+        phones: card
+            .phone
+            .map(|value| channel(CoreChannelKind::Mobile, value))
+            .into_iter()
+            .collect(),
+        work: card
+            .work
+            .map(|(organization, title)| CoreContactWork {
+                organization: organization.into(),
+                title: Some(title.into()),
+                ..CoreContactWork::default()
+            })
+            .into_iter()
+            .collect(),
+        avatar: card.photo.map(Photo::uri),
+        profile: (!profile.is_empty()).then_some(profile),
+        address_book_id: book.into(),
+        archived: card.archived,
+        created_at: Some(CREATED.into()),
+        ..CoreContactDraft::default()
+    };
+    let now = if card.modified { MODIFIED } else { CREATED };
+    let raw = contact_write(&draft, now).expect("a demo card is valid");
+    let mut contact = contact_parse(id, &raw);
+    if card.trashed {
+        contact.trashed_at = Some(MODIFIED.into());
+    }
+    contact
+}
+
+fn book(id: &str, name: &str, colour: &str, archived: bool) -> CoreAddressBook {
+    let draft = CoreAddressBookDraft {
+        name: name.into(),
+        archived,
+        color: Some(colour.into()),
+        ..CoreAddressBookDraft::default()
+    };
+    let raw = address_book_write(&draft, CREATED).expect("a demo book is valid");
+    address_book_parse(id, &raw)
+}
+
+pub fn data() -> DemoData {
+    use CoreChannelKind::{Home, Work};
+    let uni = START_BOOK;
+    let lecturer = |title| Some((UNIVERSITY, title));
+    let contacts = vec![
+        build("amelia-rowe", "Amelia Rowe", uni, Card { phone: Some("+44 7700 900481"), photo: Some(Photo::Amber), ..Card::default() }),
+        build("felix-nwachukwu", "Felix Nwachukwu", uni, Card { email: Some((Work, "f.nwachukwu@example.ac.uk")), work: lecturer("Research Fellow"), colleagues: &["owen-marsh"], ..Card::default() }),
+        build("hannah-holt", "Hannah Holt", uni, Card { email: Some((Home, "hannah.holt@example.com")), photo: Some(Photo::Rose), ..Card::default() }),
+        build("harriet-kay-bell", "Harriet Kay Bell", uni, Card { phone: Some("+44 7700 900932"), ..Card::default() }),
+        build(START_CONTACT, "Owen Marsh", uni, Card { email: Some((Work, "o.marsh@example.ac.uk")), work: lecturer("Cyber Security Lecturer"), photo: Some(Photo::Slate), colleagues: &["felix-nwachukwu", "zachary-reed"], modified: true, ..Card::default() }),
+        build("jonah-ellis", "Jonah Ellis", uni, Card { email: Some((Home, "jonah.ellis@example.net")), ..Card::default() }),
+        build("jessica-hale", "Jessica Hale", uni, Card { email: Some((Home, "jess.hale@example.com")), ..Card::default() }),
+        build("maya-turner-wells", "Maya Turner-Wells", uni, Card { work: lecturer("Student"), ..Card::default() }),
+        build("mira-doyle", "Mira Doyle", uni, Card { phone: Some("+44 7700 900616"), photo: Some(Photo::Teal), ..Card::default() }),
+        build("oscar-whitley", "Oscar Whitley", uni, Card { email: Some((Home, "oscar.whitley@example.net")), ..Card::default() }),
+        build("zachary-reed", "Zachary Reed", uni, Card { email: Some((Work, "z.reed@example.ac.uk")), work: lecturer("Senior Lecturer"), colleagues: &["owen-marsh"], ..Card::default() }),
+        build("sam-carter", "Sam Carter", "personal", Card { phone: Some("+44 7700 900127"), email: Some((Home, "sam.carter@example.com")), friends: &["priya-shah"], ..Card::default() }),
+        build("priya-shah", "Priya Shah", "personal", Card { email: Some((Home, "priya.shah@example.org")), friends: &["sam-carter"], ..Card::default() }),
+        build("ruth-lane", "Ruth Lane", "family", Card { phone: Some("+44 7700 900355"), family: &["tom-lane"], ..Card::default() }),
+        build("tom-lane", "Tom Lane", "family", Card { phone: Some("+44 7700 900356"), family: &["ruth-lane"], ..Card::default() }),
+        build("lena-brooks", "Lena Brooks", "local-council", Card { email: Some((Work, "planning@example.gov.uk")), work: Some(("Example Borough Council", "Planning Officer")), ..Card::default() }),
+        build("nina-ford", "Nina Ford", "book-club", Card { email: Some((Home, "nina.ford@example.net")), ..Card::default() }),
+        build("david-osei", "David Osei", "riverside-academy", Card { work: Some(("Riverside Academy", "Head of Science")), ..Card::default() }),
+        build("kit-morgan", "Kit Morgan", "personal", Card { email: Some((Home, "kit.morgan@example.com")), archived: true, ..Card::default() }),
+        build("leo-grant", "Leo Grant", "book-club", Card { phone: Some("+44 7700 900204"), archived: true, ..Card::default() }),
+        build("chris-pike", "Chris Pike", "personal", Card { email: Some((Home, "old.address@example.com")), trashed: true, ..Card::default() }),
+    ];
+    let books = vec![
+        book("personal", "Personal", "#9ece6a", false),
+        book("family", "Family", "#7aa2f7", false),
+        book("local-council", "Local Council", "#bb9af7", false),
+        book("book-club", "Book Club", "#f7768e", false),
+        book(START_BOOK, UNIVERSITY, "#7aa2f7", true),
+        book("riverside-academy", "Riverside Academy", "#f7768e", true),
+    ];
+    DemoData { contacts, books }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn ids_are_unique_and_links_resolve() {
+        let data = data();
+        let ids: HashSet<&str> = data.contacts.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids.len(), data.contacts.len());
+        let books: HashSet<&str> = data.books.iter().map(|b| b.id.as_str()).collect();
+        for contact in &data.contacts {
+            assert!(books.contains(contact.address_book_id.as_str()), "{}", contact.id);
+            let profile = contact.profile.clone().unwrap_or_default();
+            for link in profile.family.iter().chain(&profile.friends).chain(&profile.colleagues) {
+                let target = link.contact_id.as_deref().unwrap();
+                assert!(ids.contains(target), "{} links to missing {target}", contact.id);
+            }
+        }
+        assert!(ids.contains(START_CONTACT) && books.contains(START_BOOK));
+    }
+
+    #[test]
+    fn the_reference_card_reads_back_whole() {
+        let data = data();
+        let owen = data.contacts.iter().find(|c| c.id == START_CONTACT).unwrap();
+        assert_eq!(owen.display_name, "Owen Marsh");
+        assert_eq!(owen.work[0].title.as_deref(), Some("Cyber Security Lecturer"));
+        assert_eq!(owen.profile.as_ref().unwrap().colleagues.len(), 2);
+        assert!(owen.avatar.is_some());
+        assert_ne!(owen.created_at, owen.updated_at);
+    }
+}

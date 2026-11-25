@@ -1,7 +1,7 @@
 import "../assets/fonts/Inter-VariableFont.ttf";
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
-import { AddressBookItem, ContactRow, ContactDetail } from "models.slint";
+import { ContactsBridge } from "globals/contacts.slint";
 import { NavRail } from "components/nav-rail.slint";
 import { Sidebar } from "components/sidebar.slint";
 import { TopBar } from "components/top-bar.slint";
@@ -11,32 +11,15 @@ import { DetailPanel } from "components/detail-panel.slint";
 
 export { Palette }
 export { Theme } from "theme.slint";
+export { ContactsBridge } from "globals/contacts.slint";
 export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData } from "models.slint";
 
 export component AppWindow inherits Window {
     in property <string> account-initial;
-    in property <[AddressBookItem]> address-books;
-    in property <[AddressBookItem]> archived-books;
-    in property <int> archived-contacts-count;
-    in property <bool> archived-contacts-active;
-    in property <bool> trash-active;
-    in property <string> list-title;
-    in property <string> empty-text;
-    in property <[ContactRow]> contacts;
-    in property <ContactDetail> detail;
-    in property <bool> has-detail;
     in-out property <string> search-text;
     in-out property <bool> sidebar-open: true;
     in-out property <bool> archived-expanded: true;
     in-out property <length> list-width: 352px;
-
-    callback select-book(string);
-    callback select-archived-contacts();
-    callback select-trash();
-    callback select-contact(string);
-    callback close-detail();
-    callback unlink(string, string);
-    callback search-edited(string);
 
     title: "Sealbook";
     preferred-width: 1470px;
@@ -55,20 +38,20 @@ export component AppWindow inherits Window {
         }
 
         if root.sidebar-open: Sidebar {
-            books: root.address-books;
-            archived-books: root.archived-books;
+            books: ContactsBridge.books;
+            archived-books: ContactsBridge.archived-books;
             archived-expanded: root.archived-expanded;
-            archived-contacts-count: root.archived-contacts-count;
-            archived-contacts-active: root.archived-contacts-active;
-            trash-active: root.trash-active;
+            archived-contacts-count: ContactsBridge.archived-contacts-count;
+            archived-contacts-active: ContactsBridge.archived-contacts-active;
+            trash-active: ContactsBridge.trash-active;
             select-book(id) => {
-                root.select-book(id);
+                ContactsBridge.select-book(id);
             }
             select-archived-contacts => {
-                root.select-archived-contacts();
+                ContactsBridge.select-archived-contacts();
             }
             select-trash => {
-                root.select-trash();
+                ContactsBridge.select-trash();
             }
             toggle-archived => {
                 root.archived-expanded = !root.archived-expanded;
@@ -82,12 +65,12 @@ export component AppWindow inherits Window {
             horizontal-stretch: 1;
 
             TopBar {
-                title: root.list-title;
-                count: root.contacts.length;
+                title: ContactsBridge.list-title;
+                count: ContactsBridge.contacts.length;
                 show-sidebar-toggle: !root.sidebar-open;
                 search-text <=> root.search-text;
                 search-edited(text) => {
-                    root.search-edited(text);
+                    ContactsBridge.search-edited(text);
                 }
                 toggle-sidebar => {
                     root.sidebar-open = true;
@@ -101,10 +84,10 @@ export component AppWindow inherits Window {
                     preferred-width: root.list-width;
                     min-width: Theme.list-min-width;
                     horizontal-stretch: 0;
-                    contacts: root.contacts;
-                    empty-text: root.empty-text;
+                    contacts: ContactsBridge.contacts;
+                    empty-text: ContactsBridge.empty-text;
                     select-contact(id) => {
-                        root.select-contact(id);
+                        ContactsBridge.select-contact(id);
                     }
                 }
 
@@ -117,13 +100,13 @@ export component AppWindow inherits Window {
                 DetailPanel {
                     min-width: Theme.detail-min-width;
                     horizontal-stretch: 1;
-                    detail: root.detail;
-                    has-detail: root.has-detail;
+                    detail: ContactsBridge.detail;
+                    has-detail: ContactsBridge.has-detail;
                     close => {
-                        root.close-detail();
+                        ContactsBridge.close-detail();
                     }
                     unlink(kind, id) => {
-                        root.unlink(kind, id);
+                        ContactsBridge.unlink(kind, id);
                     }
                 }
             }

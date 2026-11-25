@@ -1,14 +1,6 @@
 //! Display rules shared with the other Sealbook clients, ported so the desktop app
 //! shows the same initials, colours, subtitles and dates as sealbook-web.
 
-/// Matches `UNNAMED_CONTACT_NAME` in sealbook-core.
-pub const UNNAMED_CONTACT_NAME: &str = "Unnamed contact";
-
-/// Tones for an address book that has no stored colour (sealbook-core `COLLECTION_TONES`).
-const COLLECTION_TONES: [u32; 8] = [
-    0x7aa2f7, 0x9ece6a, 0xbb9af7, 0xe0af68, 0x7dcfff, 0xf7768e, 0xff9e64, 0x73daca,
-];
-
 const MONTHS_EN_GB: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec",
 ];
@@ -19,15 +11,6 @@ pub struct Rgb(pub u8, pub u8, pub u8);
 impl Rgb {
     pub fn from_hex(hex: u32) -> Self {
         Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
-    }
-}
-
-pub fn display_name(name: &str) -> &str {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        UNNAMED_CONTACT_NAME
-    } else {
-        trimmed
     }
 }
 
@@ -56,10 +39,16 @@ pub fn avatar_hue(name: &str) -> u32 {
     (hash.unsigned_abs() % 360) as u32
 }
 
-/// Background and text colours for an initials avatar: hsl(h 30% 25%) and hsl(h 40% 75%).
-pub fn avatar_colours(name: &str) -> (Rgb, Rgb) {
+/// Background and text colours for an initials avatar. Dark is the web's
+/// hsl(h 30% 25%) and hsl(h 40% 75%); light swaps the two lightnesses so the
+/// initials keep their contrast on a pale ground.
+pub fn avatar_colours(name: &str, dark: bool) -> (Rgb, Rgb) {
     let hue = avatar_hue(name) as f64;
-    (hsl_to_rgb(hue, 0.30, 0.25), hsl_to_rgb(hue, 0.40, 0.75))
+    if dark {
+        (hsl_to_rgb(hue, 0.30, 0.25), hsl_to_rgb(hue, 0.40, 0.75))
+    } else {
+        (hsl_to_rgb(hue, 0.40, 0.85), hsl_to_rgb(hue, 0.45, 0.28))
+    }
 }
 
 fn hsl_to_rgb(hue: f64, saturation: f64, lightness: f64) -> Rgb {
@@ -77,17 +66,6 @@ fn hsl_to_rgb(hue: f64, saturation: f64, lightness: f64) -> Rgb {
     let m = lightness - chroma / 2.0;
     let channel = |value: f64| ((value + m) * 255.0).round() as u8;
     Rgb(channel(r), channel(g), channel(b))
-}
-
-/// The stored colour, or one derived from the id (sealbook-core `notebook_tone`).
-pub fn address_book_tone(id: &str, colour: Option<u32>) -> Rgb {
-    if let Some(colour) = colour {
-        return Rgb::from_hex(colour);
-    }
-    let hash = id.encode_utf16().fold(0u32, |hash, unit| {
-        hash.wrapping_mul(31).wrapping_add(u32::from(unit))
-    });
-    Rgb::from_hex(COLLECTION_TONES[hash as usize % COLLECTION_TONES.len()])
 }
 
 /// The muted second line of a contact row: first phone, else first email, else organisation.
@@ -154,12 +132,6 @@ mod tests {
     }
 
     #[test]
-    fn display_name_falls_back_when_blank() {
-        assert_eq!(display_name("  Ada "), "Ada");
-        assert_eq!(display_name(" "), UNNAMED_CONTACT_NAME);
-    }
-
-    #[test]
     fn avatar_hue_matches_the_web_formula() {
         // Expected values come from running sealbook-web's JavaScript loop in Node.
         assert_eq!(avatar_hue("Owen Marsh"), 252);
@@ -171,25 +143,16 @@ mod tests {
 
     #[test]
     fn avatar_colours_match_css_hsl() {
-        let (background, text) = avatar_colours("Owen Marsh");
+        let (background, text) = avatar_colours("Owen Marsh", true);
         assert_eq!(background, Rgb(52, 45, 83));
         assert_eq!(text, Rgb(176, 166, 217));
     }
 
     #[test]
-    fn address_book_tone_prefers_stored_colour() {
-        assert_eq!(
-            address_book_tone("a", Some(0x123456)),
-            Rgb(0x12, 0x34, 0x56)
-        );
-    }
-
-    #[test]
-    fn address_book_tone_hashes_the_id_like_core() {
-        // "a" = 97 -> 97 % 8 = 1; "ab" = 97 * 31 + 98 = 3105 -> 1; "b" = 98 -> 2.
-        assert_eq!(address_book_tone("a", None), Rgb::from_hex(0x9ece6a));
-        assert_eq!(address_book_tone("ab", None), Rgb::from_hex(0x9ece6a));
-        assert_eq!(address_book_tone("b", None), Rgb::from_hex(0xbb9af7));
+    fn light_avatars_are_pale_with_dark_initials() {
+        let (background, text) = avatar_colours("Owen Marsh", false);
+        let lightness = |Rgb(r, g, b): Rgb| u32::from(r) + u32::from(g) + u32::from(b);
+        assert!(lightness(background) > 600 && lightness(text) < 300);
     }
 
     #[test]

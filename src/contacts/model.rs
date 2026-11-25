@@ -5,7 +5,7 @@
 //! Nothing here touches Slint, so every rule is tested without a window.
 
 use sealbook_core::{
-    default_address_book_id, ContactIndex, CoreAddressBook, CoreBookName, CoreChannelKind,
+    address_book_tone, default_address_book_id, ContactIndex, CoreAddressBook, CoreBookName, CoreChannelKind,
     CoreContact, CoreContactChannel, CoreContactProfile, CoreContactSource,
     DEFAULT_ADDRESS_BOOK_NAME,
 };
@@ -59,7 +59,8 @@ pub struct AvatarData {
 pub struct BookRow {
     pub id: String,
     pub name: String,
-    pub colour: Option<String>,
+    /// A `#rrggbb` string: the stored colour, or the one every client derives from the id.
+    pub tone: String,
     pub selected: bool,
 }
 
@@ -95,7 +96,7 @@ pub struct DetailData {
     pub avatar: AvatarData,
     pub book_name: String,
     pub book_id: String,
-    pub book_colour: Option<String>,
+    pub book_tone: String,
     pub archived: bool,
     pub trashed: bool,
     pub channels: Vec<ChannelData>,
@@ -113,6 +114,8 @@ pub struct Snapshot {
     pub books: Vec<BookRow>,
     pub archived_books: Vec<BookRow>,
     pub archived_count: usize,
+    pub archived_active: bool,
+    pub trash_active: bool,
     pub title: String,
     pub empty_text: &'static str,
     pub rows: Vec<ContactRowData>,
@@ -162,7 +165,7 @@ fn book_rows<'a>(
         let row = BookRow {
             id: book.id.clone(),
             name: book.name.clone(),
-            colour: book.color.clone(),
+            tone: address_book_tone(&book.id, book.color.as_deref()),
             selected: *view == View::Book(book.id.clone()),
         };
         if book.archived {
@@ -238,7 +241,10 @@ fn detail(
             |book| book.name.clone(),
         ),
         book_id: contact.address_book_id.clone(),
-        book_colour: book.and_then(|book| book.color.clone()),
+        book_tone: address_book_tone(
+            &contact.address_book_id,
+            book.and_then(|book| book.color.as_deref()),
+        ),
         archived: contact.archived,
         trashed: is_trashed(contact),
         channels: contact
@@ -363,6 +369,8 @@ pub fn build(
         books: active_books,
         archived_books,
         archived_count,
+        archived_active: state.view == View::ArchivedContacts,
+        trash_active: state.view == View::Trash,
         title: title(&state.view, books),
         empty_text: empty_text(state),
         rows,

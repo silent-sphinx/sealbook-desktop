@@ -11,6 +11,7 @@ slint = "1.19"
 sealbook-vault = { path = "../sealbook/crates/sealbook-vault" }
 sealbook-core = { path = "../sealbook/crates/sealbook-core" }
 jiff = "0.2"
+base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
 [build-dependencies]

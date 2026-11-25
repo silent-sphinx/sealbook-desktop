@@ -1,0 +1,23 @@
+import { AddressBookItem, ContactRow, ContactDetail } from "../models.slint";
+
+// Everything the Contacts screen shows and asks for. The host fills it in and answers the callbacks.
+export global ContactsBridge {
+    in property <[AddressBookItem]> books;
+    in property <[AddressBookItem]> archived-books;
+    in property <int> archived-contacts-count;
+    in property <bool> archived-contacts-active;
+    in property <bool> trash-active;
+    in property <string> list-title;
+    in property <string> empty-text;
+    in property <[ContactRow]> contacts;
+    in property <ContactDetail> detail;
+    in property <bool> has-detail;
+
+    callback select-book(string);
+    callback select-archived-contacts();
+    callback select-trash();
+    callback select-contact(string);
+    callback close-detail();
+    callback unlink(string, string);
+    callback search-edited(string);
+}
