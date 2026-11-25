@@ -12,6 +12,10 @@ export global ContactsBridge {
     in property <[ContactRow]> contacts;
     in property <ContactDetail> detail;
     in property <bool> has-detail;
+    // How many cards are ticked for a bulk change, and which way the list leans.
+    in property <int> checked-count;
+    in property <bool> bulk-restores;
+    in property <bool> bulk-allowed;
 
     // The card editor: `form` is what it opens with, `form-error` what a refused save says.
     in-out property <bool> editor-open;
@@ -19,6 +23,29 @@ export global ContactsBridge {
     in property <ContactForm> form;
     in property <string> form-error;
 
+    // The address book editor. An empty id is a new book.
+    in-out property <bool> book-editor-open;
+    in property <string> book-editor-id;
+    in property <string> book-editor-name;
+    in property <bool> book-editor-archived;
+    in property <bool> book-editor-protected;
+    in property <string> book-error;
+
+    callback new-book();
+    callback edit-book(string);
+    callback save-book(string, string);
+    callback toggle-book-archive(string);
+    callback trash-book(string);
+    callback close-book-editor();
+    // The link picker: who the open card could be linked to in one relation.
+    in-out property <bool> picker-open;
+    in property <string> picker-title;
+    in property <[ContactRow]> picker-rows;
+
+    callback open-link(string);
+    callback link-search(string);
+    callback link-to(string);
+    callback close-picker();
     callback new-contact();
     callback edit-contact();
     callback save-form(ContactForm);
@@ -27,10 +54,17 @@ export global ContactsBridge {
     callback trash-contact();
     callback restore-contact();
     callback purge-contact();
+    callback change-photo();
+    callback remove-photo();
     callback select-book(string);
     callback select-archived-contacts();
     callback select-trash();
     callback select-contact(string);
+    callback toggle-check(string, bool);
+    callback clear-checked();
+    callback bulk-archive();
+    callback bulk-trash();
+    callback bulk-move(string);
     callback close-detail();
     callback unlink(string, string);
     callback search-edited(string);

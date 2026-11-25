@@ -1,6 +1,7 @@
 import { Theme } from "../theme.slint";
 import { AddressBookItem } from "../models.slint";
 import { Icon } from "icon.slint";
+import { IconButton } from "icon-button.slint";
 
 // The colour box: an outline in the book's tone, filled with a check when selected.
 component ToneBox inherits Rectangle {
@@ -29,6 +30,7 @@ export component AddressBookRow inherits Rectangle {
     in property <AddressBookItem> book;
     in property <bool> archived;
     callback clicked();
+    callback edit();
 
     height: 32px;
     border-radius: Theme.radius-lg;
@@ -63,6 +65,17 @@ export component AddressBookRow inherits Rectangle {
         mouse-cursor: pointer;
         clicked => {
             root.clicked();
+        }
+    }
+
+    edit-button := IconButton {
+        opacity: touch.has-hover || edit-button.hovered ? 1 : 0;
+        x: parent.width - self.width - 4px;
+        y: (parent.height - self.height) / 2;
+        icon: @image-url("../../assets/icons/pencil.svg");
+        size: 24px;
+        clicked => {
+            root.edit();
         }
     }
 }

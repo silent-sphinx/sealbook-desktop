@@ -19,6 +19,7 @@ export struct ContactRow {
     subtitle: string,
     avatar: AvatarData,
     selected: bool,
+    checked: bool,
 }
 
 // icon is "mail" or "phone".
@@ -61,4 +62,9 @@ export struct ContactForm {
     organisation: string,
     job-title: string,
     book-id: string,
+}
+
+export struct MenuItem {
+    label: string,
+    danger: bool,
 }

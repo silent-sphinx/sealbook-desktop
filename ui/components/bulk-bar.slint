@@ -1,0 +1,83 @@
+import { Theme } from "../theme.slint";
+import { IconButton } from "icon-button.slint";
+import { FormButton } from "form-button.slint";
+import { HDivider } from "divider.slint";
+
+// Above the list while cards are ticked: how many, and the changes that apply to all of them.
+export component BulkBar inherits Rectangle {
+    in property <int> count;
+    // An archive list offers Restore where a book offers Archive.
+    in property <bool> restores;
+    callback clear();
+    callback archive();
+    callback move-to();
+    callback trash();
+
+    height: 48px;
+    background: Theme.accent-soft;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: Theme.gutter;
+        spacing: 6px;
+
+        VerticalLayout {
+            alignment: center;
+            IconButton {
+                icon: @image-url("../../assets/icons/close.svg");
+                clicked => {
+                    root.clear();
+                }
+            }
+        }
+        Text {
+            text: root.count + " selected";
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        VerticalLayout {
+            alignment: center;
+            FormButton {
+                width: 76px;
+                height: 30px;
+                secondary: true;
+                text: root.restores ? "Restore" : "Archive";
+                clicked => {
+                    root.archive();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            FormButton {
+                width: 60px;
+                height: 30px;
+                secondary: true;
+                text: "Move";
+                clicked => {
+                    root.move-to();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            FormButton {
+                width: 64px;
+                height: 30px;
+                secondary: true;
+                text: "Trash";
+                clicked => {
+                    root.trash();
+                }
+            }
+        }
+    }
+
+    HDivider {
+        y: parent.height - 1px;
+    }
+}

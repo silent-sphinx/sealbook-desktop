@@ -9,8 +9,11 @@ use slint::{
     Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
 };
 
+use sealbook_core::CoreContact;
+
 use super::model::{
-    AvatarData as Avatar, BookRow, ChannelData, ContactRowData, DetailData, LinkedData, Snapshot,
+    self, AvatarData as Avatar, BookRow, ChannelData, ContactRowData, DetailData, LinkedData,
+    Snapshot,
 };
 use crate::app::keyed_model::KeyedModel;
 use crate::display::{avatar_colours, Rgb};
@@ -115,6 +118,7 @@ fn contact_row(photos: &mut PhotoCache, row: &ContactRowData, dark: bool) -> Con
         subtitle: row.subtitle.as_str().into(),
         avatar: avatar(photos, &row.avatar, dark),
         selected: row.selected,
+        checked: row.checked,
     }
 }
 
@@ -185,6 +189,17 @@ impl ContactsView {
         view
     }
 
+    /// The link picker's list: not keyed, since it is rebuilt as the search changes.
+    pub fn show_picker(&mut self, ui: &AppWindow, cards: &[&CoreContact], dark: bool) {
+        let photos = &mut self.photos;
+        let rows: Vec<ContactRow> = cards
+            .iter()
+            .map(|card| contact_row(photos, &model::row(card, false, false), dark))
+            .collect();
+        ui.global::<ContactsBridge>()
+            .set_picker_rows(ModelRc::new(VecModel::from(rows)));
+    }
+
     pub fn show(&mut self, ui: &AppWindow, snapshot: &Snapshot, dark: bool) {
         let bridge = ui.global::<ContactsBridge>();
         self.books.apply(snapshot.books.iter().map(book).collect());
@@ -198,6 +213,7 @@ impl ContactsView {
                 .map(|row| contact_row(photos, row, dark))
                 .collect(),
         );
+        bridge.set_checked_count(snapshot.checked_count as i32);
         bridge.set_archived_contacts_count(snapshot.archived_count as i32);
         bridge.set_archived_contacts_active(snapshot.archived_active);
         bridge.set_trash_active(snapshot.trash_active);

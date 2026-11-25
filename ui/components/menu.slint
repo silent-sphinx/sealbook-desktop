@@ -1,0 +1,51 @@
+import { Theme } from "../theme.slint";
+import { MenuItem } from "../models.slint";
+
+// A small popup list opened by `open()` just below this element, which a click outside closes.
+// Put it where the menu should hang from, and call `open()` from the button that owns it.
+export component Menu inherits Rectangle {
+    in property <[MenuItem]> items;
+    callback chosen(int);
+
+    public function open() {
+        popup.show();
+    }
+
+    popup := PopupWindow {
+        x: 0;
+        y: root.height + 4px;
+        width: 168px;
+
+        Rectangle {
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.line-light;
+            background: Theme.elevated;
+
+            VerticalLayout {
+                padding: 4px;
+                spacing: 2px;
+                for item[index] in root.items: Rectangle {
+                    height: 30px;
+                    border-radius: Theme.radius-md;
+                    background: touch.has-hover ? Theme.hover : transparent;
+                    Text {
+                        x: 10px;
+                        width: parent.width - 20px;
+                        text: item.label;
+                        color: item.danger ? Theme.danger : Theme.text;
+                        font-size: Theme.text-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.chosen(index);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

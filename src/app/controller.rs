@@ -7,6 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use sealbook_core::{
     contact_parse, contact_write, default_address_book_id, CoreContact, CoreError, CorePayloadKind,
@@ -20,9 +21,11 @@ use slint::ComponentHandle;
 use slint::{ModelRc, SharedString, VecModel};
 
 use super::status::Status;
+use crate::contacts::books;
 use crate::contacts::bridge::ContactsView;
 use crate::contacts::edit::{self, ContactForm, Relation};
 use crate::contacts::model::{self, View, ViewState};
+use crate::contacts::photo;
 use crate::demo::DemoData;
 use crate::{
     AppWindow, AuthBridge, AuthStep, ContactForm as FormRow, ContactsBridge, DialogKind,
@@ -44,6 +47,7 @@ pub struct Controller {
     status: Status,
     contacts: ContactsView,
     state: ViewState,
+    picker: Option<(Relation, String)>,
     dark: bool,
 }
 
@@ -67,6 +71,7 @@ impl Controller {
             status: Status::default(),
             contacts: ContactsView::new(ui),
             state,
+            picker: None,
             dark,
         }
     }
@@ -85,7 +90,12 @@ impl Controller {
             ),
             Source::Live(model) => (model.contacts().collect(), model.address_books().collect()),
         };
+        let order = model::listed_ids(&contacts, &books, &self.state);
+        self.state.keep_listed(&order);
         let snapshot = model::build(&contacts, &books, &self.state);
+        let bridge = ui.global::<ContactsBridge>();
+        bridge.set_bulk_allowed(self.state.view != View::Trash);
+        bridge.set_bulk_restores(self.state.view == View::ArchivedContacts);
         self.contacts.show(&ui, &snapshot, self.dark);
     }
 
@@ -115,10 +125,8 @@ impl Controller {
                     ui.global::<AuthBridge>().set_step(AuthStep::Signin);
                 }
             }
-            VaultEvent::Sync(_)
-            | VaultEvent::Notice(_)
-            | VaultEvent::SignInNeeded
-            | VaultEvent::RotationOwed { .. } => {}
+            VaultEvent::Notice(message) => toast(&self.ui, &message, false),
+            VaultEvent::Sync(_) | VaultEvent::SignInNeeded | VaultEvent::RotationOwed { .. } => {}
         }
     }
 
@@ -189,6 +197,85 @@ impl Controller {
     fn select_contact(&mut self, id: &str) {
         self.state.selected = Some(id.to_string());
         self.refresh();
+    }
+
+    fn toggle_check(&mut self, id: &str, range: bool) {
+        if range {
+            let order = self.listed_ids();
+            self.state.check_range(id, &order);
+        } else {
+            self.state.toggle_checked(id);
+        }
+        self.refresh();
+    }
+
+    fn listed_ids(&self) -> Vec<String> {
+        let (contacts, books): (Vec<&CoreContact>, Vec<&sealbook_core::CoreAddressBook>) =
+            match &self.source {
+                Source::Demo(data) => (data.contacts.iter().collect(), data.books.iter().collect()),
+                Source::Live(model) => {
+                    (model.contacts().collect(), model.address_books().collect())
+                }
+            };
+        model::listed_ids(&contacts, &books, &self.state)
+    }
+
+    /// Writes one change per ticked card, then drops the selection. Cards the
+    /// change does not apply to are skipped.
+    fn bulk(
+        &mut self,
+        what: &'static str,
+        change: impl Fn(&EditContext<'_>, &CoreContact) -> Result<Option<PendingWrite>, CoreError>
+            + Send
+            + 'static,
+    ) {
+        let ids = std::mem::take(&mut self.state.checked);
+        self.state.anchor = None;
+        if let Some(open) = &self.state.selected {
+            if ids.contains(open) {
+                self.state.selected = None;
+            }
+        }
+        self.refresh();
+        self.write(
+            what,
+            move |ctx| {
+                let mut writes = Vec::new();
+                for id in &ids {
+                    if let Some(card) = ctx.model.contacts().find(|card| card.id == *id) {
+                        writes.extend(change(ctx, card)?);
+                    }
+                }
+                Ok(writes)
+            },
+            report(&self.ui, what),
+        );
+    }
+
+    fn bulk_archive(&mut self) {
+        let archive = self.state.view != View::ArchivedContacts;
+        self.bulk("archive contacts", move |ctx, card| {
+            match edit::archived(card, archive) {
+                Some(draft) => Ok(Some(ctx.editor.contact(&card.id, &draft)?)),
+                None => Ok(None),
+            }
+        });
+    }
+
+    fn bulk_trash(&mut self) {
+        self.bulk("trash contacts", |ctx, card| {
+            trash::trash(&ctx.editor, ctx.model, &card.id, ctx.now)
+        });
+    }
+
+    fn bulk_move(&mut self, book_id: String) {
+        self.bulk(
+            "move contacts",
+            move |ctx, card| match edit::moved_to_book(card, &book_id) {
+                Some(draft) => Ok(Some(ctx.editor.contact(&card.id, &draft)?)),
+                None => Ok(None),
+            },
+        );
     }
 
     /// The open card, from whichever source is showing.
@@ -269,6 +356,108 @@ impl Controller {
         });
     }
 
+    fn book(&self, id: &str) -> Option<&sealbook_core::CoreAddressBook> {
+        match &self.source {
+            Source::Demo(data) => data.books.iter().find(|book| book.id == id),
+            Source::Live(model) => model.address_books().find(|book| book.id == id),
+        }
+    }
+
+    fn open_book_editor(&self, id: &str) {
+        let book = self.book(id);
+        let name = book.map(|book| book.name.clone()).unwrap_or_default();
+        let archived = book.is_some_and(|book| book.archived);
+        self.with_contacts(|bridge| {
+            bridge.set_book_editor_id(id.into());
+            bridge.set_book_editor_name(name.into());
+            bridge.set_book_editor_archived(archived);
+            bridge.set_book_editor_protected(books::is_default(id));
+            bridge.set_book_error("".into());
+            bridge.set_book_editor_open(true);
+        });
+    }
+
+    /// Writes a book from the editor and closes it, or says why it could not.
+    fn change_book(&self, id: String, name: Option<String>, archive: Option<bool>, leave: bool) {
+        if let Some(name) = &name {
+            if let Err(message) = books::validate_name(name) {
+                self.with_contacts(|bridge| bridge.set_book_error(message.into()));
+                return;
+            }
+        }
+        let ui = self.ui.clone();
+        let created = id.is_empty().then(new_id);
+        let target = created.clone().unwrap_or_else(|| id.clone());
+        let view_id = target.clone();
+        self.write(
+            "save address book",
+            move |ctx| {
+                let book = ctx.model.address_books().find(|book| book.id == target);
+                let raw = ctx.model.get(&target).map(|entry| entry.raw.as_str());
+                let name = name
+                    .or_else(|| book.map(|book| book.name.clone()))
+                    .unwrap_or_default();
+                let archived = archive.unwrap_or_else(|| book.is_some_and(|book| book.archived));
+                let draft = books::draft(book, raw, &name, archived);
+                Ok(vec![ctx.editor.address_book(&target, &draft)?])
+            },
+            move |error| {
+                let Some(ui) = ui.upgrade() else { return };
+                let bridge = ui.global::<ContactsBridge>();
+                match error {
+                    None => {
+                        bridge.set_book_editor_open(false);
+                        with_controller(|controller| {
+                            if leave {
+                                controller.leave_book(&view_id);
+                            } else if created.is_some() {
+                                controller.state.select_view(View::Book(view_id));
+                                controller.refresh();
+                            }
+                        });
+                    }
+                    Some(message) => bridge.set_book_error(message.into()),
+                }
+            },
+        );
+    }
+
+    /// Back to the default book when the one being looked at goes away.
+    fn leave_book(&mut self, id: &str) {
+        if self.state.view == View::Book(id.to_string()) {
+            self.state
+                .select_view(View::Book(default_address_book_id()));
+        }
+        self.refresh();
+    }
+
+    fn trash_book(&self, id: String) {
+        if books::is_default(&id) {
+            return;
+        }
+        let ui = self.ui.clone();
+        let view_id = id.clone();
+        self.write(
+            "trash address book",
+            move |ctx| {
+                Ok(trash::trash(&ctx.editor, ctx.model, &id, ctx.now)?
+                    .into_iter()
+                    .collect())
+            },
+            move |error| {
+                let Some(ui) = ui.upgrade() else { return };
+                let bridge = ui.global::<ContactsBridge>();
+                match error {
+                    None => {
+                        bridge.set_book_editor_open(false);
+                        with_controller(|controller| controller.leave_book(&view_id));
+                    }
+                    Some(message) => bridge.set_book_error(message.into()),
+                }
+            },
+        );
+    }
+
     fn save_form(&self, form: ContactForm) {
         if let Err(message) = edit::validate(&form) {
             self.with_contacts(|bridge| bridge.set_form_error(message.into()));
@@ -324,7 +513,73 @@ impl Controller {
             return;
         };
         self.refresh();
-        self.write(what, move |ctx| build(ctx, &id), |_| {});
+        self.write(what, move |ctx| build(ctx, &id), report(&self.ui, what));
+    }
+
+    /// Asks for a picture and sets it as the open card's photo.
+    fn change_photo(&self) {
+        if self.state.selected.is_none() {
+            return;
+        }
+        let _ = slint::spawn_local(async move {
+            let Some(file) = rfd::AsyncFileDialog::new()
+                .set_title("Choose a photo")
+                .add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "webp"])
+                .pick_file()
+                .await
+            else {
+                return;
+            };
+            let bytes = file.read().await;
+            with_controller(|controller| controller.set_photo(&bytes));
+        });
+    }
+
+    fn set_photo(&self, bytes: &[u8]) {
+        let Some(id) = self.state.selected.clone() else {
+            return;
+        };
+        let uri = match photo::avatar_uri(bytes) {
+            Ok(uri) => uri,
+            Err(message) => {
+                eprintln!("set photo: {message}");
+                toast(&self.ui, &message, true);
+                return;
+            }
+        };
+        self.write(
+            "set photo",
+            move |ctx| {
+                let card = ctx.model.contacts().find(|card| card.id == id);
+                let Some(card) = card else {
+                    return Ok(Vec::new());
+                };
+                let mut draft = card.draft();
+                draft.avatar = Some(uri);
+                Ok(vec![ctx.editor.contact(&id, &draft)?])
+            },
+            report(&self.ui, "set photo"),
+        );
+    }
+
+    /// Clears the open card's photo, so its initials show again.
+    fn remove_photo(&self) {
+        let Some(id) = self.state.selected.clone() else {
+            return;
+        };
+        self.write(
+            "remove photo",
+            move |ctx| {
+                let card = ctx.model.contacts().find(|card| card.id == id);
+                let Some(card) = card.filter(|card| card.avatar.is_some()) else {
+                    return Ok(Vec::new());
+                };
+                let mut draft = card.draft();
+                draft.avatar = None;
+                Ok(vec![ctx.editor.contact(&id, &draft)?])
+            },
+            report(&self.ui, "remove photo"),
+        );
     }
 
     fn archive_contact(&mut self) {
@@ -377,30 +632,106 @@ impl Controller {
                 let now = jiff::Timestamp::now().to_string();
                 match contact_write(&draft, &now) {
                     Ok(raw) => *slot = contact_parse(&selected, &raw),
-                    Err(error) => eprintln!("unlink: {error}"),
+                    Err(error) => {
+                        eprintln!("unlink: {error}");
+                        toast(&self.ui, &format!("Could not unlink: {error}"), true);
+                    }
                 }
                 self.refresh();
             }
             Source::Live(_) => {
-                let Some(vault) = &self.vault else { return };
                 let linked_id = linked_id.to_string();
-                let reply = vault.edit(move |ctx| {
-                    let card: Option<&CoreContact> =
-                        ctx.model.contacts().find(|card| card.id == selected);
-                    match card.and_then(|card| edit::unlink(card, relation, &linked_id)) {
-                        Some(draft) => Ok(vec![ctx.editor.contact(&selected, &draft)?]),
-                        None => Ok(Vec::new()),
-                    }
-                });
-                // The vault's snapshot event redraws; only a failure needs saying here.
-                let _ = slint::spawn_local(async move {
-                    if let Ok(Err(error)) = reply.await {
-                        eprintln!("unlink: {error}");
-                    }
-                });
+                self.write(
+                    "unlink",
+                    move |ctx| pair_writes(ctx, &selected, &linked_id, relation, false),
+                    |_| {},
+                );
             }
         }
     }
+
+    /// Opens the picker for one relation of the open card.
+    fn open_picker(&mut self, relation: Relation) {
+        self.picker = Some((relation, String::new()));
+        self.show_picker();
+        self.with_contacts(|bridge| {
+            bridge.set_picker_title(
+                format!("Link a contact to {}", relation.as_str().to_lowercase()).into(),
+            );
+            bridge.set_picker_open(true);
+        });
+    }
+
+    fn show_picker(&mut self) {
+        let (Some(ui), Some((relation, search)), Some(card)) =
+            (self.ui.upgrade(), self.picker.clone(), self.selected_card())
+        else {
+            return;
+        };
+        let all: Vec<&CoreContact> = match &self.source {
+            Source::Demo(data) => data.contacts.iter().collect(),
+            Source::Live(model) => model.contacts().collect(),
+        };
+        let candidates = edit::link_candidates(card, relation, &all, &search);
+        self.contacts.show_picker(&ui, &candidates, self.dark);
+    }
+
+    fn close_picker(&mut self) {
+        self.picker = None;
+        self.with_contacts(|bridge| bridge.set_picker_open(false));
+    }
+
+    fn link_to(&mut self, other_id: String) {
+        let (Some((relation, _)), Some(selected)) =
+            (self.picker.clone(), self.state.selected.clone())
+        else {
+            return;
+        };
+        self.close_picker();
+        self.write(
+            "link",
+            move |ctx| pair_writes(ctx, &selected, &other_id, relation, true),
+            report(&self.ui, "link contacts"),
+        );
+    }
+}
+
+/// The writes that link or unlink two cards: each side gets the same change, as
+/// the web does, so neither keeps pointing at the other. A card that is gone
+/// (deleted elsewhere) is skipped.
+fn pair_writes(
+    ctx: &EditContext<'_>,
+    id: &str,
+    other_id: &str,
+    relation: Relation,
+    add: bool,
+) -> Result<Vec<PendingWrite>, CoreError> {
+    let find = |wanted: &str| ctx.model.contacts().find(|card| card.id == wanted);
+    let (Some(card), other) = (find(id), find(other_id)) else {
+        return Ok(Vec::new());
+    };
+    let change = |from: &CoreContact, to: &CoreContact| {
+        if add {
+            edit::link(from, relation, to)
+        } else {
+            edit::unlink(from, relation, &to.id)
+        }
+    };
+    let mut writes = Vec::new();
+    if let Some(other) = other {
+        if let Some(draft) = change(card, other) {
+            writes.push(ctx.editor.contact(id, &draft)?);
+        }
+        if let Some(draft) = change(other, card) {
+            writes.push(ctx.editor.contact(other_id, &draft)?);
+        }
+    } else if !add {
+        let draft = edit::unlink(card, relation, other_id);
+        if let Some(draft) = draft {
+            writes.push(ctx.editor.contact(id, &draft)?);
+        }
+    }
+    Ok(writes)
 }
 
 fn reconnect(controller: &Shared, password: String) {
@@ -525,6 +856,13 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
     let shared = Rc::clone(controller);
     shell.on_open_dialog(move |kind| shared.borrow().open_dialog(kind));
     let shared = Rc::clone(controller);
+    shell.on_dismiss_toast(move || {
+        TOAST_TIMER.with(|timer| timer.stop());
+        shared
+            .borrow()
+            .with_shell(|shell| shell.set_toast_text("".into()));
+    });
+    let shared = Rc::clone(controller);
     shell.on_close_dialog(move || shared.borrow().close_dialog());
     let shared = Rc::clone(controller);
     shell.on_reconnect(move |password| reconnect(&shared, password.into()));
@@ -558,6 +896,28 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     let shared = Rc::clone(controller);
     bridge.on_select_contact(move |id| shared.borrow_mut().select_contact(&id));
     let shared = Rc::clone(controller);
+    bridge.on_toggle_check(move |id, range| shared.borrow_mut().toggle_check(&id, range));
+    let shared = Rc::clone(controller);
+    bridge.on_clear_checked(move || {
+        let mut controller = shared.borrow_mut();
+        controller.state.clear_checked();
+        controller.refresh();
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_bulk_archive(move || shared.borrow_mut().bulk_archive());
+    let shared = Rc::clone(controller);
+    bridge.on_bulk_trash(move || {
+        let mut controller = shared.borrow_mut();
+        controller.close_dialog();
+        controller.bulk_trash();
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_bulk_move(move |book| {
+        let mut controller = shared.borrow_mut();
+        controller.close_dialog();
+        controller.bulk_move(book.into());
+    });
+    let shared = Rc::clone(controller);
     bridge.on_close_detail(move || {
         let mut controller = shared.borrow_mut();
         controller.state.selected = None;
@@ -588,6 +948,47 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     let shared = Rc::clone(controller);
     bridge.on_close_editor(move || shared.borrow().with_contacts(|b| b.set_editor_open(false)));
     let shared = Rc::clone(controller);
+    bridge.on_open_link(move |kind| match Relation::parse(&kind) {
+        Some(relation) => shared.borrow_mut().open_picker(relation),
+        None => eprintln!("link: unknown relationship kind {kind:?}"),
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_link_search(move |text| {
+        let mut controller = shared.borrow_mut();
+        if let Some((_, search)) = &mut controller.picker {
+            *search = text.into();
+        }
+        controller.show_picker();
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_link_to(move |id| shared.borrow_mut().link_to(id.into()));
+    let shared = Rc::clone(controller);
+    bridge.on_close_picker(move || shared.borrow_mut().close_picker());
+    let shared = Rc::clone(controller);
+    bridge.on_new_book(move || shared.borrow().open_book_editor(""));
+    let shared = Rc::clone(controller);
+    bridge.on_edit_book(move |id| shared.borrow().open_book_editor(&id));
+    let shared = Rc::clone(controller);
+    bridge.on_save_book(move |id, name| {
+        shared
+            .borrow()
+            .change_book(id.into(), Some(name.into()), None, false);
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_toggle_book_archive(move |id| {
+        let controller = shared.borrow();
+        let archive = controller.book(&id).map(|book| !book.archived);
+        controller.change_book(id.into(), None, archive, true);
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_trash_book(move |id| shared.borrow().trash_book(id.into()));
+    let shared = Rc::clone(controller);
+    bridge.on_close_book_editor(move || {
+        shared
+            .borrow()
+            .with_contacts(|b| b.set_book_editor_open(false));
+    });
+    let shared = Rc::clone(controller);
     bridge.on_archive_contact(move || shared.borrow_mut().archive_contact());
     let shared = Rc::clone(controller);
     bridge.on_trash_contact(move || shared.borrow_mut().trash_contact());
@@ -595,6 +996,10 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     bridge.on_restore_contact(move || shared.borrow_mut().restore_contact());
     let shared = Rc::clone(controller);
     bridge.on_purge_contact(move || shared.borrow().open_dialog(DialogKind::PurgeContact));
+    let shared = Rc::clone(controller);
+    bridge.on_change_photo(move || shared.borrow().change_photo());
+    let shared = Rc::clone(controller);
+    bridge.on_remove_photo(move || shared.borrow().remove_photo());
     let shared = Rc::clone(controller);
     bridge.on_unlink(move |kind, id| match Relation::parse(&kind) {
         Some(relation) => shared.borrow_mut().unlink(relation, &id),
@@ -604,6 +1009,44 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
 
 thread_local! {
     static CURRENT: RefCell<Option<Shared>> = const { RefCell::new(None) };
+    static TOAST_TIMER: slint::Timer = slint::Timer::default();
+}
+
+/// Debug driver only: sets the open card's photo as if the picker had returned it.
+#[cfg(debug_assertions)]
+pub fn drive_photo(bytes: &[u8]) {
+    with_controller(|controller| controller.set_photo(bytes));
+}
+
+/// Shows a message at the bottom of the window and clears it after a few seconds.
+/// A newer message restarts the clock, so it is never cut short by an older one.
+pub fn toast(ui: &slint::Weak<AppWindow>, text: &str, error: bool) {
+    let Some(window) = ui.upgrade() else { return };
+    let shell = window.global::<ShellBridge>();
+    shell.set_toast_text(text.into());
+    shell.set_toast_error(error);
+    let ui = ui.clone();
+    let lifetime = Duration::from_secs(if error { 7 } else { 4 });
+    TOAST_TIMER.with(|timer| {
+        timer.start(slint::TimerMode::SingleShot, lifetime, move || {
+            if let Some(window) = ui.upgrade() {
+                window.global::<ShellBridge>().set_toast_text("".into());
+            }
+        });
+    });
+}
+
+/// A write's `done` for callers with nothing else to update: a failure becomes a toast.
+fn report(
+    ui: &slint::Weak<AppWindow>,
+    what: &'static str,
+) -> impl FnOnce(Option<String>) + 'static {
+    let ui = ui.clone();
+    move |error| {
+        if let Some(error) = error {
+            toast(&ui, &format!("Could not {what}: {error}"), true);
+        }
+    }
 }
 
 fn with_controller(apply: impl FnOnce(&mut Controller)) {

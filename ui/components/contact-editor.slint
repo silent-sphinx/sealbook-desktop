@@ -2,6 +2,7 @@ import { Theme } from "../theme.slint";
 import { ContactsBridge } from "../globals/contacts.slint";
 import { TextField } from "text-field.slint";
 import { FormButton } from "form-button.slint";
+import { Modal } from "modal.slint";
 
 // A choice of address book: one chip per book, the chosen one filled with its tone.
 component BookChip inherits Rectangle {
@@ -34,7 +35,7 @@ component BookChip inherits Rectangle {
 }
 
 // The new-contact and edit-contact form. It copies the bridge's form when it opens, so typing never reaches the vault until Save.
-export component ContactEditor inherits Rectangle {
+export component ContactEditor inherits Modal {
     in-out property <string> name;
     in-out property <string> nickname;
     in-out property <string> email;
@@ -43,7 +44,10 @@ export component ContactEditor inherits Rectangle {
     in-out property <string> job-title;
     in-out property <string> book-id;
 
-    background: black.with-alpha(0.5);
+    card-width: 480px;
+    dismiss => {
+        ContactsBridge.close-editor();
+    }
 
     function save() {
         ContactsBridge.save-form({
@@ -67,132 +71,113 @@ export component ContactEditor inherits Rectangle {
         root.book-id = ContactsBridge.form.book-id;
     }
 
-    TouchArea { }
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
 
-    HorizontalLayout {
-        alignment: center;
+        Text {
+            text: ContactsBridge.editor-new ? "New contact" : "Edit contact";
+            color: Theme.text;
+            font-size: Theme.text-base;
+            font-weight: Theme.weight-semibold;
+        }
+
+        TextField {
+            label: "Name";
+            placeholder: "Full name";
+            text <=> root.name;
+            accepted => {
+                root.save();
+            }
+        }
+        TextField {
+            label: "Nickname";
+            text <=> root.nickname;
+            accepted => {
+                root.save();
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            TextField {
+                label: "Email";
+                placeholder: "name@example.com";
+                text <=> root.email;
+                accepted => {
+                    root.save();
+                }
+            }
+            TextField {
+                label: "Phone";
+                text <=> root.phone;
+                accepted => {
+                    root.save();
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            TextField {
+                label: "Organisation";
+                text <=> root.organisation;
+                accepted => {
+                    root.save();
+                }
+            }
+            TextField {
+                label: "Job title";
+                text <=> root.job-title;
+                accepted => {
+                    root.save();
+                }
+            }
+        }
+
         VerticalLayout {
-            alignment: center;
-
-            Rectangle {
-                width: 480px;
-                border-radius: Theme.radius-lg;
-                border-width: 1px;
-                border-color: Theme.line-light;
-                background: Theme.elevated;
-
-                TouchArea { }
-
-                VerticalLayout {
-                    padding: 20px;
-                    spacing: 12px;
-
-                    Text {
-                        text: ContactsBridge.editor-new ? "New contact" : "Edit contact";
-                        color: Theme.text;
-                        font-size: Theme.text-base;
-                        font-weight: Theme.weight-semibold;
+            spacing: 6px;
+            Text {
+                text: "Address book";
+                color: Theme.mute;
+                font-size: Theme.text-xs;
+                font-weight: Theme.weight-medium;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for book in ContactsBridge.books: BookChip {
+                    text: book.name;
+                    tone: book.tone;
+                    chosen: book.id == root.book-id;
+                    clicked => {
+                        root.book-id = book.id;
                     }
+                }
+            }
+        }
 
-                    TextField {
-                        label: "Name";
-                        placeholder: "Full name";
-                        text <=> root.name;
-                        accepted => {
-                            root.save();
-                        }
-                    }
-                    TextField {
-                        label: "Nickname";
-                        text <=> root.nickname;
-                        accepted => {
-                            root.save();
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: 12px;
-                        TextField {
-                            label: "Email";
-                            placeholder: "name@example.com";
-                            text <=> root.email;
-                            accepted => {
-                                root.save();
-                            }
-                        }
-                        TextField {
-                            label: "Phone";
-                            text <=> root.phone;
-                            accepted => {
-                                root.save();
-                            }
-                        }
-                    }
-                    HorizontalLayout {
-                        spacing: 12px;
-                        TextField {
-                            label: "Organisation";
-                            text <=> root.organisation;
-                            accepted => {
-                                root.save();
-                            }
-                        }
-                        TextField {
-                            label: "Job title";
-                            text <=> root.job-title;
-                            accepted => {
-                                root.save();
-                            }
-                        }
-                    }
+        if ContactsBridge.form-error != "": Text {
+            text: ContactsBridge.form-error;
+            color: Theme.danger;
+            font-size: Theme.text-sm;
+            wrap: word-wrap;
+        }
 
-                    VerticalLayout {
-                        spacing: 6px;
-                        Text {
-                            text: "Address book";
-                            color: Theme.mute;
-                            font-size: Theme.text-xs;
-                            font-weight: Theme.weight-medium;
-                        }
-                        HorizontalLayout {
-                            spacing: 6px;
-                            alignment: start;
-                            for book in ContactsBridge.books: BookChip {
-                                text: book.name;
-                                tone: book.tone;
-                                chosen: book.id == root.book-id;
-                                clicked => {
-                                    root.book-id = book.id;
-                                }
-                            }
-                        }
-                    }
-
-                    if ContactsBridge.form-error != "": Text {
-                        text: ContactsBridge.form-error;
-                        color: Theme.danger;
-                        font-size: Theme.text-sm;
-                        wrap: word-wrap;
-                    }
-
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: end;
-                        FormButton {
-                            width: 96px;
-                            text: "Cancel";
-                            secondary: true;
-                            clicked => {
-                                ContactsBridge.close-editor();
-                            }
-                        }
-                        FormButton {
-                            width: 120px;
-                            text: "Save";
-                            clicked => {
-                                root.save();
-                            }
-                        }
-                    }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            FormButton {
+                width: 96px;
+                text: "Cancel";
+                secondary: true;
+                clicked => {
+                    ContactsBridge.close-editor();
+                }
+            }
+            FormButton {
+                width: 120px;
+                text: "Save";
+                clicked => {
+                    root.save();
                 }
             }
         }

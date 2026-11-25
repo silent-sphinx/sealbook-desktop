@@ -1,0 +1,54 @@
+import { Theme } from "../theme.slint";
+
+// A dimmed scrim with one card centred on it. Clicking the scrim or pressing Escape asks to dismiss,
+// unless `dismissable` is off. The card's content goes in as children and sizes the card.
+export component Modal inherits Rectangle {
+    in property <length> card-width: 440px;
+    in property <bool> dismissable: true;
+    callback dismiss();
+
+    background: black.with-alpha(0.5);
+
+    init => {
+        scope.focus();
+    }
+
+    scope := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape && root.dismissable {
+                root.dismiss();
+                return accept;
+            }
+            return reject;
+        }
+
+        // Swallows clicks so nothing behind the modal can be pressed.
+        TouchArea {
+            clicked => {
+                if root.dismissable {
+                    root.dismiss();
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            VerticalLayout {
+                alignment: center;
+
+                Rectangle {
+                    width: root.card-width;
+                    border-radius: Theme.radius-lg;
+                    border-width: 1px;
+                    border-color: Theme.line-light;
+                    background: Theme.elevated;
+                    clip: true;
+
+                    TouchArea { }
+
+                    @children
+                }
+            }
+        }
+    }
+}

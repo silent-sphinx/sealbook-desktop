@@ -2,19 +2,56 @@ import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { ContactRow } from "../models.slint";
 import { ContactListRow } from "contact-row.slint";
+import { BulkBar } from "bulk-bar.slint";
 
 export component ContactList inherits Rectangle {
     in property <[ContactRow]> contacts;
     in property <string> empty-text: "No contacts";
+    in property <int> checked-count;
+    in property <bool> bulk-restores;
+    in property <bool> bulk-allowed: true;
     callback select-contact(string);
+    callback toggle-check(string, bool);
+    callback clear-checked();
+    callback archive();
+    callback move-to();
+    callback trash();
 
     background: Theme.panel-tint;
 
-    if root.contacts.length > 0: ListView {
-        for contact in root.contacts: ContactListRow {
-            contact: contact;
-            clicked => {
-                root.select-contact(contact.id);
+    VerticalLayout {
+        if root.checked-count > 0: BulkBar {
+            count: root.checked-count;
+            restores: root.bulk-restores;
+            clear => {
+                root.clear-checked();
+            }
+            archive => {
+                root.archive();
+            }
+            move-to => {
+                root.move-to();
+            }
+            trash => {
+                root.trash();
+            }
+        }
+
+        if root.contacts.length > 0: ListView {
+            vertical-stretch: 1;
+            for contact in root.contacts: ContactListRow {
+                contact: contact;
+                can-check: root.bulk-allowed;
+                clicked => {
+                    if root.checked-count > 0 {
+                        root.toggle-check(contact.id, false);
+                    } else {
+                        root.select-contact(contact.id);
+                    }
+                }
+                toggle-check(shift) => {
+                    root.toggle-check(contact.id, shift);
+                }
             }
         }
     }

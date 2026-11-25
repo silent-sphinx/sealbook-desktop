@@ -1,0 +1,63 @@
+import { Theme } from "../theme.slint";
+import { Modal } from "modal.slint";
+import { FormButton } from "form-button.slint";
+
+// A question with a confirm and a cancel button. `danger` paints the confirm button as a destructive one.
+export component ConfirmDialog inherits Modal {
+    in property <string> title;
+    in property <string> body;
+    in property <string> confirm-text: "Confirm";
+    in property <bool> danger;
+    in property <bool> busy;
+    in property <string> error;
+    callback confirm();
+
+    dismissable: !root.busy;
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: Theme.text-base;
+            font-weight: Theme.weight-semibold;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.body;
+            color: Theme.mute;
+            font-size: Theme.text-sm;
+            wrap: word-wrap;
+        }
+        if root.error != "": Text {
+            text: root.error;
+            color: Theme.danger;
+            font-size: Theme.text-sm;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            FormButton {
+                width: 96px;
+                text: "Cancel";
+                secondary: true;
+                enabled: !root.busy;
+                clicked => {
+                    root.dismiss();
+                }
+            }
+            FormButton {
+                width: 140px;
+                text: root.confirm-text;
+                danger: root.danger;
+                enabled: !root.busy;
+                clicked => {
+                    root.confirm();
+                }
+            }
+        }
+    }
+}

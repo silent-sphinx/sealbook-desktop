@@ -5,7 +5,10 @@ import { ContactsBridge } from "globals/contacts.slint";
 import { AuthBridge, AuthStep } from "globals/auth.slint";
 import { ShellBridge, BannerKind, DialogKind } from "globals/shell.slint";
 import { Banner } from "components/banner.slint";
+import { Toast } from "components/toast.slint";
 import { DialogHost } from "components/dialog-host.slint";
+import { LinkPicker } from "components/link-picker.slint";
+import { BookEditor } from "components/book-editor.slint";
 import { ContactEditor } from "components/contact-editor.slint";
 import { AuthScreen } from "screens/auth-screen.slint";
 import { NavRail } from "components/nav-rail.slint";
@@ -75,6 +78,12 @@ export component AppWindow inherits Window {
             toggle-sidebar => {
                 root.sidebar-open = false;
             }
+            new-book => {
+                ContactsBridge.new-book();
+            }
+            edit-book(id) => {
+                ContactsBridge.edit-book(id);
+            }
         }
 
         VerticalLayout {
@@ -105,8 +114,26 @@ export component AppWindow inherits Window {
                     horizontal-stretch: 0;
                     contacts: ContactsBridge.contacts;
                     empty-text: ContactsBridge.empty-text;
+                    checked-count: ContactsBridge.checked-count;
+                    bulk-restores: ContactsBridge.bulk-restores;
+                    bulk-allowed: ContactsBridge.bulk-allowed;
                     select-contact(id) => {
                         ContactsBridge.select-contact(id);
+                    }
+                    toggle-check(id, shift) => {
+                        ContactsBridge.toggle-check(id, shift);
+                    }
+                    clear-checked => {
+                        ContactsBridge.clear-checked();
+                    }
+                    archive => {
+                        ContactsBridge.bulk-archive();
+                    }
+                    move-to => {
+                        ShellBridge.open-dialog(DialogKind.move-contacts);
+                    }
+                    trash => {
+                        ShellBridge.open-dialog(DialogKind.trash-contacts);
                     }
                 }
 
@@ -139,8 +166,17 @@ export component AppWindow inherits Window {
                     purge => {
                         ContactsBridge.purge-contact();
                     }
+                    photo => {
+                        ContactsBridge.change-photo();
+                    }
+                    remove-photo => {
+                        ContactsBridge.remove-photo();
+                    }
                     unlink(kind, id) => {
                         ContactsBridge.unlink(kind, id);
+                    }
+                    link(kind) => {
+                        ContactsBridge.open-link(kind);
                     }
                 }
             }
@@ -153,7 +189,22 @@ export component AppWindow inherits Window {
         height: root.height;
     }
 
+    if AuthBridge.step == AuthStep.main && ContactsBridge.picker-open: LinkPicker {
+        width: root.width;
+        height: root.height;
+    }
+
+    if AuthBridge.step == AuthStep.main && ContactsBridge.book-editor-open: BookEditor {
+        width: root.width;
+        height: root.height;
+    }
+
     if AuthBridge.step == AuthStep.main && ShellBridge.dialog != DialogKind.none: DialogHost {
+        width: root.width;
+        height: root.height;
+    }
+
+    if ShellBridge.toast-text != "": Toast {
         width: root.width;
         height: root.height;
     }

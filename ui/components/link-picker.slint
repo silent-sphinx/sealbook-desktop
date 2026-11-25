@@ -1,0 +1,59 @@
+import { Theme } from "../theme.slint";
+import { ContactsBridge } from "../globals/contacts.slint";
+import { TextField } from "text-field.slint";
+import { FormButton } from "form-button.slint";
+import { ContactList } from "contact-list.slint";
+import { Modal } from "modal.slint";
+
+// Choose a contact to link the open card to. The host works out who is eligible and filters by the search.
+export component LinkPicker inherits Modal {
+    dismiss => {
+        ContactsBridge.close-picker();
+    }
+
+    VerticalLayout {
+        preferred-height: min(520px, root.height - 80px);
+        VerticalLayout {
+            vertical-stretch: 0;
+            alignment: start;
+            padding: 20px;
+            padding-bottom: 12px;
+            spacing: 12px;
+            Text {
+                text: ContactsBridge.picker-title;
+                color: Theme.text;
+                font-size: Theme.text-base;
+                font-weight: Theme.weight-semibold;
+            }
+            TextField {
+                placeholder: "Search contacts";
+                edited(text) => {
+                    ContactsBridge.link-search(text);
+                }
+            }
+        }
+
+        ContactList {
+            vertical-stretch: 1;
+            contacts: ContactsBridge.picker-rows;
+            empty-text: "No one to link";
+            select-contact(id) => {
+                ContactsBridge.link-to(id);
+            }
+        }
+
+        HorizontalLayout {
+            vertical-stretch: 0;
+            padding: 12px;
+            alignment: end;
+            FormButton {
+                width: 96px;
+                text: "Cancel";
+                secondary: true;
+                clicked => {
+                    ContactsBridge.close-picker();
+                }
+            }
+        }
+    }
+}

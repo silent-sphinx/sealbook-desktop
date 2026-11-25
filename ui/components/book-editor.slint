@@ -1,0 +1,86 @@
+import { Theme } from "../theme.slint";
+import { ContactsBridge } from "../globals/contacts.slint";
+import { TextField } from "text-field.slint";
+import { FormButton } from "form-button.slint";
+import { Modal } from "modal.slint";
+
+// Creates or manages one address book: rename, archive and delete. The default book can only be renamed.
+export component BookEditor inherits Modal {
+    in-out property <string> name;
+
+    card-width: 400px;
+    dismiss => {
+        ContactsBridge.close-book-editor();
+    }
+
+    init => {
+        root.name = ContactsBridge.book-editor-name;
+    }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+
+        Text {
+            text: ContactsBridge.book-editor-id == "" ? "New address book" : "Address book";
+            color: Theme.text;
+            font-size: Theme.text-base;
+            font-weight: Theme.weight-semibold;
+        }
+
+        TextField {
+            label: "Name";
+            text <=> root.name;
+            accepted => {
+                ContactsBridge.save-book(ContactsBridge.book-editor-id, root.name);
+            }
+        }
+
+        if ContactsBridge.book-error != "": Text {
+            text: ContactsBridge.book-error;
+            color: Theme.danger;
+            font-size: Theme.text-sm;
+            wrap: word-wrap;
+        }
+
+        if ContactsBridge.book-editor-id != "" && !ContactsBridge.book-editor-protected: HorizontalLayout {
+            spacing: 8px;
+            FormButton {
+                horizontal-stretch: 1;
+                text: ContactsBridge.book-editor-archived ? "Unarchive" : "Archive";
+                secondary: true;
+                clicked => {
+                    ContactsBridge.toggle-book-archive(ContactsBridge.book-editor-id);
+                }
+            }
+            FormButton {
+                horizontal-stretch: 1;
+                text: "Move to trash";
+                secondary: true;
+                clicked => {
+                    ContactsBridge.trash-book(ContactsBridge.book-editor-id);
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            FormButton {
+                width: 96px;
+                text: "Cancel";
+                secondary: true;
+                clicked => {
+                    ContactsBridge.close-book-editor();
+                }
+            }
+            FormButton {
+                width: 120px;
+                text: "Save";
+                clicked => {
+                    ContactsBridge.save-book(ContactsBridge.book-editor-id, root.name);
+                }
+            }
+        }
+    }
+}

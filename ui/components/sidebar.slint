@@ -29,6 +29,8 @@ export component Sidebar inherits Rectangle {
     callback select-trash();
     callback toggle-archived();
     callback toggle-sidebar();
+    callback new-book();
+    callback edit-book(string);
 
     width: Theme.sidebar-width;
     background: Theme.panel-tint;
@@ -82,6 +84,9 @@ export component Sidebar inherits Rectangle {
                         IconButton {
                             icon: @image-url("../../assets/icons/plus.svg");
                             size: 24px;
+                            clicked => {
+                                root.new-book();
+                            }
                         }
                     }
                 }
@@ -92,6 +97,9 @@ export component Sidebar inherits Rectangle {
                     book: book;
                     clicked => {
                         root.select-book(book.id);
+                    }
+                    edit => {
+                        root.edit-book(book.id);
                     }
                 }
 
@@ -130,6 +138,9 @@ export component Sidebar inherits Rectangle {
                         archived: true;
                         clicked => {
                             root.select-book(book.id);
+                        }
+                        edit => {
+                            root.edit-book(book.id);
                         }
                     }
                 }

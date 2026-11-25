@@ -1,121 +1,158 @@
 import { Theme } from "../theme.slint";
 import { DialogKind, ShellBridge } from "../globals/shell.slint";
+import { ContactsBridge } from "../globals/contacts.slint";
 import { TextField } from "text-field.slint";
 import { FormButton } from "form-button.slint";
+import { Modal } from "modal.slint";
+import { ConfirmDialog } from "confirm-dialog.slint";
 
-// The modal the vault's state can ask for: signing in again, rotating the key, the new phrase that gives, and signing out.
+// The modal the vault's state or a confirmation can ask for: signing in again, rotating the key, the new phrase that gives,
+// signing out, deleting for good, trashing a selection and choosing a book to move one to.
 export component DialogHost inherits Rectangle {
     in-out property <string> password;
 
-    background: black.with-alpha(0.5);
+    property <bool> confirms: ShellBridge.dialog == DialogKind.sign-out || ShellBridge.dialog == DialogKind.purge-contact || ShellBridge.dialog == DialogKind.trash-contacts;
 
-    // Swallows clicks so nothing behind the dialog can be pressed.
-    TouchArea {
-        clicked => {
-            if !ShellBridge.dialog-busy && ShellBridge.dialog != DialogKind.phrase {
-                ShellBridge.close-dialog();
+    if root.confirms: ConfirmDialog {
+        title: ShellBridge.dialog == DialogKind.purge-contact ? "Delete this contact for good" : ShellBridge.dialog == DialogKind.trash-contacts ? (ContactsBridge.checked-count == 1 ? "Move 1 contact to the trash?" : "Move " + ContactsBridge.checked-count + " contacts to the trash?") : "Sign out of this device";
+        body: ShellBridge.dialog == DialogKind.purge-contact ? "The contact is removed from the trash and from your other devices. This cannot be undone." : ShellBridge.dialog == DialogKind.trash-contacts ? "They stay in the trash for a while, and you can restore them from there." : "This removes the saved copy of your account from this device. Your data stays on the server, and you can join again from another device or with your recovery phrase.";
+        confirm-text: ShellBridge.dialog == DialogKind.purge-contact ? "Delete for good" : ShellBridge.dialog == DialogKind.trash-contacts ? "Move to trash" : "Sign out";
+        danger: ShellBridge.dialog != DialogKind.trash-contacts;
+        busy: ShellBridge.dialog-busy;
+        error: ShellBridge.dialog-error;
+        dismiss => {
+            ShellBridge.close-dialog();
+        }
+        confirm => {
+            if ShellBridge.dialog == DialogKind.purge-contact {
+                ShellBridge.confirm-purge();
+            } else if ShellBridge.dialog == DialogKind.trash-contacts {
+                ContactsBridge.bulk-trash();
+            } else {
+                ShellBridge.sign-out();
             }
         }
     }
 
-    HorizontalLayout {
-        alignment: center;
-        VerticalLayout {
-            alignment: center;
+    if !root.confirms: Modal {
+        // The phrase is shown once, so it can only be closed by saying it has been written down.
+        dismissable: !ShellBridge.dialog-busy && ShellBridge.dialog != DialogKind.phrase;
+        dismiss => {
+            ShellBridge.close-dialog();
+        }
 
-            Rectangle {
-                width: 440px;
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+
+            Text {
+                text: ShellBridge.dialog == DialogKind.reconnect ? "Sign in again" : ShellBridge.dialog == DialogKind.rotation ? "Rotate the account key" : ShellBridge.dialog == DialogKind.phrase ? "Your new recovery phrase" : "Move to an address book";
+                color: Theme.text;
+                font-size: Theme.text-base;
+                font-weight: Theme.weight-semibold;
+            }
+
+            Text {
+                text: ShellBridge.dialog == DialogKind.reconnect ? "Your session ended. Enter your password to carry on syncing. Your saved data is still here." : ShellBridge.dialog == DialogKind.rotation ? "This replaces the key that protects your data and issues a new recovery phrase. Your other devices pick it up on their own. It can take a moment." : ShellBridge.dialog == DialogKind.phrase ? "The old phrase no longer works. Write these 24 words down, in order. They are shown once." : "Choose where the selected contacts should go.";
+                color: Theme.mute;
+                font-size: Theme.text-sm;
+                wrap: word-wrap;
+            }
+
+            if ShellBridge.dialog == DialogKind.reconnect: TextField {
+                label: "Password";
+                password: true;
+                text <=> root.password;
+                enabled: !ShellBridge.dialog-busy;
+                accepted => {
+                    ShellBridge.reconnect(root.password);
+                }
+            }
+
+            if ShellBridge.dialog == DialogKind.phrase: Rectangle {
+                height: 6 * 30px + 24px;
                 border-radius: Theme.radius-lg;
                 border-width: 1px;
-                border-color: Theme.line-light;
-                background: Theme.elevated;
+                border-color: Theme.line;
+                background: Theme.surface;
+                for word[index] in ShellBridge.new-phrase-words: Text {
+                    x: 12px + mod(index, 4) * ((parent.width - 24px) / 4);
+                    y: 12px + floor(index / 4) * 30px;
+                    width: (parent.width - 24px) / 4;
+                    height: 30px;
+                    text: word;
+                    color: Theme.text;
+                    font-size: Theme.text-sm;
+                    vertical-alignment: center;
+                }
+            }
 
-                TouchArea { }
-
-                VerticalLayout {
-                    padding: 20px;
-                    spacing: 14px;
-
-                    Text {
-                        text: ShellBridge.dialog == DialogKind.reconnect ? "Sign in again" : ShellBridge.dialog == DialogKind.rotation ? "Rotate the account key" : ShellBridge.dialog == DialogKind.phrase ? "Your new recovery phrase" : ShellBridge.dialog == DialogKind.purge-contact ? "Delete this contact for good" : "Sign out of this device";
-                        color: Theme.text;
-                        font-size: Theme.text-base;
-                        font-weight: Theme.weight-semibold;
-                    }
-
-                    Text {
-                        text: ShellBridge.dialog == DialogKind.reconnect ? "Your session ended. Enter your password to carry on syncing. Your saved data is still here." : ShellBridge.dialog == DialogKind.rotation ? "This replaces the key that protects your data and issues a new recovery phrase. Your other devices pick it up on their own. It can take a moment." : ShellBridge.dialog == DialogKind.phrase ? "The old phrase no longer works. Write these 24 words down, in order. They are shown once." : ShellBridge.dialog == DialogKind.purge-contact ? "The contact is removed from the trash and from your other devices. This cannot be undone." : "This removes the saved copy of your account from this device. Your data stays on the server, and you can join again from another device or with your recovery phrase.";
-                        color: Theme.mute;
-                        font-size: Theme.text-sm;
-                        wrap: word-wrap;
-                    }
-
-                    if ShellBridge.dialog == DialogKind.reconnect: TextField {
-                        label: "Password";
-                        password: true;
-                        text <=> root.password;
-                        enabled: !ShellBridge.dialog-busy;
-                        accepted => {
-                            ShellBridge.reconnect(root.password);
+            if ShellBridge.dialog == DialogKind.move-contacts: VerticalLayout {
+                spacing: 2px;
+                for book in ContactsBridge.books: Rectangle {
+                    height: 34px;
+                    border-radius: Theme.radius-lg;
+                    background: book-touch.has-hover ? Theme.hover : transparent;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        spacing: 10px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 10px;
+                                height: 10px;
+                                border-radius: 5px;
+                                background: book.tone;
+                            }
                         }
-                    }
-
-                    if ShellBridge.dialog == DialogKind.phrase: Rectangle {
-                        height: 6 * 30px + 24px;
-                        border-radius: Theme.radius-lg;
-                        border-width: 1px;
-                        border-color: Theme.line;
-                        background: Theme.surface;
-                        for word[index] in ShellBridge.new-phrase-words: Text {
-                            x: 12px + mod(index, 4) * ((parent.width - 24px) / 4);
-                            y: 12px + floor(index / 4) * 30px;
-                            width: (parent.width - 24px) / 4;
-                            height: 30px;
-                            text: word;
+                        Text {
+                            text: book.name;
                             color: Theme.text;
                             font-size: Theme.text-sm;
                             vertical-alignment: center;
+                            overflow: elide;
                         }
                     }
-
-                    if ShellBridge.dialog-error != "": Text {
-                        text: ShellBridge.dialog-error;
-                        color: Theme.danger;
-                        font-size: Theme.text-sm;
-                        wrap: word-wrap;
-                    }
-
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: end;
-
-                        if ShellBridge.dialog != DialogKind.phrase: FormButton {
-                            width: 96px;
-                            text: "Cancel";
-                            secondary: true;
-                            enabled: !ShellBridge.dialog-busy;
-                            clicked => {
-                                ShellBridge.close-dialog();
-                            }
+                    book-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            ContactsBridge.bulk-move(book.id);
                         }
-                        FormButton {
-                            width: ShellBridge.dialog == DialogKind.phrase ? 200px : 140px;
-                            text: ShellBridge.dialog == DialogKind.reconnect ? (ShellBridge.dialog-busy ? "Signing in..." : "Sign in") : ShellBridge.dialog == DialogKind.rotation ? (ShellBridge.dialog-busy ? "Rotating..." : "Rotate key") : ShellBridge.dialog == DialogKind.phrase ? "I have written it down" : ShellBridge.dialog == DialogKind.purge-contact ? "Delete for good" : "Sign out";
-                            danger: ShellBridge.dialog == DialogKind.sign-out || ShellBridge.dialog == DialogKind.purge-contact;
-                            enabled: !ShellBridge.dialog-busy;
-                            clicked => {
-                                if ShellBridge.dialog == DialogKind.reconnect {
-                                    ShellBridge.reconnect(root.password);
-                                } else if ShellBridge.dialog == DialogKind.rotation {
-                                    ShellBridge.rotate();
-                                } else if ShellBridge.dialog == DialogKind.phrase {
-                                    ShellBridge.close-dialog();
-                                } else if ShellBridge.dialog == DialogKind.purge-contact {
-                                    ShellBridge.confirm-purge();
-                                } else {
-                                    ShellBridge.sign-out();
-                                }
-                            }
+                    }
+                }
+            }
+
+            if ShellBridge.dialog-error != "": Text {
+                text: ShellBridge.dialog-error;
+                color: Theme.danger;
+                font-size: Theme.text-sm;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+
+                if ShellBridge.dialog != DialogKind.phrase: FormButton {
+                    width: 96px;
+                    text: "Cancel";
+                    secondary: true;
+                    enabled: !ShellBridge.dialog-busy;
+                    clicked => {
+                        ShellBridge.close-dialog();
+                    }
+                }
+                if ShellBridge.dialog != DialogKind.move-contacts: FormButton {
+                    width: ShellBridge.dialog == DialogKind.phrase ? 200px : 140px;
+                    text: ShellBridge.dialog == DialogKind.reconnect ? (ShellBridge.dialog-busy ? "Signing in..." : "Sign in") : ShellBridge.dialog == DialogKind.rotation ? (ShellBridge.dialog-busy ? "Rotating..." : "Rotate key") : "I have written it down";
+                    enabled: !ShellBridge.dialog-busy;
+                    clicked => {
+                        if ShellBridge.dialog == DialogKind.reconnect {
+                            ShellBridge.reconnect(root.password);
+                        } else if ShellBridge.dialog == DialogKind.rotation {
+                            ShellBridge.rotate();
+                        } else {
+                            ShellBridge.close-dialog();
                         }
                     }
                 }

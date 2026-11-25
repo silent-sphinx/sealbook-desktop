@@ -13,6 +13,14 @@ pub enum Relation {
 }
 
 impl Relation {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Relation::Family => "Family",
+            Relation::Friends => "Friends",
+            Relation::Colleagues => "Colleagues",
+        }
+    }
+
     pub fn parse(kind: &str) -> Option<Self> {
         match kind {
             "family" => Some(Relation::Family),
@@ -23,16 +31,80 @@ impl Relation {
     }
 }
 
-/// The card without its link to `linked_id`, as the web's Unlink does: the other
-/// card keeps its own link back. `None` when the card has no such link.
-pub fn unlink(card: &CoreContact, relation: Relation, linked_id: &str) -> Option<CoreContactDraft> {
-    let mut draft = card.draft();
-    let profile = draft.profile.as_mut()?;
-    let links: &mut Vec<CoreProfilePerson> = match relation {
+/// The card without its link to `linked_id`. The caller makes the same change to
+/// the other card, as the web does, so neither keeps pointing at the other.
+/// `None` when the card has no such link.
+fn links_mut(draft: &mut CoreContactDraft, relation: Relation) -> &mut Vec<CoreProfilePerson> {
+    let profile = draft.profile.get_or_insert_with(Default::default);
+    match relation {
         Relation::Family => &mut profile.family,
         Relation::Friends => &mut profile.friends,
         Relation::Colleagues => &mut profile.colleagues,
-    };
+    }
+}
+
+/// The card with a link to `other` added to the relation, or `None` when it is
+/// already there. The other card gets the mirror of this from the caller.
+pub fn link(
+    card: &CoreContact,
+    relation: Relation,
+    other: &CoreContact,
+) -> Option<CoreContactDraft> {
+    let mut draft = card.draft();
+    let links = links_mut(&mut draft, relation);
+    if links
+        .iter()
+        .any(|link| link.contact_id.as_deref() == Some(other.id.as_str()))
+    {
+        return None;
+    }
+    links.push(CoreProfilePerson {
+        name: other.display_name.clone(),
+        contact_id: Some(other.id.clone()),
+        ..Default::default()
+    });
+    Some(draft)
+}
+
+/// Who a card can be linked to in a relation: everyone not in the trash, except
+/// itself and those already linked, by name, narrowed by `search`.
+pub fn link_candidates<'a>(
+    card: &CoreContact,
+    relation: Relation,
+    contacts: &[&'a CoreContact],
+    search: &str,
+) -> Vec<&'a CoreContact> {
+    let linked: Vec<&str> = card
+        .profile
+        .as_ref()
+        .map(|profile| match relation {
+            Relation::Family => &profile.family,
+            Relation::Friends => &profile.friends,
+            Relation::Colleagues => &profile.colleagues,
+        })
+        .into_iter()
+        .flatten()
+        .filter_map(|link| link.contact_id.as_deref())
+        .collect();
+    let needle = search.trim().to_lowercase();
+    let mut found: Vec<&CoreContact> = contacts
+        .iter()
+        .copied()
+        .filter(|other| {
+            other.id != card.id
+                && other.trashed_at.is_none()
+                && !linked.contains(&other.id.as_str())
+                && (needle.is_empty() || other.display_name.to_lowercase().contains(&needle))
+        })
+        .collect();
+    found.sort_by_cached_key(|other| (other.display_name.to_lowercase(), other.id.clone()));
+    found
+}
+
+pub fn unlink(card: &CoreContact, relation: Relation, linked_id: &str) -> Option<CoreContactDraft> {
+    let mut draft = card.draft();
+    draft.profile.as_ref()?;
+    let links = links_mut(&mut draft, relation);
     let before = links.len();
     links.retain(|link| link.contact_id.as_deref() != Some(linked_id));
     (links.len() != before).then_some(draft)
@@ -151,6 +223,15 @@ pub fn archived(card: &CoreContact, archived: bool) -> Option<CoreContactDraft> 
     })
 }
 
+/// The card moved to another address book, or `None` when it is already there.
+pub fn moved_to_book(card: &CoreContact, book_id: &str) -> Option<CoreContactDraft> {
+    (card.address_book_id != book_id).then(|| {
+        let mut draft = card.draft();
+        draft.address_book_id = book_id.to_string();
+        draft
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use sealbook_core::contact_parse;
@@ -255,6 +336,55 @@ mod tests {
         let draft = archived(&card, true).unwrap();
         assert!(draft.archived);
         assert_eq!(draft.name, "Ada");
+    }
+
+    fn plain(id: &str, name: &str) -> CoreContact {
+        contact_parse(
+            id,
+            &json!({"@type": "Card", "version": "1.0", "name": {"full": name}}).to_string(),
+        )
+    }
+
+    #[test]
+    fn linking_adds_the_other_card_once() {
+        let ada = plain("ada", "Ada");
+        let felix = plain("felix", "Felix");
+        let draft = link(&ada, Relation::Friends, &felix).unwrap();
+        let friends = draft.profile.unwrap().friends;
+        assert_eq!(friends.len(), 1);
+        assert_eq!(friends[0].contact_id.as_deref(), Some("felix"));
+        assert_eq!(friends[0].name, "Felix");
+
+        let linked = contact_parse(
+            "ada",
+            &sealbook_core::contact_write(
+                &link(&ada, Relation::Friends, &felix).unwrap(),
+                "2026-01-01T00:00:00Z",
+            )
+            .unwrap(),
+        );
+        assert!(link(&linked, Relation::Friends, &felix).is_none());
+        assert!(link(&linked, Relation::Family, &felix).is_some());
+    }
+
+    #[test]
+    fn candidates_leave_out_self_linked_and_trashed_and_follow_the_search() {
+        let owen = card();
+        let felix = plain("felix", "Felix");
+        let zed = plain("zed", "Zed");
+        let amy = plain("amy", "Amy");
+        let mut gone = plain("gone", "Gone");
+        gone.trashed_at = Some("2026-01-01T00:00:00Z".into());
+        let all = [&owen, &felix, &zed, &amy, &gone];
+        let names = |relation, search| -> Vec<String> {
+            link_candidates(&owen, relation, &all, search)
+                .iter()
+                .map(|c| c.display_name.clone())
+                .collect()
+        };
+        assert_eq!(names(Relation::Family, ""), ["Amy", "Felix", "Zed"]);
+        assert_eq!(names(Relation::Colleagues, ""), ["Amy"]);
+        assert_eq!(names(Relation::Family, " fE"), ["Felix"]);
     }
 
     #[test]

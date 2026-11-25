@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { ContactDetail } from "../models.slint";
+import { Menu } from "menu.slint";
 import { Avatar } from "avatar.slint";
 import { Icon } from "icon.slint";
 import { IconButton } from "icon-button.slint";
@@ -34,6 +35,8 @@ component DetailHeader inherits Rectangle {
     callback trash();
     callback restore();
     callback purge();
+    callback photo();
+    callback remove-photo();
 
     height: 88px;
 
@@ -69,6 +72,27 @@ component DetailHeader inherits Rectangle {
                 }
                 camera-touch := TouchArea {
                     mouse-cursor: pointer;
+                    clicked => {
+                        if root.detail.avatar.has-photo {
+                            photo-menu.open();
+                        } else {
+                            root.photo();
+                        }
+                    }
+                }
+            }
+            photo-menu := Menu {
+                x: parent.width - 20px;
+                y: parent.height - 20px;
+                width: 24px;
+                height: 24px;
+                items: [{ label: "Change photo" }, { label: "Remove photo", danger: true }];
+                chosen(index) => {
+                    if index == 0 {
+                        root.photo();
+                    } else {
+                        root.remove-photo();
+                    }
                 }
             }
         }
@@ -156,7 +180,10 @@ export component DetailPanel inherits Rectangle {
     callback trash();
     callback restore();
     callback purge();
+    callback photo();
+    callback remove-photo();
     callback unlink(string, string);
+    callback link(string);
 
     background: Theme.bg;
 
@@ -189,6 +216,12 @@ export component DetailPanel inherits Rectangle {
                 }
                 purge => {
                     root.purge();
+                }
+                photo => {
+                    root.photo();
+                }
+                remove-photo => {
+                    root.remove-photo();
                 }
             }
 
@@ -231,6 +264,9 @@ export component DetailPanel inherits Rectangle {
                     unlink(id) => {
                         root.unlink("family", id);
                     }
+                    link => {
+                        root.link("family");
+                    }
                 }
                 VDivider { }
                 PersonColumn {
@@ -240,6 +276,9 @@ export component DetailPanel inherits Rectangle {
                     unlink(id) => {
                         root.unlink("friends", id);
                     }
+                    link => {
+                        root.link("friends");
+                    }
                 }
                 VDivider { }
                 PersonColumn {
@@ -248,6 +287,9 @@ export component DetailPanel inherits Rectangle {
                     people: root.detail.colleagues;
                     unlink(id) => {
                         root.unlink("colleagues", id);
+                    }
+                    link => {
+                        root.link("colleagues");
                     }
                 }
             }

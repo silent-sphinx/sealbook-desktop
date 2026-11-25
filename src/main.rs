@@ -95,7 +95,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = ViewState {
             view: View::Book(demo::START_BOOK.into()),
             selected: Some(demo::START_CONTACT.into()),
-            search: String::new(),
+            ..ViewState::default()
         };
         Controller::new(&ui, Source::Demo(demo::data()), None, None, state, dark)
     } else {
@@ -136,6 +136,7 @@ fn drive_plan() -> Option<app::drive::Plan> {
             "recover" => app::drive::Mode::Recover,
             "lifecycle" => app::drive::Mode::Lifecycle,
             "contacts" => app::drive::Mode::Contacts,
+            "linking" => app::drive::Mode::Linking,
             _ => app::drive::Mode::SignIn,
         },
         server: server.clone(),

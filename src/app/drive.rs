@@ -27,6 +27,8 @@ pub enum Mode {
     Lifecycle,
     /// Signs in, then creates, edits, archives, trashes, restores and deletes a card.
     Contacts,
+    /// Signs in, creates two cards and links, then unlinks them from the other side.
+    Linking,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -200,7 +202,12 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                     }
                 }
                 Phase::Scripting => {
-                    if script_step(&ui, &plan.dir, script) {
+                    let finished = if plan.mode == Mode::Linking {
+                        linking_step(&ui, &plan.dir, script)
+                    } else {
+                        script_step(&ui, &plan.dir, script)
+                    };
+                    if finished {
                         let _ = slint::quit_event_loop();
                     }
                     script += 1;
@@ -217,7 +224,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                         );
                         let _ = save(&ui, &plan.dir, "4-main");
                         let shell = ui.global::<ShellBridge>();
-                        if plan.mode == Mode::Contacts {
+                        if plan.mode == Mode::Contacts || plan.mode == Mode::Linking {
                             phase = Phase::Scripting;
                         } else if plan.mode == Mode::Lifecycle && cycle == 0 {
                             cycle = 1;
@@ -269,6 +276,20 @@ fn report(ui: &AppWindow, label: &str) {
         contacts.get_detail().name,
         contacts.get_editor_open(),
         contacts.get_form_error(),
+    );
+}
+
+fn report_books(ui: &AppWindow) {
+    let contacts = ui.global::<ContactsBridge>();
+    let names = |model: slint::ModelRc<crate::AddressBookItem>| -> Vec<String> {
+        model.iter().map(|book| book.name.to_string()).collect()
+    };
+    println!(
+        "drive: books {:?} archived {:?} view {:?} editor-open {}",
+        names(contacts.get_books()),
+        names(contacts.get_archived_books()),
+        contacts.get_list_title(),
+        contacts.get_book_editor_open(),
     );
 }
 
@@ -373,8 +394,148 @@ fn script_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             let _ = save(ui, dir, "c7-purge-dialog");
         }
         22 => ui.global::<ShellBridge>().invoke_confirm_purge(),
-        _ => {
+        23 => {
             report(ui, "purged");
+            contacts.invoke_new_book();
+            contacts.invoke_save_book("".into(), " ".into());
+        }
+        24 => {
+            println!("drive: book error {:?}", contacts.get_book_error());
+            contacts.invoke_save_book("".into(), "Work".into());
+        }
+        25 => {
+            report_books(ui);
+            let _ = save(ui, dir, "c8-books");
+            if let Some(book) = contacts.get_books().iter().last() {
+                contacts.invoke_edit_book(book.id);
+            }
+        }
+        26 => {
+            let _ = save(ui, dir, "c9-book-editor");
+            let id = contacts.get_book_editor_id();
+            contacts.invoke_save_book(id, "Work (renamed)".into());
+        }
+        27 => {
+            report_books(ui);
+            if let Some(book) = contacts.get_books().iter().last() {
+                contacts.invoke_edit_book(book.id.clone());
+                contacts.invoke_toggle_book_archive(book.id);
+            }
+        }
+        28 => {
+            report_books(ui);
+            if let Some(book) = contacts.get_archived_books().iter().last() {
+                contacts.invoke_trash_book(book.id);
+            }
+        }
+        _ => {
+            report_books(ui);
+            return true;
+        }
+    }
+    false
+}
+
+fn friends_of(ui: &AppWindow) -> Vec<String> {
+    ui.global::<ContactsBridge>()
+        .get_detail()
+        .friends
+        .iter()
+        .map(|person| person.name.to_string())
+        .collect()
+}
+
+fn select_named(ui: &AppWindow, name: &str) {
+    let contacts = ui.global::<ContactsBridge>();
+    if let Some(row) = contacts.get_contacts().iter().find(|row| row.name == name) {
+        contacts.invoke_select_contact(row.id);
+    }
+}
+
+fn linking_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    let contacts = ui.global::<ContactsBridge>();
+    let book = contacts
+        .get_books()
+        .row_data(0)
+        .map(|book| book.id)
+        .unwrap_or_default();
+    let picker_names = || -> Vec<String> {
+        contacts
+            .get_picker_rows()
+            .iter()
+            .map(|row| row.name.to_string())
+            .collect()
+    };
+    match step {
+        0 => {
+            contacts.invoke_new_contact();
+            contacts.invoke_save_form(form("Ada Linker", "", "", &book));
+        }
+        1 => {
+            contacts.invoke_new_contact();
+            contacts.invoke_save_form(form("Grace Linker", "", "", &book));
+        }
+        2 => {
+            report(ui, "two cards");
+            select_named(ui, "Ada Linker");
+        }
+        3 => contacts.invoke_open_link("friends".into()),
+        4 => {
+            println!(
+                "drive: picker {:?} title {:?}",
+                picker_names(),
+                contacts.get_picker_title()
+            );
+            contacts.invoke_link_search("gra".into());
+        }
+        5 => {
+            println!("drive: picker after search {:?}", picker_names());
+            let _ = save(ui, dir, "l1-picker");
+            if let Some(row) = contacts.get_picker_rows().row_data(0) {
+                contacts.invoke_link_to(row.id);
+            }
+        }
+        6 => {}
+        7 => {
+            println!(
+                "drive: Ada's friends {:?}, picker open {}",
+                friends_of(ui),
+                contacts.get_picker_open()
+            );
+            let _ = save(ui, dir, "l2-linked");
+            select_named(ui, "Grace Linker");
+        }
+        8 => {
+            println!("drive: Grace's friends {:?}", friends_of(ui));
+            if let Some(person) = contacts.get_detail().friends.row_data(0) {
+                contacts.invoke_unlink("friends".into(), person.id);
+            }
+        }
+        9 => {
+            println!("drive: Grace's friends after unlink {:?}", friends_of(ui));
+            select_named(ui, "Ada Linker");
+        }
+        10 => {
+            println!(
+                "drive: Ada's friends after Grace unlinked {:?}",
+                friends_of(ui)
+            );
+            let mut png = Vec::new();
+            let wide = image::RgbaImage::from_fn(600, 300, |x, _| {
+                image::Rgba([(x / 3) as u8, 90, 200 - (x / 4) as u8, 255])
+            });
+            let _ = wide.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png);
+            super::controller::drive_photo(&png);
+        }
+        11 => {}
+        _ => {
+            let photo = ui.global::<ContactsBridge>().get_detail().avatar;
+            println!(
+                "drive: has photo {}, size {:?}",
+                photo.has_photo,
+                photo.photo.size()
+            );
+            let _ = save(ui, dir, "p1-photo");
             return true;
         }
     }

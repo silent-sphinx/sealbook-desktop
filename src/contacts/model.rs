@@ -24,6 +24,10 @@ pub struct ViewState {
     pub view: View,
     pub selected: Option<String>,
     pub search: String,
+    /// The cards ticked for a bulk change, in the order they were ticked.
+    pub checked: Vec<String>,
+    /// The last card ticked, where a shift-click range starts.
+    pub anchor: Option<String>,
 }
 
 impl Default for ViewState {
@@ -32,6 +36,8 @@ impl Default for ViewState {
             view: View::Book(default_address_book_id()),
             selected: None,
             search: String::new(),
+            checked: Vec::new(),
+            anchor: None,
         }
     }
 }
@@ -41,6 +47,56 @@ impl ViewState {
         if self.view != view {
             self.view = view;
             self.selected = None;
+            self.clear_checked();
+        }
+    }
+
+    pub fn clear_checked(&mut self) {
+        self.checked.clear();
+        self.anchor = None;
+    }
+
+    /// Ticks or unticks one card.
+    pub fn toggle_checked(&mut self, id: &str) {
+        match self.checked.iter().position(|checked| checked == id) {
+            Some(at) => {
+                self.checked.remove(at);
+            }
+            None => self.checked.push(id.to_string()),
+        }
+        self.anchor = Some(id.to_string());
+    }
+
+    /// Ticks every card between the anchor and `id` in the list's order, or just
+    /// `id` when there is no anchor in the list.
+    pub fn check_range(&mut self, id: &str, order: &[String]) {
+        let to = order.iter().position(|shown| shown == id);
+        let from = self
+            .anchor
+            .as_deref()
+            .and_then(|anchor| order.iter().position(|shown| shown == anchor));
+        let (Some(to), Some(from)) = (to, from) else {
+            self.toggle_checked(id);
+            return;
+        };
+        for shown in &order[from.min(to)..=from.max(to)] {
+            if !self.checked.contains(shown) {
+                self.checked.push(shown.clone());
+            }
+        }
+        self.anchor = Some(id.to_string());
+    }
+
+    /// Forgets ticked cards that are no longer listed, such as one trashed on
+    /// another device.
+    pub fn keep_listed(&mut self, order: &[String]) {
+        self.checked.retain(|id| order.contains(id));
+        if self
+            .anchor
+            .as_ref()
+            .is_some_and(|anchor| !order.contains(anchor))
+        {
+            self.anchor = None;
         }
     }
 }
@@ -71,6 +127,7 @@ pub struct ContactRowData {
     pub subtitle: String,
     pub avatar: AvatarData,
     pub selected: bool,
+    pub checked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,6 +176,7 @@ pub struct Snapshot {
     pub title: String,
     pub empty_text: &'static str,
     pub rows: Vec<ContactRowData>,
+    pub checked_count: usize,
     pub detail: Option<DetailData>,
 }
 
@@ -274,7 +332,7 @@ fn detail(
     }
 }
 
-fn row(contact: &CoreContact, selected: bool) -> ContactRowData {
+pub fn row(contact: &CoreContact, selected: bool, checked: bool) -> ContactRowData {
     let work = contact.work.first();
     ContactRowData {
         id: contact.id.clone(),
@@ -286,6 +344,7 @@ fn row(contact: &CoreContact, selected: bool) -> ContactRowData {
         ),
         avatar: avatar(contact),
         selected,
+        checked,
     }
 }
 
@@ -340,6 +399,34 @@ fn ordered_ids(contacts: &[&CoreContact], books: &[&CoreAddressBook], search: &s
     ContactIndex::new(&sources, &names).search(search)
 }
 
+/// The cards the list shows, in the order it shows them.
+fn listed<'a>(
+    contacts: &[&'a CoreContact],
+    books: &[&CoreAddressBook],
+    state: &ViewState,
+) -> Vec<&'a CoreContact> {
+    let shown: Vec<&CoreContact> = contacts
+        .iter()
+        .copied()
+        .filter(|contact| in_view(contact, &state.view))
+        .collect();
+    ordered_ids(&shown, books, &state.search)
+        .iter()
+        .filter_map(|id| shown.iter().copied().find(|contact| contact.id == *id))
+        .collect()
+}
+
+pub fn listed_ids(
+    contacts: &[&CoreContact],
+    books: &[&CoreAddressBook],
+    state: &ViewState,
+) -> Vec<String> {
+    listed(contacts, books, state)
+        .iter()
+        .map(|contact| contact.id.clone())
+        .collect()
+}
+
 pub fn build(contacts: &[&CoreContact], books: &[&CoreAddressBook], state: &ViewState) -> Snapshot {
     let (active_books, archived_books) = book_rows(books.iter().copied(), &state.view);
     let archived_count = contacts
@@ -347,18 +434,13 @@ pub fn build(contacts: &[&CoreContact], books: &[&CoreAddressBook], state: &View
         .filter(|contact| in_view(contact, &View::ArchivedContacts))
         .count();
 
-    let shown: Vec<&CoreContact> = contacts
-        .iter()
-        .copied()
-        .filter(|contact| in_view(contact, &state.view))
-        .collect();
-    let rows: Vec<ContactRowData> = ordered_ids(&shown, books, &state.search)
-        .iter()
-        .filter_map(|id| shown.iter().find(|contact| contact.id == *id))
+    let rows: Vec<ContactRowData> = listed(contacts, books, state)
+        .into_iter()
         .map(|contact| {
             row(
                 contact,
                 state.selected.as_deref() == Some(contact.id.as_str()),
+                state.checked.contains(&contact.id),
             )
         })
         .collect();
@@ -377,6 +459,7 @@ pub fn build(contacts: &[&CoreContact], books: &[&CoreAddressBook], state: &View
         trash_active: state.view == View::Trash,
         title: title(&state.view, books),
         empty_text: empty_text(state),
+        checked_count: rows.iter().filter(|row| row.checked).count(),
         rows,
         detail,
     }
@@ -576,5 +659,65 @@ mod tests {
         vault.contacts[0].updated_at = Some("2026-10-20T19:45:00Z".into());
         let detail = vault.snapshot(&state).detail.unwrap();
         assert_eq!(detail.modified, "20 Oct 2026, 19:45");
+    }
+
+    fn order() -> Vec<String> {
+        ["a", "b", "c", "d"].map(String::from).to_vec()
+    }
+
+    #[test]
+    fn ticking_toggles_and_remembers_the_anchor() {
+        let mut state = ViewState::default();
+        state.toggle_checked("b");
+        state.toggle_checked("c");
+        assert_eq!(state.checked, ["b", "c"]);
+        state.toggle_checked("b");
+        assert_eq!(state.checked, ["c"]);
+        assert_eq!(state.anchor.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn shift_ticks_the_range_from_the_anchor_either_way() {
+        let mut state = ViewState::default();
+        state.toggle_checked("c");
+        state.check_range("a", &order());
+        assert_eq!(state.checked, ["c", "a", "b"]);
+
+        let mut state = ViewState::default();
+        state.toggle_checked("b");
+        state.check_range("d", &order());
+        assert_eq!(state.checked, ["b", "c", "d"]);
+    }
+
+    #[test]
+    fn shift_with_no_listed_anchor_ticks_just_the_card() {
+        let mut state = ViewState::default();
+        state.check_range("c", &order());
+        assert_eq!(state.checked, ["c"]);
+    }
+
+    #[test]
+    fn unlisted_ticks_and_changing_view_are_forgotten() {
+        let mut state = ViewState::default();
+        state.toggle_checked("a");
+        state.toggle_checked("z");
+        state.keep_listed(&order());
+        assert_eq!(state.checked, ["a"]);
+        assert_eq!(state.anchor, None);
+
+        state.toggle_checked("a");
+        state.select_view(View::Trash);
+        assert!(state.checked.is_empty());
+    }
+
+    #[test]
+    fn ticked_cards_are_marked_and_counted() {
+        let vault = vault();
+        let mut state = state(View::Book("work".into()));
+        let first = vault.snapshot(&state).rows[0].id.clone();
+        state.toggle_checked(&first);
+        let snapshot = vault.snapshot(&state);
+        assert_eq!(snapshot.checked_count, 1);
+        assert!(snapshot.rows[0].checked);
     }
 }

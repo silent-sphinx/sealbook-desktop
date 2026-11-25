@@ -66,6 +66,7 @@ export component PersonColumn inherits VerticalLayout {
     in property <string> title;
     in property <[LinkedPerson]> people;
     callback unlink(string);
+    callback link();
 
     alignment: start;
 
@@ -81,5 +82,8 @@ export component PersonColumn inherits VerticalLayout {
     ActionRow {
         icon: @image-url("../../assets/icons/link.svg");
         text: "Link a contact";
+        clicked => {
+            root.link();
+        }
     }
 }

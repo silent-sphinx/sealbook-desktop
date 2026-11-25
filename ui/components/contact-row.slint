@@ -2,13 +2,17 @@ import { Theme } from "../theme.slint";
 import { ContactRow } from "../models.slint";
 import { Avatar } from "avatar.slint";
 import { Centred } from "centred.slint";
+import { Icon } from "icon.slint";
 
 export component ContactListRow inherits Rectangle {
     in property <ContactRow> contact;
+    // Ticking is offered in book and archive lists only.
+    in property <bool> can-check: true;
     callback clicked();
+    callback toggle-check(bool);
 
     height: 56px;
-    background: root.contact.selected ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
+    background: root.contact.checked ? Theme.accent.with-alpha(0.12) : root.contact.selected ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
 
     HorizontalLayout {
         padding-left: Theme.gutter + 2px;
@@ -16,9 +20,31 @@ export component ContactListRow inherits Rectangle {
         spacing: 12px;
 
         Centred {
-            Avatar {
-                data: root.contact.avatar;
-                size: 36px;
+            Rectangle {
+                width: 36px;
+                height: 36px;
+
+                Avatar {
+                    data: root.contact.avatar;
+                    size: 36px;
+                }
+                if root.contact.checked: Rectangle {
+                    border-radius: 18px;
+                    background: Theme.accent;
+                    Icon {
+                        source: @image-url("../../assets/icons/check.svg");
+                        size: 18px;
+                        tint: Theme.on-accent;
+                    }
+                }
+                if root.can-check: TouchArea {
+                    mouse-cursor: pointer;
+                    pointer-event(event) => {
+                        if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
+                            root.toggle-check(event.modifiers.shift);
+                        }
+                    }
+                }
             }
         }
         VerticalLayout {
