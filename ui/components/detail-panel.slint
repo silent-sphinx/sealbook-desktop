@@ -156,76 +156,79 @@ component DetailHeader inherits Rectangle {
             }
         }
 
-        HorizontalLayout {
-            alignment: start;
+        Centred {
             horizontal-stretch: 0;
-            spacing: 4px;
-            if ContactsBridge.editing: Centred {
-                FormButton {
-                    width: 76px;
-                    height: 32px;
-                    text: "Cancel";
-                    secondary: true;
-                    clicked => {
-                        ContactsBridge.cancel-edit();
+            HorizontalLayout {
+                alignment: start;
+                horizontal-stretch: 0;
+                spacing: 4px;
+                if ContactsBridge.editing: Centred {
+                    FormButton {
+                        width: 76px;
+                        height: 32px;
+                        text: "Cancel";
+                        secondary: true;
+                        clicked => {
+                            ContactsBridge.cancel-edit();
+                        }
                     }
                 }
-            }
-            if ContactsBridge.editing: Centred {
-                FormButton {
-                    width: 68px;
-                    height: 32px;
-                    text: "Save";
-                    clicked => {
-                        ContactsBridge.save-edit();
+                if ContactsBridge.editing: Centred {
+                    FormButton {
+                        width: 68px;
+                        height: 32px;
+                        text: "Save";
+                        clicked => {
+                            ContactsBridge.save-edit();
+                        }
                     }
                 }
-            }
-            if !ContactsBridge.editing && !root.detail.trashed && !root.detail.is-book: IconButton {
-                icon: @image-url("../../assets/icons/pencil.svg");
-                clicked => {
-                    ContactsBridge.begin-edit();
+                if !ContactsBridge.editing && !root.detail.trashed && !root.detail.is-book: IconButton {
+                    icon: @image-url("../../assets/icons/pencil.svg");
+                    clicked => {
+                        ContactsBridge.begin-edit();
+                    }
                 }
-            }
-            if !ContactsBridge.editing && !root.detail.trashed: IconButton {
-                icon: @image-url("../../assets/icons/archive.svg");
-                clicked => {
-                    root.archive();
+                if !ContactsBridge.editing && !root.detail.trashed: IconButton {
+                    icon: @image-url("../../assets/icons/archive.svg");
+                    clicked => {
+                        root.archive();
+                    }
                 }
-            }
-            if !ContactsBridge.editing && !root.detail.trashed: IconButton {
-                icon: @image-url("../../assets/icons/trash.svg");
-                tint: Theme.danger;
-                hover-tint: Theme.danger.brighter(0.15);
-                clicked => {
-                    root.trash();
+                if !ContactsBridge.editing && !root.detail.trashed: IconButton {
+                    icon: @image-url("../../assets/icons/trash.svg");
+                    tint: Theme.danger;
+                    hover-tint: Theme.danger.brighter(0.15);
+                    clicked => {
+                        root.trash();
+                    }
                 }
-            }
-            if !ContactsBridge.editing && root.detail.trashed: IconButton {
-                icon: @image-url("../../assets/icons/refresh.svg");
-                clicked => {
-                    root.restore();
+                if !ContactsBridge.editing && root.detail.trashed: IconButton {
+                    icon: @image-url("../../assets/icons/refresh.svg");
+                    clicked => {
+                        root.restore();
+                    }
                 }
-            }
-            if !ContactsBridge.editing && root.detail.trashed: IconButton {
-                icon: @image-url("../../assets/icons/trash.svg");
-                tint: Theme.danger;
-                hover-tint: Theme.danger.brighter(0.15);
-                clicked => {
-                    root.purge();
+                if !ContactsBridge.editing && root.detail.trashed: IconButton {
+                    icon: @image-url("../../assets/icons/trash.svg");
+                    tint: Theme.danger;
+                    hover-tint: Theme.danger.brighter(0.15);
+                    clicked => {
+                        root.purge();
+                    }
                 }
-            }
-            // Leaving an edit goes through Cancel or Save, as on the web.
-            if !ContactsBridge.editing: Rectangle {
-                width: 9px;
-                VDivider {
-                    height: 20px;
+                // Leaving an edit goes through Cancel or Save, as on the web.
+                if !ContactsBridge.editing: Rectangle {
+                    width: 9px;
+                    VDivider {
+                        height: 20px;
+                    }
                 }
-            }
-            if !ContactsBridge.editing: IconButton {
-                icon: @image-url("../../assets/icons/close.svg");
-                clicked => {
-                    root.close();
+                if !ContactsBridge.editing: IconButton {
+                    icon: @image-url("../../assets/icons/close.svg");
+                    clicked => {
+                        root.close();
+                    }
                 }
             }
         }
