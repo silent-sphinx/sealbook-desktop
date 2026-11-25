@@ -194,19 +194,19 @@ pub async fn join(
     pinned: Option<CertificateDer<'static>>,
     description: String,
     cancel: Arc<AtomicBool>,
-    code: oneshot::Sender<Result<JoinCode, String>>,
+    code: oneshot::Sender<Result<JoinCode, ClientError>>,
 ) -> Result<JoinOutcome, ClientError> {
     let mut client = match client_for(&server, pinned) {
         Ok(client) => client,
         Err(error) => {
-            let _ = code.send(Err(error.to_string()));
+            let _ = code.send(Err(error));
             return Ok(JoinOutcome::Cancelled);
         }
     };
     let pairing = match client.pair_join(&server, &username).await {
         Ok(pairing) => pairing,
         Err(error) => {
-            let _ = code.send(Err(error.to_string()));
+            let _ = code.send(Err(error));
             return Ok(JoinOutcome::Cancelled);
         }
     };

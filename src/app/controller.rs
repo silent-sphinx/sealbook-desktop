@@ -32,7 +32,7 @@ use crate::contacts::model::{self, View, ViewState};
 use crate::contacts::photo;
 use crate::demo::DemoData;
 use crate::{
-    AccentOption, AppWindow, AuthBridge, AuthStep, ContactForm as FormRow, ContactsBridge,
+    AccentOption, AppWindow, AuthBridge, ContactForm as FormRow, ContactsBridge,
     DialogKind, ShellBridge,
 };
 
@@ -268,7 +268,9 @@ impl Controller {
                     shell.set_dialog(DialogKind::None);
                     shell.set_dialog_busy(false);
                     shell.set_new_phrase_words(ModelRc::default());
-                    ui.global::<AuthBridge>().set_step(AuthStep::Signin);
+                    if let Some(root) = &self.data_root {
+                        crate::auth::screen::show_home(&ui, root, self.account.as_ref());
+                    }
                 }
             }
             VaultEvent::Notice(message) => toast(&self.ui, &message, false),
@@ -991,6 +993,9 @@ fn sign_out(controller: &Shared) {
             shell.set_dialog_busy(false);
             shell.set_dialog(DialogKind::None);
         });
+        if let Some(ui) = this.ui.upgrade() {
+            crate::auth::screen::show_home(&ui, &root, None);
+        }
         if let Err(message) = removed {
             if let Some(ui) = this.ui.upgrade() {
                 ui.global::<AuthBridge>().set_error(

@@ -109,9 +109,9 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
             );
             match phase {
                 Phase::Start if plan.mode == Mode::Join => {
-                    auth.set_step(AuthStep::Join);
+                    auth.set_step(AuthStep::Signin);
                     let _ = save(&ui, &plan.dir, "1-join");
-                    auth.invoke_join(server, user, password);
+                    auth.invoke_join(server, user);
                     phase = Phase::Submitted;
                 }
                 Phase::Start if plan.mode == Mode::Recover => {
@@ -135,8 +135,18 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                 }
                 Phase::Start => {
                     let _ = save(&ui, &plan.dir, "1-signin");
-                    auth.invoke_sign_in(server, user, password);
+                    auth.invoke_unlock(server, user, password);
                     phase = Phase::Submitted;
+                }
+                Phase::Submitted if auth.get_step() == AuthStep::Trust => {
+                    println!(
+                        "drive: trust prompt for {} fingerprint {} changed {}",
+                        auth.get_trust_server(),
+                        auth.get_trust_fingerprint(),
+                        auth.get_trust_changed()
+                    );
+                    let _ = save(&ui, &plan.dir, "1b-trust");
+                    auth.invoke_accept_trust();
                 }
                 Phase::Submitted => match auth.get_step() {
                     AuthStep::Phrase => phase = Phase::Phrase,
@@ -170,19 +180,22 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                 Phase::Entering => {
                     if auth.get_step() == AuthStep::Main {
                         phase = Phase::Done;
+                    } else if auth.get_step() == AuthStep::Joinpassword && !auth.get_busy() {
+                        let _ = save(&ui, &plan.dir, "3-joinpassword");
+                        auth.invoke_finish_join(password);
                     }
                 }
                 Phase::Locking => {
-                    if auth.get_step() == AuthStep::Signin {
+                    if auth.get_step() == AuthStep::Unlock {
                         let _ = save(&ui, &plan.dir, "5-locked");
-                        auth.invoke_sign_in(server, user, password);
+                        auth.invoke_unlock(server, user, password);
                         settled = 0;
                         phase = Phase::Entering;
                     }
                 }
                 Phase::SigningOut => {
                     let shell = ui.global::<ShellBridge>();
-                    if auth.get_step() == AuthStep::Signin && shell.get_dialog() == DialogKind::None
+                    if auth.get_step() != AuthStep::Main && shell.get_dialog() == DialogKind::None
                     {
                         println!("drive: signed out");
                         let _ = save(&ui, &plan.dir, "7-signed-out");
@@ -456,6 +469,10 @@ fn friends_of(ui: &AppWindow) -> Vec<String> {
         .collect()
 }
 
+fn names(people: &slint::ModelRc<crate::LinkedPerson>) -> Vec<String> {
+    people.iter().map(|person| person.name.to_string()).collect()
+}
+
 fn select_named(ui: &AppWindow, name: &str) {
     let contacts = ui.global::<ContactsBridge>();
     if let Some(row) = contacts.get_contacts().iter().find(|row| row.name == name) {
@@ -629,6 +646,51 @@ fn linking_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             super::controller::drive_photo(&png);
         }
         11 => {}
+        12 => {
+            select_named(ui, "Ada Linker");
+            contacts.invoke_open_link("family".into());
+        }
+        13 => contacts.invoke_link_search("gra".into()),
+        14 => {
+            if let Some(row) = contacts.get_picker_rows().row_data(0) {
+                contacts.invoke_link_to(row.id);
+            }
+        }
+        15 => {}
+        16 => {
+            let detail = contacts.get_detail();
+            println!(
+                "drive: Ada's family {:?}, colleagues {:?}",
+                names(&detail.family),
+                names(&detail.colleagues)
+            );
+            contacts.invoke_open_link("colleagues".into());
+        }
+        17 => contacts.invoke_link_search("gra".into()),
+        18 => {
+            if let Some(row) = contacts.get_picker_rows().row_data(0) {
+                contacts.invoke_link_to(row.id);
+            }
+        }
+        19 => {}
+        20 => {
+            let detail = contacts.get_detail();
+            println!(
+                "drive: Ada's family {:?}, colleagues {:?}",
+                names(&detail.family),
+                names(&detail.colleagues)
+            );
+            let _ = save(ui, dir, "l3-family-colleagues");
+            select_named(ui, "Grace Linker");
+        }
+        21 => {
+            let detail = contacts.get_detail();
+            println!(
+                "drive: Grace's family {:?}, colleagues {:?}",
+                names(&detail.family),
+                names(&detail.colleagues)
+            );
+        }
         _ => {
             let photo = ui.global::<ContactsBridge>().get_detail().avatar;
             println!(

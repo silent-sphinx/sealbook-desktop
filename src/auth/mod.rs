@@ -4,3 +4,4 @@
 pub mod flows;
 pub mod qr;
 pub mod screen;
+pub mod trust;

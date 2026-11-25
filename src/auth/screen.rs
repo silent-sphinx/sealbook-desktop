@@ -8,18 +8,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use rustls_pki_types::CertificateDer;
-use sealbook_client::LocalState;
+use sealbook_client::{certificate_fingerprint, fetch_server_certificate, ClientError, LocalState};
 use sealbook_core::{
     normalize_username, phrase_check_positions, phrase_word_matches, PHRASE_CHECK_ATTEMPTS,
 };
 use sealbook_vault::store;
-use sealbook_vault::{AccountEntry, VaultError, VaultHandle};
+use sealbook_vault::{AccountEntry, ServerTrust, VaultError, VaultHandle};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::flows::{
     self, normalise_server, validate_new_account, validate_recovery, JoinOutcome, Registered,
 };
 use super::qr;
+use super::trust::{self, Standing};
 use crate::{AppWindow, AuthBridge, AuthStep};
 
 /// A registered account that has not yet proved its phrase was written down.
@@ -35,7 +36,19 @@ struct Pending {
 /// A request to join an account that another device has yet to approve.
 struct Joining {
     cancel: Arc<AtomicBool>,
-    password: String,
+    /// Set once approved; the account password is asked for only then.
+    approved: Option<Box<LocalState>>,
+}
+
+/// What to run again once the server's certificate is trusted.
+type Retry = Box<dyn FnOnce(&Shared)>;
+
+/// A certificate waiting for a yes or a no, and the action it interrupted.
+struct TrustPrompt {
+    server: String,
+    cert: CertificateDer<'static>,
+    back: AuthStep,
+    retry: Retry,
 }
 
 const REGISTER_INTRO: &str = "Write these 24 words down, in order. They are the only way back into your account if you forget your password, and they are shown once.";
@@ -45,7 +58,11 @@ pub struct Auth {
     ui: slint::Weak<AppWindow>,
     vault: VaultHandle,
     data_root: PathBuf,
-    pinned: Option<CertificateDer<'static>>,
+    /// What the network flows and the vault trust; set per server before each use.
+    trust: ServerTrust,
+    /// A certificate given on the command line, trusted for every server.
+    flag_pin: Option<CertificateDer<'static>>,
+    prompt: Option<TrustPrompt>,
     pending: Option<Pending>,
     joining: Option<Joining>,
 }
@@ -57,23 +74,43 @@ fn strings(items: impl IntoIterator<Item = String>) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(items))
 }
 
+/// The first screen: unlocking the account already on this device, or adding
+/// one when there is none. `prefer` picks the account to unlock.
+pub fn show_home(ui: &AppWindow, data_root: &std::path::Path, prefer: Option<&AccountEntry>) {
+    let bridge = ui.global::<AuthBridge>();
+    let accounts = store::read_accounts(data_root);
+    let chosen = prefer
+        .and_then(|wanted| accounts.iter().find(|a| a.account_id == wanted.account_id))
+        .or_else(|| accounts.first());
+    if let Some(account) = chosen {
+        bridge.set_server_hint(account.server.as_str().into());
+        bridge.set_username_hint(account.username.as_str().into());
+    }
+    bridge.set_has_accounts(chosen.is_some());
+    bridge.set_error("".into());
+    bridge.set_step(if chosen.is_some() {
+        AuthStep::Unlock
+    } else {
+        AuthStep::Signin
+    });
+}
+
 impl Auth {
     pub fn new(
         ui: &AppWindow,
         vault: VaultHandle,
         data_root: PathBuf,
-        pinned: Option<CertificateDer<'static>>,
+        trust: ServerTrust,
     ) -> Self {
-        let bridge = ui.global::<AuthBridge>();
-        if let Some(latest) = store::read_accounts(&data_root).first() {
-            bridge.set_server_hint(latest.server.as_str().into());
-            bridge.set_username_hint(latest.username.as_str().into());
-        }
+        let flag_pin = trust.get();
+        show_home(ui, &data_root, None);
         Self {
             ui: ui.as_weak(),
             vault,
             data_root,
-            pinned,
+            trust,
+            flag_pin,
+            prompt: None,
             pending: None,
             joining: None,
         }
@@ -96,6 +133,15 @@ impl Auth {
         self.with_bridge(|bridge| {
             bridge.set_busy(false);
             bridge.set_error(message.into());
+        });
+    }
+
+    /// Points the network flows and the vault at the certificate saved for
+    /// `server`, or at the command-line one when none is saved.
+    fn use_server(&self, server: &str) {
+        self.trust.set(match trust::standing(&self.data_root, server) {
+            Standing::Pinned(cert) => Some(cert),
+            Standing::Unknown => self.flag_pin.clone(),
         });
     }
 
@@ -161,7 +207,7 @@ impl Auth {
             bridge.set_busy(false);
             bridge.set_error(message.into());
             bridge.set_join_code("".into());
-            bridge.set_step(AuthStep::Join);
+            bridge.set_step(AuthStep::Signin);
         });
     }
 
@@ -212,11 +258,11 @@ fn sign_in(auth: &Shared, server: &str, username: &str, password: String) {
         .find(|account| account.server == server && account.username == username);
     let Some(account) = account else {
         return auth.borrow().fail(
-            "This device is not set up for that account yet. Create an account, or join this \
-             device from one that is signed in.",
+            "That account is not on this device. Use a different account to add it.",
         );
     };
     auth.borrow().start();
+    auth.borrow().use_server(&account.server);
     let reply = auth.borrow().vault.unlock(account, password);
     let auth = Rc::clone(auth);
     let _ = slint::spawn_local(async move {
@@ -236,8 +282,15 @@ fn register(auth: &Shared, server: &str, username: &str, password: &str, confirm
         Err(message) => return auth.borrow().fail(&message),
     };
     auth.borrow().start();
+    auth.borrow().use_server(&account.server);
     let password = account.password.clone();
-    let pinned = auth.borrow().pinned.clone();
+    let pinned = auth.borrow().trust.get();
+    let (server, username, retry_password, retry_confirm) = (
+        account.server.clone(),
+        account.username.clone(),
+        password.clone(),
+        confirm.to_string(),
+    );
     let reply = flows::run(move || flows::register(account, pinned));
     let auth = Rc::clone(auth);
     let _ = slint::spawn_local(async move {
@@ -246,7 +299,14 @@ fn register(auth: &Shared, server: &str, username: &str, password: &str, confirm
                 auth.borrow_mut()
                     .show_phrase(registered, password, REGISTER_INTRO)
             }
-            Ok(Err(error)) => auth.borrow().fail(&error.to_string()),
+            Ok(Err(error)) => failed(
+                &auth,
+                error,
+                &server.clone(),
+                Box::new(move |auth| {
+                    register(auth, &server, &username, &retry_password, &retry_confirm)
+                }),
+            ),
             Err(_) => auth
                 .borrow()
                 .fail("Creating the account stopped unexpectedly."),
@@ -267,8 +327,15 @@ fn recover(
         Err(message) => return auth.borrow().fail(&message),
     };
     auth.borrow().start();
+    auth.borrow().use_server(&recovery.server);
     let password = recovery.password.clone();
-    let pinned = auth.borrow().pinned.clone();
+    let pinned = auth.borrow().trust.get();
+    let (server, username, phrase, retry_password) = (
+        recovery.server.clone(),
+        recovery.username.clone(),
+        recovery.phrase.clone(),
+        password.clone(),
+    );
     let reply = flows::run(move || flows::recover(recovery, pinned));
     let auth = Rc::clone(auth);
     let _ = slint::spawn_local(async move {
@@ -276,7 +343,21 @@ fn recover(
             Ok(Ok(recovered)) => auth
                 .borrow_mut()
                 .show_phrase(recovered, password, RECOVER_INTRO),
-            Ok(Err(error)) => auth.borrow().fail(&error.to_string()),
+            Ok(Err(error)) => failed(
+                &auth,
+                error,
+                &server.clone(),
+                Box::new(move |auth| {
+                    recover(
+                        auth,
+                        &server,
+                        &username,
+                        &phrase,
+                        &retry_password,
+                        &retry_password,
+                    )
+                }),
+            ),
             Err(_) => auth
                 .borrow()
                 .fail("Recovering the account stopped unexpectedly."),
@@ -284,22 +365,35 @@ fn recover(
     });
 }
 
-fn join(auth: &Shared, server: &str, username: &str, password: &str) {
+fn join(auth: &Shared, server: &str, username: &str) {
     let server = match normalise_server(server) {
         Ok(server) => server,
         Err(message) => return auth.borrow().fail(message),
     };
     let username = normalize_username(username);
-    if username.is_empty() || password.is_empty() {
-        return auth.borrow().fail("Enter your username and password.");
+    if username.is_empty() {
+        return auth.borrow().fail("Enter your username.");
+    }
+    // Already paired here: that is a plain unlock, not a new pairing.
+    let known = store::read_accounts(&auth.borrow().data_root)
+        .into_iter()
+        .find(|account| account.server == server && account.username == username);
+    if let Some(known) = known {
+        let ui = auth.borrow().ui.upgrade();
+        if let Some(ui) = ui {
+            show_home(&ui, &auth.borrow().data_root, Some(&known));
+        }
+        return;
     }
     auth.borrow().start();
     let cancel = Arc::new(AtomicBool::new(false));
     auth.borrow_mut().joining = Some(Joining {
         cancel: Arc::clone(&cancel),
-        password: password.to_string(),
+        approved: None,
     });
-    let pinned = auth.borrow().pinned.clone();
+    auth.borrow().use_server(&server);
+    let pinned = auth.borrow().trust.get();
+    let retry_target = (server.clone(), username.clone());
     let description = format!("Sealbook for desktop on {}", std::env::consts::OS);
     let (code_sender, code_receiver) = tokio::sync::oneshot::channel();
     let outcome = flows::run({
@@ -311,7 +405,16 @@ fn join(auth: &Shared, server: &str, username: &str, password: &str) {
     let _ = slint::spawn_local(async move {
         match code_receiver.await {
             Ok(Ok(code)) => shown.borrow().show_join_code(&code.words, &code.qr_text),
-            Ok(Err(message)) => shown.borrow_mut().end_join(&message),
+            Ok(Err(error)) => {
+                shown.borrow_mut().end_join("");
+                let (server, username) = retry_target;
+                failed(
+                    &shown,
+                    error,
+                    &server.clone(),
+                    Box::new(move |auth| join(auth, &server, &username)),
+                );
+            }
             Err(_) => {}
         }
     });
@@ -329,20 +432,15 @@ fn join(auth: &Shared, server: &str, username: &str, password: &str) {
         }
         match outcome {
             Ok(Ok(JoinOutcome::Approved(state))) => {
-                let password = auth
-                    .borrow_mut()
-                    .joining
-                    .take()
-                    .map(|joining| joining.password);
-                let Some(password) = password else { return };
-                let reply = auth.borrow().vault.adopt(*state, password);
-                match reply.await {
-                    Ok(Ok(entry)) => auth.borrow_mut().enter_app(entry),
-                    Ok(Err(error)) => auth.borrow_mut().end_join(&describe(&error)),
-                    Err(_) => auth
-                        .borrow_mut()
-                        .end_join("The vault stopped before it could open."),
+                let mut guard = auth.borrow_mut();
+                if let Some(joining) = &mut guard.joining {
+                    joining.approved = Some(state);
                 }
+                guard.with_bridge(|bridge| {
+                    bridge.set_busy(false);
+                    bridge.set_error("".into());
+                    bridge.set_step(AuthStep::Joinpassword);
+                });
             }
             Ok(Ok(JoinOutcome::Expired)) => auth
                 .borrow_mut()
@@ -351,6 +449,107 @@ fn join(auth: &Shared, server: &str, username: &str, password: &str) {
             Ok(Err(error)) => auth.borrow_mut().end_join(&error.to_string()),
             Err(_) => auth.borrow_mut().end_join("Joining stopped unexpectedly."),
         }
+    });
+}
+
+fn finish_join(auth: &Shared, password: &str) {
+    if password.is_empty() {
+        return auth.borrow().fail("Enter your password.");
+    }
+    let state = auth
+        .borrow_mut()
+        .joining
+        .as_mut()
+        .and_then(|joining| joining.approved.take());
+    let Some(state) = state else { return };
+    auth.borrow().start();
+    let reply = auth.borrow().vault.adopt(*state, password.to_string());
+    let auth = Rc::clone(auth);
+    let _ = slint::spawn_local(async move {
+        match reply.await {
+            Ok(Ok(entry)) => {
+                auth.borrow_mut().joining = None;
+                auth.borrow_mut().enter_app(entry);
+            }
+            Ok(Err(error)) => auth.borrow_mut().end_join(&describe(&error)),
+            Err(_) => auth
+                .borrow_mut()
+                .end_join("The vault stopped before it could open."),
+        }
+    });
+}
+
+/// Shows a failure, or, when the server's certificate was refused, offers to
+/// trust it and then runs `retry`.
+fn failed(auth: &Shared, error: ClientError, server: &str, retry: Retry) {
+    if !(error.is_untrusted_certificate() && server.starts_with("https://")) {
+        return auth.borrow().fail(&error.to_string());
+    }
+    let back = auth
+        .borrow()
+        .ui
+        .upgrade()
+        .map_or(AuthStep::Signin, |ui| ui.global::<AuthBridge>().get_step());
+    let owned = server.to_string();
+    let probe = flows::run(move || async move { fetch_server_certificate(&owned).await });
+    let auth = Rc::clone(auth);
+    let server = server.to_string();
+    let _ = slint::spawn_local(async move {
+        match probe.await {
+            Ok(Ok(cert)) => {
+                let changed = matches!(
+                    trust::standing(&auth.borrow().data_root, &server),
+                    Standing::Pinned(_)
+                );
+                let print = certificate_fingerprint(&cert);
+                auth.borrow_mut().prompt = Some(TrustPrompt {
+                    server: server.clone(),
+                    cert,
+                    back,
+                    retry,
+                });
+                auth.borrow().with_bridge(|bridge| {
+                    bridge.set_busy(false);
+                    bridge.set_error("".into());
+                    bridge.set_trust_server(server.as_str().into());
+                    bridge.set_trust_fingerprint(print.as_str().into());
+                    bridge.set_trust_changed(changed);
+                    bridge.set_step(AuthStep::Trust);
+                });
+            }
+            Ok(Err(error)) => auth
+                .borrow()
+                .fail(&format!("Could not reach {server}: {error}")),
+            Err(_) => auth.borrow().fail("Checking the server stopped unexpectedly."),
+        }
+    });
+}
+
+fn trust_server(auth: &Shared) {
+    let Some(prompt) = auth.borrow_mut().prompt.take() else {
+        return;
+    };
+    let saved = trust::save(&auth.borrow().data_root, &prompt.server, &prompt.cert);
+    if let Err(message) = saved {
+        auth.borrow().with_bridge(|bridge| {
+            bridge.set_step(prompt.back);
+            bridge.set_error(format!("Could not save that choice: {message}").into());
+        });
+        return;
+    }
+    auth.borrow().trust.set(Some(prompt.cert));
+    auth.borrow().with_bridge(|bridge| {
+        bridge.set_error("".into());
+        bridge.set_step(prompt.back);
+    });
+    (prompt.retry)(auth);
+}
+
+fn cancel_trust(auth: &Shared) {
+    let back = auth.borrow_mut().prompt.take().map(|prompt| prompt.back);
+    auth.borrow().with_bridge(|bridge| {
+        bridge.set_busy(false);
+        bridge.set_step(back.unwrap_or(AuthStep::Signin));
     });
 }
 
@@ -398,7 +597,7 @@ pub fn wire(ui: &AppWindow, auth: &Shared) {
     let bridge = ui.global::<AuthBridge>();
 
     let shared = Rc::clone(auth);
-    bridge.on_sign_in(move |server, username, password| {
+    bridge.on_unlock(move |server, username, password| {
         sign_in(&shared, &server, &username, password.into());
     });
     let shared = Rc::clone(auth);
@@ -410,7 +609,13 @@ pub fn wire(ui: &AppWindow, auth: &Shared) {
         recover(&shared, &server, &username, &phrase, &password, &confirm);
     });
     let shared = Rc::clone(auth);
-    bridge.on_join(move |server, username, password| join(&shared, &server, &username, &password));
+    bridge.on_join(move |server, username| join(&shared, &server, &username));
+    let shared = Rc::clone(auth);
+    bridge.on_finish_join(move |password| finish_join(&shared, &password));
+    let shared = Rc::clone(auth);
+    bridge.on_accept_trust(move || trust_server(&shared));
+    let shared = Rc::clone(auth);
+    bridge.on_cancel_trust(move || cancel_trust(&shared));
     let shared = Rc::clone(auth);
     bridge.on_cancel_join(move || cancel_join(&shared));
     let shared = Rc::clone(auth);

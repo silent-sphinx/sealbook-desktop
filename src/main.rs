@@ -74,10 +74,11 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             None => None,
         };
+        let trust = sealbook_vault::ServerTrust::new(pinned);
         let vault = VaultHandle::spawn(
             VaultConfig {
                 data_root: root.clone(),
-                pinned_certificate: pinned.clone(),
+                pinned_certificate: trust.clone(),
                 // The core has no desktop device kind yet.
                 device_kind: CoreDeviceKind::Unknown,
                 device_platform: platform_name().into(),
@@ -89,7 +90,7 @@ fn main() -> Result<(), slint::PlatformError> {
             &ui,
             vault.clone(),
             root.clone(),
-            pinned,
+            trust,
         )));
         auth::screen::wire(&ui, &auth);
         Some((vault, root))

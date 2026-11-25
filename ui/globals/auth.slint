@@ -1,6 +1,6 @@
-export enum AuthStep { signin, register, recover, join, joinwait, phrase, check, main }
+export enum AuthStep { signin, unlock, register, recover, joinwait, joinpassword, trust, phrase, check, main }
 
-// Signing in, creating an account, recovering and joining as a new device. The host owns every decision; this carries what to show and what was asked.
+// Adding an account to this device (pair, create or recover), unlocking one already here. Signing in to an account is not the same as unlocking the vault. The host owns every decision; this carries what to show and what was asked.
 export global AuthBridge {
     in-out property <AuthStep> step: AuthStep.signin;
     in property <bool> busy;
@@ -8,6 +8,8 @@ export global AuthBridge {
     // Prefill from the accounts already on this device.
     in property <string> server-hint;
     in property <string> username-hint;
+    // Whether an account is already on this device, so adding one can go back to unlocking it.
+    in property <bool> has-accounts;
     // The new recovery phrase, one "n. word" per entry, what to tell the user about it, and which words the check asks for.
     in property <[string]> phrase-words;
     in property <string> phrase-intro;
@@ -16,10 +18,19 @@ export global AuthBridge {
     in property <string> join-code;
     in property <image> join-qr;
 
-    callback sign-in(string, string, string);
+    callback unlock(string, string, string);
     callback register(string, string, string, string);
     callback recover(string, string, string, string, string);
-    callback join(string, string, string);
+    // Starts pairing from the server and username; the password comes after approval.
+    callback join(string, string);
+    callback finish-join(string);
+    // A self-hosted server's certificate, shown for a yes or a no.
+    in property <string> trust-server;
+    in property <string> trust-fingerprint;
+    // True when the server was trusted before with a different certificate.
+    in property <bool> trust-changed;
+    callback accept-trust();
+    callback cancel-trust();
     callback cancel-join();
     callback phrase-saved();
     callback confirm-words(string, string, string);
