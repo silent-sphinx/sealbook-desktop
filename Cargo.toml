@@ -7,7 +7,7 @@ description = "Native desktop prototype of the Sealbook Contacts screen, built w
 publish = false
 
 [dependencies]
-slint = "1.19"
+slint = { version = "~1.19", features = ["unstable-winit-030"] }
 sealbook-vault = { path = "../sealbook/crates/sealbook-vault" }
 sealbook-core = { path = "../sealbook/crates/sealbook-core", features = ["strength"] }
 sealbook-client = { path = "../sealbook/crates/sealbook-client" }
@@ -18,10 +18,8 @@ base64 = "0.22"
 qrcode = { version = "0.14", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 rfd = "0.18"
+serde_json = "1"
 
 [build-dependencies]
 slint-build = "1.19"
 
-[dev-dependencies]
-slint = { version = "~1.19", features = ["unstable-winit-030"] }
-serde_json = "1"

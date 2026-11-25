@@ -51,6 +51,49 @@ pub fn avatar_colours(name: &str, dark: bool) -> (Rgb, Rgb) {
     }
 }
 
+/// The light theme's page background, which a tone has to stand out from.
+const LIGHT_BACKGROUND: Rgb = Rgb(0xf4, 0xf4, 0xf2);
+/// WCAG's minimum for graphics and large text; tones are outlines, fills and badges.
+const MIN_TONE_CONTRAST: f64 = 3.0;
+
+fn linear(channel: u8) -> f64 {
+    let value = f64::from(channel) / 255.0;
+    if value <= 0.04045 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+fn luminance(Rgb(r, g, b): Rgb) -> f64 {
+    0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+}
+
+pub fn contrast(a: Rgb, b: Rgb) -> f64 {
+    let (hi, lo) = (
+        luminance(a).max(luminance(b)),
+        luminance(a).min(luminance(b)),
+    );
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// A book's stored colour is a pastel picked for the dark theme. On the light
+/// theme it is darkened toward black, keeping its hue, until it stands out from
+/// the page; a colour that already does is left alone.
+pub fn tone_on_surface(tone: Rgb, dark: bool) -> Rgb {
+    if dark {
+        return tone;
+    }
+    let darker = |share: f64| {
+        let scale = |channel: u8| (f64::from(channel) * (1.0 - share)).round() as u8;
+        Rgb(scale(tone.0), scale(tone.1), scale(tone.2))
+    };
+    (0..=20)
+        .map(|step| darker(f64::from(step) * 0.05))
+        .find(|candidate| contrast(*candidate, LIGHT_BACKGROUND) >= MIN_TONE_CONTRAST)
+        .unwrap_or(Rgb(0, 0, 0))
+}
+
 fn hsl_to_rgb(hue: f64, saturation: f64, lightness: f64) -> Rgb {
     let chroma = (1.0 - (2.0 * lightness - 1.0).abs()) * saturation;
     let sector = hue / 60.0;
@@ -121,6 +164,24 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_tones_are_darkened_until_they_stand_out_and_dark_ones_are_untouched() {
+        let pastel = Rgb::from_hex(0x7aa2f7);
+        assert_eq!(tone_on_surface(pastel, true), pastel);
+        let light = tone_on_surface(pastel, false);
+        assert!(contrast(light, LIGHT_BACKGROUND) >= MIN_TONE_CONTRAST);
+        assert!(contrast(pastel, LIGHT_BACKGROUND) < MIN_TONE_CONTRAST);
+        // Same hue family: blue stays the strongest channel.
+        assert!(light.2 > light.0 && light.2 > light.1);
+        // Already strong enough: unchanged. Pure white is darkened all the way to grey, never past black.
+        let strong = Rgb(0x20, 0x40, 0x90);
+        assert_eq!(tone_on_surface(strong, false), strong);
+        assert!(
+            contrast(tone_on_surface(Rgb(255, 255, 255), false), LIGHT_BACKGROUND)
+                >= MIN_TONE_CONTRAST
+        );
+    }
 
     #[test]
     fn initials_use_first_and_last_words() {

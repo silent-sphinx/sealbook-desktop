@@ -8,9 +8,12 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use app::controller::{self, Controller, Source};
-use app::theme::{self, ThemeMode};
+use app::idle;
+use app::prefs::DevicePrefs;
+use app::theme;
 use contacts::model::{View, ViewState};
 use sealbook_core::CoreDeviceKind;
 use sealbook_vault::{store, Timing, VaultConfig, VaultHandle, VaultModel};
@@ -43,9 +46,12 @@ fn platform_name() -> &'static str {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // Idle detection reads winit's events, so the backend is chosen explicitly.
+    slint::BackendSelector::new()
+        .backend_name("winit".into())
+        .select()?;
     let ui = AppWindow::new()?;
-    let dark = ThemeMode::default().resolve(theme::system_is_dark(&ui));
-    theme::apply(&ui, dark, app::accents::DEFAULT_ACCENT);
+    let system_dark = theme::system_is_dark(&ui);
     ui.set_account_initial(ACCOUNT_INITIAL.into());
 
     let demo = flag("--demo") || flag_value("--shots").is_some();
@@ -89,6 +95,12 @@ fn main() -> Result<(), slint::PlatformError> {
         Some((vault, root))
     };
     let vault = session.as_ref().map(|(vault, _)| vault.clone());
+    let prefs = session
+        .as_ref()
+        .map(|(_, root)| DevicePrefs::load(root))
+        .unwrap_or_default();
+    let dark = prefs.theme.resolve(system_dark);
+    theme::apply(&ui, dark, app::accents::DEFAULT_ACCENT);
 
     let controller = if demo {
         ui.global::<AuthBridge>().set_step(AuthStep::Main);
@@ -107,7 +119,18 @@ fn main() -> Result<(), slint::PlatformError> {
     controller::wire(&ui, &controller);
     controller::install(&controller);
     controller.borrow_mut().refresh();
-
+    // Demo data has no vault to lock and no device prefs to keep.
+    if vault.is_some() {
+        let override_timeout = flag_value("--auto-lock-seconds")
+            .and_then(|text| text.to_str()?.parse::<u64>().ok())
+            .map(Duration::from_secs);
+        let timeout =
+            override_timeout.or_else(|| idle::timeout_from_minutes(prefs.auto_lock_minutes));
+        let idle = idle::install(&ui, &controller, timeout);
+        controller
+            .borrow_mut()
+            .configure_device(prefs, system_dark, Some(idle));
+    }
     let result = match flag_value("--shots") {
         Some(dir) => app::shots::run(&ui, dir, &controller),
         None => match drive_plan() {
@@ -136,6 +159,8 @@ fn drive_plan() -> Option<app::drive::Plan> {
             "recover" => app::drive::Mode::Recover,
             "lifecycle" => app::drive::Mode::Lifecycle,
             "contacts" => app::drive::Mode::Contacts,
+            "books" => app::drive::Mode::Books,
+            "settings" => app::drive::Mode::Settings,
             "linking" => app::drive::Mode::Linking,
             _ => app::drive::Mode::SignIn,
         },

@@ -20,7 +20,11 @@ use sealbook_vault::{AccountEntry, EventSink, KeyChange, VaultEvent, VaultHandle
 use slint::ComponentHandle;
 use slint::{ModelRc, SharedString, VecModel};
 
+use super::accents::{ACCENTS_DARK, ACCENTS_LIGHT, DEFAULT_ACCENT};
+use super::idle::{self, Idle};
+use super::prefs::DevicePrefs;
 use super::status::Status;
+use super::theme::{self, ThemeMode};
 use crate::contacts::books;
 use crate::contacts::bridge::ContactsView;
 use crate::contacts::edit::{self, ContactForm, Relation};
@@ -28,8 +32,8 @@ use crate::contacts::model::{self, View, ViewState};
 use crate::contacts::photo;
 use crate::demo::DemoData;
 use crate::{
-    AppWindow, AuthBridge, AuthStep, ContactForm as FormRow, ContactsBridge, DialogKind,
-    ShellBridge,
+    AccentOption, AppWindow, AuthBridge, AuthStep, ContactForm as FormRow, ContactsBridge,
+    DialogKind, ShellBridge,
 };
 
 /// The data on screen: a made-up account, or the unlocked vault's model.
@@ -49,6 +53,11 @@ pub struct Controller {
     state: ViewState,
     picker: Option<(Relation, String)>,
     dark: bool,
+    prefs: DevicePrefs,
+    /// What the OS reports, tracked because Slint cannot hand it back once the palette is overridden.
+    system_dark: bool,
+    accent: String,
+    idle: Option<Idle>,
 }
 
 pub type Shared = Rc<RefCell<Controller>>;
@@ -73,7 +82,129 @@ impl Controller {
             state,
             picker: None,
             dark,
+            prefs: DevicePrefs::default(),
+            system_dark: dark,
+            accent: DEFAULT_ACCENT.to_string(),
+            idle: None,
         }
+    }
+
+    /// Hands over the device's saved choices and the idle timer they drive.
+    pub fn configure_device(&mut self, prefs: DevicePrefs, system_dark: bool, idle: Option<Idle>) {
+        self.prefs = prefs;
+        self.system_dark = system_dark;
+        self.idle = idle;
+        self.show_prefs();
+    }
+
+    pub fn system_theme_changed(&mut self, dark: bool) {
+        self.system_dark = dark;
+        if self.prefs.theme == ThemeMode::System {
+            self.restyle();
+        }
+    }
+
+    /// Applies the theme mode and accent as they stand now.
+    fn restyle(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let dark = self.prefs.theme.resolve(self.system_dark);
+        theme::apply(&ui, dark, &self.accent);
+        self.set_dark(dark);
+        self.show_prefs();
+    }
+
+    fn show_prefs(&self) {
+        let options: Vec<AccentOption> = if self.dark {
+            &ACCENTS_DARK
+        } else {
+            &ACCENTS_LIGHT
+        }
+        .iter()
+        .map(|(key, pair)| AccentOption {
+            key: (*key).into(),
+            color: theme::colour(pair.base),
+        })
+        .collect();
+        let labels: Vec<SharedString> = idle::CHOICES_MINUTES
+            .iter()
+            .map(|minutes| idle::choice_label(*minutes).into())
+            .collect();
+        let theme_index = [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark]
+            .iter()
+            .position(|mode| *mode == self.prefs.theme)
+            .unwrap_or(0);
+        let lock_index = idle::CHOICES_MINUTES
+            .iter()
+            .position(|minutes| *minutes == self.prefs.auto_lock_minutes)
+            .unwrap_or(0);
+        self.with_shell(|shell| {
+            shell.set_accent_options(ModelRc::new(VecModel::from(options)));
+            shell.set_accent_key(self.accent.as_str().into());
+            shell.set_auto_lock_labels(ModelRc::new(VecModel::from(labels)));
+            shell.set_auto_lock_index(lock_index as i32);
+            shell.set_theme_index(theme_index as i32);
+        });
+    }
+
+    fn save_prefs(&self) {
+        let Some(root) = &self.data_root else { return };
+        if let Err(error) = self.prefs.save(root) {
+            toast(
+                &self.ui,
+                &format!("Could not save this setting: {error}"),
+                true,
+            );
+        }
+    }
+
+    fn choose_theme(&mut self, index: i32) {
+        let modes = [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark];
+        let Some(mode) = usize::try_from(index).ok().and_then(|i| modes.get(i)) else {
+            return;
+        };
+        self.prefs.theme = *mode;
+        self.save_prefs();
+        self.restyle();
+    }
+
+    fn choose_auto_lock(&mut self, index: i32) {
+        let Some(minutes) = usize::try_from(index)
+            .ok()
+            .and_then(|i| idle::CHOICES_MINUTES.get(i))
+        else {
+            return;
+        };
+        self.prefs.auto_lock_minutes = *minutes;
+        self.save_prefs();
+        if let Some(idle) = &self.idle {
+            idle.timeout_changed(idle::timeout_from_minutes(*minutes));
+        }
+        self.show_prefs();
+    }
+
+    /// The accent follows the account, so it is written to the vault and every
+    /// device restyles when the change arrives. Demo data has no vault to write to.
+    fn choose_accent(&mut self, key: &str) {
+        if self.vault.is_none() {
+            self.accent = key.to_string();
+            self.restyle();
+            return;
+        }
+        let key = key.to_string();
+        let ui = self.ui.clone();
+        self.write(
+            "save accent",
+            move |context| {
+                let mut draft = context.model.settings().draft();
+                draft.accent = key;
+                Ok(vec![context.editor.settings(&draft)?])
+            },
+            move |error| {
+                if let Some(error) = error {
+                    toast(&ui, &format!("Could not change the accent: {error}"), true);
+                }
+            },
+        );
     }
 
     pub fn set_dark(&mut self, dark: bool) {
@@ -90,6 +221,13 @@ impl Controller {
             ),
             Source::Live(model) => (model.contacts().collect(), model.address_books().collect()),
         };
+        // Another device may have trashed the book being viewed.
+        if let View::Book(id) = &self.state.view {
+            if model::is_trashed_book(&books, id) {
+                self.state
+                    .select_view(View::Book(default_address_book_id()));
+            }
+        }
         let order = model::listed_ids(&contacts, &books, &self.state);
         self.state.keep_listed(&order);
         let snapshot = model::build(&contacts, &books, &self.state);
@@ -106,7 +244,15 @@ impl Controller {
         }
         match event {
             VaultEvent::Snapshot { model, changes, .. } => {
+                let accent = changes
+                    .touches(CorePayloadKind::AccountSettings)
+                    .then(|| model.settings().accent)
+                    .filter(|accent| *accent != self.accent);
                 self.source = Source::Live(model);
+                if let Some(accent) = accent {
+                    self.accent = accent;
+                    self.restyle();
+                }
                 if changes.touches(CorePayloadKind::Contact)
                     || changes.touches(CorePayloadKind::AddressBook)
                 {
@@ -177,7 +323,7 @@ impl Controller {
         });
     }
 
-    fn lock(&self) {
+    pub(super) fn lock(&self) {
         if let Some(vault) = &self.vault {
             drop(vault.lock());
         }
@@ -192,6 +338,24 @@ impl Controller {
     fn select_view(&mut self, view: View) {
         self.state.select_view(view);
         self.refresh();
+    }
+
+    /// Opens a linked person's card, in whichever list holds it.
+    fn open_linked(&mut self, id: &str) {
+        let view = match &self.source {
+            Source::Demo(data) => data
+                .contacts
+                .iter()
+                .find(|card| card.id == id)
+                .map(model::view_of),
+            Source::Live(model) => model
+                .contacts()
+                .find(|card| card.id == id)
+                .map(model::view_of),
+        };
+        let Some(view) = view else { return };
+        self.state.select_view(view);
+        self.select_contact(id);
     }
 
     fn select_contact(&mut self, id: &str) {
@@ -841,7 +1005,12 @@ fn sign_out(controller: &Shared) {
 pub fn signed_in(entry: AccountEntry) {
     CURRENT.with(|slot| {
         if let Some(controller) = slot.borrow().as_ref() {
-            controller.borrow_mut().account = Some(entry);
+            let mut controller = controller.borrow_mut();
+            if let (Some(ui), Some(first)) = (controller.ui.upgrade(), entry.username.chars().next())
+            {
+                ui.set_account_initial(first.to_uppercase().to_string().into());
+            }
+            controller.account = Some(entry);
         }
     });
 }
@@ -851,6 +1020,12 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
     let shell = ui.global::<ShellBridge>();
     let shared = Rc::clone(controller);
     shell.on_sync_now(move || shared.borrow().sync_now());
+    let shared = Rc::clone(controller);
+    shell.on_set_theme_index(move |index| shared.borrow_mut().choose_theme(index));
+    let shared = Rc::clone(controller);
+    shell.on_set_auto_lock_index(move |index| shared.borrow_mut().choose_auto_lock(index));
+    let shared = Rc::clone(controller);
+    shell.on_set_accent(move |key| shared.borrow_mut().choose_accent(&key));
     let shared = Rc::clone(controller);
     shell.on_lock(move || shared.borrow().lock());
     let shared = Rc::clone(controller);
@@ -893,6 +1068,8 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     });
     let shared = Rc::clone(controller);
     bridge.on_select_trash(move || shared.borrow_mut().select_view(View::Trash));
+    let shared = Rc::clone(controller);
+    bridge.on_open_linked(move |id| shared.borrow_mut().open_linked(&id));
     let shared = Rc::clone(controller);
     bridge.on_select_contact(move |id| shared.borrow_mut().select_contact(&id));
     let shared = Rc::clone(controller);
@@ -978,7 +1155,9 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     bridge.on_toggle_book_archive(move |id| {
         let controller = shared.borrow();
         let archive = controller.book(&id).map(|book| !book.archived);
-        controller.change_book(id.into(), None, archive, true);
+        // Archiving the book being viewed leaves it; unarchiving one stays on it.
+        let leave = archive == Some(true);
+        controller.change_book(id.into(), None, archive, leave);
     });
     let shared = Rc::clone(controller);
     bridge.on_trash_book(move |id| shared.borrow().trash_book(id.into()));

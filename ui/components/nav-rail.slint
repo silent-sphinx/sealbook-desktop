@@ -80,7 +80,13 @@ export component NavRail inherits Rectangle {
                 ShellBridge.sync-now();
             }
         }
-        RailButton { icon: @image-url("../../assets/icons/settings.svg"); }
+        RailButton {
+            icon: @image-url("../../assets/icons/settings.svg");
+            active: ShellBridge.dialog == DialogKind.settings;
+            clicked => {
+                ShellBridge.open-dialog(DialogKind.settings);
+            }
+        }
         RailButton {
             icon: @image-url("../../assets/icons/lock.svg");
             clicked => {

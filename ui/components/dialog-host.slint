@@ -5,6 +5,7 @@ import { TextField } from "text-field.slint";
 import { FormButton } from "form-button.slint";
 import { Modal } from "modal.slint";
 import { ConfirmDialog } from "confirm-dialog.slint";
+import { SettingsDialog } from "settings-dialog.slint";
 
 // The modal the vault's state or a confirmation can ask for: signing in again, rotating the key, the new phrase that gives,
 // signing out, deleting for good, trashing a selection and choosing a book to move one to.
@@ -14,8 +15,8 @@ export component DialogHost inherits Rectangle {
     property <bool> confirms: ShellBridge.dialog == DialogKind.sign-out || ShellBridge.dialog == DialogKind.purge-contact || ShellBridge.dialog == DialogKind.trash-contacts;
 
     if root.confirms: ConfirmDialog {
-        title: ShellBridge.dialog == DialogKind.purge-contact ? "Delete this contact for good" : ShellBridge.dialog == DialogKind.trash-contacts ? (ContactsBridge.checked-count == 1 ? "Move 1 contact to the trash?" : "Move " + ContactsBridge.checked-count + " contacts to the trash?") : "Sign out of this device";
-        body: ShellBridge.dialog == DialogKind.purge-contact ? "The contact is removed from the trash and from your other devices. This cannot be undone." : ShellBridge.dialog == DialogKind.trash-contacts ? "They stay in the trash for a while, and you can restore them from there." : "This removes the saved copy of your account from this device. Your data stays on the server, and you can join again from another device or with your recovery phrase.";
+        title: ShellBridge.dialog == DialogKind.purge-contact ? (ContactsBridge.detail.is-book ? "Delete this address book for good" : "Delete this contact for good") : ShellBridge.dialog == DialogKind.trash-contacts ? (ContactsBridge.checked-count == 1 ? "Move 1 contact to the trash?" : "Move " + ContactsBridge.checked-count + " contacts to the trash?") : "Sign out of this device";
+        body: ShellBridge.dialog == DialogKind.purge-contact ? (ContactsBridge.detail.is-book ? "The address book and the contacts in it are removed from the trash and from your other devices. This cannot be undone." : "The contact is removed from the trash and from your other devices. This cannot be undone.") : ShellBridge.dialog == DialogKind.trash-contacts ? "They stay in the trash for a while, and you can restore them from there." : "This removes the saved copy of your account from this device. Your data stays on the server, and you can join again from another device or with your recovery phrase.";
         confirm-text: ShellBridge.dialog == DialogKind.purge-contact ? "Delete for good" : ShellBridge.dialog == DialogKind.trash-contacts ? "Move to trash" : "Sign out";
         danger: ShellBridge.dialog != DialogKind.trash-contacts;
         busy: ShellBridge.dialog-busy;
@@ -34,7 +35,9 @@ export component DialogHost inherits Rectangle {
         }
     }
 
-    if !root.confirms: Modal {
+    if ShellBridge.dialog == DialogKind.settings: SettingsDialog { }
+
+    if !root.confirms && ShellBridge.dialog != DialogKind.settings: Modal {
         // The phrase is shown once, so it can only be closed by saying it has been written down.
         dismissable: !ShellBridge.dialog-busy && ShellBridge.dialog != DialogKind.phrase;
         dismiss => {

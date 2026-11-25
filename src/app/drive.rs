@@ -14,7 +14,7 @@ use slint::{ComponentHandle, Model};
 
 use super::shots::save;
 use crate::{
-    AppWindow, AuthBridge, AuthStep, ContactForm, ContactsBridge, DialogKind, ShellBridge,
+    AppWindow, AuthBridge, AuthStep, ContactForm, ContactsBridge, DialogKind, ShellBridge, Theme,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -29,6 +29,10 @@ pub enum Mode {
     Contacts,
     /// Signs in, creates two cards and links, then unlinks them from the other side.
     Linking,
+    /// Signs in, opens Settings and changes the theme, accent and auto-lock.
+    Settings,
+    /// Signs in, trashes an address book with a card in it, finds it in the trash and restores it.
+    Books,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -202,7 +206,11 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                     }
                 }
                 Phase::Scripting => {
-                    let finished = if plan.mode == Mode::Linking {
+                    let finished = if plan.mode == Mode::Books {
+                        books_step(&ui, &plan.dir, script)
+                    } else if plan.mode == Mode::Settings {
+                        settings_step(&ui, &plan.dir, script)
+                    } else if plan.mode == Mode::Linking {
                         linking_step(&ui, &plan.dir, script)
                     } else {
                         script_step(&ui, &plan.dir, script)
@@ -224,7 +232,10 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                         );
                         let _ = save(&ui, &plan.dir, "4-main");
                         let shell = ui.global::<ShellBridge>();
-                        if plan.mode == Mode::Contacts || plan.mode == Mode::Linking {
+                        if matches!(
+                            plan.mode,
+                            Mode::Contacts | Mode::Linking | Mode::Settings | Mode::Books
+                        ) {
                             phase = Phase::Scripting;
                         } else if plan.mode == Mode::Lifecycle && cycle == 0 {
                             cycle = 1;
@@ -452,6 +463,89 @@ fn select_named(ui: &AppWindow, name: &str) {
     }
 }
 
+/// Makes a book with one card, trashes the book, then finds and restores it from the trash.
+fn books_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    let contacts = ui.global::<ContactsBridge>();
+    let club = || {
+        contacts
+            .get_books()
+            .iter()
+            .find(|book| book.name == "Book Club")
+            .map(|book| book.id)
+            .unwrap_or_default()
+    };
+    match step {
+        0 => contacts.invoke_save_book("".into(), "Book Club".into()),
+        1 => {
+            report(ui, "book made");
+            contacts.invoke_new_contact();
+            contacts.invoke_save_form(form("Ada Driver", "ada@example.com", "Engineer", &club()));
+        }
+        2 => report(ui, "card made"),
+        3 => contacts.invoke_trash_book(club()),
+        4 => {
+            report(ui, "book trashed (its card must be gone from here)");
+            contacts.invoke_select_trash();
+        }
+        5 => {
+            report(ui, "trash view");
+            if let Some(id) = first_row(ui) {
+                contacts.invoke_select_contact(id);
+            }
+        }
+        6 => {
+            report(ui, "book selected");
+            let _ = save(ui, dir, "b1-trashed-book");
+            contacts.invoke_restore_contact();
+        }
+        7 => report(ui, "restore sent"),
+        8 => {
+            report(ui, "restored (trash must be empty)");
+            contacts.invoke_select_book(club());
+        }
+        9 => report(ui, "restored book (the card must be back)"),
+        _ => return true,
+    }
+    false
+}
+
+/// Opens Settings, then picks dark, rose and 5 minutes, the way a person would.
+fn settings_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    let shell = ui.global::<ShellBridge>();
+    let report = |label: &str| {
+        println!(
+            "drive: {label}: dialog {:?} theme {} dark {} accent {:?} auto-lock {}",
+            shell.get_dialog() as i32,
+            shell.get_theme_index(),
+            ui.global::<Theme>().get_dark(),
+            shell.get_accent_key(),
+            shell.get_auto_lock_index()
+        );
+    };
+    match step {
+        0 => shell.invoke_open_dialog(DialogKind::Settings),
+        1 => {
+            report("opened");
+            let _ = save(ui, dir, "s1-opened");
+            shell.invoke_set_theme_index(2);
+        }
+        2 => {
+            report("dark");
+            shell.invoke_set_accent("rose".into());
+        }
+        3 => {
+            report("rose");
+            shell.invoke_set_auto_lock_index(1);
+        }
+        4 => {
+            report("5 minutes");
+            let _ = save(ui, dir, "s2-changed");
+        }
+        _ => return true,
+    }
+    false
+}
+
 fn linking_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     let contacts = ui.global::<ContactsBridge>();
     let book = contacts
@@ -503,10 +597,17 @@ fn linking_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 contacts.get_picker_open()
             );
             let _ = save(ui, dir, "l2-linked");
-            select_named(ui, "Grace Linker");
+            // Clicking the linked name opens that card.
+            if let Some(person) = contacts.get_detail().friends.row_data(0) {
+                contacts.invoke_open_linked(person.id);
+            }
         }
         8 => {
-            println!("drive: Grace's friends {:?}", friends_of(ui));
+            println!(
+                "drive: opened from the link: {:?}; Grace's friends {:?}",
+                contacts.get_detail().name,
+                friends_of(ui)
+            );
             if let Some(person) = contacts.get_detail().friends.row_data(0) {
                 contacts.invoke_unlink("friends".into(), person.id);
             }

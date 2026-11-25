@@ -41,7 +41,7 @@ impl ThemeMode {
     }
 }
 
-fn colour(hex: u32) -> Color {
+pub(super) fn colour(hex: u32) -> Color {
     Color::from_rgb_u8((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
 }
 

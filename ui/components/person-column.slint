@@ -8,6 +8,7 @@ import { ActionRow } from "field-row.slint";
 component PersonRow inherits Rectangle {
     in property <LinkedPerson> person;
     callback unlink();
+    callback open();
 
     height: 52px;
 
@@ -25,12 +26,18 @@ component PersonRow inherits Rectangle {
         Text {
             text: root.person.name;
             horizontal-stretch: 1;
-            color: name-touch.has-hover ? Theme.accent : Theme.text;
+            color: name-touch.has-hover && root.person.id != "" ? Theme.accent : Theme.text;
             font-size: Theme.text-sm;
             vertical-alignment: center;
             overflow: elide;
+            // A name with no card behind it has nothing to open.
             name-touch := TouchArea {
-                mouse-cursor: pointer;
+                mouse-cursor: root.person.id != "" ? pointer : default;
+                clicked => {
+                    if root.person.id != "" {
+                        root.open();
+                    }
+                }
             }
         }
         Centred {
@@ -66,6 +73,7 @@ export component PersonColumn inherits VerticalLayout {
     in property <string> title;
     in property <[LinkedPerson]> people;
     callback unlink(string);
+    callback open(string);
     callback link();
 
     alignment: start;
@@ -77,6 +85,9 @@ export component PersonColumn inherits VerticalLayout {
         person: person;
         unlink => {
             root.unlink(person.id);
+        }
+        open => {
+            root.open(person.id);
         }
     }
     ActionRow {

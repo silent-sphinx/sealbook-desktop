@@ -1,0 +1,35 @@
+import { Theme } from "../theme.slint";
+import { ShellBridge } from "../globals/shell.slint";
+
+// Sits above the toast while the idle timer counts down. Any input dismisses it, so it has no controls.
+export component IdleNotice inherits Rectangle {
+    background: transparent;
+
+    VerticalLayout {
+        alignment: end;
+        padding-bottom: 80px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                max-width: 520px;
+                border-radius: Theme.radius-lg;
+                border-width: 1px;
+                border-color: Theme.accent.with-alpha(0.5);
+                background: Theme.elevated;
+
+                HorizontalLayout {
+                    padding: 12px;
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    Text {
+                        text: ShellBridge.idle-warning;
+                        color: Theme.text;
+                        font-size: Theme.text-sm;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

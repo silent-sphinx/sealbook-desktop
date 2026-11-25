@@ -3,9 +3,10 @@ import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { ContactsBridge } from "globals/contacts.slint";
 import { AuthBridge, AuthStep } from "globals/auth.slint";
-import { ShellBridge, BannerKind, DialogKind } from "globals/shell.slint";
+import { ShellBridge, BannerKind, DialogKind, AccentOption } from "globals/shell.slint";
 import { Banner } from "components/banner.slint";
 import { Toast } from "components/toast.slint";
+import { IdleNotice } from "components/idle-notice.slint";
 import { DialogHost } from "components/dialog-host.slint";
 import { LinkPicker } from "components/link-picker.slint";
 import { BookEditor } from "components/book-editor.slint";
@@ -22,7 +23,7 @@ export { Palette }
 export { Theme } from "theme.slint";
 export { ContactsBridge } from "globals/contacts.slint";
 export { AuthBridge, AuthStep } from "globals/auth.slint";
-export { ShellBridge, BannerKind, DialogKind } from "globals/shell.slint";
+export { ShellBridge, BannerKind, DialogKind, AccentOption } from "globals/shell.slint";
 export { ContactForm, AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData } from "models.slint";
 
 export component AppWindow inherits Window {
@@ -175,6 +176,9 @@ export component AppWindow inherits Window {
                     unlink(kind, id) => {
                         ContactsBridge.unlink(kind, id);
                     }
+                    open-person(id) => {
+                        ContactsBridge.open-linked(id);
+                    }
                     link(kind) => {
                         ContactsBridge.open-link(kind);
                     }
@@ -200,6 +204,11 @@ export component AppWindow inherits Window {
     }
 
     if AuthBridge.step == AuthStep.main && ShellBridge.dialog != DialogKind.none: DialogHost {
+        width: root.width;
+        height: root.height;
+    }
+
+    if AuthBridge.step == AuthStep.main && ShellBridge.idle-warning != "": IdleNotice {
         width: root.width;
         height: root.height;
     }

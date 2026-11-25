@@ -1,0 +1,86 @@
+import { Theme } from "../theme.slint";
+import { ShellBridge, DialogKind } from "../globals/shell.slint";
+import { Modal } from "modal.slint";
+import { Segmented } from "segmented.slint";
+import { FormButton } from "form-button.slint";
+
+component Heading inherits Text {
+    color: Theme.mute;
+    font-size: Theme.text-xs;
+    font-weight: Theme.weight-semibold;
+}
+
+// Appearance and security choices. Theme and auto-lock are kept on this device; the accent is saved to the account.
+export component SettingsDialog inherits Modal {
+    card-width: 460px;
+    dismiss => {
+        ShellBridge.close-dialog();
+    }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 8px;
+
+        Text {
+            text: "Settings";
+            color: Theme.text;
+            font-size: Theme.text-base;
+            font-weight: Theme.weight-semibold;
+        }
+
+        Rectangle { height: 6px; }
+        Heading { text: "THEME (THIS DEVICE)"; }
+        Segmented {
+            labels: ["System", "Light", "Dark"];
+            current: ShellBridge.theme-index;
+            picked(index) => {
+                ShellBridge.set-theme-index(index);
+            }
+        }
+
+        Rectangle { height: 8px; }
+        Heading { text: "ACCENT (ALL YOUR DEVICES)"; }
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: start;
+            for option in ShellBridge.accent-options: Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                border-width: 2px;
+                border-color: option.key == ShellBridge.accent-key ? Theme.text : transparent;
+                Rectangle {
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 11px;
+                    background: option.color;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        ShellBridge.set-accent(option.key);
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 8px; }
+        Heading { text: "LOCK AFTER NO ACTIVITY (THIS DEVICE)"; }
+        Segmented {
+            labels: ShellBridge.auto-lock-labels;
+            current: ShellBridge.auto-lock-index;
+            picked(index) => {
+                ShellBridge.set-auto-lock-index(index);
+            }
+        }
+
+        Rectangle { height: 12px; }
+        FormButton {
+            text: "Done";
+            secondary: true;
+            clicked => {
+                ShellBridge.close-dialog();
+            }
+        }
+    }
+}

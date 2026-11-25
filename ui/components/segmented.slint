@@ -1,0 +1,37 @@
+import { Theme } from "../theme.slint";
+
+// One choice out of a few, as a row of equal buttons.
+export component Segmented inherits Rectangle {
+    in property <[string]> labels;
+    in property <int> current;
+    callback picked(int);
+
+    height: 34px;
+    border-radius: Theme.radius-lg;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.line-light;
+
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        for label[index] in root.labels: Rectangle {
+            border-radius: Theme.radius-md;
+            background: index == root.current ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+            Text {
+                text: label;
+                color: index == root.current ? Theme.accent : Theme.text;
+                font-size: Theme.text-xs;
+                font-weight: index == root.current ? Theme.weight-semibold : Theme.weight-medium;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.picked(index);
+                }
+            }
+        }
+    }
+}

@@ -4,6 +4,8 @@
 //!
 //! Nothing here touches Slint, so every rule is tested without a window.
 
+use std::collections::HashSet;
+
 use sealbook_core::{
     address_book_tone, default_address_book_id, ContactIndex, CoreAddressBook, CoreBookName,
     CoreChannelKind, CoreContact, CoreContactChannel, CoreContactProfile, CoreContactSource,
@@ -156,6 +158,8 @@ pub struct DetailData {
     pub book_tone: String,
     pub archived: bool,
     pub trashed: bool,
+    /// A trashed address book shown in the contacts' place; only the header applies.
+    pub is_book: bool,
     pub channels: Vec<ChannelData>,
     pub organisation: Option<String>,
     pub job_title: Option<String>,
@@ -235,8 +239,109 @@ fn book_rows<'a>(
     (active, archived)
 }
 
+/// Cards filed in a trashed book went into the trash with it: they show nowhere
+/// until the book is restored, and the trash lists the book, not them.
+fn outside_trashed_books<'a>(
+    contacts: &[&'a CoreContact],
+    books: &[&CoreAddressBook],
+) -> Vec<&'a CoreContact> {
+    let trashed: HashSet<&str> = books
+        .iter()
+        .filter(|book| book.trashed_at.is_some())
+        .map(|book| book.id.as_str())
+        .collect();
+    contacts
+        .iter()
+        .copied()
+        .filter(|contact| !trashed.contains(contact.address_book_id.as_str()))
+        .collect()
+}
+
+pub fn is_trashed_book(books: &[&CoreAddressBook], id: &str) -> bool {
+    books
+        .iter()
+        .any(|book| book.id == id && book.trashed_at.is_some())
+}
+
+/// The trashed books the trash lists, with how many cards went in with each,
+/// matching the search on the book's name.
+fn trashed_books<'a>(
+    books: &[&'a CoreAddressBook],
+    contacts: &[&CoreContact],
+    search: &str,
+) -> Vec<(&'a CoreAddressBook, usize)> {
+    let wanted = search.trim().to_lowercase();
+    let mut found: Vec<(&CoreAddressBook, usize)> = books
+        .iter()
+        .copied()
+        .filter(|book| book.trashed_at.is_some())
+        .filter(|book| wanted.is_empty() || book.name.to_lowercase().contains(&wanted))
+        .map(|book| {
+            let inside = contacts
+                .iter()
+                .filter(|contact| contact.address_book_id == book.id)
+                .count();
+            (book, inside)
+        })
+        .collect();
+    found.sort_by_cached_key(|(book, _)| (book.name.to_lowercase(), book.id.clone()));
+    found
+}
+
+fn book_row(book: &CoreAddressBook, inside: usize, selected: bool) -> ContactRowData {
+    ContactRowData {
+        id: book.id.clone(),
+        name: book.name.clone(),
+        subtitle: contained_text(inside),
+        avatar: plain_avatar(&book.name),
+        selected,
+        checked: false,
+    }
+}
+
+fn contained_text(inside: usize) -> String {
+    match inside {
+        0 => "Address book, empty".into(),
+        1 => "Address book, 1 contact".into(),
+        n => format!("Address book, {n} contacts"),
+    }
+}
+
+fn book_detail(book: &CoreAddressBook, inside: usize) -> DetailData {
+    DetailData {
+        id: book.id.clone(),
+        name: book.name.clone(),
+        avatar: plain_avatar(&book.name),
+        book_name: contained_text(inside),
+        book_id: book.id.clone(),
+        book_tone: address_book_tone(&book.id, book.color.as_deref()),
+        archived: false,
+        trashed: true,
+        is_book: true,
+        channels: Vec::new(),
+        organisation: None,
+        job_title: None,
+        family: Vec::new(),
+        friends: Vec::new(),
+        colleagues: Vec::new(),
+        created: String::new(),
+        modified: String::new(),
+    }
+}
+
 fn is_trashed(contact: &CoreContact) -> bool {
     contact.trashed_at.is_some()
+}
+
+/// The list a card is shown in, for opening it from a link.
+pub fn view_of(contact: &CoreContact) -> View {
+    if is_trashed(contact) {
+        View::Trash
+    } else if contact.archived {
+        View::ArchivedContacts
+    } else {
+        View::Book(contact.address_book_id.clone())
+    }
 }
 
 fn in_view(contact: &CoreContact, view: &View) -> bool {
@@ -305,6 +410,7 @@ fn detail(
         ),
         archived: contact.archived,
         trashed: is_trashed(contact),
+        is_book: false,
         channels: contact
             .emails
             .iter()
@@ -421,35 +527,61 @@ pub fn listed_ids(
     books: &[&CoreAddressBook],
     state: &ViewState,
 ) -> Vec<String> {
-    listed(contacts, books, state)
-        .iter()
-        .map(|contact| contact.id.clone())
+    let visible = outside_trashed_books(contacts, books);
+    let book_ids = (state.view == View::Trash)
+        .then(|| trashed_books(books, contacts, &state.search))
+        .into_iter()
+        .flatten()
+        .map(|(book, _)| book.id.clone());
+    book_ids
+        .chain(
+            listed(&visible, books, state)
+                .iter()
+                .map(|contact| contact.id.clone()),
+        )
         .collect()
 }
 
-pub fn build(contacts: &[&CoreContact], books: &[&CoreAddressBook], state: &ViewState) -> Snapshot {
+pub fn build(all: &[&CoreContact], books: &[&CoreAddressBook], state: &ViewState) -> Snapshot {
     let (active_books, archived_books) = book_rows(books.iter().copied(), &state.view);
+    let contacts = &outside_trashed_books(all, books)[..];
+    let in_trash = if state.view == View::Trash {
+        trashed_books(books, all, &state.search)
+    } else {
+        Vec::new()
+    };
     let archived_count = contacts
         .iter()
         .filter(|contact| in_view(contact, &View::ArchivedContacts))
         .count();
 
-    let rows: Vec<ContactRowData> = listed(contacts, books, state)
-        .into_iter()
-        .map(|contact| {
+    let rows: Vec<ContactRowData> = in_trash
+        .iter()
+        .map(|(book, inside)| {
+            book_row(
+                book,
+                *inside,
+                state.selected.as_deref() == Some(book.id.as_str()),
+            )
+        })
+        .chain(listed(contacts, books, state).into_iter().map(|contact| {
             row(
                 contact,
                 state.selected.as_deref() == Some(contact.id.as_str()),
                 state.checked.contains(&contact.id),
             )
-        })
+        }))
         .collect();
 
-    let detail = state
-        .selected
-        .as_deref()
-        .and_then(|id| contacts.iter().find(|contact| contact.id == id))
-        .map(|contact| detail(contact, contacts, books));
+    let detail = state.selected.as_deref().and_then(|id| {
+        if let Some((book, inside)) = in_trash.iter().find(|(book, _)| book.id == id) {
+            return Some(book_detail(book, *inside));
+        }
+        contacts
+            .iter()
+            .find(|contact| contact.id == id)
+            .map(|contact| detail(contact, contacts, books))
+    });
 
     Snapshot {
         books: active_books,
@@ -555,6 +687,17 @@ mod tests {
     }
 
     #[test]
+    fn only_a_trashed_book_is_reported_as_trashed() {
+        let live = book("club", "Club", false);
+        let mut gone = book("gone", "Gone", false);
+        gone.trashed_at = Some("2026-11-01T00:00:00Z".into());
+        let books = [&live, &gone];
+        assert!(!is_trashed_book(&books, "club"));
+        assert!(is_trashed_book(&books, "gone"));
+        assert!(!is_trashed_book(&books, "missing"));
+    }
+
+    #[test]
     fn archived_and_trashed_cards_stay_out_of_books() {
         let vault = vault();
         let archived = vault.snapshot(&state(View::ArchivedContacts));
@@ -563,6 +706,89 @@ mod tests {
         let trash = vault.snapshot(&state(View::Trash));
         assert_eq!(ids(&trash), ["chris"]);
         assert_eq!(trash.empty_text, "Trash is empty");
+    }
+
+    /// The shared vault plus a trashed book "club" holding a live card and an
+    /// archived one, and a card that was trashed on its own inside it.
+    fn vault_with_trashed_book() -> Vault {
+        let mut vault = vault();
+        let mut club = book("club", "Book Club", false);
+        club.trashed_at = Some("2026-11-01T00:00:00Z".into());
+        vault.books.push(club);
+        vault
+            .contacts
+            .push(card("ben", "Ben Hale", "club", json!({})));
+        vault.contacts.push(card(
+            "cat",
+            "Cat Lund",
+            "club",
+            json!({"sealbook:archived": true}),
+        ));
+        let mut gone = card("dan", "Dan Moss", "club", json!({}));
+        gone.trashed_at = Some("2026-10-02T00:00:00Z".into());
+        vault.contacts.push(gone);
+        vault
+    }
+
+    #[test]
+    fn a_trashed_book_is_listed_in_the_trash_with_its_cards_inside_it() {
+        let vault = vault_with_trashed_book();
+        let trash = vault.snapshot(&state(View::Trash));
+        // The book first, then the card trashed on its own elsewhere; the cards inside the book are not listed.
+        assert_eq!(ids(&trash), ["club", "chris"]);
+        assert_eq!(trash.rows[0].name, "Book Club");
+        assert_eq!(trash.rows[0].subtitle, "Address book, 3 contacts");
+    }
+
+    #[test]
+    fn cards_in_a_trashed_book_show_nowhere_else() {
+        let vault = vault_with_trashed_book();
+        let archived = vault.snapshot(&state(View::ArchivedContacts));
+        assert_eq!(ids(&archived), ["kit"]);
+        assert_eq!(archived.archived_count, 1);
+        assert!(vault
+            .snapshot(&state(View::Book("club".into())))
+            .rows
+            .is_empty());
+        let (all, books): (Vec<&CoreContact>, Vec<&CoreAddressBook>) = (
+            vault.contacts.iter().collect(),
+            vault.books.iter().collect(),
+        );
+        let listed = listed_ids(&all, &books, &state(View::Trash));
+        assert_eq!(listed, ["club", "chris"]);
+    }
+
+    #[test]
+    fn selecting_a_trashed_book_shows_a_book_detail() {
+        let vault = vault_with_trashed_book();
+        let mut on_book = state(View::Trash);
+        on_book.selected = Some("club".into());
+        let detail = vault.snapshot(&on_book).detail.expect("detail");
+        assert!(detail.is_book && detail.trashed);
+        assert_eq!(detail.name, "Book Club");
+        assert!(detail.channels.is_empty());
+        let mut on_card = state(View::Trash);
+        on_card.selected = Some("chris".into());
+        assert!(!vault.snapshot(&on_card).detail.expect("detail").is_book);
+    }
+
+    #[test]
+    fn a_link_opens_in_the_list_that_holds_the_card() {
+        let vault = vault();
+        let view = |id: &str| view_of(vault.contacts.iter().find(|c| c.id == id).unwrap());
+        assert_eq!(view("zed"), View::Book("work".into()));
+        assert_eq!(view("kit"), View::ArchivedContacts);
+        assert_eq!(view("chris"), View::Trash);
+    }
+
+    #[test]
+    fn the_trash_search_matches_a_books_name() {
+        let vault = vault_with_trashed_book();
+        let mut search = state(View::Trash);
+        search.search = "club".into();
+        assert_eq!(ids(&vault.snapshot(&search)), ["club"]);
+        search.search = "pike".into();
+        assert_eq!(ids(&vault.snapshot(&search)), ["chris"]);
     }
 
     #[test]

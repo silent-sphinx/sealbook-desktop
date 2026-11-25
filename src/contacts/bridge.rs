@@ -16,7 +16,7 @@ use super::model::{
     Snapshot,
 };
 use crate::app::keyed_model::KeyedModel;
-use crate::display::{avatar_colours, Rgb};
+use crate::display::{avatar_colours, tone_on_surface, Rgb};
 use crate::{
     AddressBookItem, AppWindow, AvatarData, ChannelRow, ContactDetail, ContactRow, ContactsBridge,
     LinkedPerson,
@@ -24,11 +24,11 @@ use crate::{
 
 /// `#rrggbb`, which is how a tone is stored. Anything else is a neutral grey, so
 /// a malformed colour from another client cannot break a row.
-fn tone(hex: &str) -> Color {
+fn tone(hex: &str, dark: bool) -> Color {
     let digits = hex.strip_prefix('#').unwrap_or(hex);
     match u32::from_str_radix(digits, 16) {
         Ok(value) if digits.len() == 6 => {
-            let Rgb(r, g, b) = Rgb::from_hex(value);
+            let Rgb(r, g, b) = tone_on_surface(Rgb::from_hex(value), dark);
             Color::from_rgb_u8(r, g, b)
         }
         _ => Color::from_rgb_u8(0x88, 0x88, 0x88),
@@ -102,11 +102,11 @@ fn avatar(photos: &mut PhotoCache, data: &Avatar, dark: bool) -> AvatarData {
     }
 }
 
-fn book(row: &BookRow) -> AddressBookItem {
+fn book(row: &BookRow, dark: bool) -> AddressBookItem {
     AddressBookItem {
         id: row.id.as_str().into(),
         name: row.name.as_str().into(),
-        tone: tone(&row.tone),
+        tone: tone(&row.tone, dark),
         selected: row.selected,
     }
 }
@@ -152,7 +152,7 @@ fn detail(photos: &mut PhotoCache, data: &DetailData, dark: bool) -> ContactDeta
         name: data.name.as_str().into(),
         avatar: avatar(photos, &data.avatar, dark),
         book_name: data.book_name.as_str().into(),
-        book_tone: tone(&data.book_tone),
+        book_tone: tone(&data.book_tone, dark),
         channels: channels(&data.channels),
         has_work: data.organisation.is_some() || data.job_title.is_some(),
         organisation: data.organisation.as_deref().unwrap_or_default().into(),
@@ -164,6 +164,7 @@ fn detail(photos: &mut PhotoCache, data: &DetailData, dark: bool) -> ContactDeta
         modified: SharedString::from(data.modified.as_str()),
         archived: data.archived,
         trashed: data.trashed,
+        is_book: data.is_book,
     }
 }
 
@@ -202,9 +203,15 @@ impl ContactsView {
 
     pub fn show(&mut self, ui: &AppWindow, snapshot: &Snapshot, dark: bool) {
         let bridge = ui.global::<ContactsBridge>();
-        self.books.apply(snapshot.books.iter().map(book).collect());
-        self.archived_books
-            .apply(snapshot.archived_books.iter().map(book).collect());
+        self.books
+            .apply(snapshot.books.iter().map(|row| book(row, dark)).collect());
+        self.archived_books.apply(
+            snapshot
+                .archived_books
+                .iter()
+                .map(|row| book(row, dark))
+                .collect(),
+        );
         let photos = &mut self.photos;
         self.rows.apply(
             snapshot
@@ -220,9 +227,11 @@ impl ContactsView {
         bridge.set_list_title(snapshot.title.as_str().into());
         bridge.set_empty_text(snapshot.empty_text.into());
         bridge.set_has_detail(snapshot.detail.is_some());
-        if let Some(data) = &snapshot.detail {
-            bridge.set_detail(detail(photos, data, dark));
-        }
+        // Cleared when nothing is selected, so the panel never holds the last card's text.
+        bridge.set_detail(match &snapshot.detail {
+            Some(data) => detail(photos, data, dark),
+            None => ContactDetail::default(),
+        });
         self.photos.sweep();
     }
 }
@@ -240,10 +249,10 @@ mod tests {
 
     #[test]
     fn tones_parse_and_bad_ones_fall_back_to_grey() {
-        assert_eq!(tone("#7aa2f7"), Color::from_rgb_u8(0x7a, 0xa2, 0xf7));
-        assert_eq!(tone("7aa2f7"), Color::from_rgb_u8(0x7a, 0xa2, 0xf7));
-        assert_eq!(tone("#fff"), Color::from_rgb_u8(0x88, 0x88, 0x88));
-        assert_eq!(tone("blue"), Color::from_rgb_u8(0x88, 0x88, 0x88));
+        assert_eq!(tone("#7aa2f7", true), Color::from_rgb_u8(0x7a, 0xa2, 0xf7));
+        assert_eq!(tone("7aa2f7", true), Color::from_rgb_u8(0x7a, 0xa2, 0xf7));
+        assert_eq!(tone("#fff", true), Color::from_rgb_u8(0x88, 0x88, 0x88));
+        assert_eq!(tone("blue", true), Color::from_rgb_u8(0x88, 0x88, 0x88));
     }
 
     #[test]
