@@ -144,6 +144,8 @@ export component AuthScreen inherits Rectangle {
     in-out property <string> word-a;
     in-out property <string> word-b;
     in-out property <string> word-c;
+    // Signing out from the lock screen deletes the saved copy, so it is asked twice.
+    in-out property <bool> confirming-sign-out;
 
     // Where creating an account has got to: details, then the phrase, then the check.
     property <int> progress: AuthBridge.step == AuthStep.register ? 0 : AuthBridge.step == AuthStep.phrase ? 1 : AuthBridge.step == AuthStep.check ? 2 : -1;
@@ -624,7 +626,41 @@ export component AuthScreen inherits Rectangle {
                         }
 
                         // Actions.
-                        if step == AuthStep.unlock: VerticalLayout {
+                        if step == AuthStep.unlock && root.confirming-sign-out: VerticalLayout {
+                            spacing: 12px;
+
+                            Text {
+                                text: "Sign out of " + AuthBridge.username-hint + "? This removes the saved copy of the account from this device, including changes that have not synced yet. Your data stays on the server, and you can add the account again by pairing with another device or with your recovery phrase.";
+                                color: Theme.mute;
+                                font-size: Theme.text-sm;
+                                wrap: word-wrap;
+                            }
+
+                            AuthButton {
+                                kind: AuthButtonKind.secondary;
+                                text: "Sign out";
+                                clicked => {
+                                    root.confirming-sign-out = false;
+                                    root.password = "";
+                                    AuthBridge.sign-out();
+                                }
+                            }
+
+                            HorizontalLayout {
+                                alignment: center;
+
+                                AuthButton {
+                                    kind: AuthButtonKind.link;
+                                    text: "Cancel";
+                                    enabled: !AuthBridge.busy;
+                                    clicked => {
+                                        root.confirming-sign-out = false;
+                                    }
+                                }
+                            }
+                        }
+
+                        if step == AuthStep.unlock && !root.confirming-sign-out: VerticalLayout {
                             spacing: 8px;
 
                             AuthButton {
@@ -638,6 +674,7 @@ export component AuthScreen inherits Rectangle {
 
                             HorizontalLayout {
                                 alignment: center;
+                                spacing: 16px;
 
                                 AuthButton {
                                     kind: AuthButtonKind.link;
@@ -648,6 +685,15 @@ export component AuthScreen inherits Rectangle {
                                         root.server = AuthBridge.server-hint;
                                         root.username = AuthBridge.username-hint;
                                         AuthBridge.show-step(AuthStep.recover);
+                                    }
+                                }
+
+                                AuthButton {
+                                    kind: AuthButtonKind.link;
+                                    text: "Sign out";
+                                    enabled: !AuthBridge.busy;
+                                    clicked => {
+                                        root.confirming-sign-out = true;
                                     }
                                 }
                             }

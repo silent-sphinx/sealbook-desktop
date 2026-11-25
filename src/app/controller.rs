@@ -14,7 +14,6 @@ use sealbook_core::{
     PendingWrite,
 };
 use sealbook_vault::edits::new_id;
-use sealbook_vault::store::{self, Store};
 use sealbook_vault::{trash, EditContext};
 use sealbook_vault::{AccountEntry, EventSink, KeyChange, VaultEvent, VaultHandle, VaultModel};
 use slint::ComponentHandle;
@@ -1720,13 +1719,7 @@ fn sign_out(controller: &Shared) {
     let controller = Rc::clone(controller);
     let _ = slint::spawn_local(async move {
         let _ = reply.await;
-        let dir = Store::account_dir(&root, account.account_id);
-        let removed = match std::fs::remove_dir_all(&dir) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
-            _ => {
-                store::forget_account(&root, account.account_id).map_err(|error| error.to_string())
-            }
-        };
+        let removed = crate::auth::screen::remove_saved_account(&root, &account);
         let mut this = controller.borrow_mut();
         this.account = None;
         this.with_shell(|shell| {

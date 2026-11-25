@@ -2,7 +2,7 @@
 //! for, runs the flow, and moves the screen to its next step.
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -12,7 +12,7 @@ use sealbook_client::{certificate_fingerprint, fetch_server_certificate, ClientE
 use sealbook_core::{
     normalize_username, phrase_check_positions, phrase_word_matches, PHRASE_CHECK_ATTEMPTS,
 };
-use sealbook_vault::store;
+use sealbook_vault::store::{self, Store};
 use sealbook_vault::{AccountEntry, ServerTrust, VaultError, VaultHandle};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -72,6 +72,15 @@ pub type Shared = Rc<RefCell<Auth>>;
 fn strings(items: impl IntoIterator<Item = String>) -> ModelRc<SharedString> {
     let items: Vec<SharedString> = items.into_iter().map(Into::into).collect();
     ModelRc::new(VecModel::from(items))
+}
+
+/// Deletes the saved copy of an account and drops it from the list. Its data
+/// stays on the server, so it can be added again by pairing or recovery.
+pub fn remove_saved_account(root: &Path, account: &AccountEntry) -> Result<(), String> {
+    match std::fs::remove_dir_all(Store::account_dir(root, account.account_id)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
+        _ => store::forget_account(root, account.account_id).map_err(|error| error.to_string()),
+    }
 }
 
 /// The first screen: unlocking the account already on this device, or adding
@@ -265,9 +274,7 @@ fn sign_in(auth: &Shared, server: &str, username: &str, password: String) {
         .into_iter()
         .find(|account| account.server == server && account.username == username);
     let Some(account) = account else {
-        return auth
-            .borrow()
-            .fail("That account is not on this device. Use a different account to add it.");
+        return auth.borrow().fail("That account is not on this device.");
     };
     auth.borrow().start();
     auth.borrow().use_server(&account.server);
@@ -618,6 +625,42 @@ fn confirm_words(auth: &Shared, typed: [String; 3]) {
     });
 }
 
+/// Signs out from the lock screen, for someone who cannot unlock: a forgotten
+/// password, or handing the device on. Nothing is open, so there is nothing to
+/// save first.
+fn sign_out(auth: &Shared) {
+    let Some(ui) = auth.borrow().ui.upgrade() else {
+        return;
+    };
+    let bridge = ui.global::<AuthBridge>();
+    let (server, username) = (bridge.get_server_hint(), bridge.get_username_hint());
+    let root = auth.borrow().data_root.clone();
+    let Some(account) = store::read_accounts(&root)
+        .into_iter()
+        .find(|account| account.server == server.as_str() && account.username == username.as_str())
+    else {
+        return show_home(&ui, &root, None);
+    };
+    auth.borrow().start();
+    // The vault should already be locked; this makes sure before its folder goes.
+    let reply = auth.borrow().vault.lock();
+    let auth = Rc::clone(auth);
+    let _ = slint::spawn_local(async move {
+        let _ = reply.await;
+        let removed = remove_saved_account(&root, &account);
+        let Some(ui) = auth.borrow().ui.upgrade() else {
+            return;
+        };
+        ui.global::<AuthBridge>().set_busy(false);
+        show_home(&ui, &root, None);
+        if let Err(message) = removed {
+            ui.global::<AuthBridge>().set_error(
+                format!("Signed out, but the saved copy was not removed: {message}").into(),
+            );
+        }
+    });
+}
+
 pub fn wire(ui: &AppWindow, auth: &Shared) {
     let bridge = ui.global::<AuthBridge>();
 
@@ -653,4 +696,46 @@ pub fn wire(ui: &AppWindow, auth: &Shared) {
     });
     let shared = Rc::clone(auth);
     bridge.on_show_phrase_again(move || shared.borrow_mut().look_again(""));
+    let shared = Rc::clone(auth);
+    bridge.on_sign_out(move || sign_out(&shared));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(account_id: &str, username: &str) -> AccountEntry {
+        serde_json::from_value(serde_json::json!({
+            "account_id": account_id,
+            "server": "https://example.com",
+            "username": username,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn removing_an_account_deletes_its_folder_and_entry() {
+        let root = std::env::temp_dir().join(format!("sealbook-remove-{}", std::process::id()));
+        let keep = entry("6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b", "ada");
+        let gone = entry("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "grace");
+        for account in [&keep, &gone] {
+            std::fs::create_dir_all(Store::account_dir(&root, account.account_id)).unwrap();
+            store::remember_account(&root, account.clone()).unwrap();
+        }
+
+        remove_saved_account(&root, &gone).unwrap();
+
+        assert!(!Store::account_dir(&root, gone.account_id).exists());
+        assert!(Store::account_dir(&root, keep.account_id).exists());
+        let left: Vec<_> = store::read_accounts(&root)
+            .into_iter()
+            .map(|a| a.account_id)
+            .collect();
+        assert_eq!(left, vec![keep.account_id]);
+        // A folder already gone still drops the entry.
+        remove_saved_account(&root, &keep).unwrap();
+        remove_saved_account(&root, &keep).unwrap();
+        assert!(store::read_accounts(&root).is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 }

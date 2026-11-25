@@ -35,6 +35,8 @@ export global AuthBridge {
     callback phrase-saved();
     callback confirm-words(string, string, string);
     callback show-phrase-again();
+    // Removes the account shown on the lock screen from this device.
+    callback sign-out();
     // Moves between the forms and clears the last error.
     callback show-step(AuthStep);
 }
