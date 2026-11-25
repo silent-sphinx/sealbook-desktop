@@ -46,7 +46,10 @@ fn plan<T: Clone + PartialEq, K: Eq + Hash>(
 
     let wanted: HashSet<&K> = next_keys.iter().collect();
     let present: HashSet<&K> = keys.iter().collect();
-    let coming = next_keys.iter().filter(|key| !present.contains(key)).count();
+    let coming = next_keys
+        .iter()
+        .filter(|key| !present.contains(key))
+        .count();
     let going = keys.iter().filter(|key| !wanted.contains(key)).count();
     if (coming + going) * 2 > current.len().max(next.len()) {
         return Plan::Reset(next);

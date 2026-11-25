@@ -137,27 +137,215 @@ pub fn data() -> DemoData {
     let uni = START_BOOK;
     let lecturer = |title| Some((UNIVERSITY, title));
     let contacts = vec![
-        build("amelia-rowe", "Amelia Rowe", uni, Card { phone: Some("+44 7700 900481"), photo: Some(Photo::Amber), ..Card::default() }),
-        build("felix-nwachukwu", "Felix Nwachukwu", uni, Card { email: Some((Work, "f.nwachukwu@example.ac.uk")), work: lecturer("Research Fellow"), colleagues: &["owen-marsh"], ..Card::default() }),
-        build("hannah-holt", "Hannah Holt", uni, Card { email: Some((Home, "hannah.holt@example.com")), photo: Some(Photo::Rose), ..Card::default() }),
-        build("harriet-kay-bell", "Harriet Kay Bell", uni, Card { phone: Some("+44 7700 900932"), ..Card::default() }),
-        build(START_CONTACT, "Owen Marsh", uni, Card { email: Some((Work, "o.marsh@example.ac.uk")), work: lecturer("Cyber Security Lecturer"), photo: Some(Photo::Slate), colleagues: &["felix-nwachukwu", "zachary-reed"], modified: true, ..Card::default() }),
-        build("jonah-ellis", "Jonah Ellis", uni, Card { email: Some((Home, "jonah.ellis@example.net")), ..Card::default() }),
-        build("jessica-hale", "Jessica Hale", uni, Card { email: Some((Home, "jess.hale@example.com")), ..Card::default() }),
-        build("maya-turner-wells", "Maya Turner-Wells", uni, Card { work: lecturer("Student"), ..Card::default() }),
-        build("mira-doyle", "Mira Doyle", uni, Card { phone: Some("+44 7700 900616"), photo: Some(Photo::Teal), ..Card::default() }),
-        build("oscar-whitley", "Oscar Whitley", uni, Card { email: Some((Home, "oscar.whitley@example.net")), ..Card::default() }),
-        build("zachary-reed", "Zachary Reed", uni, Card { email: Some((Work, "z.reed@example.ac.uk")), work: lecturer("Senior Lecturer"), colleagues: &["owen-marsh"], ..Card::default() }),
-        build("sam-carter", "Sam Carter", "personal", Card { phone: Some("+44 7700 900127"), email: Some((Home, "sam.carter@example.com")), friends: &["priya-shah"], ..Card::default() }),
-        build("priya-shah", "Priya Shah", "personal", Card { email: Some((Home, "priya.shah@example.org")), friends: &["sam-carter"], ..Card::default() }),
-        build("ruth-lane", "Ruth Lane", "family", Card { phone: Some("+44 7700 900355"), family: &["tom-lane"], ..Card::default() }),
-        build("tom-lane", "Tom Lane", "family", Card { phone: Some("+44 7700 900356"), family: &["ruth-lane"], ..Card::default() }),
-        build("lena-brooks", "Lena Brooks", "local-council", Card { email: Some((Work, "planning@example.gov.uk")), work: Some(("Example Borough Council", "Planning Officer")), ..Card::default() }),
-        build("nina-ford", "Nina Ford", "book-club", Card { email: Some((Home, "nina.ford@example.net")), ..Card::default() }),
-        build("david-osei", "David Osei", "riverside-academy", Card { work: Some(("Riverside Academy", "Head of Science")), ..Card::default() }),
-        build("kit-morgan", "Kit Morgan", "personal", Card { email: Some((Home, "kit.morgan@example.com")), archived: true, ..Card::default() }),
-        build("leo-grant", "Leo Grant", "book-club", Card { phone: Some("+44 7700 900204"), archived: true, ..Card::default() }),
-        build("chris-pike", "Chris Pike", "personal", Card { email: Some((Home, "old.address@example.com")), trashed: true, ..Card::default() }),
+        build(
+            "amelia-rowe",
+            "Amelia Rowe",
+            uni,
+            Card {
+                phone: Some("+44 7700 900481"),
+                photo: Some(Photo::Amber),
+                ..Card::default()
+            },
+        ),
+        build(
+            "felix-nwachukwu",
+            "Felix Nwachukwu",
+            uni,
+            Card {
+                email: Some((Work, "f.nwachukwu@example.ac.uk")),
+                work: lecturer("Research Fellow"),
+                colleagues: &["owen-marsh"],
+                ..Card::default()
+            },
+        ),
+        build(
+            "hannah-holt",
+            "Hannah Holt",
+            uni,
+            Card {
+                email: Some((Home, "hannah.holt@example.com")),
+                photo: Some(Photo::Rose),
+                ..Card::default()
+            },
+        ),
+        build(
+            "harriet-kay-bell",
+            "Harriet Kay Bell",
+            uni,
+            Card {
+                phone: Some("+44 7700 900932"),
+                ..Card::default()
+            },
+        ),
+        build(
+            START_CONTACT,
+            "Owen Marsh",
+            uni,
+            Card {
+                email: Some((Work, "o.marsh@example.ac.uk")),
+                work: lecturer("Cyber Security Lecturer"),
+                photo: Some(Photo::Slate),
+                colleagues: &["felix-nwachukwu", "zachary-reed"],
+                modified: true,
+                ..Card::default()
+            },
+        ),
+        build(
+            "jonah-ellis",
+            "Jonah Ellis",
+            uni,
+            Card {
+                email: Some((Home, "jonah.ellis@example.net")),
+                ..Card::default()
+            },
+        ),
+        build(
+            "jessica-hale",
+            "Jessica Hale",
+            uni,
+            Card {
+                email: Some((Home, "jess.hale@example.com")),
+                ..Card::default()
+            },
+        ),
+        build(
+            "maya-turner-wells",
+            "Maya Turner-Wells",
+            uni,
+            Card {
+                work: lecturer("Student"),
+                ..Card::default()
+            },
+        ),
+        build(
+            "mira-doyle",
+            "Mira Doyle",
+            uni,
+            Card {
+                phone: Some("+44 7700 900616"),
+                photo: Some(Photo::Teal),
+                ..Card::default()
+            },
+        ),
+        build(
+            "oscar-whitley",
+            "Oscar Whitley",
+            uni,
+            Card {
+                email: Some((Home, "oscar.whitley@example.net")),
+                ..Card::default()
+            },
+        ),
+        build(
+            "zachary-reed",
+            "Zachary Reed",
+            uni,
+            Card {
+                email: Some((Work, "z.reed@example.ac.uk")),
+                work: lecturer("Senior Lecturer"),
+                colleagues: &["owen-marsh"],
+                ..Card::default()
+            },
+        ),
+        build(
+            "sam-carter",
+            "Sam Carter",
+            "personal",
+            Card {
+                phone: Some("+44 7700 900127"),
+                email: Some((Home, "sam.carter@example.com")),
+                friends: &["priya-shah"],
+                ..Card::default()
+            },
+        ),
+        build(
+            "priya-shah",
+            "Priya Shah",
+            "personal",
+            Card {
+                email: Some((Home, "priya.shah@example.org")),
+                friends: &["sam-carter"],
+                ..Card::default()
+            },
+        ),
+        build(
+            "ruth-lane",
+            "Ruth Lane",
+            "family",
+            Card {
+                phone: Some("+44 7700 900355"),
+                family: &["tom-lane"],
+                ..Card::default()
+            },
+        ),
+        build(
+            "tom-lane",
+            "Tom Lane",
+            "family",
+            Card {
+                phone: Some("+44 7700 900356"),
+                family: &["ruth-lane"],
+                ..Card::default()
+            },
+        ),
+        build(
+            "lena-brooks",
+            "Lena Brooks",
+            "local-council",
+            Card {
+                email: Some((Work, "planning@example.gov.uk")),
+                work: Some(("Example Borough Council", "Planning Officer")),
+                ..Card::default()
+            },
+        ),
+        build(
+            "nina-ford",
+            "Nina Ford",
+            "book-club",
+            Card {
+                email: Some((Home, "nina.ford@example.net")),
+                ..Card::default()
+            },
+        ),
+        build(
+            "david-osei",
+            "David Osei",
+            "riverside-academy",
+            Card {
+                work: Some(("Riverside Academy", "Head of Science")),
+                ..Card::default()
+            },
+        ),
+        build(
+            "kit-morgan",
+            "Kit Morgan",
+            "personal",
+            Card {
+                email: Some((Home, "kit.morgan@example.com")),
+                archived: true,
+                ..Card::default()
+            },
+        ),
+        build(
+            "leo-grant",
+            "Leo Grant",
+            "book-club",
+            Card {
+                phone: Some("+44 7700 900204"),
+                archived: true,
+                ..Card::default()
+            },
+        ),
+        build(
+            "chris-pike",
+            "Chris Pike",
+            "personal",
+            Card {
+                email: Some((Home, "old.address@example.com")),
+                trashed: true,
+                ..Card::default()
+            },
+        ),
     ];
     let books = vec![
         book("personal", "Personal", "#9ece6a", false),
@@ -183,11 +371,24 @@ mod tests {
         assert_eq!(ids.len(), data.contacts.len());
         let books: HashSet<&str> = data.books.iter().map(|b| b.id.as_str()).collect();
         for contact in &data.contacts {
-            assert!(books.contains(contact.address_book_id.as_str()), "{}", contact.id);
+            assert!(
+                books.contains(contact.address_book_id.as_str()),
+                "{}",
+                contact.id
+            );
             let profile = contact.profile.clone().unwrap_or_default();
-            for link in profile.family.iter().chain(&profile.friends).chain(&profile.colleagues) {
+            for link in profile
+                .family
+                .iter()
+                .chain(&profile.friends)
+                .chain(&profile.colleagues)
+            {
                 let target = link.contact_id.as_deref().unwrap();
-                assert!(ids.contains(target), "{} links to missing {target}", contact.id);
+                assert!(
+                    ids.contains(target),
+                    "{} links to missing {target}",
+                    contact.id
+                );
             }
         }
         assert!(ids.contains(START_CONTACT) && books.contains(START_BOOK));
@@ -196,9 +397,16 @@ mod tests {
     #[test]
     fn the_reference_card_reads_back_whole() {
         let data = data();
-        let owen = data.contacts.iter().find(|c| c.id == START_CONTACT).unwrap();
+        let owen = data
+            .contacts
+            .iter()
+            .find(|c| c.id == START_CONTACT)
+            .unwrap();
         assert_eq!(owen.display_name, "Owen Marsh");
-        assert_eq!(owen.work[0].title.as_deref(), Some("Cyber Security Lecturer"));
+        assert_eq!(
+            owen.work[0].title.as_deref(),
+            Some("Cyber Security Lecturer")
+        );
         assert_eq!(owen.profile.as_ref().unwrap().colleagues.len(), 2);
         assert!(owen.avatar.is_some());
         assert_ne!(owen.created_at, owen.updated_at);

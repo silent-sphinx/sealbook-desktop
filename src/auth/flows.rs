@@ -4,10 +4,14 @@
 //! awaits inside `slint::spawn_local`.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
 
-use sealbook_client::{ClientError, LocalState, SealbookClient};
 use rustls_pki_types::CertificateDer;
+use sealbook_client::{ClientError, LocalState, SealbookClient, PAIR_POLL_INTERVAL_MS};
 use sealbook_core::strength::password_strength;
+use sealbook_core::PairJoinPoll;
 use tokio::sync::oneshot;
 
 /// Runs `make()`'s future to completion on its own thread.
@@ -124,15 +128,129 @@ pub async fn register(
     Ok(Registered { state, phrase })
 }
 
+/// What the recover form asks for, checked before anything is sent.
+pub struct Recovery {
+    pub server: String,
+    pub username: String,
+    pub phrase: String,
+    pub password: String,
+}
+
+pub fn validate_recovery(
+    server: &str,
+    username: &str,
+    phrase: &str,
+    password: &str,
+    confirm: &str,
+) -> Result<Recovery, String> {
+    let new_password = validate_new_account(server, username, password, confirm)?;
+    let phrase = phrase.split_whitespace().collect::<Vec<_>>().join(" ");
+    if phrase.is_empty() {
+        return Err("Enter your recovery phrase.".into());
+    }
+    Ok(Recovery {
+        server: new_password.server,
+        username: new_password.username,
+        phrase,
+        password: new_password.password,
+    })
+}
+
+/// Recovering issues a fresh phrase, which the caller must show.
+pub async fn recover(
+    recovery: Recovery,
+    pinned: Option<CertificateDer<'static>>,
+) -> Result<Registered, ClientError> {
+    let mut client = client_for(&recovery.server, pinned)?;
+    let phrase = client
+        .recover(
+            &recovery.server,
+            &recovery.username,
+            &recovery.phrase,
+            &recovery.password,
+        )
+        .await?;
+    let state = client.state.clone().ok_or(ClientError::NoState)?;
+    Ok(Registered { state, phrase })
+}
+
+/// What an approving device is shown, as words and as a QR code's text.
+pub struct JoinCode {
+    pub words: String,
+    pub qr_text: String,
+}
+
+pub enum JoinOutcome {
+    Approved(Box<LocalState>),
+    Expired,
+    Cancelled,
+}
+
+/// Asks to join an account and waits for another device to approve. The code is
+/// sent on `code` as soon as it exists; `cancel` ends the wait.
+pub async fn join(
+    server: String,
+    username: String,
+    pinned: Option<CertificateDer<'static>>,
+    description: String,
+    cancel: Arc<AtomicBool>,
+    code: oneshot::Sender<Result<JoinCode, String>>,
+) -> Result<JoinOutcome, ClientError> {
+    let mut client = match client_for(&server, pinned) {
+        Ok(client) => client,
+        Err(error) => {
+            let _ = code.send(Err(error.to_string()));
+            return Ok(JoinOutcome::Cancelled);
+        }
+    };
+    let pairing = match client.pair_join(&server, &username).await {
+        Ok(pairing) => pairing,
+        Err(error) => {
+            let _ = code.send(Err(error.to_string()));
+            return Ok(JoinOutcome::Cancelled);
+        }
+    };
+    let _ = code.send(Ok(JoinCode {
+        words: pairing.code.clone(),
+        qr_text: pairing.qr_text.clone(),
+    }));
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Ok(JoinOutcome::Cancelled);
+        }
+        let wait = match client.pair_join_step(&pairing, &description).await? {
+            PairJoinPoll::Ready => {
+                // Persisting before the approval would leave a device with no
+                // roster pin, so the state is handed over only now.
+                let state = client.state.clone().ok_or(ClientError::NoState)?;
+                return Ok(JoinOutcome::Approved(Box::new(state)));
+            }
+            PairJoinPoll::Expired => return Ok(JoinOutcome::Expired),
+            PairJoinPoll::Confirm => PAIR_POLL_INTERVAL_MS,
+            PairJoinPoll::Wait { after_ms } => after_ms,
+        };
+        tokio::time::sleep(Duration::from_millis(wait.into())).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_server_address_is_tidied() {
-        assert_eq!(normalise_server(" example.com/ ").unwrap(), "https://example.com");
-        assert_eq!(normalise_server("http://127.0.0.1:8443").unwrap(), "http://127.0.0.1:8443");
-        assert_eq!(normalise_server("https://a.example/x//").unwrap(), "https://a.example/x");
+        assert_eq!(
+            normalise_server(" example.com/ ").unwrap(),
+            "https://example.com"
+        );
+        assert_eq!(
+            normalise_server("http://127.0.0.1:8443").unwrap(),
+            "http://127.0.0.1:8443"
+        );
+        assert_eq!(
+            normalise_server("https://a.example/x//").unwrap(),
+            "https://a.example/x"
+        );
     }
 
     #[test]
@@ -148,15 +266,39 @@ mod tests {
     fn a_new_account_needs_matching_strong_password() {
         let strong = "correct horse battery staple 7Gz";
         let ok = validate_new_account("example.com", " ada ", strong, strong).unwrap();
-        assert_eq!((ok.server.as_str(), ok.username.as_str()), ("https://example.com", "ada"));
-        assert!(validate_new_account("example.com", "ada", strong, "other").err().unwrap().contains("not the same"));
-        assert!(validate_new_account("example.com", "ada", "password1", "password1").err().unwrap().contains("too easy"));
+        assert_eq!(
+            (ok.server.as_str(), ok.username.as_str()),
+            ("https://example.com", "ada")
+        );
+        assert!(validate_new_account("example.com", "ada", strong, "other")
+            .err()
+            .unwrap()
+            .contains("not the same"));
+        assert!(
+            validate_new_account("example.com", "ada", "password1", "password1")
+                .err()
+                .unwrap()
+                .contains("too easy")
+        );
         assert!(validate_new_account("example.com", " ", strong, strong).is_err());
         assert!(validate_new_account("", "ada", strong, strong).is_err());
     }
 
     #[test]
+    fn a_recovery_needs_a_phrase_and_a_strong_new_password() {
+        let strong = "correct horse battery staple 7Gz";
+        let ok =
+            validate_recovery("example.com", "ada", "  one two\n three ", strong, strong).unwrap();
+        assert_eq!(ok.phrase, "one two three");
+        assert!(validate_recovery("example.com", "ada", "  ", strong, strong).is_err());
+        assert!(validate_recovery("example.com", "ada", "one", "weak", "weak").is_err());
+    }
+
+    #[test]
     fn a_password_built_from_the_username_is_weak() {
-        assert!(validate_new_account("example.com", "adalovelace", "adalovelace1", "adalovelace1").is_err());
+        assert!(
+            validate_new_account("example.com", "adalovelace", "adalovelace1", "adalovelace1")
+                .is_err()
+        );
     }
 }

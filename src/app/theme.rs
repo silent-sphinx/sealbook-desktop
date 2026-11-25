@@ -58,8 +58,11 @@ pub fn apply(ui: &AppWindow, dark: bool, accent_key: &str) {
     theme.set_accent(colour(pair.base));
     theme.set_accent_dim(colour(pair.dim));
     // Scroll bars and other std-widgets follow the palette, not `Theme`.
-    ui.global::<Palette>()
-        .set_color_scheme(if dark { ColorScheme::Dark } else { ColorScheme::Light });
+    ui.global::<Palette>().set_color_scheme(if dark {
+        ColorScheme::Dark
+    } else {
+        ColorScheme::Light
+    });
 }
 
 #[cfg(test)]

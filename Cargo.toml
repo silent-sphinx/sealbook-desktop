@@ -15,6 +15,7 @@ tokio = { version = "1", features = ["rt", "sync"] }
 jiff = "0.2"
 rustls-pki-types = "1"
 base64 = "0.22"
+qrcode = { version = "0.14", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
 [build-dependencies]

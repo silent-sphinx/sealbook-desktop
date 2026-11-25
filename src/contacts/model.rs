@@ -5,8 +5,8 @@
 //! Nothing here touches Slint, so every rule is tested without a window.
 
 use sealbook_core::{
-    address_book_tone, default_address_book_id, ContactIndex, CoreAddressBook, CoreBookName, CoreChannelKind,
-    CoreContact, CoreContactChannel, CoreContactProfile, CoreContactSource,
+    address_book_tone, default_address_book_id, ContactIndex, CoreAddressBook, CoreBookName,
+    CoreChannelKind, CoreContact, CoreContactChannel, CoreContactProfile, CoreContactSource,
     DEFAULT_ADDRESS_BOOK_NAME,
 };
 
@@ -291,10 +291,10 @@ fn row(contact: &CoreContact, selected: bool) -> ContactRowData {
 
 fn title(view: &View, books: &[&CoreAddressBook]) -> String {
     match view {
-        View::Book(id) => books
-            .iter()
-            .find(|book| book.id == *id)
-            .map_or_else(|| DEFAULT_ADDRESS_BOOK_NAME.to_string(), |book| book.name.clone()),
+        View::Book(id) => books.iter().find(|book| book.id == *id).map_or_else(
+            || DEFAULT_ADDRESS_BOOK_NAME.to_string(),
+            |book| book.name.clone(),
+        ),
         View::ArchivedContacts => "Archived Contacts".into(),
         View::Trash => "Trash".into(),
     }
@@ -318,7 +318,10 @@ fn ordered_ids(contacts: &[&CoreContact], books: &[&CoreAddressBook], search: &s
         ordered.sort_by_cached_key(|contact| {
             (contact.display_name.to_lowercase(), contact.id.clone())
         });
-        return ordered.into_iter().map(|contact| contact.id.clone()).collect();
+        return ordered
+            .into_iter()
+            .map(|contact| contact.id.clone())
+            .collect();
     }
     let sources: Vec<CoreContactSource> = contacts
         .iter()
@@ -337,11 +340,7 @@ fn ordered_ids(contacts: &[&CoreContact], books: &[&CoreAddressBook], search: &s
     ContactIndex::new(&sources, &names).search(search)
 }
 
-pub fn build(
-    contacts: &[&CoreContact],
-    books: &[&CoreAddressBook],
-    state: &ViewState,
-) -> Snapshot {
+pub fn build(contacts: &[&CoreContact], books: &[&CoreAddressBook], state: &ViewState) -> Snapshot {
     let (active_books, archived_books) = book_rows(books.iter().copied(), &state.view);
     let archived_count = contacts
         .iter()
@@ -356,7 +355,12 @@ pub fn build(
     let rows: Vec<ContactRowData> = ordered_ids(&shown, books, &state.search)
         .iter()
         .filter_map(|id| shown.iter().find(|contact| contact.id == *id))
-        .map(|contact| row(contact, state.selected.as_deref() == Some(contact.id.as_str())))
+        .map(|contact| {
+            row(
+                contact,
+                state.selected.as_deref() == Some(contact.id.as_str()),
+            )
+        })
         .collect();
 
     let detail = state
@@ -426,12 +430,26 @@ mod tests {
         Vault {
             contacts: vec![
                 card("zed", "Zed Reed", "work", json!({})),
-                card("amy", "amy rowe", "work", json!({"emails": {"e": {"address": "amy@example.org"}}})),
-                card("kit", "Kit Morgan", "work", json!({"sealbook:archived": true})),
+                card(
+                    "amy",
+                    "amy rowe",
+                    "work",
+                    json!({"emails": {"e": {"address": "amy@example.org"}}}),
+                ),
+                card(
+                    "kit",
+                    "Kit Morgan",
+                    "work",
+                    json!({"sealbook:archived": true}),
+                ),
                 card("sam", "Sam Carter", "home", json!({})),
                 trashed,
             ],
-            books: vec![book("work", "Work", false), book("home", "Home", false), book("old", "Old", true)],
+            books: vec![
+                book("work", "Work", false),
+                book("home", "Home", false),
+                book("old", "Old", true),
+            ],
         }
     }
 
@@ -469,7 +487,14 @@ mod tests {
         let snapshot = vault().snapshot(&state(View::Book("home".into())));
         assert_eq!(snapshot.books.len(), 2);
         assert_eq!(snapshot.archived_books[0].id, "old");
-        assert!(snapshot.books.iter().find(|book| book.id == "home").unwrap().selected);
+        assert!(
+            snapshot
+                .books
+                .iter()
+                .find(|book| book.id == "home")
+                .unwrap()
+                .selected
+        );
     }
 
     #[test]

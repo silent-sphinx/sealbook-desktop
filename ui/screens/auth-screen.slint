@@ -10,6 +10,7 @@ export component AuthScreen inherits Rectangle {
     in-out property <string> username: AuthBridge.username-hint;
     in-out property <string> password;
     in-out property <string> confirm;
+    in-out property <string> phrase;
     in-out property <string> word-a;
     in-out property <string> word-b;
     in-out property <string> word-c;
@@ -22,6 +23,10 @@ export component AuthScreen inherits Rectangle {
             AuthBridge.sign-in(root.server, root.username, root.password);
         } else if AuthBridge.step == AuthStep.register {
             AuthBridge.register(root.server, root.username, root.password, root.confirm);
+        } else if AuthBridge.step == AuthStep.recover {
+            AuthBridge.recover(root.server, root.username, root.phrase, root.password, root.confirm);
+        } else if AuthBridge.step == AuthStep.join {
+            AuthBridge.join(root.server, root.username, root.password);
         } else if AuthBridge.step == AuthStep.check {
             AuthBridge.confirm-words(root.word-a, root.word-b, root.word-c);
         }
@@ -55,14 +60,20 @@ export component AuthScreen inherits Rectangle {
                     }
                 }
 
-                if AuthBridge.step == AuthStep.signin || AuthBridge.step == AuthStep.register: VerticalLayout {
+                if AuthBridge.step == AuthStep.signin || AuthBridge.step == AuthStep.register || AuthBridge.step == AuthStep.recover || AuthBridge.step == AuthStep.join: VerticalLayout {
                     spacing: 14px;
                     Text {
-                        text: AuthBridge.step == AuthStep.signin ? "Sign in" : "Create an account";
+                        text: AuthBridge.step == AuthStep.signin ? "Sign in" : AuthBridge.step == AuthStep.register ? "Create an account" : AuthBridge.step == AuthStep.recover ? "Recover your account" : "Join as a new device";
                         color: Theme.text;
                         font-size: Theme.text-base;
                         font-weight: Theme.weight-semibold;
                         horizontal-alignment: center;
+                    }
+                    if AuthBridge.step == AuthStep.recover || AuthBridge.step == AuthStep.join: Text {
+                        text: AuthBridge.step == AuthStep.recover ? "Use your 24-word recovery phrase and choose a new password. The old phrase stops working and you will get a new one." : "Enter the password you use on your other devices. Then approve this device from one that is already signed in.";
+                        color: Theme.mute;
+                        font-size: Theme.text-sm;
+                        wrap: word-wrap;
                     }
                     TextField {
                         label: "Server";
@@ -75,8 +86,14 @@ export component AuthScreen inherits Rectangle {
                         text <=> root.username;
                         enabled: !AuthBridge.busy;
                     }
+                    if AuthBridge.step == AuthStep.recover: TextField {
+                        label: "Recovery phrase";
+                        placeholder: "word word word ...";
+                        text <=> root.phrase;
+                        enabled: !AuthBridge.busy;
+                    }
                     TextField {
-                        label: "Password";
+                        label: AuthBridge.step == AuthStep.recover ? "New password" : "Password";
                         password: true;
                         text <=> root.password;
                         enabled: !AuthBridge.busy;
@@ -84,13 +101,47 @@ export component AuthScreen inherits Rectangle {
                             root.submit();
                         }
                     }
-                    if AuthBridge.step == AuthStep.register: TextField {
+                    if AuthBridge.step == AuthStep.register || AuthBridge.step == AuthStep.recover: TextField {
                         label: "Confirm password";
                         password: true;
                         text <=> root.confirm;
                         enabled: !AuthBridge.busy;
                         accepted => {
                             root.submit();
+                        }
+                    }
+                }
+
+                if AuthBridge.step == AuthStep.joinwait: VerticalLayout {
+                    spacing: 14px;
+                    Text {
+                        text: "Approve this device";
+                        color: Theme.text;
+                        font-size: Theme.text-base;
+                        font-weight: Theme.weight-semibold;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "On a device that is signed in, choose to add a device and enter this code or scan the QR code. Only approve it if you are holding this device.";
+                        color: Theme.mute;
+                        font-size: Theme.text-sm;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: AuthBridge.join-code;
+                        color: Theme.text;
+                        font-size: Theme.text-xl;
+                        font-weight: Theme.weight-semibold;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Image {
+                            source: AuthBridge.join-qr;
+                            image-rendering: pixelated;
+                            width: self.source.width * 1px;
+                            height: self.source.height * 1px;
                         }
                     }
                 }
@@ -105,7 +156,7 @@ export component AuthScreen inherits Rectangle {
                         horizontal-alignment: center;
                     }
                     Text {
-                        text: "Write these 24 words down, in order. They are the only way back into your account if you forget your password, and they are shown once.";
+                        text: AuthBridge.phrase-intro;
                         color: Theme.mute;
                         font-size: Theme.text-sm;
                         wrap: word-wrap;
@@ -185,15 +236,31 @@ export component AuthScreen inherits Rectangle {
                         secondary: true;
                         enabled: !AuthBridge.busy;
                         clicked => {
-                            AuthBridge.step = AuthStep.register;
+                            AuthBridge.show-step(AuthStep.register);
+                        }
+                    }
+                    FormButton {
+                        text: "Join as a new device";
+                        secondary: true;
+                        enabled: !AuthBridge.busy;
+                        clicked => {
+                            AuthBridge.show-step(AuthStep.join);
+                        }
+                    }
+                    FormButton {
+                        text: "Recover with my phrase";
+                        secondary: true;
+                        enabled: !AuthBridge.busy;
+                        clicked => {
+                            AuthBridge.show-step(AuthStep.recover);
                         }
                     }
                 }
 
-                if AuthBridge.step == AuthStep.register: VerticalLayout {
+                if AuthBridge.step == AuthStep.register || AuthBridge.step == AuthStep.recover || AuthBridge.step == AuthStep.join: VerticalLayout {
                     spacing: 6px;
                     FormButton {
-                        text: AuthBridge.busy ? "Creating..." : "Create account";
+                        text: AuthBridge.step == AuthStep.register ? (AuthBridge.busy ? "Creating..." : "Create account") : AuthBridge.step == AuthStep.recover ? (AuthBridge.busy ? "Recovering..." : "Recover account") : (AuthBridge.busy ? "Asking..." : "Ask to join");
                         enabled: !AuthBridge.busy;
                         clicked => {
                             root.submit();
@@ -204,8 +271,16 @@ export component AuthScreen inherits Rectangle {
                         secondary: true;
                         enabled: !AuthBridge.busy;
                         clicked => {
-                            AuthBridge.step = AuthStep.signin;
+                            AuthBridge.show-step(AuthStep.signin);
                         }
+                    }
+                }
+
+                if AuthBridge.step == AuthStep.joinwait: FormButton {
+                    text: "Cancel";
+                    secondary: true;
+                    clicked => {
+                        AuthBridge.cancel-join();
                     }
                 }
 

@@ -1,6 +1,6 @@
-export enum AuthStep { signin, register, phrase, check, main }
+export enum AuthStep { signin, register, recover, join, joinwait, phrase, check, main }
 
-// Signing in and creating an account. The host owns every decision; this carries what to show and what was asked.
+// Signing in, creating an account, recovering and joining as a new device. The host owns every decision; this carries what to show and what was asked.
 export global AuthBridge {
     in-out property <AuthStep> step: AuthStep.signin;
     in property <bool> busy;
@@ -8,13 +8,22 @@ export global AuthBridge {
     // Prefill from the accounts already on this device.
     in property <string> server-hint;
     in property <string> username-hint;
-    // The new recovery phrase, one "n. word" per entry, and which words the check asks for.
+    // The new recovery phrase, one "n. word" per entry, what to tell the user about it, and which words the check asks for.
     in property <[string]> phrase-words;
+    in property <string> phrase-intro;
     in property <[string]> check-labels;
+    // The pairing code another signed-in device types or scans, and its QR.
+    in property <string> join-code;
+    in property <image> join-qr;
 
     callback sign-in(string, string, string);
     callback register(string, string, string, string);
+    callback recover(string, string, string, string, string);
+    callback join(string, string, string);
+    callback cancel-join();
     callback phrase-saved();
     callback confirm-words(string, string, string);
     callback show-phrase-again();
+    // Moves between the forms and clears the last error.
+    callback show-step(AuthStep);
 }

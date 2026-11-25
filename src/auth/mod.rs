@@ -2,4 +2,5 @@
 //! screen that drives them.
 
 pub mod flows;
+pub mod qr;
 pub mod screen;

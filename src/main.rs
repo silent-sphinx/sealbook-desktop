@@ -80,7 +80,12 @@ fn main() -> Result<(), slint::PlatformError> {
             },
             controller::event_sink(),
         );
-        let auth = Rc::new(RefCell::new(auth::screen::Auth::new(&ui, vault.clone(), accounts, pinned)));
+        let auth = Rc::new(RefCell::new(auth::screen::Auth::new(
+            &ui,
+            vault.clone(),
+            accounts,
+            pinned,
+        )));
         auth::screen::wire(&ui, &auth);
         Some(vault)
     };
@@ -116,14 +121,20 @@ fn main() -> Result<(), slint::PlatformError> {
     result
 }
 
-/// `--drive register|signin <server> <user> <password> <dir>`, in debug builds only.
+/// `--drive register|signin|join|recover <server> <user> <password> <dir>`, in debug builds only.
 #[cfg(debug_assertions)]
 fn drive_plan() -> Option<app::drive::Plan> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let at = args.iter().position(|arg| arg == "--drive")?;
-    let [mode, server, username, password, dir] = <&[String; 5]>::try_from(args.get(at + 1..at + 6)?).ok()?;
+    let [mode, server, username, password, dir] =
+        <&[String; 5]>::try_from(args.get(at + 1..at + 6)?).ok()?;
     Some(app::drive::Plan {
-        register: mode == "register",
+        mode: match mode.as_str() {
+            "register" => app::drive::Mode::Register,
+            "join" => app::drive::Mode::Join,
+            "recover" => app::drive::Mode::Recover,
+            _ => app::drive::Mode::SignIn,
+        },
         server: server.clone(),
         username: username.clone(),
         password: password.clone(),

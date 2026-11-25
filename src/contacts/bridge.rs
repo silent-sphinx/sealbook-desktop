@@ -5,9 +5,13 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use base64::Engine;
-use slint::{Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
+use slint::{
+    Color, ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
+};
 
-use super::model::{AvatarData as Avatar, BookRow, ChannelData, ContactRowData, DetailData, LinkedData, Snapshot};
+use super::model::{
+    AvatarData as Avatar, BookRow, ChannelData, ContactRowData, DetailData, LinkedData, Snapshot,
+};
 use crate::app::keyed_model::KeyedModel;
 use crate::display::{avatar_colours, Rgb};
 use crate::{
@@ -33,7 +37,9 @@ pub fn decode_photo(uri: &str) -> Option<Image> {
     let rest = uri.strip_prefix("data:")?;
     let (header, data) = rest.split_once(',')?;
     let bytes = if header.ends_with(";base64") {
-        base64::engine::general_purpose::STANDARD.decode(data.trim()).ok()?
+        base64::engine::general_purpose::STANDARD
+            .decode(data.trim())
+            .ok()?
     } else {
         data.as_bytes().to_vec()
     };
