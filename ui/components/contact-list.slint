@@ -17,6 +17,8 @@ export component ContactList inherits Rectangle {
     callback move-to();
     callback trash();
 
+    // An empty list has nothing to size it, and would otherwise shrink the whole screen to its text.
+    max-height: 100000px;
     background: Theme.panel-tint;
 
     VerticalLayout {
@@ -56,9 +58,15 @@ export component ContactList inherits Rectangle {
         }
     }
 
-    if root.contacts.length == 0: Text {
-        text: root.empty-text;
-        color: Theme.mute;
-        font-size: Theme.text-sm;
+    if root.contacts.length == 0: VerticalLayout {
+        padding: 24px;
+        alignment: center;
+        Text {
+            text: root.empty-text;
+            color: Theme.mute;
+            font-size: Theme.text-sm;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
     }
 }

@@ -25,6 +25,7 @@ export component Sidebar inherits Rectangle {
     in property <bool> archived-contacts-active;
     in property <bool> trash-active;
     callback select-book(string);
+    callback show-all-books();
     callback select-archived-contacts();
     callback select-trash();
     callback toggle-archived();
@@ -116,6 +117,9 @@ export component Sidebar inherits Rectangle {
                     }
                     show-all := TouchArea {
                         mouse-cursor: pointer;
+                        clicked => {
+                            root.show-all-books();
+                        }
                     }
                 }
 

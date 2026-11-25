@@ -1,4 +1,4 @@
-import { AddressBookItem, ContactRow, ContactDetail, ContactForm } from "../models.slint";
+import { AddressBookItem, ContactRow, ContactDetail, ChannelRow, WorkRow, AddressRow, DateRow, SocialRow, PetRow, RelationshipRow, EventRow, CustomRow } from "../models.slint";
 
 // Everything the Contacts screen shows and asks for. The host fills it in and answers the callbacks.
 export global ContactsBridge {
@@ -12,16 +12,31 @@ export global ContactsBridge {
     in property <[ContactRow]> contacts;
     in property <ContactDetail> detail;
     in property <bool> has-detail;
+    // The open card's lists, kept apart from `detail` so an edit redraws one row and the field being typed in keeps its focus.
+    in property <[ChannelRow]> emails;
+    in property <[ChannelRow]> phones;
+    in property <[WorkRow]> work;
+    in property <[AddressRow]> addresses;
+    in property <[DateRow]> dates;
+    in property <[SocialRow]> socials;
+    // Interests and music have no label; food's is Like or Dislike.
+    in property <[ChannelRow]> interests;
+    in property <[ChannelRow]> music;
+    in property <[ChannelRow]> food;
+    in property <[PetRow]> pets;
+    in property <[RelationshipRow]> relationships;
+    in property <[EventRow]> events;
+    in property <[CustomRow]> custom;
+    // Counts refused edits, so a field that kept its typed text goes back to the card's value.
+    in property <int> edit-reset;
     // How many cards are ticked for a bulk change, and which way the list leans.
     in property <int> checked-count;
     in property <bool> bulk-restores;
     in property <bool> bulk-allowed;
 
-    // The card editor: `form` is what it opens with, `form-error` what a refused save says.
-    in-out property <bool> editor-open;
-    in property <bool> editor-new;
-    in property <ContactForm> form;
-    in property <string> form-error;
+    // Whether the detail pane is a form on a draft (editing), and whether that draft is a card not yet saved.
+    in property <bool> editing;
+    in property <bool> editing-new;
 
     // The address book editor. An empty id is a new book.
     in-out property <bool> book-editor-open;
@@ -47,16 +62,25 @@ export global ContactsBridge {
     callback link-to(string);
     callback close-picker();
     callback new-contact();
-    callback edit-contact();
-    callback save-form(ContactForm);
-    callback close-editor();
+    callback begin-edit();
+    callback save-edit();
+    callback cancel-edit();
+    callback choose-book(string);
+    // Edits to the draft the detail pane is showing. `section` is email, phone, work, address, date or social.
+    callback edit-text(string, string);
+    callback edit-entry(string, int, string, string);
+    callback add-entry(string, string, string);
+    callback remove-entry(string, int);
+    callback cycle-kind(string, int);
     callback archive-contact();
     callback trash-contact();
     callback restore-contact();
     callback purge-contact();
     callback change-photo();
     callback remove-photo();
+    // Switches one address book on or off in the list.
     callback select-book(string);
+    callback show-all-books();
     callback select-archived-contacts();
     callback select-trash();
     callback select-contact(string);

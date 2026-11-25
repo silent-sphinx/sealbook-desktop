@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 
 use base64::Engine;
 use slint::{
@@ -15,11 +16,12 @@ use super::model::{
     self, AvatarData as Avatar, BookRow, ChannelData, ContactRowData, DetailData, LinkedData,
     Snapshot,
 };
-use crate::app::keyed_model::KeyedModel;
+use crate::app::keyed_model::{sync_rows, KeyedModel};
 use crate::display::{avatar_colours, tone_on_surface, Rgb};
 use crate::{
-    AddressBookItem, AppWindow, AvatarData, ChannelRow, ContactDetail, ContactRow, ContactsBridge,
-    LinkedPerson,
+    AddressBookItem, AddressRow, AppWindow, AvatarData, ChannelRow, ContactDetail, ContactRow,
+    ContactsBridge, CustomRow, DateRow, EventRow, LinkedPerson, PetRow, RelationshipRow, SocialRow,
+    WorkRow,
 };
 
 /// `#rrggbb`, which is how a tone is stored. Anything else is a neutral grey, so
@@ -134,16 +136,13 @@ fn people(photos: &mut PhotoCache, list: &[LinkedData], dark: bool) -> ModelRc<L
     ModelRc::new(VecModel::from(people))
 }
 
-fn channels(list: &[ChannelData]) -> ModelRc<ChannelRow> {
-    let rows: Vec<ChannelRow> = list
-        .iter()
+fn channels(list: &[ChannelData]) -> Vec<ChannelRow> {
+    list.iter()
         .map(|channel| ChannelRow {
-            icon: channel.icon.into(),
             value: channel.value.as_str().into(),
             label: channel.label.as_str().into(),
         })
-        .collect();
-    ModelRc::new(VecModel::from(rows))
+        .collect()
 }
 
 fn detail(photos: &mut PhotoCache, data: &DetailData, dark: bool) -> ContactDetail {
@@ -151,12 +150,14 @@ fn detail(photos: &mut PhotoCache, data: &DetailData, dark: bool) -> ContactDeta
         id: data.id.as_str().into(),
         name: data.name.as_str().into(),
         avatar: avatar(photos, &data.avatar, dark),
+        book_id: data.book_id.as_str().into(),
         book_name: data.book_name.as_str().into(),
         book_tone: tone(&data.book_tone, dark),
-        channels: channels(&data.channels),
-        has_work: data.organisation.is_some() || data.job_title.is_some(),
-        organisation: data.organisation.as_deref().unwrap_or_default().into(),
-        job_title: data.job_title.as_deref().unwrap_or_default().into(),
+        full_name: data.full_name.as_str().into(),
+        nickname: data.nickname.as_str().into(),
+        pronouns: data.pronouns.as_str().into(),
+        notes: data.notes.as_str().into(),
+        how_we_met: data.how_we_met.as_str().into(),
         family: people(photos, &data.family, dark),
         friends: people(photos, &data.friends, dark),
         colleagues: people(photos, &data.colleagues, dark),
@@ -172,6 +173,19 @@ pub struct ContactsView {
     books: KeyedModel<AddressBookItem, SharedString>,
     archived_books: KeyedModel<AddressBookItem, SharedString>,
     rows: KeyedModel<ContactRow, SharedString>,
+    emails: Rc<VecModel<ChannelRow>>,
+    phones: Rc<VecModel<ChannelRow>>,
+    work: Rc<VecModel<WorkRow>>,
+    addresses: Rc<VecModel<AddressRow>>,
+    dates: Rc<VecModel<DateRow>>,
+    socials: Rc<VecModel<SocialRow>>,
+    interests: Rc<VecModel<ChannelRow>>,
+    music: Rc<VecModel<ChannelRow>>,
+    food: Rc<VecModel<ChannelRow>>,
+    pets: Rc<VecModel<PetRow>>,
+    relationships: Rc<VecModel<RelationshipRow>>,
+    events: Rc<VecModel<EventRow>>,
+    custom: Rc<VecModel<CustomRow>>,
     photos: PhotoCache,
 }
 
@@ -181,12 +195,38 @@ impl ContactsView {
             books: KeyedModel::new(|book| book.id.clone()),
             archived_books: KeyedModel::new(|book| book.id.clone()),
             rows: KeyedModel::new(|row| row.id.clone()),
+            emails: Rc::default(),
+            phones: Rc::default(),
+            work: Rc::default(),
+            addresses: Rc::default(),
+            dates: Rc::default(),
+            socials: Rc::default(),
+            interests: Rc::default(),
+            music: Rc::default(),
+            food: Rc::default(),
+            pets: Rc::default(),
+            relationships: Rc::default(),
+            events: Rc::default(),
+            custom: Rc::default(),
             photos: PhotoCache::default(),
         };
         let bridge = ui.global::<ContactsBridge>();
         bridge.set_books(view.books.model());
         bridge.set_archived_books(view.archived_books.model());
         bridge.set_contacts(view.rows.model());
+        bridge.set_emails(ModelRc::from(view.emails.clone()));
+        bridge.set_phones(ModelRc::from(view.phones.clone()));
+        bridge.set_work(ModelRc::from(view.work.clone()));
+        bridge.set_addresses(ModelRc::from(view.addresses.clone()));
+        bridge.set_dates(ModelRc::from(view.dates.clone()));
+        bridge.set_socials(ModelRc::from(view.socials.clone()));
+        bridge.set_interests(ModelRc::from(view.interests.clone()));
+        bridge.set_music(ModelRc::from(view.music.clone()));
+        bridge.set_food(ModelRc::from(view.food.clone()));
+        bridge.set_pets(ModelRc::from(view.pets.clone()));
+        bridge.set_relationships(ModelRc::from(view.relationships.clone()));
+        bridge.set_events(ModelRc::from(view.events.clone()));
+        bridge.set_custom(ModelRc::from(view.custom.clone()));
         view
     }
 
@@ -233,6 +273,122 @@ impl ContactsView {
             None => ContactDetail::default(),
         });
         self.photos.sweep();
+        self.show_lists(snapshot.detail.as_ref());
+    }
+
+    /// The open card's editable lists, set row by row so a field being typed in
+    /// keeps its focus while the card's other fields change underneath it.
+    fn show_lists(&self, detail: Option<&DetailData>) {
+        sync_rows(&self.emails, channels(detail.map_or(&[], |d| &d.emails)));
+        sync_rows(&self.phones, channels(detail.map_or(&[], |d| &d.phones)));
+        sync_rows(
+            &self.work,
+            detail
+                .map_or(&[][..], |d| &d.work)
+                .iter()
+                .map(|work| WorkRow {
+                    organisation: work.organisation.as_str().into(),
+                    title: work.title.as_str().into(),
+                })
+                .collect(),
+        );
+        sync_rows(
+            &self.addresses,
+            detail
+                .map_or(&[][..], |d| &d.addresses)
+                .iter()
+                .map(|address| {
+                    let [street1, street2, locality, region, postcode, country] =
+                        address.lines.clone().map(SharedString::from);
+                    AddressRow {
+                        label: address.label.as_str().into(),
+                        street1,
+                        street2,
+                        locality,
+                        region,
+                        postcode,
+                        country,
+                    }
+                })
+                .collect(),
+        );
+        sync_rows(
+            &self.dates,
+            detail
+                .map_or(&[][..], |d| &d.dates)
+                .iter()
+                .map(|date| DateRow {
+                    label: date.label.as_str().into(),
+                    custom: date.custom,
+                    value: date.value.as_str().into(),
+                })
+                .collect(),
+        );
+        sync_rows(
+            &self.socials,
+            detail
+                .map_or(&[][..], |d| &d.socials)
+                .iter()
+                .map(|social| SocialRow {
+                    platform: social.platform.as_str().into(),
+                    handle: social.handle.as_str().into(),
+                })
+                .collect(),
+        );
+        sync_rows(
+            &self.interests,
+            channels(detail.map_or(&[], |d| &d.interests)),
+        );
+        sync_rows(&self.music, channels(detail.map_or(&[], |d| &d.music)));
+        sync_rows(&self.food, channels(detail.map_or(&[], |d| &d.food)));
+        sync_rows(
+            &self.pets,
+            detail
+                .map_or(&[][..], |d| &d.pets)
+                .iter()
+                .map(|pet| PetRow {
+                    name: pet.name.as_str().into(),
+                    species: pet.species.as_str().into(),
+                })
+                .collect(),
+        );
+        sync_rows(
+            &self.relationships,
+            detail
+                .map_or(&[][..], |d| &d.relationships)
+                .iter()
+                .map(|item| RelationshipRow {
+                    name: item.name.as_str().into(),
+                    kind: item.kind.as_str().into(),
+                    start: item.start.as_str().into(),
+                    end: item.end.as_str().into(),
+                    current: item.current,
+                })
+                .collect(),
+        );
+        sync_rows(
+            &self.events,
+            detail
+                .map_or(&[][..], |d| &d.events)
+                .iter()
+                .map(|event| EventRow {
+                    title: event.title.as_str().into(),
+                    date: event.date.as_str().into(),
+                    description: event.description.as_str().into(),
+                })
+                .collect(),
+        );
+        sync_rows(
+            &self.custom,
+            detail
+                .map_or(&[][..], |d| &d.custom)
+                .iter()
+                .map(|item| CustomRow {
+                    title: item.title.as_str().into(),
+                    text: item.text.as_str().into(),
+                })
+                .collect(),
+        );
     }
 }
 

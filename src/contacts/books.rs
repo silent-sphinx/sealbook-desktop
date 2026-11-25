@@ -34,6 +34,18 @@ pub fn draft(
     }
 }
 
+/// The stored book with only its switch changed: whether the contact list leaves it out.
+pub fn with_hidden(
+    book: &CoreAddressBook,
+    raw: Option<&str>,
+    hidden: bool,
+) -> CoreAddressBookDraft {
+    CoreAddressBookDraft {
+        hide_from_all: hidden,
+        ..draft(Some(book), raw, &book.name, book.archived)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use sealbook_core::address_book_parse;

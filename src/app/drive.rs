@@ -14,8 +14,8 @@ use slint::{ComponentHandle, Model};
 
 use super::shots::save;
 use crate::{
-    AppWindow, AuthBridge, AuthStep, ContactForm, ContactsBridge, DialogKind, Route, ShellBridge,
-    TasksBridge, Theme,
+    AppWindow, AuthBridge, AuthStep, ContactsBridge, DialogKind, Route, ShellBridge, TasksBridge,
+    Theme,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -41,6 +41,8 @@ pub enum Mode {
     Shots,
     /// Signs in, opens Tasks, adds a list and tasks, then completes and trashes some.
     Tasks,
+    /// Signs in, creates a card, then edits it in place: text, entries, kinds, removals.
+    Inline,
     /// Signs in, opens Bookmarks, adds collections and bookmarks, then edits, filters, hides, archives and trashes.
     Bookmarks,
 }
@@ -237,6 +239,8 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                         shots_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Write {
                         write_step(&ui, script)
+                    } else if plan.mode == Mode::Inline {
+                        inline_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Books {
                         books_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Settings {
@@ -269,6 +273,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                                 | Mode::Linking
                                 | Mode::Settings
                                 | Mode::Books
+                                | Mode::Inline
                                 | Mode::Write
                                 | Mode::Shots
                                 | Mode::Tasks
@@ -299,16 +304,164 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
     ui.run()
 }
 
-fn form(name: &str, email: &str, job: &str, book: &str) -> ContactForm {
-    ContactForm {
-        name: name.into(),
-        nickname: "".into(),
-        email: email.into(),
-        phone: "".into(),
-        organisation: "Analytical Engines".into(),
-        job_title: job.into(),
-        book_id: book.into(),
+fn report_inline(ui: &AppWindow, label: &str) {
+    let contacts = ui.global::<ContactsBridge>();
+    let detail = contacts.get_detail();
+    let values = |model: slint::ModelRc<crate::ChannelRow>| -> Vec<String> {
+        model
+            .iter()
+            .map(|row| format!("{} ({})", row.value, row.label))
+            .collect()
+    };
+    println!(
+        "drive: {label}: name {:?} nickname {:?} notes {:?} emails {:?} phones {:?} work {} addresses {} dates {:?} socials {}",
+        detail.full_name,
+        detail.nickname,
+        detail.notes,
+        values(contacts.get_emails()),
+        values(contacts.get_phones()),
+        contacts.get_work().row_count(),
+        contacts.get_addresses().row_count(),
+        contacts
+            .get_dates()
+            .iter()
+            .map(|row| format!("{} {}", row.label, row.value))
+            .collect::<Vec<_>>(),
+        contacts.get_socials().row_count(),
+    );
+}
+
+/// One in-place edit per tick, so each write has landed before the next looks.
+fn inline_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    let contacts = ui.global::<ContactsBridge>();
+    let book = contacts
+        .get_books()
+        .row_data(0)
+        .map(|book| book.id)
+        .unwrap_or_default();
+    match step {
+        0 => {
+            create_card(
+                &contacts,
+                "Ada Driver",
+                "ada@example.com",
+                "Engineer",
+                &book,
+            );
+        }
+        1 => {
+            report_inline(ui, "created");
+            contacts.invoke_begin_edit();
+        }
+        2 => {
+            contacts.invoke_edit_text("nickname".into(), "Ada D".into());
+            contacts.invoke_add_entry("email".into(), "ada@work.example".into(), "".into());
+            contacts.invoke_add_entry("phone".into(), "07700 900123".into(), "".into());
+        }
+        3 => {
+            contacts.invoke_add_entry("address".into(), "1 Analytical Way".into(), "".into());
+            contacts.invoke_add_entry("date".into(), "Birthday".into(), "1815-12-10".into());
+            contacts.invoke_add_entry("social".into(), "Mastodon".into(), "@ada".into());
+            contacts.invoke_add_entry("work".into(), "Babbage & Co".into(), "Analyst".into());
+        }
+        4 => {
+            contacts.invoke_edit_entry("address".into(), 0, "locality".into(), "London".into());
+            contacts.invoke_edit_entry("address".into(), 0, "postcode".into(), "N1 1AA".into());
+            contacts.invoke_edit_text(
+                "notes".into(),
+                "Met at the engine demo.\n\nLikes poetry.".into(),
+            );
+            contacts.invoke_cycle_kind("email".into(), 1);
+            contacts.invoke_edit_text("how_we_met".into(), "At the engine demo.".into());
+            contacts.invoke_add_entry("interest".into(), "Poetry".into(), "".into());
+            contacts.invoke_add_entry("music".into(), "Baroque".into(), "".into());
+            contacts.invoke_add_entry("food".into(), "Olives".into(), "dislike".into());
+            contacts.invoke_add_entry("pet".into(), "Pythagoras".into(), "Cat".into());
+            contacts.invoke_add_entry("relationship".into(), "William".into(), "Husband".into());
+            contacts.invoke_add_entry(
+                "event".into(),
+                "Wrote the first program".into(),
+                "1843".into(),
+            );
+            contacts.invoke_add_entry("custom".into(), "Allergies".into(), "None known".into());
+        }
+        5 => {
+            report_inline(ui, "filled");
+            let _ = save(ui, dir, "i1-filled");
+            // The profile sits below the fold, so look at it in a window tall enough to hold it.
+            ui.window()
+                .set_size(slint::LogicalSize::new(1000.0, 1900.0));
+            contacts.invoke_edit_entry("email".into(), 1, "value".into(), "not-an-email".into());
+            contacts.invoke_edit_text("name".into(), "  ".into());
+        }
+        6 => {
+            report_inline(ui, "refused edits left it alone");
+            let _ = save(ui, dir, "i1b-profile");
+            let contacts = ui.global::<ContactsBridge>();
+            println!(
+                "drive: profile: how {:?} interests {} music {} food {:?} pets {} relationships {} events {} custom {}",
+                contacts.get_detail().how_we_met,
+                contacts.get_interests().row_count(),
+                contacts.get_music().row_count(),
+                contacts.get_food().iter().map(|r| r.label).collect::<Vec<_>>(),
+                contacts.get_pets().row_count(),
+                contacts.get_relationships().row_count(),
+                contacts.get_events().row_count(),
+                contacts.get_custom().row_count(),
+            );
+            contacts.invoke_edit_text("name".into(), "Ada Lovelace".into());
+            contacts.invoke_edit_entry("email".into(), 0, "value".into(), "".into());
+            contacts.invoke_remove_entry("phone".into(), 0);
+            contacts.invoke_remove_entry("social".into(), 0);
+        }
+        7 => {
+            report_inline(ui, "renamed, trimmed");
+            let _ = save(ui, dir, "i2-edited");
+            contacts.invoke_save_edit();
+        }
+        8 => {
+            report_inline(ui, "saved");
+            println!("drive: editing after save: {}", contacts.get_editing());
+            let _ = save(ui, dir, "i2b-saved-read-only");
+            // A real wheel turn over the detail pane, to prove the card scrolls.
+            let size = ui.window().size().to_logical(ui.window().scale_factor());
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                    position: slint::LogicalPosition::new(size.width * 0.75, size.height * 0.6),
+                    delta_x: 0.0,
+                    delta_y: -700.0,
+                });
+        }
+        9 => {
+            let _ = save(ui, dir, "i2c-scrolled");
+            contacts.invoke_trash_contact();
+        }
+        10 => {
+            contacts.invoke_select_trash();
+        }
+        11 => {
+            if let Some(id) = first_row(ui) {
+                contacts.invoke_select_contact(id);
+            }
+        }
+        12 => {
+            let _ = save(ui, dir, "i3-trashed-read-only");
+            return true;
+        }
+        _ => return true,
     }
+    false
+}
+
+/// Makes a card the way a person does: opens the new-contact pane, fills it in and saves.
+/// Empty fields are skipped, so an empty name is refused by Save.
+fn create_card(contacts: &ContactsBridge, name: &str, email: &str, job: &str, book: &str) {
+    contacts.invoke_new_contact();
+    contacts.invoke_choose_book(book.into());
+    contacts.invoke_edit_text("name".into(), name.into());
+    contacts.invoke_add_entry("email".into(), email.into(), "".into());
+    contacts.invoke_add_entry("work".into(), "Analytical Engines".into(), job.into());
+    contacts.invoke_save_edit();
 }
 
 fn report(ui: &AppWindow, label: &str) {
@@ -319,12 +472,11 @@ fn report(ui: &AppWindow, label: &str) {
         .map(|row| row.name.to_string())
         .collect();
     println!(
-        "drive: {label}: view {:?} rows {names:?} archived {} detail {:?} editor-open {} error {:?}",
+        "drive: {label}: view {:?} rows {names:?} archived {} detail {:?} editing {}",
         contacts.get_list_title(),
         contacts.get_archived_contacts_count(),
         contacts.get_detail().name,
-        contacts.get_editor_open(),
-        contacts.get_form_error(),
+        contacts.get_editing(),
     );
 }
 
@@ -361,22 +513,24 @@ fn script_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     match step {
         0 => report(ui, "start"),
         1 => {
-            contacts.invoke_new_contact();
-            contacts.invoke_save_form(form("", "", "", &book));
+            create_card(&contacts, "", "", "", &book);
         }
         2 => {
-            report(ui, "empty name refused");
+            report(ui, "empty name refused (still editing)");
             let _ = save(ui, dir, "c1-new-refused");
-            contacts.invoke_save_form(form("Ada Driver", "ada@example.com", "Engineer", &book));
+            contacts.invoke_edit_text("name".into(), "Ada Driver".into());
+            contacts.invoke_add_entry("email".into(), "ada@example.com".into(), "".into());
+            contacts.invoke_save_edit();
         }
         3 => report(ui, "created"),
         4 => {
             let _ = save(ui, dir, "c2-created");
-            contacts.invoke_edit_contact();
+            contacts.invoke_begin_edit();
         }
         5 => {
             let _ = save(ui, dir, "c3-edit");
-            contacts.invoke_save_form(form("Ada Driver", "ada@new.example", "Director", &book));
+            contacts.invoke_edit_entry("email".into(), 0, "value".into(), "ada@new.example".into());
+            contacts.invoke_save_edit();
         }
         6 => {
             report(ui, "edited");
@@ -728,8 +882,7 @@ fn shots_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     let accents = super::accents::ACCENTS_DARK;
     if step < CARDS.len() {
         let (name, email, job) = CARDS[step];
-        contacts.invoke_new_contact();
-        contacts.invoke_save_form(form(name, email, job, &book));
+        create_card(&contacts, name, email, job, &book);
         return false;
     }
     // Two ticks per shot: the first applies the choice, the second draws and saves it.
@@ -766,8 +919,7 @@ fn write_step(ui: &AppWindow, step: usize) -> bool {
                 .unwrap_or_default();
             let name =
                 std::env::var("SEALBOOK_DRIVE_NAME").unwrap_or_else(|_| "Drive Write".into());
-            contacts.invoke_new_contact();
-            contacts.invoke_save_form(form(&name, "", "", &book));
+            create_card(&contacts, &name, "", "", &book);
         }
         // The vault write lands a tick or two later, then the outbox counts it.
         3 => {
@@ -821,8 +973,13 @@ fn books_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         0 => contacts.invoke_save_book("".into(), "Book Club".into()),
         1 => {
             report(ui, "book made");
-            contacts.invoke_new_contact();
-            contacts.invoke_save_form(form("Ada Driver", "ada@example.com", "Engineer", &club()));
+            create_card(
+                &contacts,
+                "Ada Driver",
+                "ada@example.com",
+                "Engineer",
+                &club(),
+            );
         }
         2 => report(ui, "card made"),
         3 => contacts.invoke_trash_book(club()),
@@ -846,7 +1003,22 @@ fn books_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             report(ui, "restored (trash must be empty)");
             contacts.invoke_select_book(club());
         }
-        9 => report(ui, "restored book (the card must be back)"),
+        9 => {
+            report(ui, "restored book (the card must be back)");
+            contacts.invoke_select_book(club());
+        }
+        10 => {
+            report(
+                ui,
+                "club switched off (its card must be gone, title the other book)",
+            );
+            let _ = save(ui, dir, "b2-club-off");
+        }
+        11 => contacts.invoke_show_all_books(),
+        12 => {
+            report(ui, "show all (the card must be back, title All contacts)");
+            let _ = save(ui, dir, "b3-all");
+        }
         _ => return true,
     }
     false
@@ -905,12 +1077,10 @@ fn linking_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     };
     match step {
         0 => {
-            contacts.invoke_new_contact();
-            contacts.invoke_save_form(form("Ada Linker", "", "", &book));
+            create_card(&contacts, "Ada Linker", "", "", &book);
         }
         1 => {
-            contacts.invoke_new_contact();
-            contacts.invoke_save_form(form("Grace Linker", "", "", &book));
+            create_card(&contacts, "Grace Linker", "", "", &book);
         }
         2 => {
             report(ui, "two cards");

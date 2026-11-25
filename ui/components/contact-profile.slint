@@ -1,0 +1,377 @@
+import { Theme } from "../theme.slint";
+import { ContactsBridge } from "../globals/contacts.slint";
+import { ChannelRow } from "../models.slint";
+import { InlineText } from "inline-text.slint";
+import { InlineAdd } from "inline-add.slint";
+import { KindChip, RowFrame, Block } from "contact-fields.slint";
+
+// A list of single values, such as interests and music. `chip` shows the row's label as a kind to step through (food: Like, Dislike).
+component ValueList inherits VerticalLayout {
+    in property <[ChannelRow]> rows;
+    in property <string> section;
+    in property <string> placeholder;
+    in property <bool> chip;
+    in property <bool> editable;
+
+    for row[index] in root.rows: RowFrame {
+        editable: root.editable;
+        remove => {
+            ContactsBridge.remove-entry(root.section, index);
+        }
+        if root.chip: VerticalLayout {
+            padding-top: 5px;
+            alignment: start;
+            KindChip {
+                text: row.label;
+                editable: root.editable;
+                clicked => {
+                    ContactsBridge.cycle-kind(root.section, index);
+                }
+            }
+        }
+        InlineText {
+            horizontal-stretch: 1;
+            value: row.value;
+            placeholder: root.placeholder;
+            editable: root.editable;
+            committed(text) => {
+                ContactsBridge.edit-entry(root.section, index, "value", text);
+            }
+        }
+    }
+}
+
+component Prose inherits Rectangle {
+    in property <string> value;
+    in property <string> placeholder;
+    in property <bool> editable;
+    callback committed(string);
+
+    height: field.height + 16px;
+    field := InlineText {
+        x: Theme.gutter - 8px;
+        y: 8px;
+        width: parent.width - Theme.gutter * 2 + 16px;
+        multiline: true;
+        value: root.value;
+        placeholder: root.placeholder;
+        editable: root.editable;
+        committed(text) => {
+            root.committed(text);
+        }
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.line-soft;
+    }
+}
+
+// The left column: how they came into your life and what they like.
+export component ContactProfileLeft inherits VerticalLayout {
+    in property <bool> editable;
+    alignment: start;
+
+    Block {
+        title: "How we met";
+        shown: root.editable || ContactsBridge.detail.how-we-met != "";
+        Prose {
+            value: ContactsBridge.detail.how-we-met;
+            placeholder: "How you met";
+            editable: root.editable;
+            committed(text) => {
+                ContactsBridge.edit-text("how_we_met", text);
+            }
+        }
+    }
+
+    Block {
+        title: "Interests";
+        shown: root.editable || ContactsBridge.interests.length > 0;
+        ValueList {
+            rows: ContactsBridge.interests;
+            section: "interest";
+            placeholder: "Interest";
+            editable: root.editable;
+        }
+        if root.editable: InlineAdd {
+            label: "Add interest";
+            first-placeholder: "Interest";
+            submitted(first, second) => {
+                ContactsBridge.add-entry("interest", first, second);
+            }
+        }
+    }
+
+    Block {
+        title: "Music tastes";
+        shown: root.editable || ContactsBridge.music.length > 0;
+        ValueList {
+            rows: ContactsBridge.music;
+            section: "music";
+            placeholder: "Artist or genre";
+            editable: root.editable;
+        }
+        if root.editable: InlineAdd {
+            label: "Add artist or genre";
+            first-placeholder: "Artist or genre";
+            submitted(first, second) => {
+                ContactsBridge.add-entry("music", first, second);
+            }
+        }
+    }
+
+    Block {
+        title: "Food likes & dislikes";
+        shown: root.editable || ContactsBridge.food.length > 0;
+        ValueList {
+            rows: ContactsBridge.food;
+            section: "food";
+            placeholder: "Food";
+            chip: true;
+            editable: root.editable;
+        }
+        if root.editable: InlineAdd {
+            label: "Add food";
+            first-placeholder: "Food";
+            second-placeholder: "like or dislike";
+            submitted(first, second) => {
+                ContactsBridge.add-entry("food", first, second);
+            }
+        }
+    }
+}
+
+// The right column: the pets, the relationships and the life events.
+export component ContactProfileRight inherits VerticalLayout {
+    in property <bool> editable;
+    alignment: start;
+
+    Block {
+        title: "Pets";
+        shown: root.editable || ContactsBridge.pets.length > 0;
+        for row[index] in ContactsBridge.pets: RowFrame {
+            editable: root.editable;
+            remove => {
+                ContactsBridge.remove-entry("pet", index);
+            }
+            InlineText {
+                horizontal-stretch: 1;
+                value: row.name;
+                placeholder: "Name";
+                editable: root.editable;
+                committed(text) => {
+                    ContactsBridge.edit-entry("pet", index, "name", text);
+                }
+            }
+            InlineText {
+                horizontal-stretch: 1;
+                value: row.species;
+                placeholder: "Species";
+                text-color: Theme.mute;
+                editable: root.editable;
+                committed(text) => {
+                    ContactsBridge.edit-entry("pet", index, "species", text);
+                }
+            }
+        }
+        if root.editable: InlineAdd {
+            label: "Add pet";
+            first-placeholder: "Name";
+            second-placeholder: "Species";
+            submitted(first, second) => {
+                ContactsBridge.add-entry("pet", first, second);
+            }
+        }
+    }
+
+    Block {
+        title: "Relationship history";
+        shown: root.editable || ContactsBridge.relationships.length > 0;
+        for row[index] in ContactsBridge.relationships: RowFrame {
+            editable: root.editable;
+            remove => {
+                ContactsBridge.remove-entry("relationship", index);
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                HorizontalLayout {
+                    InlineText {
+                        horizontal-stretch: 1;
+                        value: row.name;
+                        placeholder: "Name";
+                        editable: root.editable;
+                        committed(text) => {
+                            ContactsBridge.edit-entry("relationship", index, "name", text);
+                        }
+                    }
+                    InlineText {
+                        horizontal-stretch: 1;
+                        value: row.kind;
+                        placeholder: "Kind, e.g. Partner";
+                        text-color: Theme.mute;
+                        editable: root.editable;
+                        committed(text) => {
+                            ContactsBridge.edit-entry("relationship", index, "kind", text);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    InlineText {
+                        horizontal-stretch: 1;
+                        value: row.start;
+                        placeholder: "Start, YYYY-MM-DD";
+                        font-size: Theme.text-xs;
+                        editable: root.editable;
+                        committed(text) => {
+                            ContactsBridge.edit-entry("relationship", index, "start", text);
+                        }
+                    }
+                    InlineText {
+                        horizontal-stretch: 1;
+                        visible: !row.current;
+                        max-width: row.current ? 0px : 100000px;
+                        value: row.end;
+                        placeholder: "End, YYYY-MM-DD";
+                        font-size: Theme.text-xs;
+                        editable: root.editable;
+                        committed(text) => {
+                            ContactsBridge.edit-entry("relationship", index, "end", text);
+                        }
+                    }
+                    VerticalLayout {
+                        padding-top: 5px;
+                        alignment: start;
+                        KindChip {
+                            text: row.current ? "Current" : "Ended";
+                            editable: root.editable;
+                            clicked => {
+                                ContactsBridge.cycle-kind("relationship", index);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if root.editable: InlineAdd {
+            label: "Add relationship";
+            first-placeholder: "Name";
+            second-placeholder: "Kind, e.g. Partner";
+            submitted(first, second) => {
+                ContactsBridge.add-entry("relationship", first, second);
+            }
+        }
+    }
+
+    Block {
+        title: "Life events";
+        shown: root.editable || ContactsBridge.events.length > 0;
+        for row[index] in ContactsBridge.events: RowFrame {
+            editable: root.editable;
+            remove => {
+                ContactsBridge.remove-entry("event", index);
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                InlineText {
+                    value: row.title;
+                    placeholder: "What happened";
+                    editable: root.editable;
+                    committed(text) => {
+                        ContactsBridge.edit-entry("event", index, "title", text);
+                    }
+                }
+                HorizontalLayout {
+                    InlineText {
+                        horizontal-stretch: 1;
+                        value: row.date;
+                        placeholder: "YYYY-MM-DD";
+                        font-size: Theme.text-xs;
+                        text-color: Theme.mute;
+                        editable: root.editable;
+                        committed(text) => {
+                            ContactsBridge.edit-entry("event", index, "date", text);
+                        }
+                    }
+                    InlineText {
+                        horizontal-stretch: 2;
+                        value: row.description;
+                        placeholder: "Details";
+                        font-size: Theme.text-xs;
+                        text-color: Theme.mute;
+                        editable: root.editable;
+                        committed(text) => {
+                            ContactsBridge.edit-entry("event", index, "description", text);
+                        }
+                    }
+                }
+            }
+        }
+        if root.editable: InlineAdd {
+            label: "Add life event";
+            first-placeholder: "What happened";
+            second-placeholder: "YYYY-MM-DD";
+            submitted(first, second) => {
+                ContactsBridge.add-entry("event", first, second);
+            }
+        }
+    }
+}
+
+// Sections the person names themselves, each a title and some text, across the full width.
+export component ContactCustomSections inherits VerticalLayout {
+    in property <bool> editable;
+
+    for row[index] in ContactsBridge.custom: VerticalLayout {
+        Rectangle {
+            height: 32px;
+            background: Theme.section-bg;
+            InlineText {
+                x: Theme.gutter - 8px;
+                width: parent.width - Theme.gutter * 2 - 24px;
+                value: row.title;
+                placeholder: "Section title";
+                editable: root.editable;
+                font-size: Theme.text-xs;
+                font-weight: Theme.weight-semibold;
+                committed(text) => {
+                    ContactsBridge.edit-entry("custom", index, "title", text);
+                }
+            }
+            if root.editable: Rectangle {
+                x: parent.width - 36px;
+                width: 24px;
+                height: 24px;
+                y: 4px;
+                Text {
+                    text: "\u{00d7}";
+                    color: remove-touch.has-hover ? Theme.danger : Theme.mute;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                remove-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        ContactsBridge.remove-entry("custom", index);
+                    }
+                }
+            }
+        }
+        Prose {
+            value: row.text;
+            placeholder: "Text";
+            editable: root.editable;
+            committed(text) => {
+                ContactsBridge.edit-entry("custom", index, "text", text);
+            }
+        }
+    }
+    if root.editable: InlineAdd {
+        label: "Add custom section";
+        first-placeholder: "Section title";
+        second-placeholder: "Text";
+        submitted(first, second) => {
+            ContactsBridge.add-entry("custom", first, second);
+        }
+    }
+}

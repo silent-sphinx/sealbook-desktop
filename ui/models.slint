@@ -22,11 +22,61 @@ export struct ContactRow {
     checked: bool,
 }
 
-// icon is "mail" or "phone".
+// An email or a phone number; label is its kind (Home, Work, Mobile or a custom one).
 export struct ChannelRow {
-    icon: string,
     value: string,
     label: string,
+}
+
+export struct WorkRow {
+    organisation: string,
+    title: string,
+}
+
+export struct AddressRow {
+    label: string,
+    street1: string,
+    street2: string,
+    locality: string,
+    region: string,
+    postcode: string,
+    country: string,
+}
+
+// custom: the label is typed rather than a stock kind (Birthday, Anniversary).
+export struct DateRow {
+    label: string,
+    custom: bool,
+    value: string,
+}
+
+export struct PetRow {
+    name: string,
+    species: string,
+}
+
+export struct RelationshipRow {
+    name: string,
+    kind: string,
+    start: string,
+    end: string,
+    current: bool,
+}
+
+export struct EventRow {
+    title: string,
+    date: string,
+    description: string,
+}
+
+export struct CustomRow {
+    title: string,
+    text: string,
+}
+
+export struct SocialRow {
+    platform: string,
+    handle: string,
 }
 
 export struct LinkedPerson {
@@ -39,12 +89,14 @@ export struct ContactDetail {
     id: string,
     name: string,
     avatar: AvatarData,
+    book-id: string,
     book-name: string,
     book-tone: color,
-    channels: [ChannelRow],
-    has-work: bool,
-    organisation: string,
-    job-title: string,
+    full-name: string,
+    nickname: string,
+    pronouns: string,
+    notes: string,
+    how-we-met: string,
     family: [LinkedPerson],
     friends: [LinkedPerson],
     colleagues: [LinkedPerson],
@@ -53,16 +105,6 @@ export struct ContactDetail {
     archived: bool,
     trashed: bool,
     is-book: bool,
-}
-
-export struct ContactForm {
-    name: string,
-    nickname: string,
-    email: string,
-    phone: string,
-    organisation: string,
-    job-title: string,
-    book-id: string,
 }
 
 export struct MenuItem {

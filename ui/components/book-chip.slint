@@ -1,0 +1,31 @@
+import { Theme } from "../theme.slint";
+
+// A choice of address book: one chip per book, the chosen one filled with its tone.
+export component BookChip inherits Rectangle {
+    in property <string> text;
+    in property <color> tone;
+    in property <bool> chosen;
+    callback clicked();
+
+    height: 28px;
+    width: label.preferred-width + 28px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.chosen ? root.tone : Theme.line-light;
+    background: root.chosen ? root.tone.with-alpha(0.14) : touch.has-hover ? Theme.hover : transparent;
+
+    label := Text {
+        text: root.text;
+        color: root.chosen ? Theme.text : Theme.mute;
+        font-size: Theme.text-sm;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}

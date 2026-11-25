@@ -15,7 +15,6 @@ import { IdleNotice } from "components/idle-notice.slint";
 import { DialogHost } from "components/dialog-host.slint";
 import { LinkPicker } from "components/link-picker.slint";
 import { BookEditor } from "components/book-editor.slint";
-import { ContactEditor } from "components/contact-editor.slint";
 import { AuthScreen } from "screens/auth-screen.slint";
 import { NavRail } from "components/nav-rail.slint";
 import { Sidebar } from "components/sidebar.slint";
@@ -31,7 +30,7 @@ export { AuthBridge, AuthStep } from "globals/auth.slint";
 export { ShellBridge, BannerKind, DialogKind, AccentOption, Route } from "globals/shell.slint";
 export { TasksBridge } from "globals/tasks.slint";
 export { BookmarksBridge } from "globals/bookmarks.slint";
-export { ContactForm, AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData, TaskRow, TaskListItem, TaskForm, MenuItem, BookmarkRow, BookmarkCollectionItem, BookmarkForm } from "models.slint";
+export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData, TaskRow, TaskListItem, TaskForm, MenuItem, BookmarkRow, BookmarkCollectionItem, BookmarkForm } from "models.slint";
 
 export component AppWindow inherits Window {
     in property <string> account-initial;
@@ -76,6 +75,9 @@ export component AppWindow inherits Window {
                 trash-active: ContactsBridge.trash-active;
                 select-book(id) => {
                     ContactsBridge.select-book(id);
+                }
+                show-all-books => {
+                    ContactsBridge.show-all-books();
                 }
                 select-archived-contacts => {
                     ContactsBridge.select-archived-contacts();
@@ -162,9 +164,6 @@ export component AppWindow inherits Window {
                         close => {
                             ContactsBridge.close-detail();
                         }
-                        edit => {
-                            ContactsBridge.edit-contact();
-                        }
                         archive => {
                             ContactsBridge.archive-contact();
                         }
@@ -222,11 +221,6 @@ export component AppWindow inherits Window {
             icon: @image-url("../assets/icons/search.svg");
         }
         }
-    }
-
-    if AuthBridge.step == AuthStep.main && ContactsBridge.editor-open: ContactEditor {
-        width: root.width;
-        height: root.height;
     }
 
     if AuthBridge.step == AuthStep.main && ContactsBridge.picker-open: LinkPicker {

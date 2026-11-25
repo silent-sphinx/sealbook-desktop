@@ -1,0 +1,416 @@
+import { Theme } from "../theme.slint";
+import { ContactsBridge } from "../globals/contacts.slint";
+import { ChannelRow, WorkRow, AddressRow, DateRow, SocialRow } from "../models.slint";
+import { Icon } from "icon.slint";
+import { IconButton } from "icon-button.slint";
+import { SectionHeader } from "section-header.slint";
+import { InlineText } from "inline-text.slint";
+import { InlineAdd } from "inline-add.slint";
+
+// The kind of an entry (HOME, WORK). A click steps to the next kind.
+export component KindChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> editable;
+    callback clicked();
+
+    width: label.preferred-width + 12px;
+    height: 22px;
+    border-radius: Theme.radius-md;
+    background: root.editable && touch.has-hover ? Theme.hover : transparent;
+
+    label := Text {
+        text: root.text.to-uppercase();
+        color: root.editable && touch.has-hover ? Theme.text : Theme.mute.with-alpha(0.7);
+        font-size: Theme.text-2xs;
+        letter-spacing: 0.6px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: root.editable ? pointer : default;
+        clicked => {
+            if root.editable {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// One entry's frame: a leading icon, the fields as children, and a remove button.
+export component RowFrame inherits Rectangle {
+    in property <image> icon;
+    in property <bool> editable;
+    callback remove();
+
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: 12px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 4px;
+        VerticalLayout {
+            padding-top: 8px;
+            alignment: start;
+            Icon {
+                source: root.icon;
+                tint: Theme.mute.with-alpha(0.6);
+            }
+        }
+        @children
+        if root.editable: VerticalLayout {
+            padding-top: 4px;
+            alignment: start;
+            IconButton {
+                icon: @image-url("../../assets/icons/close.svg");
+                size: 24px;
+                icon-size: 12px;
+                tint: Theme.mute.with-alpha(0.5);
+                clicked => {
+                    root.remove();
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.line-soft;
+    }
+}
+
+component ChannelList inherits VerticalLayout {
+    in property <[ChannelRow]> rows;
+    in property <string> section;
+    in property <image> icon;
+    in property <string> placeholder;
+    in property <bool> editable;
+
+    for row[index] in root.rows: RowFrame {
+        icon: root.icon;
+        editable: root.editable;
+        remove => {
+            ContactsBridge.remove-entry(root.section, index);
+        }
+        InlineText {
+            horizontal-stretch: 1;
+            value: row.value;
+            placeholder: root.placeholder;
+            editable: root.editable;
+            committed(text) => {
+                ContactsBridge.edit-entry(root.section, index, "value", text);
+            }
+        }
+        VerticalLayout {
+            padding-top: 5px;
+            alignment: start;
+            KindChip {
+                text: row.label;
+                editable: root.editable;
+                clicked => {
+                    ContactsBridge.cycle-kind(root.section, index);
+                }
+            }
+        }
+    }
+}
+
+export component Block inherits VerticalLayout {
+    in property <string> title;
+    in property <bool> shown: true;
+
+    if root.shown: SectionHeader {
+        title: root.title;
+    }
+    @children
+}
+
+// The left column: what to call them, how to reach them, where they work.
+export component ContactLeftColumn inherits VerticalLayout {
+    in property <bool> editable;
+    alignment: start;
+
+    Block {
+        title: "About";
+        shown: root.editable || ContactsBridge.detail.nickname != "" || ContactsBridge.detail.pronouns != "";
+        for field[index] in [
+            { label: "Nickname", field: "nickname", placeholder: "Nickname" },
+            { label: "Pronouns", field: "pronouns", placeholder: "e.g. she/her" },
+        ]: Rectangle {
+            property <string> current: field.field == "nickname" ? ContactsBridge.detail.nickname : ContactsBridge.detail.pronouns;
+            height: root.editable || self.current != "" ? 40px : 0px;
+            visible: root.editable || self.current != "";
+            clip: true;
+            HorizontalLayout {
+                padding-left: Theme.gutter;
+                padding-right: Theme.gutter - 8px;
+                padding-top: 4px;
+                padding-bottom: 4px;
+                spacing: 4px;
+                Text {
+                    width: 72px;
+                    text: field.label;
+                    color: Theme.mute;
+                    font-size: Theme.text-xs;
+                    vertical-alignment: center;
+                }
+                InlineText {
+                    horizontal-stretch: 1;
+                    value: field.field == "nickname" ? ContactsBridge.detail.nickname : ContactsBridge.detail.pronouns;
+                    placeholder: field.placeholder;
+                    editable: root.editable;
+                    committed(text) => {
+                        ContactsBridge.edit-text(field.field, text);
+                    }
+                }
+            }
+        }
+    }
+
+    Block {
+        title: "Contact";
+        shown: root.editable || ContactsBridge.emails.length > 0 || ContactsBridge.phones.length > 0;
+        ChannelList {
+            rows: ContactsBridge.emails;
+            section: "email";
+            icon: @image-url("../../assets/icons/mail.svg");
+            placeholder: "name@example.com";
+            editable: root.editable;
+        }
+        if root.editable: InlineAdd {
+            label: "Add email";
+            first-placeholder: "name@example.com";
+            submitted(first, second) => {
+                ContactsBridge.add-entry("email", first, second);
+            }
+        }
+        ChannelList {
+            rows: ContactsBridge.phones;
+            section: "phone";
+            icon: @image-url("../../assets/icons/phone.svg");
+            placeholder: "Phone number";
+            editable: root.editable;
+        }
+        if root.editable: InlineAdd {
+            label: "Add phone";
+            first-placeholder: "Phone number";
+            submitted(first, second) => {
+                ContactsBridge.add-entry("phone", first, second);
+            }
+        }
+    }
+
+    Block {
+        title: "Workplace";
+        shown: root.editable || ContactsBridge.work.length > 0;
+        for row[index] in ContactsBridge.work: RowFrame {
+            icon: @image-url("../../assets/icons/briefcase.svg");
+            editable: root.editable;
+            remove => {
+                ContactsBridge.remove-entry("work", index);
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                InlineText {
+                    value: row.organisation;
+                    placeholder: "Organisation";
+                    editable: root.editable;
+                    committed(text) => {
+                        ContactsBridge.edit-entry("work", index, "organisation", text);
+                    }
+                }
+                InlineText {
+                    value: row.title;
+                    placeholder: "Job title";
+                    editable: root.editable;
+                    text-color: Theme.mute;
+                    font-size: Theme.text-xs;
+                    committed(text) => {
+                        ContactsBridge.edit-entry("work", index, "title", text);
+                    }
+                }
+            }
+        }
+        if root.editable: InlineAdd {
+            label: "Add workplace";
+            first-placeholder: "Organisation";
+            second-placeholder: "Job title";
+            submitted(first, second) => {
+                ContactsBridge.add-entry("work", first, second);
+            }
+        }
+    }
+}
+
+// The right column: where they live, the dates that matter, where to find them online.
+export component ContactRightColumn inherits VerticalLayout {
+    in property <bool> editable;
+    alignment: start;
+
+    Block {
+        title: "Addresses";
+        shown: root.editable || ContactsBridge.addresses.length > 0;
+        for row[index] in ContactsBridge.addresses: RowFrame {
+            icon: @image-url("../../assets/icons/home.svg");
+            editable: root.editable;
+            remove => {
+                ContactsBridge.remove-entry("address", index);
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                for line[slot] in [
+                    { field: "street1", placeholder: "Street" },
+                    { field: "street2", placeholder: "Street 2" },
+                    { field: "locality", placeholder: "Town or city" },
+                    { field: "region", placeholder: "Region" },
+                    { field: "postcode", placeholder: "Postcode" },
+                    { field: "country", placeholder: "Country" },
+                ]: InlineText {
+                    value: slot == 0 ? row.street1 : slot == 1 ? row.street2 : slot == 2 ? row.locality : slot == 3 ? row.region : slot == 4 ? row.postcode : row.country;
+                    placeholder: line.placeholder;
+                    editable: root.editable;
+                    // Empty lines of a read-only address are not worth a row.
+                    height: root.editable || self.value != "" ? 32px : 0px;
+                    visible: root.editable || self.value != "";
+                    committed(text) => {
+                        ContactsBridge.edit-entry("address", index, line.field, text);
+                    }
+                }
+            }
+            VerticalLayout {
+                padding-top: 5px;
+                alignment: start;
+                KindChip {
+                    text: row.label;
+                    editable: root.editable;
+                    clicked => {
+                        ContactsBridge.cycle-kind("address", index);
+                    }
+                }
+            }
+        }
+        if root.editable: InlineAdd {
+            label: "Add address";
+            first-placeholder: "Street";
+            submitted(first, second) => {
+                ContactsBridge.add-entry("address", first, second);
+            }
+        }
+    }
+
+    Block {
+        title: "Dates";
+        shown: root.editable || ContactsBridge.dates.length > 0;
+        for row[index] in ContactsBridge.dates: RowFrame {
+            icon: @image-url("../../assets/icons/calendar.svg");
+            editable: root.editable;
+            remove => {
+                ContactsBridge.remove-entry("date", index);
+            }
+            VerticalLayout {
+                padding-top: 5px;
+                alignment: start;
+                KindChip {
+                    text: row.custom ? "Custom" : row.label;
+                    editable: root.editable;
+                    clicked => {
+                        ContactsBridge.cycle-kind("date", index);
+                    }
+                }
+            }
+            if row.custom: InlineText {
+                width: 110px;
+                value: row.label;
+                placeholder: "Label";
+                editable: root.editable;
+                committed(text) => {
+                    ContactsBridge.edit-entry("date", index, "label", text);
+                }
+            }
+            InlineText {
+                horizontal-stretch: 1;
+                value: row.value;
+                placeholder: "YYYY-MM-DD";
+                editable: root.editable;
+                committed(text) => {
+                    ContactsBridge.edit-entry("date", index, "value", text);
+                }
+            }
+        }
+        if root.editable: InlineAdd {
+            label: "Add date";
+            first-placeholder: "Birthday, Anniversary or a label";
+            second-placeholder: "YYYY-MM-DD";
+            submitted(first, second) => {
+                ContactsBridge.add-entry("date", first, second);
+            }
+        }
+    }
+
+    Block {
+        title: "Social";
+        shown: root.editable || ContactsBridge.socials.length > 0;
+        for row[index] in ContactsBridge.socials: RowFrame {
+            icon: @image-url("../../assets/icons/link.svg");
+            editable: root.editable;
+            remove => {
+                ContactsBridge.remove-entry("social", index);
+            }
+            InlineText {
+                width: 110px;
+                value: row.platform;
+                placeholder: "Platform";
+                editable: root.editable;
+                text-color: Theme.mute;
+                committed(text) => {
+                    ContactsBridge.edit-entry("social", index, "platform", text);
+                }
+            }
+            InlineText {
+                horizontal-stretch: 1;
+                value: row.handle;
+                placeholder: "Handle";
+                editable: root.editable;
+                committed(text) => {
+                    ContactsBridge.edit-entry("social", index, "handle", text);
+                }
+            }
+        }
+        if root.editable: InlineAdd {
+            label: "Add social";
+            first-placeholder: "Platform";
+            second-placeholder: "Handle";
+            submitted(first, second) => {
+                ContactsBridge.add-entry("social", first, second);
+            }
+        }
+    }
+}
+
+export component ContactNotes inherits VerticalLayout {
+    in property <bool> editable;
+
+    if root.editable || ContactsBridge.detail.notes != "": SectionHeader {
+        title: "Notes";
+    }
+    if root.editable || ContactsBridge.detail.notes != "": Rectangle {
+        height: notes.height + 16px;
+        notes := InlineText {
+            x: Theme.gutter - 8px;
+            y: 8px;
+            width: parent.width - Theme.gutter * 2 + 16px;
+            multiline: true;
+            value: ContactsBridge.detail.notes;
+            placeholder: "Add notes";
+            editable: root.editable;
+            committed(text) => {
+                ContactsBridge.edit-text("notes", text);
+            }
+        }
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.line-soft;
+        }
+    }
+}

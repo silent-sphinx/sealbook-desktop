@@ -108,7 +108,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let controller = if demo {
         ui.global::<AuthBridge>().set_step(AuthStep::Main);
         let state = ViewState {
-            view: View::Book(demo::START_BOOK.into()),
+            view: View::Contacts,
             selected: Some(demo::START_CONTACT.into()),
             ..ViewState::default()
         };
@@ -163,6 +163,7 @@ fn drive_plan() -> Option<app::drive::Plan> {
             "lifecycle" => app::drive::Mode::Lifecycle,
             "contacts" => app::drive::Mode::Contacts,
             "books" => app::drive::Mode::Books,
+            "inline" => app::drive::Mode::Inline,
             "settings" => app::drive::Mode::Settings,
             "linking" => app::drive::Mode::Linking,
             "write" => app::drive::Mode::Write,

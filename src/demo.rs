@@ -13,7 +13,7 @@ pub struct DemoData {
     pub books: Vec<CoreAddressBook>,
 }
 
-pub const START_BOOK: &str = "example-university";
+const START_BOOK: &str = "example-university";
 pub const START_CONTACT: &str = "owen-marsh";
 
 const CREATED: &str = "2026-09-29T15:21:00Z";

@@ -7,16 +7,17 @@
 use std::collections::HashSet;
 
 use sealbook_core::{
-    address_book_tone, default_address_book_id, ContactIndex, CoreAddressBook, CoreBookName,
-    CoreChannelKind, CoreContact, CoreContactChannel, CoreContactProfile, CoreContactSource,
-    DEFAULT_ADDRESS_BOOK_NAME,
+    address_book_tone, ContactIndex, CoreAddressBook, CoreBookName, CoreChannelKind, CoreContact,
+    CoreContactChannel, CoreContactDateKind, CoreContactProfile, CoreContactSource,
+    CoreFoodPolarity, DEFAULT_ADDRESS_BOOK_NAME,
 };
 
 use crate::display::{format_timestamp, initials, subtitle};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum View {
-    Book(String),
+    /// Every card in the address books that are switched on.
+    Contacts,
     ArchivedContacts,
     Trash,
 }
@@ -30,16 +31,19 @@ pub struct ViewState {
     pub checked: Vec<String>,
     /// The last card ticked, where a shift-click range starts.
     pub anchor: Option<String>,
+    /// Archived books switched on, kept on this device only: an archived book is off until asked for.
+    pub shown_archived: HashSet<String>,
 }
 
 impl Default for ViewState {
     fn default() -> Self {
         Self {
-            view: View::Book(default_address_book_id()),
+            view: View::Contacts,
             selected: None,
             search: String::new(),
             checked: Vec::new(),
             anchor: None,
+            shown_archived: HashSet::new(),
         }
     }
 }
@@ -134,10 +138,63 @@ pub struct ContactRowData {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChannelData {
-    /// "mail" or "phone".
-    pub icon: &'static str,
     pub value: String,
     pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkData {
+    pub organisation: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AddressData {
+    pub label: String,
+    /// Street, street 2, town or city, region, postcode, country, always six.
+    pub lines: [String; 6],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DateData {
+    pub label: String,
+    /// Only a custom date's label is typed; the stock ones are a kind to cycle.
+    pub custom: bool,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PetData {
+    pub name: String,
+    pub species: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelationshipData {
+    pub name: String,
+    pub kind: String,
+    pub start: String,
+    pub end: String,
+    pub current: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EventData {
+    pub title: String,
+    pub date: String,
+    pub description: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CustomData {
+    pub title: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SocialData {
+    pub platform: String,
+    pub handle: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,9 +217,26 @@ pub struct DetailData {
     pub trashed: bool,
     /// A trashed address book shown in the contacts' place; only the header applies.
     pub is_book: bool,
-    pub channels: Vec<ChannelData>,
-    pub organisation: Option<String>,
-    pub job_title: Option<String>,
+    /// The name as stored, which is what the header edits; `name` is what a list shows.
+    pub full_name: String,
+    pub nickname: String,
+    pub pronouns: String,
+    pub notes: String,
+    pub emails: Vec<ChannelData>,
+    pub phones: Vec<ChannelData>,
+    pub work: Vec<WorkData>,
+    pub addresses: Vec<AddressData>,
+    pub dates: Vec<DateData>,
+    pub socials: Vec<SocialData>,
+    pub how_we_met: String,
+    /// Interests and music carry no label; food's is "Like" or "Dislike".
+    pub interests: Vec<ChannelData>,
+    pub music: Vec<ChannelData>,
+    pub food: Vec<ChannelData>,
+    pub pets: Vec<PetData>,
+    pub relationships: Vec<RelationshipData>,
+    pub events: Vec<EventData>,
+    pub custom: Vec<CustomData>,
     pub family: Vec<LinkedData>,
     pub friends: Vec<LinkedData>,
     pub colleagues: Vec<LinkedData>,
@@ -200,6 +274,24 @@ fn plain_avatar(name: &str) -> AvatarData {
     }
 }
 
+fn plain_values(list: &[String]) -> Vec<ChannelData> {
+    list.iter()
+        .map(|value| ChannelData {
+            value: value.clone(),
+            label: String::new(),
+        })
+        .collect()
+}
+
+fn channel_data(list: &[CoreContactChannel]) -> Vec<ChannelData> {
+    list.iter()
+        .map(|channel| ChannelData {
+            value: channel.value.clone(),
+            label: channel_label(channel),
+        })
+        .collect()
+}
+
 fn channel_label(channel: &CoreContactChannel) -> String {
     match channel.kind {
         CoreChannelKind::Work => "Work".into(),
@@ -217,18 +309,47 @@ fn timestamp(stamp: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-fn book_rows<'a>(
-    books: impl Iterator<Item = &'a CoreAddressBook>,
-    view: &View,
-) -> (Vec<BookRow>, Vec<BookRow>) {
+/// The books whose cards the contact list leaves out: a live book switched off
+/// (the flag is stored on the book, so every device agrees) and an archived book
+/// not asked for on this device. A card whose book is gone is never hidden.
+pub fn hidden_books(books: &[&CoreAddressBook], state: &ViewState) -> HashSet<String> {
+    books
+        .iter()
+        .filter(|book| book.trashed_at.is_none())
+        .filter(|book| {
+            if book.archived {
+                !state.shown_archived.contains(&book.id)
+            } else {
+                book.hide_from_all
+            }
+        })
+        .map(|book| book.id.clone())
+        .collect()
+}
+
+/// The one book showing when exactly one is, which then names the list and is
+/// where a new card goes.
+pub fn sole_shown_book(books: &[&CoreAddressBook], state: &ViewState) -> Option<String> {
+    let hidden = hidden_books(books, state);
+    let mut shown = books
+        .iter()
+        .filter(|book| book.trashed_at.is_none() && !hidden.contains(&book.id));
+    match (shown.next(), shown.next()) {
+        (Some(book), None) => Some(book.id.clone()),
+        _ => None,
+    }
+}
+
+fn book_rows(books: &[&CoreAddressBook], state: &ViewState) -> (Vec<BookRow>, Vec<BookRow>) {
+    let hidden = hidden_books(books, state);
     let mut active = Vec::new();
     let mut archived = Vec::new();
-    for book in books.filter(|book| book.trashed_at.is_none()) {
+    for book in books.iter().filter(|book| book.trashed_at.is_none()) {
         let row = BookRow {
             id: book.id.clone(),
             name: book.name.clone(),
             tone: address_book_tone(&book.id, book.color.as_deref()),
-            selected: *view == View::Book(book.id.clone()),
+            selected: !hidden.contains(&book.id),
         };
         if book.archived {
             archived.push(row);
@@ -255,12 +376,6 @@ fn outside_trashed_books<'a>(
         .copied()
         .filter(|contact| !trashed.contains(contact.address_book_id.as_str()))
         .collect()
-}
-
-pub fn is_trashed_book(books: &[&CoreAddressBook], id: &str) -> bool {
-    books
-        .iter()
-        .any(|book| book.id == id && book.trashed_at.is_some())
 }
 
 /// The trashed books the trash lists, with how many cards went in with each,
@@ -318,9 +433,24 @@ fn book_detail(book: &CoreAddressBook, inside: usize) -> DetailData {
         archived: false,
         trashed: true,
         is_book: true,
-        channels: Vec::new(),
-        organisation: None,
-        job_title: None,
+        full_name: book.name.clone(),
+        nickname: String::new(),
+        pronouns: String::new(),
+        notes: String::new(),
+        emails: Vec::new(),
+        phones: Vec::new(),
+        work: Vec::new(),
+        addresses: Vec::new(),
+        dates: Vec::new(),
+        socials: Vec::new(),
+        how_we_met: String::new(),
+        interests: Vec::new(),
+        music: Vec::new(),
+        food: Vec::new(),
+        pets: Vec::new(),
+        relationships: Vec::new(),
+        events: Vec::new(),
+        custom: Vec::new(),
         family: Vec::new(),
         friends: Vec::new(),
         colleagues: Vec::new(),
@@ -340,14 +470,14 @@ pub fn view_of(contact: &CoreContact) -> View {
     } else if contact.archived {
         View::ArchivedContacts
     } else {
-        View::Book(contact.address_book_id.clone())
+        View::Contacts
     }
 }
 
-fn in_view(contact: &CoreContact, view: &View) -> bool {
+fn in_view(contact: &CoreContact, view: &View, hidden: &HashSet<String>) -> bool {
     match view {
-        View::Book(id) => {
-            contact.address_book_id == *id && !contact.archived && !is_trashed(contact)
+        View::Contacts => {
+            !hidden.contains(&contact.address_book_id) && !contact.archived && !is_trashed(contact)
         }
         View::ArchivedContacts => contact.archived && !is_trashed(contact),
         View::Trash => is_trashed(contact),
@@ -381,7 +511,7 @@ fn linked(
         .collect()
 }
 
-fn detail(
+pub fn detail(
     contact: &CoreContact,
     contacts: &[&CoreContact],
     books: &[&CoreAddressBook],
@@ -392,7 +522,6 @@ fn detail(
         .copied();
     let empty = CoreContactProfile::default();
     let profile = contact.profile.as_ref().unwrap_or(&empty);
-    let work = contact.work.first();
     let created = timestamp(contact.created_at.as_deref());
     let updated = timestamp(contact.updated_at.as_deref());
     DetailData {
@@ -411,21 +540,113 @@ fn detail(
         archived: contact.archived,
         trashed: is_trashed(contact),
         is_book: false,
-        channels: contact
-            .emails
+        full_name: contact.name.clone(),
+        nickname: contact.nickname.clone().unwrap_or_default(),
+        pronouns: contact.pronouns.clone().unwrap_or_default(),
+        notes: contact.notes.clone().unwrap_or_default(),
+        emails: channel_data(&contact.emails),
+        phones: channel_data(&contact.phones),
+        work: contact
+            .work
             .iter()
-            .map(|channel| ("mail", channel))
-            .chain(contact.phones.iter().map(|channel| ("phone", channel)))
-            .map(|(icon, channel)| ChannelData {
-                icon,
-                value: channel.value.clone(),
-                label: channel_label(channel),
+            .map(|work| WorkData {
+                organisation: work.organization.clone(),
+                title: work.title.clone().unwrap_or_default(),
             })
             .collect(),
-        organisation: work
-            .map(|work| work.organization.clone())
-            .filter(|text| !text.is_empty()),
-        job_title: work.and_then(|work| work.title.clone()),
+        addresses: contact
+            .addresses
+            .iter()
+            .map(|address| AddressData {
+                label: match address.kind {
+                    CoreChannelKind::Work => "Work".into(),
+                    CoreChannelKind::Custom => {
+                        address.label.clone().unwrap_or_else(|| "Other".into())
+                    }
+                    _ => "Home".into(),
+                },
+                lines: [
+                    &address.street1,
+                    &address.street2,
+                    &address.locality,
+                    &address.region,
+                    &address.postcode,
+                    &address.country,
+                ]
+                .map(|line| line.clone().unwrap_or_default()),
+            })
+            .collect(),
+        dates: contact
+            .dates
+            .iter()
+            .map(|date| DateData {
+                label: match date.kind {
+                    CoreContactDateKind::Birthday => "Birthday".into(),
+                    CoreContactDateKind::Anniversary => "Anniversary".into(),
+                    CoreContactDateKind::Custom => date.label.clone().unwrap_or_default(),
+                },
+                custom: date.kind == CoreContactDateKind::Custom,
+                value: date.date.clone(),
+            })
+            .collect(),
+        socials: contact
+            .socials
+            .iter()
+            .map(|social| SocialData {
+                platform: social.platform.clone(),
+                handle: social.handle.clone(),
+            })
+            .collect(),
+        how_we_met: profile.how_we_met.clone().unwrap_or_default(),
+        interests: plain_values(&profile.interests),
+        music: plain_values(&profile.music),
+        food: profile
+            .food
+            .iter()
+            .map(|food| ChannelData {
+                value: food.value.clone(),
+                label: match food.polarity {
+                    CoreFoodPolarity::Like => "Like".into(),
+                    CoreFoodPolarity::Dislike => "Dislike".into(),
+                },
+            })
+            .collect(),
+        pets: profile
+            .pets
+            .iter()
+            .map(|pet| PetData {
+                name: pet.name.clone(),
+                species: pet.species.clone().unwrap_or_default(),
+            })
+            .collect(),
+        relationships: profile
+            .relationships
+            .iter()
+            .map(|item| RelationshipData {
+                name: item.name.clone(),
+                kind: item.kind.clone(),
+                start: item.start.clone().unwrap_or_default(),
+                end: item.end.clone().unwrap_or_default(),
+                current: item.current,
+            })
+            .collect(),
+        events: profile
+            .timeline
+            .iter()
+            .map(|event| EventData {
+                title: event.title.clone(),
+                date: event.date.clone().unwrap_or_default(),
+                description: event.description.clone().unwrap_or_default(),
+            })
+            .collect(),
+        custom: profile
+            .custom
+            .iter()
+            .map(|item| CustomData {
+                title: item.title.clone(),
+                text: item.text.clone(),
+            })
+            .collect(),
         family: linked(&profile.family, contacts),
         friends: linked(&profile.friends, contacts),
         colleagues: linked(&profile.colleagues, contacts),
@@ -454,12 +675,24 @@ pub fn row(contact: &CoreContact, selected: bool, checked: bool) -> ContactRowDa
     }
 }
 
-fn title(view: &View, books: &[&CoreAddressBook]) -> String {
-    match view {
-        View::Book(id) => books.iter().find(|book| book.id == *id).map_or_else(
-            || DEFAULT_ADDRESS_BOOK_NAME.to_string(),
-            |book| book.name.clone(),
-        ),
+fn title(books: &[&CoreAddressBook], state: &ViewState) -> String {
+    match state.view {
+        View::Contacts => {
+            let hidden = hidden_books(books, state);
+            let live_off = books
+                .iter()
+                .any(|book| book.trashed_at.is_none() && !book.archived && book.hide_from_all);
+            let shown: Vec<&&CoreAddressBook> = books
+                .iter()
+                .filter(|book| book.trashed_at.is_none() && !hidden.contains(&book.id))
+                .collect();
+            match shown.as_slice() {
+                _ if !live_off && state.shown_archived.is_empty() => "All contacts".into(),
+                [] => "No address books shown".into(),
+                [only] => only.name.clone(),
+                many => format!("{} address books", many.len()),
+            }
+        }
         View::ArchivedContacts => "Archived Contacts".into(),
         View::Trash => "Trash".into(),
     }
@@ -470,7 +703,7 @@ fn empty_text(state: &ViewState) -> &'static str {
         return "No contacts match your search";
     }
     match state.view {
-        View::Book(_) => "No contacts in this address book",
+        View::Contacts => "No contacts in the address books shown",
         View::ArchivedContacts => "No archived contacts",
         View::Trash => "Trash is empty",
     }
@@ -511,10 +744,11 @@ fn listed<'a>(
     books: &[&CoreAddressBook],
     state: &ViewState,
 ) -> Vec<&'a CoreContact> {
+    let hidden = hidden_books(books, state);
     let shown: Vec<&CoreContact> = contacts
         .iter()
         .copied()
-        .filter(|contact| in_view(contact, &state.view))
+        .filter(|contact| in_view(contact, &state.view, &hidden))
         .collect();
     ordered_ids(&shown, books, &state.search)
         .iter()
@@ -543,7 +777,7 @@ pub fn listed_ids(
 }
 
 pub fn build(all: &[&CoreContact], books: &[&CoreAddressBook], state: &ViewState) -> Snapshot {
-    let (active_books, archived_books) = book_rows(books.iter().copied(), &state.view);
+    let (active_books, archived_books) = book_rows(books, state);
     let contacts = &outside_trashed_books(all, books)[..];
     let in_trash = if state.view == View::Trash {
         trashed_books(books, all, &state.search)
@@ -552,7 +786,7 @@ pub fn build(all: &[&CoreContact], books: &[&CoreAddressBook], state: &ViewState
     };
     let archived_count = contacts
         .iter()
-        .filter(|contact| in_view(contact, &View::ArchivedContacts))
+        .filter(|contact| in_view(contact, &View::ArchivedContacts, &HashSet::new()))
         .count();
 
     let rows: Vec<ContactRowData> = in_trash
@@ -589,7 +823,7 @@ pub fn build(all: &[&CoreContact], books: &[&CoreAddressBook], state: &ViewState
         archived_count,
         archived_active: state.view == View::ArchivedContacts,
         trash_active: state.view == View::Trash,
-        title: title(&state.view, books),
+        title: title(books, state),
         empty_text: empty_text(state),
         checked_count: rows.iter().filter(|row| row.checked).count(),
         rows,
@@ -632,6 +866,14 @@ mod tests {
     }
 
     impl Vault {
+        /// Only `id` among the live books left switched on.
+        fn showing(mut self, id: &str) -> Self {
+            for book in self.books.iter_mut().filter(|book| !book.archived) {
+                book.hide_from_all = book.id != id;
+            }
+            self
+        }
+
         fn snapshot(&self, state: &ViewState) -> Snapshot {
             let contacts: Vec<&CoreContact> = self.contacts.iter().collect();
             let books: Vec<&CoreAddressBook> = self.books.iter().collect();
@@ -681,20 +923,71 @@ mod tests {
 
     #[test]
     fn a_book_lists_its_live_cards_by_name_ignoring_case() {
-        let snapshot = vault().snapshot(&state(View::Book("work".into())));
+        let snapshot = vault().showing("work").snapshot(&state(View::Contacts));
         assert_eq!(ids(&snapshot), ["amy", "zed"]);
         assert_eq!(snapshot.title, "Work");
     }
 
     #[test]
-    fn only_a_trashed_book_is_reported_as_trashed() {
-        let live = book("club", "Club", false);
-        let mut gone = book("gone", "Gone", false);
-        gone.trashed_at = Some("2026-11-01T00:00:00Z".into());
-        let books = [&live, &gone];
-        assert!(!is_trashed_book(&books, "club"));
-        assert!(is_trashed_book(&books, "gone"));
-        assert!(!is_trashed_book(&books, "missing"));
+    fn several_books_can_show_at_once() {
+        let all = vault().snapshot(&state(View::Contacts));
+        assert_eq!(ids(&all), ["amy", "sam", "zed"]);
+        assert_eq!(all.title, "All contacts");
+        assert!(all.books.iter().all(|book| book.selected));
+        assert!(!all.archived_books[0].selected);
+
+        let mut two = vault();
+        two.books.push(book("club", "Club", false));
+        two.contacts
+            .push(card("pat", "Pat Lane", "club", json!({})));
+        two.books[1].hide_from_all = true;
+        let snapshot = two.snapshot(&state(View::Contacts));
+        assert_eq!(ids(&snapshot), ["amy", "pat", "zed"]);
+        assert_eq!(snapshot.title, "2 address books");
+        assert!(!snapshot.books[1].selected);
+    }
+
+    #[test]
+    fn no_books_showing_says_so() {
+        let mut none = vault();
+        for book in none.books.iter_mut() {
+            book.hide_from_all = true;
+        }
+        let snapshot = none.snapshot(&state(View::Contacts));
+        assert!(snapshot.rows.is_empty());
+        assert_eq!(snapshot.title, "No address books shown");
+    }
+
+    #[test]
+    fn an_archived_book_shows_only_once_asked_for_on_this_device() {
+        let mut vault = vault();
+        vault
+            .contacts
+            .push(card("ola", "Ola Dane", "old", json!({})));
+        let mut asked = state(View::Contacts);
+        assert!(!ids(&vault.snapshot(&asked)).contains(&"ola"));
+        asked.shown_archived.insert("old".into());
+        let snapshot = vault.snapshot(&asked);
+        assert!(ids(&snapshot).contains(&"ola"));
+        assert!(snapshot.archived_books[0].selected);
+        assert_eq!(snapshot.title, "3 address books");
+    }
+
+    #[test]
+    fn a_card_whose_book_is_gone_is_never_hidden_and_a_sole_book_is_found() {
+        let mut vault = vault();
+        vault
+            .contacts
+            .push(card("lost", "Lou Lost", "vanished", json!({})));
+        assert!(ids(&vault.snapshot(&state(View::Contacts))).contains(&"lost"));
+        let all: Vec<&CoreAddressBook> = vault.books.iter().collect();
+        assert_eq!(sole_shown_book(&all, &state(View::Contacts)), None);
+        let one = vault.showing("home");
+        let books: Vec<&CoreAddressBook> = one.books.iter().collect();
+        assert_eq!(
+            sole_shown_book(&books, &state(View::Contacts)).as_deref(),
+            Some("home")
+        );
     }
 
     #[test]
@@ -746,10 +1039,14 @@ mod tests {
         let archived = vault.snapshot(&state(View::ArchivedContacts));
         assert_eq!(ids(&archived), ["kit"]);
         assert_eq!(archived.archived_count, 1);
-        assert!(vault
-            .snapshot(&state(View::Book("club".into())))
-            .rows
-            .is_empty());
+        assert!(Vault {
+            contacts: vault.contacts.clone(),
+            books: vault.books.clone(),
+        }
+        .showing("club")
+        .snapshot(&state(View::Contacts))
+        .rows
+        .is_empty());
         let (all, books): (Vec<&CoreContact>, Vec<&CoreAddressBook>) = (
             vault.contacts.iter().collect(),
             vault.books.iter().collect(),
@@ -766,7 +1063,7 @@ mod tests {
         let detail = vault.snapshot(&on_book).detail.expect("detail");
         assert!(detail.is_book && detail.trashed);
         assert_eq!(detail.name, "Book Club");
-        assert!(detail.channels.is_empty());
+        assert!(detail.emails.is_empty() && detail.phones.is_empty());
         let mut on_card = state(View::Trash);
         on_card.selected = Some("chris".into());
         assert!(!vault.snapshot(&on_card).detail.expect("detail").is_book);
@@ -776,7 +1073,7 @@ mod tests {
     fn a_link_opens_in_the_list_that_holds_the_card() {
         let vault = vault();
         let view = |id: &str| view_of(vault.contacts.iter().find(|c| c.id == id).unwrap());
-        assert_eq!(view("zed"), View::Book("work".into()));
+        assert_eq!(view("zed"), View::Contacts);
         assert_eq!(view("kit"), View::ArchivedContacts);
         assert_eq!(view("chris"), View::Trash);
     }
@@ -793,7 +1090,7 @@ mod tests {
 
     #[test]
     fn archived_books_are_listed_apart() {
-        let snapshot = vault().snapshot(&state(View::Book("home".into())));
+        let snapshot = vault().showing("home").snapshot(&state(View::Contacts));
         assert_eq!(snapshot.books.len(), 2);
         assert_eq!(snapshot.archived_books[0].id, "old");
         assert!(
@@ -804,20 +1101,21 @@ mod tests {
                 .unwrap()
                 .selected
         );
-    }
-
-    #[test]
-    fn a_book_that_is_not_in_the_vault_is_titled_as_the_default() {
-        let snapshot = vault().snapshot(&state(View::Book("gone".into())));
-        assert_eq!(snapshot.title, "Default Address Book");
-        assert!(snapshot.rows.is_empty());
+        assert!(
+            !snapshot
+                .books
+                .iter()
+                .find(|book| book.id == "work")
+                .unwrap()
+                .selected
+        );
     }
 
     #[test]
     fn changing_view_clears_the_open_card_only_when_it_changes() {
-        let mut state = state(View::Book("work".into()));
+        let mut state = state(View::Contacts);
         state.selected = Some("amy".into());
-        state.select_view(View::Book("work".into()));
+        state.select_view(View::Contacts);
         assert_eq!(state.selected.as_deref(), Some("amy"));
         state.select_view(View::Trash);
         assert_eq!(state.selected, None);
@@ -826,7 +1124,7 @@ mod tests {
     #[test]
     fn search_finds_by_name_and_says_when_nothing_matches() {
         let vault = vault();
-        let mut state = state(View::Book("work".into()));
+        let mut state = state(View::Contacts);
         state.search = "  ROW ".into();
         assert_eq!(ids(&vault.snapshot(&state)), ["amy"]);
         state.search = "nobody".into();
@@ -838,7 +1136,7 @@ mod tests {
     #[test]
     fn the_open_card_is_marked_and_detailed() {
         let vault = vault();
-        let mut state = state(View::Book("work".into()));
+        let mut state = state(View::Contacts);
         state.selected = Some("amy".into());
         let snapshot = vault.snapshot(&state);
         assert!(snapshot.rows[0].selected);
@@ -846,7 +1144,7 @@ mod tests {
         let detail = snapshot.detail.unwrap();
         assert_eq!(detail.name, "amy rowe");
         assert_eq!(detail.book_name, "Work");
-        assert_eq!(detail.channels[0].icon, "mail");
+        assert_eq!(detail.emails[0].value, "amy@example.org");
         assert_eq!(snapshot.rows[0].subtitle, "amy@example.org");
     }
 
@@ -862,7 +1160,7 @@ mod tests {
                 {"name": "Someone Else"}
             ]}}),
         );
-        let mut state = state(View::Book("work".into()));
+        let mut state = state(View::Contacts);
         state.selected = Some("zed".into());
         let detail = vault.snapshot(&state).detail.unwrap();
         assert_eq!(detail.colleagues.len(), 2);
@@ -877,7 +1175,7 @@ mod tests {
         let mut vault = vault();
         vault.contacts[0].created_at = Some("2026-09-29T15:21:00Z".into());
         vault.contacts[0].updated_at = Some("2026-09-29T15:21:00Z".into());
-        let mut state = state(View::Book("work".into()));
+        let mut state = state(View::Contacts);
         state.selected = Some("zed".into());
         let detail = vault.snapshot(&state).detail.unwrap();
         assert_eq!(detail.created, "29 Sept 2026, 15:21");
@@ -939,7 +1237,7 @@ mod tests {
     #[test]
     fn ticked_cards_are_marked_and_counted() {
         let vault = vault();
-        let mut state = state(View::Book("work".into()));
+        let mut state = state(View::Contacts);
         let first = vault.snapshot(&state).rows[0].id.clone();
         state.toggle_checked(&first);
         let snapshot = vault.snapshot(&state);

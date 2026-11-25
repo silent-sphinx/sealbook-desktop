@@ -8,6 +8,22 @@ use std::rc::Rc;
 
 use slint::{Model, ModelRc, VecModel};
 
+/// Makes `model` hold `next` by position: a row whose data changed is set in
+/// place and rows are added or dropped at the end only. For short lists the
+/// user is typing into, where each row's element has to survive an edit.
+pub fn sync_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, next: Vec<T>) {
+    while model.row_count() > next.len() {
+        model.remove(model.row_count() - 1);
+    }
+    for (index, row) in next.into_iter().enumerate() {
+        match model.row_data(index) {
+            Some(current) if current == row => {}
+            Some(_) => model.set_row_data(index, row),
+            None => model.push(row),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 enum Op<T> {
     Set(usize, T),
@@ -131,6 +147,17 @@ impl<T: Clone + PartialEq + 'static, K: Eq + Hash> KeyedModel<T, K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn synced_rows_change_in_place_and_grow_or_shrink_at_the_end() {
+        let model = Rc::new(VecModel::from(vec![1, 2, 3]));
+        sync_rows(&model, vec![1, 9, 3, 4]);
+        assert_eq!(model.iter().collect::<Vec<_>>(), [1, 9, 3, 4]);
+        sync_rows(&model, vec![9, 3]);
+        assert_eq!(model.iter().collect::<Vec<_>>(), [9, 3]);
+        sync_rows(&model, vec![]);
+        assert_eq!(model.row_count(), 0);
+    }
 
     type Row = (&'static str, u32);
 
