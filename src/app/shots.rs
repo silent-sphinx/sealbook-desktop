@@ -11,7 +11,7 @@ use super::controller::Shared;
 use super::theme;
 use crate::AppWindow;
 
-fn save(ui: &AppWindow, dir: &Path, name: &str) -> Result<(), String> {
+pub(super) fn save(ui: &AppWindow, dir: &Path, name: &str) -> Result<(), String> {
     let buffer = ui
         .window()
         .take_snapshot()

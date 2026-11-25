@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use sealbook_core::{contact_parse, contact_write, CoreContact, CorePayloadKind};
-use sealbook_vault::{VaultEvent, VaultHandle, VaultModel};
+use sealbook_vault::{EventSink, VaultEvent, VaultHandle, VaultModel};
 use slint::ComponentHandle;
 
 use crate::contacts::bridge::ContactsView;
@@ -176,4 +176,24 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
         Some(relation) => shared.borrow_mut().unlink(relation, &id),
         None => eprintln!("unlink: unknown relationship kind {kind:?}"),
     });
+}
+
+thread_local! {
+    static CURRENT: RefCell<Option<Shared>> = const { RefCell::new(None) };
+}
+
+pub fn install(controller: &Shared) {
+    CURRENT.with(|slot| *slot.borrow_mut() = Some(Rc::clone(controller)));
+}
+
+pub fn event_sink() -> EventSink {
+    Arc::new(|event| {
+        let _ = slint::invoke_from_event_loop(move || {
+            CURRENT.with(|slot| {
+                if let Some(controller) = slot.borrow().as_ref() {
+                    controller.borrow_mut().on_vault_event(event);
+                }
+            });
+        });
+    })
 }

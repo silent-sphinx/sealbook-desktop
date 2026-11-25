@@ -2,6 +2,8 @@ import "../assets/fonts/Inter-VariableFont.ttf";
 import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { ContactsBridge } from "globals/contacts.slint";
+import { AuthBridge, AuthStep } from "globals/auth.slint";
+import { AuthScreen } from "screens/auth-screen.slint";
 import { NavRail } from "components/nav-rail.slint";
 import { Sidebar } from "components/sidebar.slint";
 import { TopBar } from "components/top-bar.slint";
@@ -12,6 +14,7 @@ import { DetailPanel } from "components/detail-panel.slint";
 export { Palette }
 export { Theme } from "theme.slint";
 export { ContactsBridge } from "globals/contacts.slint";
+export { AuthBridge, AuthStep } from "globals/auth.slint";
 export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData } from "models.slint";
 
 export component AppWindow inherits Window {
@@ -32,7 +35,12 @@ export component AppWindow inherits Window {
     // Only the drag reads this, so it can follow the window width without feeding back into the layout.
     property <length> max-list-width: max(Theme.list-min-width, root.width - Theme.rail-width - (root.sidebar-open ? Theme.sidebar-width : 0px) - 7px - Theme.detail-min-width);
 
-    HorizontalLayout {
+    if AuthBridge.step != AuthStep.main: AuthScreen {
+        width: root.width;
+        height: root.height;
+    }
+
+    if AuthBridge.step == AuthStep.main: HorizontalLayout {
         NavRail {
             account-initial: root.account-initial;
         }

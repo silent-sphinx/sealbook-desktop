@@ -1,0 +1,20 @@
+export enum AuthStep { signin, register, phrase, check, main }
+
+// Signing in and creating an account. The host owns every decision; this carries what to show and what was asked.
+export global AuthBridge {
+    in-out property <AuthStep> step: AuthStep.signin;
+    in property <bool> busy;
+    in property <string> error;
+    // Prefill from the accounts already on this device.
+    in property <string> server-hint;
+    in property <string> username-hint;
+    // The new recovery phrase, one "n. word" per entry, and which words the check asks for.
+    in property <[string]> phrase-words;
+    in property <[string]> check-labels;
+
+    callback sign-in(string, string, string);
+    callback register(string, string, string, string);
+    callback phrase-saved();
+    callback confirm-words(string, string, string);
+    callback show-phrase-again();
+}

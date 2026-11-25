@@ -1,0 +1,31 @@
+import { Theme } from "../theme.slint";
+
+// A full-width button for forms: filled with the accent, or plain text when secondary.
+export component FormButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> secondary;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    height: 36px;
+    border-radius: Theme.radius-lg;
+    opacity: root.enabled ? 1.0 : 0.5;
+    background: root.secondary ? (touch.has-hover && root.enabled ? Theme.hover : transparent) : (touch.pressed ? Theme.accent-dim : touch.has-hover ? Theme.accent.brighter(0.08) : Theme.accent);
+
+    Text {
+        text: root.text;
+        color: root.secondary ? Theme.text : Theme.on-accent;
+        font-size: Theme.text-sm;
+        font-weight: Theme.weight-semibold;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}

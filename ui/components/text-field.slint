@@ -1,0 +1,59 @@
+import { Theme } from "../theme.slint";
+
+// A labelled single-line field. std-widgets LineEdit can't take custom colours, so this wraps TextInput.
+export component TextField inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <bool> password;
+    in property <bool> enabled: true;
+    in-out property <string> text <=> input.text;
+    callback accepted();
+    callback edited(string);
+
+    spacing: 6px;
+
+    Text {
+        text: root.label;
+        color: Theme.mute;
+        font-size: Theme.text-xs;
+        font-weight: Theme.weight-medium;
+    }
+
+    Rectangle {
+        height: 36px;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.accent-dim : Theme.line-light;
+        background: Theme.bg;
+
+        Text {
+            x: 12px;
+            width: parent.width - 24px;
+            visible: input.text == "";
+            text: root.placeholder;
+            color: Theme.faint;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+        }
+
+        input := TextInput {
+            x: 12px;
+            width: parent.width - 24px;
+            height: parent.height;
+            enabled: root.enabled;
+            input-type: root.password ? InputType.password : InputType.text;
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+            single-line: true;
+            selection-background-color: Theme.accent-soft;
+            selection-foreground-color: Theme.text;
+            accepted => {
+                root.accepted();
+            }
+            edited => {
+                root.edited(self.text);
+            }
+        }
+    }
+}

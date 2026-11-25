@@ -1,0 +1,240 @@
+import { Theme } from "../theme.slint";
+import { AuthBridge, AuthStep } from "../globals/auth.slint";
+import { TextField } from "../components/text-field.slint";
+import { FormButton } from "../components/form-button.slint";
+
+export component AuthScreen inherits Rectangle {
+    background: Theme.bg;
+
+    in-out property <string> server: AuthBridge.server-hint;
+    in-out property <string> username: AuthBridge.username-hint;
+    in-out property <string> password;
+    in-out property <string> confirm;
+    in-out property <string> word-a;
+    in-out property <string> word-b;
+    in-out property <string> word-c;
+
+    function submit() {
+        if AuthBridge.busy {
+            return;
+        }
+        if AuthBridge.step == AuthStep.signin {
+            AuthBridge.sign-in(root.server, root.username, root.password);
+        } else if AuthBridge.step == AuthStep.register {
+            AuthBridge.register(root.server, root.username, root.password, root.confirm);
+        } else if AuthBridge.step == AuthStep.check {
+            AuthBridge.confirm-words(root.word-a, root.word-b, root.word-c);
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+
+        HorizontalLayout {
+            alignment: center;
+
+            VerticalLayout {
+                width: 400px;
+                spacing: 16px;
+
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 10px;
+                    Image {
+                        source: @image-url("../../assets/logo.png");
+                        width: 28px;
+                        height: 28px;
+                        colorize: Theme.text;
+                    }
+                    Text {
+                        text: "Sealbook";
+                        color: Theme.text;
+                        font-size: Theme.text-xl;
+                        font-weight: Theme.weight-semibold;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if AuthBridge.step == AuthStep.signin || AuthBridge.step == AuthStep.register: VerticalLayout {
+                    spacing: 14px;
+                    Text {
+                        text: AuthBridge.step == AuthStep.signin ? "Sign in" : "Create an account";
+                        color: Theme.text;
+                        font-size: Theme.text-base;
+                        font-weight: Theme.weight-semibold;
+                        horizontal-alignment: center;
+                    }
+                    TextField {
+                        label: "Server";
+                        placeholder: "https://sealbook.example.com";
+                        text <=> root.server;
+                        enabled: !AuthBridge.busy;
+                    }
+                    TextField {
+                        label: "Username";
+                        text <=> root.username;
+                        enabled: !AuthBridge.busy;
+                    }
+                    TextField {
+                        label: "Password";
+                        password: true;
+                        text <=> root.password;
+                        enabled: !AuthBridge.busy;
+                        accepted => {
+                            root.submit();
+                        }
+                    }
+                    if AuthBridge.step == AuthStep.register: TextField {
+                        label: "Confirm password";
+                        password: true;
+                        text <=> root.confirm;
+                        enabled: !AuthBridge.busy;
+                        accepted => {
+                            root.submit();
+                        }
+                    }
+                }
+
+                if AuthBridge.step == AuthStep.phrase: VerticalLayout {
+                    spacing: 14px;
+                    Text {
+                        text: "Your recovery phrase";
+                        color: Theme.text;
+                        font-size: Theme.text-base;
+                        font-weight: Theme.weight-semibold;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "Write these 24 words down, in order. They are the only way back into your account if you forget your password, and they are shown once.";
+                        color: Theme.mute;
+                        font-size: Theme.text-sm;
+                        wrap: word-wrap;
+                    }
+                    Rectangle {
+                        height: 6 * 30px + 24px;
+                        border-radius: Theme.radius-lg;
+                        border-width: 1px;
+                        border-color: Theme.line;
+                        background: Theme.surface;
+                        for word[index] in AuthBridge.phrase-words: Text {
+                            x: 12px + mod(index, 4) * ((parent.width - 24px) / 4);
+                            y: 12px + floor(index / 4) * 30px;
+                            width: (parent.width - 24px) / 4;
+                            height: 30px;
+                            text: word;
+                            color: Theme.text;
+                            font-size: Theme.text-sm;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+
+                if AuthBridge.step == AuthStep.check: VerticalLayout {
+                    spacing: 14px;
+                    Text {
+                        text: "Check your copy";
+                        color: Theme.text;
+                        font-size: Theme.text-base;
+                        font-weight: Theme.weight-semibold;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "Type these words from the phrase you wrote down.";
+                        color: Theme.mute;
+                        font-size: Theme.text-sm;
+                        wrap: word-wrap;
+                    }
+                    TextField {
+                        label: AuthBridge.check-labels[0];
+                        text <=> root.word-a;
+                        enabled: !AuthBridge.busy;
+                    }
+                    TextField {
+                        label: AuthBridge.check-labels[1];
+                        text <=> root.word-b;
+                        enabled: !AuthBridge.busy;
+                    }
+                    TextField {
+                        label: AuthBridge.check-labels[2];
+                        text <=> root.word-c;
+                        enabled: !AuthBridge.busy;
+                        accepted => {
+                            root.submit();
+                        }
+                    }
+                }
+
+                if AuthBridge.error != "": Text {
+                    text: AuthBridge.error;
+                    color: Theme.danger;
+                    font-size: Theme.text-sm;
+                    wrap: word-wrap;
+                }
+
+                if AuthBridge.step == AuthStep.signin: VerticalLayout {
+                    spacing: 6px;
+                    FormButton {
+                        text: AuthBridge.busy ? "Signing in..." : "Sign in";
+                        enabled: !AuthBridge.busy;
+                        clicked => {
+                            root.submit();
+                        }
+                    }
+                    FormButton {
+                        text: "Create an account";
+                        secondary: true;
+                        enabled: !AuthBridge.busy;
+                        clicked => {
+                            AuthBridge.step = AuthStep.register;
+                        }
+                    }
+                }
+
+                if AuthBridge.step == AuthStep.register: VerticalLayout {
+                    spacing: 6px;
+                    FormButton {
+                        text: AuthBridge.busy ? "Creating..." : "Create account";
+                        enabled: !AuthBridge.busy;
+                        clicked => {
+                            root.submit();
+                        }
+                    }
+                    FormButton {
+                        text: "Back to sign in";
+                        secondary: true;
+                        enabled: !AuthBridge.busy;
+                        clicked => {
+                            AuthBridge.step = AuthStep.signin;
+                        }
+                    }
+                }
+
+                if AuthBridge.step == AuthStep.phrase: FormButton {
+                    text: "I have written it down";
+                    clicked => {
+                        AuthBridge.phrase-saved();
+                    }
+                }
+
+                if AuthBridge.step == AuthStep.check: VerticalLayout {
+                    spacing: 6px;
+                    FormButton {
+                        text: AuthBridge.busy ? "Checking..." : "Continue";
+                        enabled: !AuthBridge.busy;
+                        clicked => {
+                            root.submit();
+                        }
+                    }
+                    FormButton {
+                        text: "Show the phrase again";
+                        secondary: true;
+                        enabled: !AuthBridge.busy;
+                        clicked => {
+                            AuthBridge.show-phrase-again();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

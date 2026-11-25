@@ -1,4 +1,5 @@
 mod app;
+mod auth;
 mod contacts;
 mod demo;
 mod display;
@@ -6,14 +7,40 @@ mod display;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use app::controller::{self, Controller, Source};
 use app::theme::{self, ThemeMode};
 use contacts::model::{View, ViewState};
+use sealbook_core::CoreDeviceKind;
+use sealbook_vault::{store, Timing, VaultConfig, VaultHandle, VaultModel};
 
 slint::include_modules!();
 
 const ACCOUNT_INITIAL: &str = "A";
+
+fn flag(name: &str) -> bool {
+    std::env::args().skip(1).any(|arg| arg == name)
+}
+
+fn flag_value(name: &str) -> Option<PathBuf> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == name {
+            return args.next().map(Into::into);
+        }
+    }
+    None
+}
+
+fn platform_name() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "macOS",
+        "windows" => "Windows",
+        "linux" => "Linux",
+        other => other,
+    }
+}
 
 fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
@@ -21,34 +48,90 @@ fn main() -> Result<(), slint::PlatformError> {
     theme::apply(&ui, dark, app::accents::DEFAULT_ACCENT);
     ui.set_account_initial(ACCOUNT_INITIAL.into());
 
-    // Until sign-in is wired (the next step), the window shows the demo account.
-    let state = ViewState {
-        view: View::Book(demo::START_BOOK.into()),
-        selected: Some(demo::START_CONTACT.into()),
-        search: String::new(),
+    let demo = flag("--demo") || flag_value("--shots").is_some();
+    let vault = if demo {
+        None
+    } else {
+        let root = flag_value("--data-dir")
+            .or_else(store::default_data_root)
+            .ok_or_else(|| slint::PlatformError::Other("no data folder for this user".into()))?;
+        let accounts = store::read_accounts(&root);
+        // For a self-hosted server whose certificate is not from a public authority.
+        let pinned = match flag_value("--server-cert") {
+            Some(path) => {
+                let pem = std::fs::read_to_string(&path).map_err(|error| {
+                    slint::PlatformError::Other(format!("{}: {error}", path.display()))
+                })?;
+                Some(
+                    sealbook_client::certificate_from_pem(&pem)
+                        .map_err(|error| slint::PlatformError::Other(error.to_string()))?,
+                )
+            }
+            None => None,
+        };
+        let vault = VaultHandle::spawn(
+            VaultConfig {
+                data_root: root,
+                pinned_certificate: pinned.clone(),
+                // The core has no desktop device kind yet.
+                device_kind: CoreDeviceKind::Unknown,
+                device_platform: platform_name().into(),
+                timing: Timing::default(),
+            },
+            controller::event_sink(),
+        );
+        let auth = Rc::new(RefCell::new(auth::screen::Auth::new(&ui, vault.clone(), accounts, pinned)));
+        auth::screen::wire(&ui, &auth);
+        Some(vault)
     };
-    let controller = Rc::new(RefCell::new(Controller::new(
-        &ui,
-        Source::Demo(demo::data()),
-        None,
-        state,
-        dark,
-    )));
+
+    let controller = if demo {
+        ui.global::<AuthBridge>().set_step(AuthStep::Main);
+        let state = ViewState {
+            view: View::Book(demo::START_BOOK.into()),
+            selected: Some(demo::START_CONTACT.into()),
+            search: String::new(),
+        };
+        Controller::new(&ui, Source::Demo(demo::data()), None, state, dark)
+    } else {
+        let source = Source::Live(Arc::<VaultModel>::default());
+        Controller::new(&ui, source, vault.clone(), ViewState::default(), dark)
+    };
+    let controller = Rc::new(RefCell::new(controller));
     controller::wire(&ui, &controller);
+    controller::install(&controller);
     controller.borrow_mut().refresh();
 
-    if let Some(dir) = shots_dir() {
-        return app::shots::run(&ui, dir, &controller);
+    let result = match flag_value("--shots") {
+        Some(dir) => app::shots::run(&ui, dir, &controller),
+        None => match drive_plan() {
+            #[cfg(debug_assertions)]
+            Some(plan) => app::drive::run(&ui, plan),
+            _ => ui.run(),
+        },
+    };
+    if let Some(vault) = vault {
+        vault.shutdown();
     }
-    ui.run()
+    result
 }
 
-fn shots_dir() -> Option<PathBuf> {
-    let mut args = std::env::args().skip(1);
-    while let Some(arg) = args.next() {
-        if arg == "--shots" {
-            return args.next().map(Into::into);
-        }
-    }
+/// `--drive register|signin <server> <user> <password> <dir>`, in debug builds only.
+#[cfg(debug_assertions)]
+fn drive_plan() -> Option<app::drive::Plan> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let at = args.iter().position(|arg| arg == "--drive")?;
+    let [mode, server, username, password, dir] = <&[String; 5]>::try_from(args.get(at + 1..at + 6)?).ok()?;
+    Some(app::drive::Plan {
+        register: mode == "register",
+        server: server.clone(),
+        username: username.clone(),
+        password: password.clone(),
+        dir: dir.into(),
+    })
+}
+
+#[cfg(not(debug_assertions))]
+fn drive_plan() -> Option<()> {
     None
 }
