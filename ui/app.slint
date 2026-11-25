@@ -1,4 +1,5 @@
 import "../assets/fonts/Inter-VariableFont.ttf";
+import { Palette } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { AddressBookItem, ContactRow, ContactDetail } from "models.slint";
 import { NavRail } from "components/nav-rail.slint";
@@ -8,6 +9,8 @@ import { ContactList } from "components/contact-list.slint";
 import { Splitter } from "components/splitter.slint";
 import { DetailPanel } from "components/detail-panel.slint";
 
+export { Palette }
+export { Theme } from "theme.slint";
 export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData } from "models.slint";
 
 export component AppWindow inherits Window {

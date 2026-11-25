@@ -1,19 +1,24 @@
-// Colours come from the shared fixture sealbook/crates/sealbook-protocol/fixtures/design/tokens.json.
+// Colours come from the shared fixture sealbook/crates/sealbook-protocol/fixtures/design/tokens.json
+// (`colors`, `colors_light`; the accent tables live in src/app/theme.rs).
 // Mixed tones follow sealbook-web src/index.css.
 export global Theme {
-    out property <color> bg: #161616;
-    out property <color> panel: #1e1e1e;
-    out property <color> surface: #242424;
-    out property <color> elevated: #2a2a2a;
-    out property <color> line: #2c2c2c;
-    out property <color> line-light: #363636;
-    out property <color> text: #ececec;
-    out property <color> mute: #8f8f8f;
-    out property <color> danger: #d27a7a;
-    out property <color> accent: #e0af68;
-    out property <color> accent-dim: #b4884b;
+    // The host sets these: `dark` from the device pref, the accent from the account setting.
+    // Each palette line reads `dark ? <dark> : <light>`, which tests/tokens.rs pins to the fixture.
+    in-out property <bool> dark: true;
+    in-out property <color> accent: #7aa2f7;
+    in-out property <color> accent-dim: #5a7fcf;
 
-    out property <color> on-accent: bg;
+    out property <color> bg: dark ? #161616 : #f4f4f2;
+    out property <color> panel: dark ? #1e1e1e : #fbfbfa;
+    out property <color> surface: dark ? #242424 : #ffffff;
+    out property <color> elevated: dark ? #2a2a2a : #ffffff;
+    out property <color> line: dark ? #2c2c2c : #e3e3e0;
+    out property <color> line-light: dark ? #363636 : #d2d2ce;
+    out property <color> text: dark ? #ececec : #1c1c1c;
+    out property <color> mute: dark ? #8f8f8f : #666666;
+    out property <color> danger: dark ? #d27a7a : #b3403c;
+
+    out property <color> on-accent: dark ? bg : #ffffff;
     out property <color> faint: mute.mix(bg, 0.72);
     out property <color> hover: text.with-alpha(0.05);
     out property <color> pressed: text.with-alpha(0.08);

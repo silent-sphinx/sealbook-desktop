@@ -1,3 +1,5 @@
+mod app;
+mod contacts;
 mod display;
 mod mock;
 mod state;
@@ -160,6 +162,8 @@ fn update(
 
 fn main() -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
+    let system_dark = app::theme::system_is_dark(&ui);
+    app::theme::apply(&ui, app::theme::ThemeMode::default().resolve(system_dark), app::accents::DEFAULT_ACCENT);
     let state = Rc::new(RefCell::new(AppState::new()));
     ui.set_account_initial(ACCOUNT_INITIAL.into());
     refresh(&ui, &mut state.borrow_mut());
@@ -197,5 +201,18 @@ fn main() -> Result<(), slint::PlatformError> {
         update(&weak, &shared, |state| state.unlink(relation, &id));
     });
 
+    if let Some(dir) = shots_dir() {
+        return app::shots::run(&ui, dir);
+    }
     ui.run()
+}
+
+fn shots_dir() -> Option<std::path::PathBuf> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--shots" {
+            return args.next().map(Into::into);
+        }
+    }
+    None
 }
