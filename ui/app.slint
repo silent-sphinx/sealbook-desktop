@@ -15,6 +15,9 @@ import { ConfirmDialog } from "components/confirm-dialog.slint";
 import { BookmarksScreen } from "screens/bookmarks-screen.slint";
 import { TasksScreen } from "screens/tasks-screen.slint";
 import { ComingSoon } from "screens/coming-soon.slint";
+import { SettingsBridge, SettingsModal } from "globals/settings.slint";
+import { SettingsScreen } from "screens/settings-screen.slint";
+import { SettingsModals } from "components/settings-modals.slint";
 import { Banner } from "components/banner.slint";
 import { Toast } from "components/toast.slint";
 import { IdleNotice } from "components/idle-notice.slint";
@@ -37,6 +40,7 @@ export { ContactsBridge } from "globals/contacts.slint";
 export { DateBridge } from "globals/date.slint";
 export { AuthBridge, AuthStep } from "globals/auth.slint";
 export { ShellBridge, BannerKind, DialogKind, AccentOption, Route } from "globals/shell.slint";
+export { SettingsBridge, SettingsPage, SettingsModal, NoticeTone, DeviceRow, FeatureRow } from "globals/settings.slint";
 export { TasksBridge } from "globals/tasks.slint";
 export { BookmarksBridge } from "globals/bookmarks.slint";
 export { CalendarBridge } from "globals/calendar.slint";
@@ -241,6 +245,10 @@ export component AppWindow inherits Window {
 
         }
 
+        if ShellBridge.route == Route.settings: SettingsScreen {
+            horizontal-stretch: 1;
+        }
+
         if ShellBridge.route == Route.tasks: TasksScreen {
             horizontal-stretch: 1;
         }
@@ -272,6 +280,11 @@ export component AppWindow inherits Window {
             icon: @image-url("../assets/icons/search.svg");
         }
         }
+    }
+
+    if AuthBridge.step == AuthStep.main && SettingsBridge.modal != SettingsModal.none: SettingsModals {
+        width: root.width;
+        height: root.height;
     }
 
     if AuthBridge.step == AuthStep.main && CalendarBridge.dialog-open: CalendarEventDialog {

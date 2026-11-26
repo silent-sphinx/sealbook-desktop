@@ -1,0 +1,276 @@
+import { Theme } from "../../theme.slint";
+import { ShellBridge } from "../../globals/shell.slint";
+import { CalendarBridge } from "../../globals/calendar.slint";
+import { TasksBridge } from "../../globals/tasks.slint";
+import { SettingsBridge } from "../../globals/settings.slint";
+import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, SettingsButton, ButtonKind, Switch, ActionRow, Callout, NoticeLine, PasswordField, Prose } from "../../components/settings-kit.slint";
+import { Segmented } from "../../components/segmented.slint";
+import { TextField } from "../../components/text-field.slint";
+import { Picker } from "../../components/picker.slint";
+import { Centred } from "../../components/centred.slint";
+
+component FieldLabel inherits Text {
+    color: Theme.mute;
+    font-size: Theme.text-xs;
+    font-weight: Theme.weight-medium;
+}
+
+export component ContactsPage inherits VerticalLayout {
+    spacing: 28px;
+
+    SettingsGroup {
+        title: "Contact detail";
+        description: "Detailed contacts turn the address book into a personal relationship manager: how you met, interests, food, music, pets, workplace dates, relationship history, life events, family and friends. Switching back to basic hides those sections without deleting anything.";
+        SettingsList {
+            SettingsOption {
+                first: true;
+                label: "Basic";
+                description: "Names, channels, dates, socials, work, address and notes.";
+                checked: !ShellBridge.contacts-detailed;
+                selected => {
+                    ShellBridge.set-contacts-detailed(false);
+                }
+            }
+            SettingsOption {
+                label: "Detailed";
+                description: "Everything in basic, plus the relationship sections.";
+                checked: ShellBridge.contacts-detailed;
+                selected => {
+                    ShellBridge.set-contacts-detailed(true);
+                }
+            }
+        }
+    }
+
+    SettingsGroup {
+        title: "Import contacts";
+        meta: ".vcf .csv .json";
+        divided: true;
+        description: "Adds the contacts in a file to the address book chosen here.";
+        FieldLabel {
+            text: "Import into";
+        }
+        Picker {
+            text: SettingsBridge.import-book-label;
+            items: SettingsBridge.import-books;
+            chosen(index) => {
+                SettingsBridge.choose-import-book(index);
+            }
+        }
+        ActionRow {
+            SettingsButton {
+                text: "Choose a file...";
+                enabled: !SettingsBridge.busy;
+                clicked => {
+                    SettingsBridge.import-contacts();
+                }
+            }
+        }
+    }
+
+    SettingsGroup {
+        title: "Export contacts";
+        meta: ".vcf";
+        divided: true;
+        description: "A vCard file that other address books can read. The file is not encrypted.";
+        FieldLabel {
+            text: "Address book";
+        }
+        Picker {
+            text: SettingsBridge.export-book-label;
+            items: SettingsBridge.export-books;
+            chosen(index) => {
+                SettingsBridge.choose-export-book(index);
+            }
+        }
+        secret := PasswordField {
+            accepted => {
+                SettingsBridge.export-contacts(self.text);
+            }
+        }
+        ActionRow {
+            SettingsButton {
+                text: "Export...";
+                enabled: !SettingsBridge.busy && secret.text != "";
+                clicked => {
+                    SettingsBridge.export-contacts(secret.text);
+                }
+            }
+        }
+    }
+
+    NoticeLine { }
+}
+
+export component CalendarPage inherits VerticalLayout {
+    property <string> query;
+    spacing: 28px;
+
+    SettingsGroup {
+        title: "Display";
+        description: "Kept on this device.";
+        SettingsList {
+            SettingsRow {
+                first: true;
+                label: "First day of the week";
+                description: "The day the month, week and year views open each week on.";
+                Centred {
+                    Segmented {
+                        width: 180px;
+                        labels: ["Sunday", "Monday"];
+                        current: CalendarBridge.week-start-index;
+                        picked(index) => {
+                            CalendarBridge.set-week-start(index);
+                        }
+                    }
+                }
+            }
+            SettingsRow {
+                label: "Reminder notifications";
+                description: "Shown while Sealbook is running, including while it is locked, with the event's title.";
+                Centred {
+                    Switch {
+                        label: "Reminder notifications";
+                        checked: CalendarBridge.notifications;
+                        toggled => {
+                            CalendarBridge.set-notifications(!CalendarBridge.notifications);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    SettingsGroup {
+        title: "Calendar timezone";
+        meta: CalendarBridge.zone-label;
+        divided: true;
+        description: "Event times are shown in this zone.";
+        TextField {
+            placeholder: "Search for a city or region";
+            text <=> root.query;
+            edited(text) => {
+                CalendarBridge.search-zone(text);
+            }
+        }
+        if CalendarBridge.zone-matches.length > 0: SettingsList {
+            for zone[index] in CalendarBridge.zone-matches: SettingsOption {
+                first: index == 0;
+                label: zone;
+                selected => {
+                    root.query = "";
+                    CalendarBridge.pick-zone(index);
+                }
+            }
+        }
+        ActionRow {
+            SettingsButton {
+                text: "Use the system timezone";
+                clicked => {
+                    root.query = "";
+                    CalendarBridge.use-system-zone();
+                }
+            }
+        }
+    }
+
+    SettingsGroup {
+        title: "Events";
+        divided: true;
+        description: "Change or delete many events at once, and move events in and out as iCalendar or JSON files.";
+        ActionRow {
+            SettingsButton {
+                text: "Bulk edit, import and export...";
+                clicked => {
+                    CalendarBridge.open-data();
+                }
+            }
+        }
+    }
+}
+
+export component BookmarksPage inherits VerticalLayout {
+    spacing: 28px;
+
+    SettingsGroup {
+        title: "Import bookmarks";
+        meta: ".json .html";
+        description: "A Sealbook backup, or the HTML file a browser exports. Folders become collections; one with the same name is reused.";
+        ActionRow {
+            SettingsButton {
+                text: "Choose a file...";
+                enabled: !SettingsBridge.busy;
+                clicked => {
+                    SettingsBridge.import-bookmarks();
+                }
+            }
+        }
+    }
+
+    SettingsGroup {
+        title: "Export bookmarks";
+        divided: true;
+        description: "JSON keeps collections, tags and notes. HTML is for importing into a browser. Neither file is encrypted.";
+        secret := PasswordField { }
+        ActionRow {
+            SettingsButton {
+                text: "Export HTML...";
+                enabled: !SettingsBridge.busy && secret.text != "";
+                clicked => {
+                    SettingsBridge.export-bookmarks(secret.text, true);
+                }
+            }
+            SettingsButton {
+                text: "Export JSON...";
+                enabled: !SettingsBridge.busy && secret.text != "";
+                clicked => {
+                    SettingsBridge.export-bookmarks(secret.text, false);
+                }
+            }
+        }
+    }
+
+    NoticeLine { }
+}
+
+export component TasksPage inherits VerticalLayout {
+    spacing: 28px;
+
+    SettingsGroup {
+        title: "Import tasks";
+        meta: ".json";
+        description: "Adds the tasks in a Sealbook backup to the list open on the Tasks screen, or to the default list.";
+        ActionRow {
+            SettingsButton {
+                text: "Choose a file...";
+                enabled: !SettingsBridge.busy;
+                clicked => {
+                    TasksBridge.import-tasks();
+                }
+            }
+        }
+    }
+
+    SettingsGroup {
+        title: "Export tasks";
+        meta: ".json";
+        divided: true;
+        description: "A JSON backup that keeps due dates, repeats, priorities, tags and subtasks. The file is not encrypted.";
+        secret := PasswordField {
+            accepted => {
+                SettingsBridge.export-tasks(self.text);
+            }
+        }
+        ActionRow {
+            SettingsButton {
+                text: "Export...";
+                enabled: !SettingsBridge.busy && secret.text != "";
+                clicked => {
+                    SettingsBridge.export-tasks(secret.text);
+                }
+            }
+        }
+    }
+
+    NoticeLine { }
+}

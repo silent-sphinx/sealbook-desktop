@@ -1,6 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
 import { VDivider } from "divider.slint";
+import { SettingsBridge } from "../globals/settings.slint";
 import { ShellBridge, DialogKind, Route } from "../globals/shell.slint";
 
 component RailButton inherits Rectangle {
@@ -68,35 +69,35 @@ export component NavRail inherits Rectangle {
                 ShellBridge.route = Route.overview;
             }
         }
-        RailButton {
+        if SettingsBridge.show-contacts: RailButton {
             icon: @image-url("../../assets/icons/user.svg");
             active: ShellBridge.route == Route.contacts;
             clicked => {
                 ShellBridge.route = Route.contacts;
             }
         }
-        RailButton {
+        if SettingsBridge.show-calendar: RailButton {
             icon: @image-url("../../assets/icons/calendar.svg");
             active: ShellBridge.route == Route.calendar;
             clicked => {
                 ShellBridge.route = Route.calendar;
             }
         }
-        RailButton {
+        if SettingsBridge.show-notes: RailButton {
             icon: @image-url("../../assets/icons/page.svg");
             active: ShellBridge.route == Route.notes;
             clicked => {
                 ShellBridge.route = Route.notes;
             }
         }
-        RailButton {
+        if SettingsBridge.show-bookmarks: RailButton {
             icon: @image-url("../../assets/icons/bookmark.svg");
             active: ShellBridge.route == Route.bookmarks;
             clicked => {
                 ShellBridge.route = Route.bookmarks;
             }
         }
-        RailButton {
+        if SettingsBridge.show-tasks: RailButton {
             icon: @image-url("../../assets/icons/tasks.svg");
             active: ShellBridge.route == Route.tasks;
             clicked => {
@@ -123,9 +124,10 @@ export component NavRail inherits Rectangle {
         }
         RailButton {
             icon: @image-url("../../assets/icons/settings.svg");
-            active: ShellBridge.dialog == DialogKind.settings;
+            active: ShellBridge.route == Route.settings;
             clicked => {
-                ShellBridge.open-dialog(DialogKind.settings);
+                ShellBridge.route = Route.settings;
+                SettingsBridge.opened();
             }
         }
         RailButton {

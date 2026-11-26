@@ -1,0 +1,121 @@
+import { Theme } from "../../theme.slint";
+import { ShellBridge } from "../../globals/shell.slint";
+import { SettingsBridge } from "../../globals/settings.slint";
+import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, Switch, NoticeLine } from "../../components/settings-kit.slint";
+import { Segmented } from "../../components/segmented.slint";
+import { Icon } from "../../components/icon.slint";
+import { Centred } from "../../components/centred.slint";
+
+export component FeaturesPage inherits SettingsGroup {
+    title: "Enabled features";
+    description: "Turning one off hides its tab and its settings on every device signed in to this account. Nothing is deleted: the entries stay in your vault and come back when you turn the feature on again.";
+
+    SettingsList {
+        for feature[index] in SettingsBridge.features: SettingsRow {
+            first: index == 0;
+            label: feature.label;
+            description: feature.description;
+            Centred {
+                Switch {
+                    label: feature.label + " enabled";
+                    checked: feature.enabled;
+                    enabled: !feature.locked && !SettingsBridge.busy;
+                    toggled => {
+                        SettingsBridge.set-feature(feature.key, !feature.enabled);
+                    }
+                }
+            }
+        }
+    }
+    NoticeLine { }
+}
+
+export component AppearancePage inherits VerticalLayout {
+    spacing: 28px;
+
+    SettingsGroup {
+        title: "Theme";
+        description: "Kept on this device.";
+        HorizontalLayout {
+            alignment: start;
+            Segmented {
+                width: 300px;
+                labels: ["System", "Light", "Dark"];
+                current: ShellBridge.theme-index;
+                picked(index) => {
+                    ShellBridge.set-theme-index(index);
+                }
+            }
+        }
+    }
+
+    SettingsGroup {
+        title: "Accent colour";
+        divided: true;
+        description: "The accent tints buttons, links, selected rows and focus rings, on all your devices. Calendar colours are set per calendar and are left alone.";
+
+        HorizontalLayout {
+            spacing: 8px;
+            for option in ShellBridge.accent-options: Rectangle {
+                property <bool> active: option.key == ShellBridge.accent-key;
+                horizontal-stretch: 1;
+                height: 78px;
+                border-radius: 12px;
+                border-width: 1px;
+                border-color: self.active ? Theme.accent-line : Theme.line;
+                background: self.active ? Theme.accent-soft : pick.has-hover ? Theme.hover : Theme.panel-tint;
+                accessible-role: button;
+                accessible-label: option.key;
+                accessible-checked: self.active;
+
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: option.color;
+                            if option.key == ShellBridge.accent-key: Icon {
+                                source: @image-url("../../../assets/icons/check.svg");
+                                tint: Theme.bg;
+                            }
+                        }
+                    }
+                    Text {
+                        text: option.label;
+                        color: option.key == ShellBridge.accent-key ? Theme.text : Theme.mute;
+                        font-size: Theme.text-xs;
+                        font-weight: Theme.weight-medium;
+                        horizontal-alignment: center;
+                    }
+                }
+                pick := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        ShellBridge.set-accent(option.key);
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component LockPage inherits SettingsGroup {
+    title: "Lock after inactivity";
+    description: "A warning shows shortly before the lock, and any click, key press or scroll starts the timer again. Locking ends the session; unlocking takes your password.";
+
+    SettingsList {
+        for label[index] in ShellBridge.auto-lock-labels: SettingsOption {
+            first: index == 0;
+            label: label;
+            description: label == "Never" ? "The vault stays open until you lock it or quit." : "";
+            checked: index == ShellBridge.auto-lock-index;
+            selected => {
+                ShellBridge.set-auto-lock-index(index);
+            }
+        }
+    }
+}

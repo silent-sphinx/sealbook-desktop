@@ -1,0 +1,220 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { ShellBridge, BannerKind } from "../globals/shell.slint";
+import { SettingsBridge, SettingsPage } from "../globals/settings.slint";
+import { Icon } from "../components/icon.slint";
+import { PaneHeader } from "../components/pane-header.slint";
+import { VDivider, HDivider } from "../components/divider.slint";
+import { SidebarHeading } from "../components/sidebar-parts.slint";
+import { Callout, Prose } from "../components/settings-kit.slint";
+import { UsernamePage, PasswordPage, DevicesPage, RecoveryPage, DataPage, SignOutPage, DeletePage } from "settings/account.slint";
+import { FeaturesPage, AppearancePage, LockPage } from "settings/preferences.slint";
+import { ContactsPage, CalendarPage, BookmarksPage, TasksPage } from "settings/apps.slint";
+
+component NavRow inherits Rectangle {
+    in property <SettingsPage> page;
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> danger;
+
+    property <bool> active: SettingsBridge.page == root.page;
+    property <color> ink: root.danger ? Theme.danger.with-alpha(root.active || touch.has-hover ? 1.0 : 0.8) : root.active || touch.has-hover ? Theme.text : Theme.mute;
+
+    height: 30px;
+    border-radius: Theme.radius-lg;
+    background: root.active ? Theme.surface : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => {
+        SettingsBridge.open-page(root.page);
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+        Icon {
+            source: root.icon;
+            size: 14px;
+            tint: root.ink;
+        }
+        Text {
+            text: root.label;
+            horizontal-stretch: 1;
+            color: root.ink;
+            font-size: Theme.text-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            SettingsBridge.open-page(root.page);
+        }
+    }
+}
+
+component NavHeading inherits Rectangle {
+    in property <string> text;
+    height: 34px;
+    SidebarHeading {
+        x: 8px;
+        y: parent.height - self.height - 6px;
+        text: root.text;
+    }
+}
+
+export component SettingsScreen inherits Rectangle {
+    private property <SettingsPage> page: SettingsBridge.page;
+    private property <string> title: page == SettingsPage.username ? "Username"
+        : page == SettingsPage.password ? "Password"
+        : page == SettingsPage.devices ? "Devices"
+        : page == SettingsPage.recovery ? "Recovery phrase"
+        : page == SettingsPage.data ? "Backup and restore"
+        : page == SettingsPage.signout ? "Sign out"
+        : page == SettingsPage.delete ? "Delete account"
+        : page == SettingsPage.features ? "Features"
+        : page == SettingsPage.appearance ? "Appearance"
+        : page == SettingsPage.lock ? "Auto-lock"
+        : page == SettingsPage.contacts ? "Contacts"
+        : page == SettingsPage.calendar ? "Calendar"
+        : page == SettingsPage.bookmarks ? "Bookmarks"
+        : "Tasks";
+    private property <string> blurb: page == SettingsPage.username ? "The name you sign in with. Changing it keeps everything in your vault where it is."
+        : page == SettingsPage.password ? "Your password unlocks this device's keys. Changing it re-wraps them under the new one."
+        : page == SettingsPage.devices ? "Every device signed in to this account. Revoke the ones you no longer use."
+        : page == SettingsPage.recovery ? "Your 24 recovery words are the way back in when no signed-in device is left."
+        : page == SettingsPage.data ? "Download a decrypted copy of your whole vault, or restore one from a backup file."
+        : page == SettingsPage.signout ? "Remove this device's keys from this computer."
+        : page == SettingsPage.delete ? "Permanently erase your account and everything in it."
+        : page == SettingsPage.features ? "Choose which parts of Sealbook this account uses."
+        : page == SettingsPage.appearance ? "Choose how Sealbook looks."
+        : page == SettingsPage.lock ? "Choose how long this device can sit idle before the vault locks."
+        : page == SettingsPage.contacts ? "Choose how much a contact can hold, and move contacts in and out of Sealbook."
+        : page == SettingsPage.calendar ? "Choose the timezone your calendar shows, and move events in and out of Sealbook."
+        : page == SettingsPage.bookmarks ? "Move bookmarks in and out of Sealbook."
+        : "Move tasks in and out of Sealbook.";
+    // These pages reach no server, or keep working from the saved copy.
+    private property <bool> local: page == SettingsPage.signout || page == SettingsPage.features || page == SettingsPage.appearance
+        || page == SettingsPage.lock || page == SettingsPage.contacts || page == SettingsPage.calendar
+        || page == SettingsPage.bookmarks || page == SettingsPage.tasks;
+    private property <bool> server-only: !root.local && ShellBridge.banner-kind != BannerKind.none;
+
+    background: Theme.bg;
+
+    HorizontalLayout {
+        Rectangle {
+            width: Theme.sidebar-width;
+            background: Theme.panel-tint;
+
+            VerticalLayout {
+                Rectangle {
+                    height: Theme.bar-height;
+                    background: Theme.bg.with-alpha(0.7);
+                    Text {
+                        x: 16px;
+                        width: parent.width - 32px;
+                        text: "Settings";
+                        color: Theme.text;
+                        font-size: Theme.text-base;
+                        font-weight: Theme.weight-semibold;
+                        vertical-alignment: center;
+                    }
+                    HDivider {
+                        y: parent.height - 1px;
+                    }
+                }
+                ScrollView {
+                    content-width: self.visible-width;
+                    VerticalLayout {
+                        alignment: start;
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        padding-bottom: 12px;
+                        spacing: 2px;
+
+                        NavHeading { text: "Account"; }
+                        NavRow { page: SettingsPage.username; label: "Username"; icon: @image-url("../../assets/icons/user.svg"); }
+                        NavRow { page: SettingsPage.password; label: "Password"; icon: @image-url("../../assets/icons/key.svg"); }
+                        NavRow { page: SettingsPage.devices; label: "Devices"; icon: @image-url("../../assets/icons/monitor.svg"); }
+                        NavRow { page: SettingsPage.recovery; label: "Recovery phrase"; icon: @image-url("../../assets/icons/shield.svg"); }
+                        NavRow { page: SettingsPage.data; label: "Backup and restore"; icon: @image-url("../../assets/icons/download.svg"); }
+                        NavRow { page: SettingsPage.signout; label: "Sign out"; icon: @image-url("../../assets/icons/arrow-right.svg"); }
+                        NavRow { page: SettingsPage.delete; label: "Delete account"; icon: @image-url("../../assets/icons/trash.svg"); danger: true; }
+
+                        NavHeading { text: "Preferences"; }
+                        NavRow { page: SettingsPage.features; label: "Features"; icon: @image-url("../../assets/icons/check.svg"); }
+                        NavRow { page: SettingsPage.appearance; label: "Appearance"; icon: @image-url("../../assets/icons/sun.svg"); }
+                        NavRow { page: SettingsPage.lock; label: "Auto-lock"; icon: @image-url("../../assets/icons/lock.svg"); }
+
+                        NavHeading { text: "Apps"; }
+                        if SettingsBridge.show-contacts: NavRow { page: SettingsPage.contacts; label: "Contacts"; icon: @image-url("../../assets/icons/user.svg"); }
+                        if SettingsBridge.show-calendar: NavRow { page: SettingsPage.calendar; label: "Calendar"; icon: @image-url("../../assets/icons/calendar.svg"); }
+                        if SettingsBridge.show-bookmarks: NavRow { page: SettingsPage.bookmarks; label: "Bookmarks"; icon: @image-url("../../assets/icons/bookmark.svg"); }
+                        if SettingsBridge.show-tasks: NavRow { page: SettingsPage.tasks; label: "Tasks"; icon: @image-url("../../assets/icons/tasks.svg"); }
+                    }
+                }
+            }
+            VDivider {
+                x: parent.width - 1px;
+                height: parent.height;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+
+            PaneHeader {
+                title: root.title;
+            }
+
+            // Rebuilt per page, so each one starts scrolled to the top with empty fields.
+            for shown in [SettingsBridge.page]: ScrollView {
+                vertical-stretch: 1;
+                content-width: self.visible-width;
+
+                VerticalLayout {
+                    alignment: start;
+                    HorizontalLayout {
+                        alignment: stretch;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            max-width: 680px;
+                            padding: 32px;
+                            spacing: 32px;
+
+                            Prose {
+                                text: root.blurb;
+                                font-size: Theme.text-sm;
+                            }
+                            if root.server-only: Callout {
+                                text: "This needs a connection to the server. It will be available again once you are back online.";
+                            }
+                            for epoch in [SettingsBridge.form-epoch]: VerticalLayout {
+                                if !root.server-only && shown == SettingsPage.username: UsernamePage { }
+                                if !root.server-only && shown == SettingsPage.password: PasswordPage { }
+                                if !root.server-only && shown == SettingsPage.devices: DevicesPage { }
+                                if !root.server-only && shown == SettingsPage.recovery: RecoveryPage { }
+                                if !root.server-only && shown == SettingsPage.data: DataPage { }
+                                if !root.server-only && shown == SettingsPage.delete: DeletePage { }
+                                if shown == SettingsPage.signout: SignOutPage { }
+                                if shown == SettingsPage.features: FeaturesPage { }
+                                if shown == SettingsPage.appearance: AppearancePage { }
+                                if shown == SettingsPage.lock: LockPage { }
+                                if shown == SettingsPage.contacts: ContactsPage { }
+                                if shown == SettingsPage.calendar: CalendarPage { }
+                                if shown == SettingsPage.bookmarks: BookmarksPage { }
+                                if shown == SettingsPage.tasks: TasksPage { }
+                            }
+                        }
+                        Rectangle {
+                            horizontal-stretch: 0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

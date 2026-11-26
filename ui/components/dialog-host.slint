@@ -5,7 +5,6 @@ import { TextField } from "text-field.slint";
 import { FormButton } from "form-button.slint";
 import { Modal } from "modal.slint";
 import { ConfirmDialog } from "confirm-dialog.slint";
-import { SettingsDialog } from "settings-dialog.slint";
 
 // The modal the vault's state or a confirmation can ask for: signing in again, rotating the key, the new phrase that gives,
 // signing out, deleting for good, trashing a selection and choosing a book to move one to.
@@ -28,7 +27,7 @@ export component DialogHost inherits Rectangle {
             : kind == DialogKind.trash-contact ? "It stays in the trash for a while, and you can restore it from there. Cards that link to it keep the link for a restore."
             : kind == DialogKind.discard-edit ? "The contact is still open for editing. Anything you have typed since you started is lost, and the saved contact is left as it was."
             : kind == DialogKind.delete-attachment ? "The file is removed from this contact and deleted from your encrypted vault on every paired device. This cannot be undone."
-            : "This removes the saved copy of your account from this device. Your data stays on the server, and you can join again from another device or with your recovery phrase.";
+            : "This removes the saved copy of your account from this device. Your data stays on the server." + ShellBridge.sign-out-text;
         confirm-text: kind == DialogKind.purge-contact ? "Delete for good"
             : kind == DialogKind.trash-contacts || kind == DialogKind.trash-contact ? "Move to trash"
             : kind == DialogKind.discard-edit ? "Discard changes"
@@ -58,9 +57,7 @@ export component DialogHost inherits Rectangle {
         }
     }
 
-    if ShellBridge.dialog == DialogKind.settings: SettingsDialog { }
-
-    if !root.confirms && ShellBridge.dialog != DialogKind.settings: Modal {
+    if !root.confirms: Modal {
         // The phrase is shown once, so it can only be closed by saying it has been written down.
         dismissable: !ShellBridge.dialog-busy && ShellBridge.dialog != DialogKind.phrase;
         dismiss => {

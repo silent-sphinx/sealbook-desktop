@@ -26,6 +26,7 @@ mod calendar;
 mod calendar_data;
 mod network;
 mod reminders;
+pub(crate) mod settings;
 pub(crate) mod tasks;
 
 use super::accents::{ACCENTS_DARK, ACCENTS_LIGHT, DEFAULT_ACCENT};
@@ -48,7 +49,7 @@ use crate::tasks::bridge::TasksView;
 use crate::tasks::model::TaskView;
 use crate::{
     AccentOption, AppWindow, AuthBridge, CalendarBridge, ContactsBridge, DialogKind, MenuItem,
-    Route, ShellBridge,
+    Route, SettingsBridge, ShellBridge,
 };
 
 /// Somewhere to go that would drop an open draft, held while the person is
@@ -112,6 +113,7 @@ pub struct Controller {
     /// The file the attachment viewer shows: its card and its id.
     viewer: Option<(String, String)>,
     network: network::NetworkState,
+    settings: settings::SettingsState,
     dark: bool,
     prefs: DevicePrefs,
     /// What the OS reports, tracked because Slint cannot hand it back once the palette is overridden.
@@ -156,6 +158,7 @@ impl Controller {
             pending_trash: None,
             viewer: None,
             network: network::NetworkState::default(),
+            settings: settings::SettingsState::default(),
             dark,
             prefs: DevicePrefs::default(),
             system_dark: dark,
@@ -197,6 +200,7 @@ impl Controller {
         .iter()
         .map(|(key, pair)| AccentOption {
             key: (*key).into(),
+            label: capitalised(key).into(),
             color: theme::colour(pair.base),
         })
         .collect();
@@ -358,6 +362,8 @@ impl Controller {
         self.refresh_tasks();
         self.refresh_bookmarks();
         self.refresh_calendar();
+        self.show_username();
+        self.show_features();
     }
 
     /// Routes what the vault reports to the views it affects.
@@ -407,6 +413,15 @@ impl Controller {
                 {
                     self.refresh_calendar();
                 }
+                if changes.everything || changes.touches(CorePayloadKind::AccountSettings) {
+                    self.show_features();
+                }
+                if changes.everything || changes.touches(CorePayloadKind::DeviceLabel) {
+                    self.show_devices();
+                }
+                if changes.everything || changes.touches(CorePayloadKind::AddressBook) {
+                    self.show_settings_books();
+                }
             }
             VaultEvent::Locked => {
                 // Before the model goes: the queue keeps firing without it.
@@ -414,6 +429,7 @@ impl Controller {
                 self.editing = None;
                 self.close_viewer();
                 self.network = network::NetworkState::default();
+                self.reset_settings();
                 self.source = Source::Live(Arc::default());
                 self.state = ViewState::default();
                 self.task_view = TaskView::default();
@@ -472,7 +488,13 @@ impl Controller {
     }
 
     fn open_dialog(&self, kind: DialogKind) {
+        let only_device = self
+            .ui
+            .upgrade()
+            .is_some_and(|ui| ui.global::<SettingsBridge>().get_only_device());
+        let warning = crate::settings::model::sign_out_warning(self.status.pending(), only_device);
         self.with_shell(|shell| {
+            shell.set_sign_out_text(warning.into());
             shell.set_dialog_error("".into());
             shell.set_dialog(kind);
         });
@@ -505,6 +527,28 @@ impl Controller {
         if let Some(vault) = &self.vault {
             drop(vault.lock());
         }
+    }
+
+    /// Shows the recovery phrase a key rotation issued, or closes the dialog if it issued none.
+    fn show_new_phrase(&self, phrase: Option<String>) {
+        let words = phrase.map(|phrase| {
+            phrase
+                .split_whitespace()
+                .enumerate()
+                .map(|(index, word)| SharedString::from(format!("{}. {word}", index + 1)))
+                .collect::<Vec<_>>()
+        });
+        self.with_shell(|shell| {
+            shell.set_dialog_busy(false);
+            shell.set_dialog_error("".into());
+            match words {
+                Some(words) => {
+                    shell.set_new_phrase_words(ModelRc::new(VecModel::from(words)));
+                    shell.set_dialog(DialogKind::Phrase);
+                }
+                None => shell.set_dialog(DialogKind::None),
+            }
+        });
     }
 
     fn sync_now(&self) {
@@ -1221,6 +1265,7 @@ impl Controller {
             .to_lowercase();
         let swatch = |hex: &&str| AccentOption {
             key: (*hex).into(),
+            label: "".into(),
             color: u32::from_str_radix(&hex[1..], 16)
                 .map(|value| slint::Color::from_argb_encoded(0xff00_0000 | value))
                 .unwrap_or_default(),
@@ -1756,23 +1801,7 @@ fn rotate(controller: &Shared) {
             Ok(Ok(changed)) => {
                 this.status.clear_rotation_owed();
                 this.show_status();
-                let words = changed.recovery_phrase.map(|phrase| {
-                    phrase
-                        .split_whitespace()
-                        .enumerate()
-                        .map(|(index, word)| SharedString::from(format!("{}. {word}", index + 1)))
-                        .collect::<Vec<_>>()
-                });
-                this.with_shell(|shell| {
-                    shell.set_dialog_busy(false);
-                    match words {
-                        Some(words) => {
-                            shell.set_new_phrase_words(ModelRc::new(VecModel::from(words)));
-                            shell.set_dialog(DialogKind::Phrase);
-                        }
-                        None => shell.set_dialog(DialogKind::None),
-                    }
-                });
+                this.show_new_phrase(changed.recovery_phrase);
             }
             Ok(Err(error)) => this.dialog_failed(&error.to_string()),
             Err(_) => this.dialog_failed("The vault stopped before it could rotate the key."),
@@ -1822,12 +1851,8 @@ pub fn signed_in(entry: AccountEntry) {
     CURRENT.with(|slot| {
         if let Some(controller) = slot.borrow().as_ref() {
             let mut controller = controller.borrow_mut();
-            if let (Some(ui), Some(first)) =
-                (controller.ui.upgrade(), entry.username.chars().next())
-            {
-                ui.set_account_initial(first.to_uppercase().to_string().into());
-            }
             controller.account = Some(entry);
+            controller.show_username();
         }
     });
 }
@@ -1895,6 +1920,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     bookmarks::wire(ui, controller);
     calendar::wire(ui, controller);
     calendar_data::wire(ui, controller);
+    settings::wire(ui, controller);
     reminders::wire(controller);
     network::wire(ui, controller);
     partial_date::wire(ui);
@@ -2179,6 +2205,14 @@ pub fn toast(ui: &slint::Weak<AppWindow>, text: &str, error: bool) {
             }
         });
     });
+}
+
+fn capitalised(word: &str) -> String {
+    let mut letters = word.chars();
+    letters
+        .next()
+        .map(|first| first.to_uppercase().chain(letters).collect())
+        .unwrap_or_default()
 }
 
 /// A write's `done` for callers with nothing else to update: a failure becomes a toast.

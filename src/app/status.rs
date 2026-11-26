@@ -106,6 +106,10 @@ impl Status {
         matches!(self.sync, SyncStatus::Syncing)
     }
 
+    pub fn pending(&self) -> usize {
+        self.pending
+    }
+
     pub fn failed(&self) -> usize {
         self.failed
     }

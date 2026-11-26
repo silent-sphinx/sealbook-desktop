@@ -352,7 +352,7 @@ impl Controller {
 
 impl Controller {
     /// Every visible task as an export file, and how many tasks it holds.
-    fn export_document(&self) -> Option<(String, usize)> {
+    pub(super) fn export_document(&self) -> Option<(String, usize)> {
         let Source::Live(vault) = &self.source else {
             return None;
         };

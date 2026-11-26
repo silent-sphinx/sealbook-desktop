@@ -1,0 +1,314 @@
+import { Theme } from "../theme.slint";
+import { SettingsBridge, NoticeTone } from "../globals/settings.slint";
+import { Icon } from "icon.slint";
+import { HDivider } from "divider.slint";
+import { Centred } from "centred.slint";
+import { TextField } from "text-field.slint";
+
+export component Prose inherits Text {
+    color: Theme.mute;
+    font-size: Theme.text-xs;
+    wrap: word-wrap;
+}
+
+// A titled block of a settings page, with a hairline above every block but the first.
+export component SettingsGroup inherits VerticalLayout {
+    in property <string> title;
+    in property <string> meta;
+    in property <string> description;
+    in property <bool> danger;
+    in property <bool> divided;
+
+    spacing: 16px;
+
+    if root.divided: Rectangle {
+        height: 13px;
+        HDivider {
+            y: 0;
+        }
+    }
+
+    VerticalLayout {
+        spacing: 4px;
+        HorizontalLayout {
+            spacing: 12px;
+            Text {
+                text: root.title;
+                horizontal-stretch: 1;
+                color: root.danger ? Theme.danger : Theme.text;
+                font-size: Theme.text-sm;
+                font-weight: Theme.weight-semibold;
+                wrap: word-wrap;
+            }
+            if root.meta != "": Text {
+                text: root.meta;
+                color: Theme.mute;
+                font-size: Theme.text-2xs;
+                vertical-alignment: bottom;
+            }
+        }
+        if root.description != "": Prose {
+            text: root.description;
+        }
+    }
+
+    @children
+}
+
+// The bordered box a group's rows sit in.
+export component SettingsList inherits Rectangle {
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.line;
+    background: Theme.panel-tint;
+    clip: true;
+
+    VerticalLayout {
+        padding: 1px;
+        @children
+    }
+}
+
+// A label and description on the left, its control (the children) on the right.
+export component SettingsRow inherits Rectangle {
+    in property <string> label;
+    in property <string> description;
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <bool> first;
+
+    if !root.first: HDivider {
+        y: 0;
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 12px;
+
+        if root.has-icon: Centred {
+            Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: Theme.radius-lg;
+                border-width: 1px;
+                border-color: Theme.line;
+                background: Theme.surface;
+                Icon {
+                    source: root.icon;
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.label;
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                font-weight: Theme.weight-medium;
+                overflow: elide;
+            }
+            if root.description != "": Prose {
+                text: root.description;
+                font-size: Theme.text-2xs;
+            }
+        }
+        @children
+    }
+}
+
+// A row that is itself one choice of a radio group.
+export component SettingsOption inherits Rectangle {
+    in property <string> label;
+    in property <string> description;
+    in property <bool> checked;
+    in property <bool> first;
+    callback selected();
+
+    background: root.checked ? Theme.surface : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checked: root.checked;
+    accessible-action-default => {
+        root.selected();
+    }
+
+    if !root.first: HDivider {
+        y: 0;
+    }
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.label;
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                font-weight: Theme.weight-medium;
+            }
+            if root.description != "": Prose {
+                text: root.description;
+                font-size: Theme.text-2xs;
+            }
+        }
+        Centred {
+            Rectangle {
+                width: 16px;
+                height: 16px;
+                border-radius: 8px;
+                border-width: 1px;
+                border-color: root.checked ? Theme.accent : Theme.line-light;
+                background: root.checked ? Theme.accent : transparent;
+                if root.checked: Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.bg;
+                }
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.selected();
+        }
+    }
+}
+
+export component Switch inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback toggled();
+
+    width: 36px;
+    height: 20px;
+    border-radius: 10px;
+    opacity: root.enabled ? 1.0 : 0.5;
+    background: root.checked ? Theme.accent : Theme.line-light;
+    accessible-role: switch;
+    accessible-label: root.label;
+    accessible-checked: root.checked;
+    accessible-action-default => {
+        if root.enabled {
+            root.toggled();
+        }
+    }
+
+    Rectangle {
+        x: root.checked ? parent.width - self.width - 3px : 3px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.checked ? Theme.on-accent : Theme.text;
+        animate x { duration: 120ms; }
+    }
+
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.toggled();
+        }
+    }
+}
+
+export enum ButtonKind { secondary, primary, danger }
+
+// A button as wide as its label.
+export component SettingsButton inherits Rectangle {
+    in property <string> text;
+    in property <ButtonKind> kind: ButtonKind.secondary;
+    in property <bool> enabled: true;
+    in property <bool> small;
+    callback clicked();
+
+    width: caption.preferred-width + (root.small ? 24px : 32px);
+    height: root.small ? 28px : 34px;
+    border-radius: Theme.radius-lg;
+    border-width: root.kind == ButtonKind.secondary ? 1px : 0px;
+    border-color: Theme.line-light;
+    opacity: root.enabled ? 1.0 : 0.5;
+    background: root.kind == ButtonKind.primary ? (touch.has-hover && root.enabled ? Theme.accent.brighter(0.08) : Theme.accent)
+        : root.kind == ButtonKind.danger ? (touch.has-hover && root.enabled ? Theme.danger.brighter(0.1) : Theme.danger)
+        : (touch.has-hover && root.enabled ? Theme.hover : Theme.surface);
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+
+    caption := Text {
+        text: root.text;
+        color: root.kind == ButtonKind.secondary ? Theme.text : Theme.on-accent;
+        font-size: root.small ? Theme.text-xs : Theme.text-sm;
+        font-weight: Theme.weight-semibold;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// The trailing buttons of a form.
+export component ActionRow inherits HorizontalLayout {
+    alignment: end;
+    spacing: 8px;
+    @children
+}
+
+export component Callout inherits Rectangle {
+    in property <string> text;
+    in property <bool> danger;
+
+    property <color> tone: root.danger ? Theme.danger : Theme.dark ? #e0af68 : #8a5d12;
+
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: root.tone.with-alpha(0.4);
+    background: root.tone.with-alpha(0.1);
+
+    VerticalLayout {
+        padding: 12px;
+        Prose {
+            text: root.text;
+            color: root.tone;
+        }
+    }
+}
+
+// The outcome of the last thing done on this page.
+export component NoticeLine inherits Text {
+    text: SettingsBridge.notice-text;
+    color: SettingsBridge.notice-tone == NoticeTone.error ? Theme.danger : SettingsBridge.notice-tone == NoticeTone.success ? Theme.success : Theme.dark ? #e0af68 : #8a5d12;
+    font-size: Theme.text-xs;
+    wrap: word-wrap;
+}
+
+export component PasswordField inherits TextField {
+    label: "Password";
+    placeholder: "Confirm with your password";
+    password: true;
+    enabled: !SettingsBridge.busy;
+}

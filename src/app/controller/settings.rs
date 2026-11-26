@@ -1,0 +1,1140 @@
+//! The Settings screen's controller half: account work that goes to the vault,
+//! and the imports and exports that need no screen of their own.
+
+use std::collections::HashSet;
+use std::future::Future;
+use std::rc::Rc;
+
+use sealbook_core::{
+    account_export_filename, account_export_parse, account_export_write, bookmark_export,
+    bookmark_export_html, bookmark_import, bookmark_import_plan, default_address_book_id,
+    device_entries, device_label_rename, settings_parse, settings_with_feature,
+    stale_device_labels, CoreAccountImport, CoreAccountSettings, CoreBookmarkImportOptions,
+    CoreDeviceEntry, CoreDeviceLabelObject, CorePayloadKind, DEVICE_LABEL_CONTENT_TYPE,
+};
+use sealbook_vault::edits::new_id;
+use sealbook_vault::{store, trash, DeviceRoster, KeyChange, KeyChanged, VaultError, VaultModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
+use uuid::Uuid;
+
+use super::{sign_out, toast, with_controller, Controller, Shared, Source, CURRENT};
+use crate::settings::model;
+use crate::{
+    AppWindow, DeviceRow, FeatureRow, MenuItem, NoticeTone, Route, SettingsBridge, SettingsModal,
+    SettingsPage, ShellBridge,
+};
+
+/// Core's own limit on a bookmark file, checked before the file is read.
+const MAX_BOOKMARK_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_CONTACT_BYTES: u64 = 5 * 1024 * 1024;
+const MAX_ACCOUNT_BYTES: u64 = 256 * 1024 * 1024;
+
+const DEMO: &str = "This is demo data, so there is no account to change.";
+
+#[derive(Default)]
+pub(super) struct SettingsState {
+    roster: Option<DeviceRoster>,
+    revoking: Vec<Uuid>,
+    import: Option<CoreAccountImport>,
+    /// `None` is the default book.
+    import_book: Option<String>,
+    /// `None` is every book.
+    export_book: Option<String>,
+    book_ids: Vec<String>,
+    /// The demo account's switches, which have no vault to live in.
+    demo_features: Option<CoreAccountSettings>,
+}
+
+/// A file ready to be saved, and what to say once it is.
+struct Document {
+    name: String,
+    text: String,
+    done: String,
+}
+
+fn describe(error: &VaultError) -> String {
+    match error {
+        VaultError::Client(client) if client.is_wrong_password() => "Wrong password.".into(),
+        VaultError::Client(client) if client.http_status() == Some(429) => {
+            "Too many attempts. Wait a minute and try again.".into()
+        }
+        other => other.to_string(),
+    }
+}
+
+fn strings_to_menu(labels: impl IntoIterator<Item = String>) -> ModelRc<MenuItem> {
+    let items: Vec<MenuItem> = labels
+        .into_iter()
+        .map(|label| MenuItem {
+            label: label.into(),
+            ..Default::default()
+        })
+        .collect();
+    ModelRc::new(VecModel::from(items))
+}
+
+fn label_objects(vault: &VaultModel) -> Vec<CoreDeviceLabelObject> {
+    vault
+        .of_kind(CorePayloadKind::DeviceLabel)
+        .map(|entry| CoreDeviceLabelObject {
+            object_id: entry.id.clone(),
+            payload: entry.raw.clone(),
+        })
+        .collect()
+}
+
+/// Runs `done` on the controller once the vault replies. A vault that stopped
+/// reads as [`VaultError::Gone`].
+fn when_replied<T: 'static, E: 'static>(
+    reply: impl Future<Output = Result<Result<T, VaultError>, E>> + 'static,
+    done: impl FnOnce(&mut Controller, Result<T, VaultError>) + 'static,
+) {
+    let _ = slint::spawn_local(async move {
+        let result = reply.await.unwrap_or(Err(VaultError::Gone));
+        with_controller(|controller| done(controller, result));
+    });
+}
+
+/// Asks for a file no larger than `limit` and hands over its name and text.
+fn pick_text(
+    title: &'static str,
+    extensions: &'static [&'static str],
+    limit: u64,
+    page: SettingsPage,
+    done: impl FnOnce(&mut Controller, String, String) + 'static,
+) {
+    let _ = slint::spawn_local(async move {
+        let Some(file) = rfd::AsyncFileDialog::new()
+            .set_title(title)
+            .add_filter(title, extensions)
+            .pick_file()
+            .await
+        else {
+            return;
+        };
+        let name = file.file_name();
+        let too_large = std::fs::metadata(file.path()).is_ok_and(|meta| meta.len() > limit);
+        let text = if too_large {
+            Err(format!(
+                "Import files must be {} MB or smaller.",
+                limit / (1024 * 1024)
+            ))
+        } else {
+            String::from_utf8(file.read().await).map_err(|_| "That file is not text.".to_string())
+        };
+        with_controller(|controller| match text {
+            Ok(text) => done(controller, name, text),
+            Err(message) => controller.settings_notice(page, NoticeTone::Error, &message),
+        });
+    });
+}
+
+impl Controller {
+    fn with_settings(&self, apply: impl FnOnce(&SettingsBridge<'_>)) {
+        if let Some(ui) = self.ui.upgrade() {
+            apply(&ui.global::<SettingsBridge>());
+        }
+    }
+
+    fn settings_busy(&self) -> bool {
+        self.ui
+            .upgrade()
+            .is_some_and(|ui| ui.global::<SettingsBridge>().get_busy())
+    }
+
+    fn set_settings_busy(&self, busy: bool) {
+        self.with_settings(|bridge| bridge.set_busy(busy));
+    }
+
+    /// Shown on the page that asked, or as a toast if the person has moved on.
+    fn settings_notice(&self, page: SettingsPage, tone: NoticeTone, text: &str) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let bridge = ui.global::<SettingsBridge>();
+        let showing =
+            ui.global::<ShellBridge>().get_route() == Route::Settings && bridge.get_page() == page;
+        if showing {
+            bridge.set_notice_tone(tone);
+            bridge.set_notice_text(text.into());
+        } else {
+            toast(&self.ui, text, tone == NoticeTone::Error);
+        }
+    }
+
+    /// Ends a page's action. Success also empties the page's fields.
+    fn settings_finished(&mut self, page: SettingsPage, result: Result<String, String>) {
+        self.set_settings_busy(false);
+        match result {
+            Ok(text) => {
+                self.with_settings(|bridge| bridge.set_form_epoch(bridge.get_form_epoch() + 1));
+                self.settings_notice(page, NoticeTone::Success, &text);
+            }
+            Err(text) => self.settings_notice(page, NoticeTone::Error, &text),
+        }
+    }
+
+    fn open_settings_page(&mut self, page: SettingsPage) {
+        self.with_settings(|bridge| {
+            bridge.set_page(page);
+            bridge.set_notice_text("".into());
+            bridge.set_renaming_id("".into());
+        });
+        match page {
+            SettingsPage::Devices | SettingsPage::Signout => self.load_devices(),
+            SettingsPage::Contacts => self.show_settings_books(),
+            SettingsPage::Data => self.cancel_account_import(),
+            _ => {}
+        }
+        if page == SettingsPage::Calendar {
+            self.show_calendar_settings();
+        }
+    }
+
+    pub(super) fn reset_settings(&mut self) {
+        self.settings = SettingsState::default();
+        self.with_settings(|bridge| {
+            bridge.set_page(SettingsPage::Username);
+            bridge.set_modal(SettingsModal::None);
+            bridge.set_busy(false);
+            bridge.set_notice_text("".into());
+            bridge.set_modal_error("".into());
+            bridge.set_renaming_id("".into());
+            bridge.set_devices(ModelRc::default());
+            bridge.set_devices_loading(false);
+            bridge.set_only_device(false);
+            bridge.set_import_picked(false);
+        });
+    }
+
+    pub(super) fn show_username(&self) {
+        let name = self
+            .account
+            .as_ref()
+            .map_or("demo", |account| account.username.as_str());
+        self.with_settings(|bridge| bridge.set_username(name.into()));
+        if let (Some(ui), Some(first)) = (self.ui.upgrade(), name.chars().next()) {
+            ui.set_account_initial(first.to_uppercase().to_string().into());
+        }
+    }
+
+    fn account_settings(&self) -> CoreAccountSettings {
+        match &self.source {
+            Source::Live(vault) => vault.settings(),
+            Source::Demo(_) => self
+                .settings
+                .demo_features
+                .clone()
+                .unwrap_or_else(|| settings_parse("")),
+        }
+    }
+
+    /// The feature switches, the rail and the sidebar, which all follow the account.
+    pub(super) fn show_features(&mut self) {
+        let settings = self.account_settings();
+        let rows: Vec<FeatureRow> = model::features(&settings)
+            .into_iter()
+            .map(|feature| FeatureRow {
+                key: feature.key.into(),
+                label: feature.label.into(),
+                description: feature.description.into(),
+                enabled: feature.enabled,
+                locked: feature.locked,
+            })
+            .collect();
+        let on = |key| settings.is_enabled(key);
+        self.with_settings(|bridge| {
+            bridge.set_features(ModelRc::new(VecModel::from(rows)));
+            bridge.set_show_contacts(on("contacts"));
+            bridge.set_show_calendar(on("calendar"));
+            bridge.set_show_notes(on("notes"));
+            bridge.set_show_bookmarks(on("bookmarks"));
+            bridge.set_show_tasks(on("tasks"));
+        });
+        let Some(ui) = self.ui.upgrade() else { return };
+        // A screen that was just switched off hands over to the first one still on.
+        let routes = [
+            ("contacts", Route::Contacts),
+            ("calendar", Route::Calendar),
+            ("notes", Route::Notes),
+            ("bookmarks", Route::Bookmarks),
+            ("tasks", Route::Tasks),
+        ];
+        let shell = ui.global::<ShellBridge>();
+        let current = shell.get_route();
+        if routes
+            .iter()
+            .any(|(key, route)| *route == current && !on(key))
+        {
+            if let Some((_, route)) = routes.iter().find(|(key, _)| on(key)) {
+                shell.set_route(*route);
+            }
+        }
+        let bridge = ui.global::<SettingsBridge>();
+        let gone = match bridge.get_page() {
+            SettingsPage::Contacts => !on("contacts"),
+            SettingsPage::Calendar => !on("calendar"),
+            SettingsPage::Bookmarks => !on("bookmarks"),
+            SettingsPage::Tasks => !on("tasks"),
+            _ => false,
+        };
+        if gone {
+            bridge.set_page(SettingsPage::Features);
+        }
+    }
+
+    fn set_feature(&mut self, key: String, enabled: bool) {
+        let label = model::feature_label(&key);
+        let done = format!(
+            "{label} {} for this account.",
+            if enabled { "enabled" } else { "disabled" }
+        );
+        if self.vault.is_none() {
+            let next = settings_with_feature(&self.account_settings(), &key, enabled);
+            self.settings.demo_features = Some(next);
+            self.show_features();
+            return;
+        }
+        self.write(
+            "save features",
+            move |ctx| {
+                let next = settings_with_feature(&ctx.model.settings(), &key, enabled);
+                Ok(vec![ctx.editor.settings(&next.draft())?])
+            },
+            move |error| {
+                with_controller(|c| match error {
+                    Some(error) => {
+                        c.settings_notice(SettingsPage::Features, NoticeTone::Error, &error)
+                    }
+                    None => c.settings_notice(SettingsPage::Features, NoticeTone::Success, &done),
+                });
+            },
+        );
+    }
+
+    /// The account the vault has saved, which a rename changes.
+    fn refresh_account_entry(&mut self) {
+        let (Some(root), Some(account)) = (&self.data_root, &self.account) else {
+            return;
+        };
+        if let Some(saved) = store::read_accounts(root)
+            .into_iter()
+            .find(|entry| entry.account_id == account.account_id)
+        {
+            self.account = Some(saved);
+        }
+        self.show_username();
+    }
+
+    fn change_username(&mut self, typed: String, password: String) {
+        let page = SettingsPage::Username;
+        let current = self
+            .account
+            .as_ref()
+            .map(|account| account.username.clone())
+            .unwrap_or_default();
+        let name = match model::new_username(&typed, &current) {
+            Ok(name) => name,
+            Err(message) => return self.settings_notice(page, NoticeTone::Error, &message),
+        };
+        if password.is_empty() || self.settings_busy() {
+            return;
+        }
+        let Some(vault) = &self.vault else {
+            return self.settings_notice(page, NoticeTone::Error, DEMO);
+        };
+        let reply = vault.key_change(KeyChange::ChangeUsername {
+            new: name.clone(),
+            password,
+        });
+        self.set_settings_busy(true);
+        when_replied(reply, move |c, result| {
+            c.refresh_account_entry();
+            c.settings_finished(
+                page,
+                result
+                    .map(|_| format!("Username changed to \"{name}\"."))
+                    .map_err(|error| describe(&error)),
+            );
+        });
+    }
+
+    fn change_password(&mut self, current: String, new: String, confirm: String) {
+        let page = SettingsPage::Password;
+        let username = self
+            .account
+            .as_ref()
+            .map(|account| account.username.clone())
+            .unwrap_or_default();
+        if let Some(problem) = model::password_problem(&current, &new, &confirm, &username) {
+            return self.settings_notice(page, NoticeTone::Error, &problem);
+        }
+        if self.settings_busy() {
+            return;
+        }
+        let Some(vault) = &self.vault else {
+            return self.settings_notice(page, NoticeTone::Error, DEMO);
+        };
+        let reply = vault.key_change(KeyChange::ChangePassword { current, new });
+        self.set_settings_busy(true);
+        when_replied(reply, move |c, result| {
+            c.settings_finished(
+                page,
+                result
+                    .map(|_| {
+                        "Password updated. Your other devices sign in with the new one.".to_string()
+                    })
+                    .map_err(|error| describe(&error)),
+            );
+        });
+    }
+
+    fn device_list(&self) -> Vec<CoreDeviceEntry> {
+        let (Some(roster), Source::Live(vault)) = (&self.settings.roster, &self.source) else {
+            return Vec::new();
+        };
+        device_entries(&roster.devices, &label_objects(vault), roster.current)
+    }
+
+    pub(super) fn show_devices(&self) {
+        let rows: Vec<DeviceRow> = match &self.source {
+            Source::Live(_) => self
+                .device_list()
+                .into_iter()
+                .map(|device| DeviceRow {
+                    id: device.device_id.to_string().into(),
+                    name: device.name.into(),
+                    detail: device.detail.into(),
+                    current: device.is_current,
+                })
+                .collect(),
+            Source::Demo(_) => [
+                ("1", "Quiet Heron", "Desktop · macOS", true),
+                ("2", "Amber Fox", "Web · Firefox on Linux", false),
+                ("3", "Mossy Lark", "Android · Pixel 9", false),
+            ]
+            .into_iter()
+            .map(|(id, name, detail, current)| DeviceRow {
+                id: id.into(),
+                name: name.into(),
+                detail: detail.into(),
+                current,
+            })
+            .collect(),
+        };
+        // An unloaded list claims nothing about other devices.
+        let only = rows.len() == 1;
+        self.with_settings(|bridge| {
+            bridge.set_only_device(only);
+            bridge.set_devices(ModelRc::new(VecModel::from(rows)));
+        });
+    }
+
+    fn load_devices(&mut self) {
+        self.show_devices();
+        let Some(vault) = &self.vault else { return };
+        let reply = vault.devices();
+        self.with_settings(|bridge| bridge.set_devices_loading(true));
+        when_replied(reply, |c, result| {
+            c.with_settings(|bridge| bridge.set_devices_loading(false));
+            match result {
+                Ok(roster) => {
+                    c.settings.roster = Some(roster);
+                    c.show_devices();
+                }
+                Err(error) => {
+                    c.settings_notice(SettingsPage::Devices, NoticeTone::Error, &describe(&error))
+                }
+            }
+        });
+    }
+
+    fn rename_device(&mut self, id: String, name: String) {
+        let Ok(device) = Uuid::parse_str(&id) else {
+            return self.settings_notice(SettingsPage::Devices, NoticeTone::Error, DEMO);
+        };
+        self.with_settings(|bridge| bridge.set_renaming_id("".into()));
+        self.write(
+            "rename device",
+            move |ctx| {
+                let label = device_label_rename(&label_objects(ctx.model), device, &name)?;
+                Ok(vec![ctx.editor.put(
+                    &label.object_id,
+                    DEVICE_LABEL_CONTENT_TYPE,
+                    label.payload,
+                )])
+            },
+            |error| {
+                with_controller(|c| match error {
+                    Some(error) => {
+                        c.settings_notice(SettingsPage::Devices, NoticeTone::Error, &error)
+                    }
+                    None => c.show_devices(),
+                });
+            },
+        );
+    }
+
+    fn open_settings_modal(&self, modal: SettingsModal) {
+        self.with_settings(|bridge| {
+            bridge.set_modal_error("".into());
+            bridge.set_notice_text("".into());
+            bridge.set_modal(modal);
+        });
+    }
+
+    fn ask_revoke(&mut self, id: String) {
+        let devices = self.device_list();
+        let targets: Vec<&CoreDeviceEntry> = devices
+            .iter()
+            .filter(|device| !device.is_current)
+            .filter(|device| id.is_empty() || device.device_id.to_string() == id)
+            .collect();
+        if targets.is_empty() {
+            return self.settings_notice(SettingsPage::Devices, NoticeTone::Error, DEMO);
+        }
+        let (title, body) = model::revoke_prompt(&targets);
+        self.settings.revoking = targets.iter().map(|device| device.device_id).collect();
+        self.with_settings(|bridge| {
+            bridge.set_revoke_title(title.into());
+            bridge.set_revoke_body(body.into());
+        });
+        self.open_settings_modal(SettingsModal::Revoke);
+    }
+
+    fn close_settings_modal(&self) {
+        if !self.settings_busy() {
+            self.with_settings(|bridge| bridge.set_modal(SettingsModal::None));
+        }
+    }
+
+    fn modal_failed(&self, message: &str) {
+        self.set_settings_busy(false);
+        self.with_settings(|bridge| bridge.set_modal_error(message.into()));
+    }
+
+    /// Checks the password on this device, then rotates the key, revoking
+    /// `revoke`. The rotation itself takes no password, so this is what stops
+    /// it being one click on a session someone else is sitting at.
+    fn rotate_with_password(
+        &mut self,
+        password: String,
+        change: KeyChange,
+        done: impl FnOnce(&mut Controller, KeyChanged) + 'static,
+    ) {
+        if password.is_empty() || self.settings_busy() {
+            return;
+        }
+        let Some(vault) = self.vault.clone() else {
+            return self.modal_failed(DEMO);
+        };
+        let check = vault.check_password(password);
+        self.set_settings_busy(true);
+        self.with_settings(|bridge| bridge.set_modal_error("".into()));
+        let _ = slint::spawn_local(async move {
+            if !check.await.unwrap_or(false) {
+                with_controller(|c| c.modal_failed("Wrong password."));
+                return;
+            }
+            when_replied(vault.key_change(change), |c, result| match result {
+                Ok(changed) => {
+                    c.set_settings_busy(false);
+                    c.close_settings_modal();
+                    done(c, changed);
+                }
+                Err(error) => c.modal_failed(&describe(&error)),
+            });
+        });
+    }
+
+    fn revoke(&mut self, password: String) {
+        let revoke = self.settings.revoking.clone();
+        self.rotate_with_password(password, KeyChange::Rotate { revoke }, |c, changed| {
+            c.settings_notice(
+                SettingsPage::Devices,
+                NoticeTone::Success,
+                "Access revoked and the vault key rotated. Your previous recovery phrase no longer works.",
+            );
+            c.show_new_phrase(changed.recovery_phrase);
+            c.forget_revoked_labels();
+        });
+    }
+
+    /// Reloads the roster, then drops the labels of devices no longer on it.
+    fn forget_revoked_labels(&mut self) {
+        let Some(vault) = &self.vault else { return };
+        when_replied(vault.devices(), |c, result| {
+            let Ok(roster) = result else { return };
+            let devices: HashSet<Uuid> = roster.devices.iter().copied().collect();
+            c.settings.roster = Some(roster);
+            c.write(
+                "remove old device names",
+                move |ctx| {
+                    let devices: Vec<Uuid> = devices.into_iter().collect();
+                    Ok(stale_device_labels(&devices, &label_objects(ctx.model))
+                        .iter()
+                        .map(|id| ctx.editor.delete(id, DEVICE_LABEL_CONTENT_TYPE))
+                        .collect())
+                },
+                |_| with_controller(|c| c.show_devices()),
+            );
+            c.show_devices();
+        });
+    }
+
+    fn generate_phrase(&mut self, password: String) {
+        self.rotate_with_password(password, KeyChange::ChangePhrase, |c, changed| {
+            c.settings_notice(
+                SettingsPage::Recovery,
+                NoticeTone::Success,
+                "New recovery phrase generated and the vault key rotated. Your previous words no longer work.",
+            );
+            c.show_new_phrase(changed.recovery_phrase);
+        });
+    }
+
+    fn delete_account(&mut self, typed: String, password: String) {
+        let matches = self
+            .account
+            .as_ref()
+            .is_some_and(|account| account.username == typed.trim());
+        if self.vault.is_none() {
+            return self.modal_failed(DEMO);
+        }
+        if !matches {
+            return self.modal_failed("Type your username exactly to confirm.");
+        }
+        if password.is_empty() || self.settings_busy() {
+            return;
+        }
+        let Some(vault) = &self.vault else { return };
+        let reply = vault.delete_account(password);
+        self.set_settings_busy(true);
+        let _ = slint::spawn_local(async move {
+            let result = reply.await.unwrap_or(Err(VaultError::Gone));
+            let Some(shared) = CURRENT.with(|slot| slot.borrow().clone()) else {
+                return;
+            };
+            match result {
+                Ok(()) => {
+                    {
+                        let controller = shared.borrow();
+                        controller.set_settings_busy(false);
+                        controller.close_settings_modal();
+                    }
+                    // The server has nothing left, so the saved copy goes too.
+                    sign_out(&shared);
+                }
+                Err(error) => shared.borrow().modal_failed(&describe(&error)),
+            }
+        });
+    }
+
+    /// Writing decrypted data to a file takes the password, checked on this
+    /// device. `make` runs only once it is right.
+    fn export_with_password(
+        &mut self,
+        page: SettingsPage,
+        password: String,
+        make: impl FnOnce(&Controller) -> Result<Document, String> + 'static,
+    ) {
+        if password.is_empty() || self.settings_busy() {
+            return;
+        }
+        let Some(vault) = &self.vault else {
+            return self.settings_notice(
+                page,
+                NoticeTone::Error,
+                "This is demo data, so it can't be exported.",
+            );
+        };
+        let check = vault.check_password(password);
+        self.set_settings_busy(true);
+        let _ = slint::spawn_local(async move {
+            let right = check.await.unwrap_or(false);
+            let mut document = Err("Wrong password.".to_string());
+            with_controller(|c| {
+                if right {
+                    document = make(c);
+                }
+            });
+            match document {
+                Ok(document) => save_document(page, document).await,
+                Err(message) => with_controller(|c| c.settings_finished(page, Err(message))),
+            }
+        });
+    }
+
+    fn export_account(&mut self, password: String) {
+        let page = SettingsPage::Data;
+        if password.is_empty() || self.settings_busy() {
+            return;
+        }
+        let Some(vault) = self.vault.clone() else {
+            return self.settings_notice(page, NoticeTone::Error, DEMO);
+        };
+        let check = vault.check_password(password);
+        self.set_settings_busy(true);
+        let _ = slint::spawn_local(async move {
+            if !check.await.unwrap_or(false) {
+                with_controller(|c| c.settings_finished(page, Err("Wrong password.".into())));
+                return;
+            }
+            match vault
+                .export_account()
+                .await
+                .unwrap_or(Err(VaultError::Gone))
+            {
+                Ok(export) => {
+                    let now = jiff::Timestamp::now().to_string();
+                    let objects: Vec<_> = export
+                        .vault
+                        .objects
+                        .iter()
+                        .map(|object| sealbook_core::CoreExportObject {
+                            id: object.id.to_string(),
+                            content_type: object.content_type.clone(),
+                            payload: object.payload.clone(),
+                        })
+                        .collect();
+                    let unreadable = u32::try_from(export.vault.unreadable).unwrap_or(u32::MAX);
+                    let mut done = format!("Exported {}", model::count(objects.len(), "item"));
+                    if unreadable > 0 {
+                        done.push_str(&format!(
+                            ". {unreadable} could not be opened on this device and are not in the file"
+                        ));
+                    }
+                    save_document(
+                        page,
+                        Document {
+                            name: account_export_filename(&export.account.username, &now[..10]),
+                            text: account_export_write(&export.account, &objects, unreadable, &now),
+                            done,
+                        },
+                    )
+                    .await;
+                }
+                Err(error) => {
+                    with_controller(|c| c.settings_finished(page, Err(describe(&error))));
+                }
+            }
+        });
+    }
+
+    fn pick_account_file(&mut self) {
+        pick_text(
+            "Sealbook account export",
+            &["json"],
+            MAX_ACCOUNT_BYTES,
+            SettingsPage::Data,
+            |c, name, text| c.load_account_file(&name, &text),
+        );
+    }
+
+    /// Parsed on pick, so a file that cannot be restored says so before anything is written.
+    fn load_account_file(&mut self, name: &str, text: &str) {
+        match account_export_parse(text) {
+            Ok(import) => {
+                let username = self
+                    .account
+                    .as_ref()
+                    .map(|account| account.username.clone())
+                    .unwrap_or_default();
+                let (summary, warning) = model::import_review(&import, &username);
+                self.settings.import = Some(import);
+                self.with_settings(|bridge| {
+                    bridge.set_notice_text("".into());
+                    bridge.set_import_name(name.into());
+                    bridge.set_import_summary(summary.into());
+                    bridge.set_import_warning(warning.into());
+                    bridge.set_import_overwrite(false);
+                    bridge.set_import_picked(true);
+                });
+            }
+            Err(error) => {
+                self.cancel_account_import();
+                self.settings_notice(
+                    SettingsPage::Data,
+                    NoticeTone::Error,
+                    &format!("That file cannot be imported: {error}"),
+                );
+            }
+        }
+    }
+
+    fn cancel_account_import(&mut self) {
+        self.settings.import = None;
+        self.with_settings(|bridge| {
+            bridge.set_import_picked(false);
+            bridge.set_import_overwrite(false);
+        });
+    }
+
+    fn run_account_import(&mut self) {
+        let page = SettingsPage::Data;
+        if self.settings_busy() {
+            return;
+        }
+        let Some(import) = &self.settings.import else {
+            return;
+        };
+        let objects = match model::exported_objects(import) {
+            Ok(objects) => objects,
+            Err(message) => return self.settings_notice(page, NoticeTone::Error, &message),
+        };
+        let Some(vault) = &self.vault else {
+            return self.settings_notice(page, NoticeTone::Error, DEMO);
+        };
+        let overwrite = self
+            .ui
+            .upgrade()
+            .is_some_and(|ui| ui.global::<SettingsBridge>().get_import_overwrite());
+        let reply = vault.import_account(objects, overwrite);
+        self.set_settings_busy(true);
+        when_replied(reply, move |c, result| {
+            if result.is_ok() {
+                c.cancel_account_import();
+            }
+            c.settings_finished(
+                page,
+                result
+                    .map(|outcome| {
+                        let mut text =
+                            format!("Imported {}.", model::count(outcome.imported, "item"));
+                        if outcome.skipped > 0 {
+                            text.push_str(&format!(
+                                " {} already in this vault left alone; tick \"Replace\" to restore those too.",
+                                outcome.skipped
+                            ));
+                        }
+                        text
+                    })
+                    .map_err(|error| format!("Import failed: {}", describe(&error))),
+            );
+        });
+    }
+
+    /// The books offered for contact import and export: those not archived or in the trash.
+    pub(super) fn show_settings_books(&mut self) {
+        let books: Vec<(String, String)> = match &self.source {
+            Source::Demo(data) => data
+                .books
+                .iter()
+                .filter(|book| !book.archived)
+                .map(|book| (book.id.clone(), book.name.clone()))
+                .collect(),
+            Source::Live(vault) => {
+                let hidden = trash::hidden(vault);
+                vault
+                    .address_books()
+                    .filter(|book| !book.archived && !hidden.contains(&book.id))
+                    .map(|book| (book.id.clone(), book.name.clone()))
+                    .collect()
+            }
+        };
+        let known = |id: &String| books.iter().any(|(book, _)| book == id);
+        self.settings.import_book = self.settings.import_book.take().filter(known);
+        self.settings.export_book = self.settings.export_book.take().filter(known);
+        let name_of = |id: &str| {
+            books.iter().find(|(book, _)| book == id).map_or_else(
+                || "Default address book".to_string(),
+                |(_, name)| name.clone(),
+            )
+        };
+        let import_label = name_of(
+            &self
+                .settings
+                .import_book
+                .clone()
+                .unwrap_or_else(default_address_book_id),
+        );
+        let export_label = self
+            .settings
+            .export_book
+            .as_deref()
+            .map_or_else(|| "All address books".to_string(), name_of);
+        let names: Vec<String> = books.iter().map(|(_, name)| name.clone()).collect();
+        self.settings.book_ids = books.into_iter().map(|(id, _)| id).collect();
+        self.with_settings(|bridge| {
+            bridge.set_import_books(strings_to_menu(names.clone()));
+            bridge.set_export_books(strings_to_menu(
+                std::iter::once("All address books".to_string()).chain(names),
+            ));
+            bridge.set_import_book_label(import_label.into());
+            bridge.set_export_book_label(export_label.into());
+        });
+    }
+
+    fn choose_import_book(&mut self, index: i32) {
+        self.settings.import_book = usize::try_from(index)
+            .ok()
+            .and_then(|i| self.settings.book_ids.get(i).cloned());
+        self.show_settings_books();
+    }
+
+    /// Index 0 is every book.
+    fn choose_export_book(&mut self, index: i32) {
+        self.settings.export_book = usize::try_from(index)
+            .ok()
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| self.settings.book_ids.get(i).cloned());
+        self.show_settings_books();
+    }
+
+    fn pick_contact_import(&mut self) {
+        pick_text(
+            "Contacts",
+            &["vcf", "csv", "json"],
+            MAX_CONTACT_BYTES,
+            SettingsPage::Contacts,
+            |c, name, text| c.import_contacts(&name, &text),
+        );
+    }
+
+    /// One vault edit, so a failure leaves nothing behind.
+    fn import_contacts(&mut self, name: &str, text: &str) {
+        let page = SettingsPage::Contacts;
+        let book = self
+            .settings
+            .import_book
+            .clone()
+            .unwrap_or_else(default_address_book_id);
+        let file = match model::read_contacts(name, text, &book) {
+            Ok(file) => file,
+            Err(message) => return self.settings_notice(page, NoticeTone::Error, &message),
+        };
+        let mut done = format!("Imported {}.", model::count(file.contacts.len(), "contact"));
+        if !file.skipped.is_empty() {
+            done.push_str(&format!(" {} could not be read.", file.skipped.len()));
+        }
+        let drafts = file.contacts;
+        self.set_settings_busy(true);
+        self.write(
+            "import contacts",
+            move |ctx| {
+                drafts
+                    .iter()
+                    .map(|draft| ctx.editor.contact(&new_id(), draft))
+                    .collect()
+            },
+            move |error| {
+                with_controller(|c| {
+                    c.settings_finished(page, error.map_or(Ok(done), Err));
+                });
+            },
+        );
+    }
+
+    fn export_contacts(&mut self, password: String) {
+        let book = self.settings.export_book.clone();
+        self.export_with_password(SettingsPage::Contacts, password, move |c| {
+            let Source::Live(vault) = &c.source else {
+                return Err(DEMO.into());
+            };
+            let hidden = trash::hidden(vault);
+            let (text, written) = model::contacts_vcard(
+                vault.contacts().filter(|card| !hidden.contains(&card.id)),
+                book.as_deref(),
+            );
+            if written == 0 {
+                return Err("There are no contacts to export.".into());
+            }
+            Ok(Document {
+                name: format!("sealbook-contacts-{}.vcf", today()),
+                text,
+                done: format!("Exported {}", model::count(written, "contact")),
+            })
+        });
+    }
+
+    fn pick_bookmark_import(&mut self) {
+        pick_text(
+            "Bookmarks",
+            &["json", "html", "htm"],
+            MAX_BOOKMARK_BYTES,
+            SettingsPage::Bookmarks,
+            |c, _, text| c.import_bookmarks(&text),
+        );
+    }
+
+    fn import_bookmarks(&mut self, text: &str) {
+        let page = SettingsPage::Bookmarks;
+        let import = match bookmark_import(text) {
+            Ok(import) if !import.bookmarks.is_empty() => import,
+            Ok(_) => {
+                return self.settings_notice(
+                    page,
+                    NoticeTone::Error,
+                    "No bookmarks could be read from that file.",
+                )
+            }
+            Err(error) => return self.settings_notice(page, NoticeTone::Error, &error.to_string()),
+        };
+        let mut done = format!(
+            "Imported {}.",
+            model::count(import.bookmarks.len(), "bookmark")
+        );
+        if import.skipped > 0 {
+            done.push_str(&format!(" {} could not be read.", import.skipped));
+        }
+        self.set_settings_busy(true);
+        self.write(
+            "import bookmarks",
+            move |ctx| {
+                let collections: Vec<_> = ctx.model.bookmark_collections().cloned().collect();
+                let options = CoreBookmarkImportOptions {
+                    depth: u32::MAX,
+                    ..Default::default()
+                };
+                let plan = bookmark_import_plan(&import, &collections, None, &options);
+                let mut writes = Vec::new();
+                for made in &plan.collections {
+                    writes.push(ctx.editor.bookmark_collection(&made.id, &made.draft)?);
+                }
+                for draft in &plan.bookmarks {
+                    writes.push(ctx.editor.bookmark(&new_id(), draft)?);
+                }
+                Ok(writes)
+            },
+            move |error| {
+                with_controller(|c| {
+                    c.settings_finished(page, error.map_or(Ok(done), Err));
+                });
+            },
+        );
+    }
+
+    fn export_bookmarks(&mut self, password: String, html: bool) {
+        self.export_with_password(SettingsPage::Bookmarks, password, move |c| {
+            let Source::Live(vault) = &c.source else {
+                return Err(DEMO.into());
+            };
+            let hidden = trash::hidden(vault);
+            let bookmarks: Vec<_> = vault
+                .bookmarks()
+                .filter(|bookmark| !hidden.contains(&bookmark.id))
+                .cloned()
+                .collect();
+            let collections: Vec<_> = vault
+                .bookmark_collections()
+                .filter(|collection| !hidden.contains(&collection.id))
+                .cloned()
+                .collect();
+            if bookmarks.is_empty() {
+                return Err("There are no bookmarks to export.".into());
+            }
+            let (extension, text) = if html {
+                ("html", bookmark_export_html(&bookmarks, &collections))
+            } else {
+                let now = jiff::Timestamp::now().to_string();
+                ("json", bookmark_export(&bookmarks, &collections, &now))
+            };
+            Ok(Document {
+                name: format!("sealbook-bookmarks-{}.{extension}", today()),
+                text,
+                done: format!("Exported {}", model::count(bookmarks.len(), "bookmark")),
+            })
+        });
+    }
+
+    fn export_tasks_from_settings(&mut self, password: String) {
+        self.export_with_password(SettingsPage::Tasks, password, |c| {
+            let (text, written) = c.export_document().ok_or(DEMO)?;
+            Ok(Document {
+                name: format!("sealbook-tasks-{}.json", today()),
+                text,
+                done: format!("Exported {}", model::count(written, "task")),
+            })
+        });
+    }
+}
+
+fn today() -> String {
+    jiff::Zoned::now().date().to_string()
+}
+
+/// Asks where to save `document` and ends the page's action. Cancelling the
+/// picker just frees the page.
+async fn save_document(page: SettingsPage, document: Document) {
+    let Some(file) = rfd::AsyncFileDialog::new()
+        .set_title("Export")
+        .set_file_name(&document.name)
+        .save_file()
+        .await
+    else {
+        with_controller(|c| c.set_settings_busy(false));
+        return;
+    };
+    let result = file
+        .write(document.text.as_bytes())
+        .await
+        .map(|()| format!("{} as \"{}\".", document.done, file.file_name()))
+        .map_err(|error| format!("Export failed: {error}"));
+    with_controller(|c| c.settings_finished(page, result));
+}
+
+/// For the debug driver, which has no file picker to press.
+#[cfg(debug_assertions)]
+pub fn drive_imports(vcard: &str, bookmarks: &str) {
+    with_controller(|controller| {
+        controller.import_contacts("drive.vcf", vcard);
+        controller.import_bookmarks(bookmarks);
+    });
+}
+
+pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
+    let bridge = ui.global::<SettingsBridge>();
+    macro_rules! on {
+        ($setter:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
+            let shared = Rc::clone(controller);
+            bridge.$setter(move |$($arg),*| {
+                #[allow(unused_mut)]
+                let mut $c = shared.borrow_mut();
+                $body
+            });
+        }};
+    }
+    on!(on_opened, |c| {
+        let page =
+            c.ui.upgrade()
+                .map(|ui| ui.global::<SettingsBridge>().get_page());
+        if let Some(page) = page {
+            c.open_settings_page(page);
+        }
+    });
+    on!(on_open_page, |c, page| c.open_settings_page(page));
+    on!(on_change_username, |c, name, password| c
+        .change_username(name.into(), password.into()));
+    on!(on_change_password, |c, current, new, confirm| c
+        .change_password(current.into(), new.into(), confirm.into()));
+    on!(on_rename_device, |c, id, name| c
+        .rename_device(id.into(), name.into()));
+    on!(on_ask_revoke, |c, id| c.ask_revoke(id.into()));
+    on!(on_revoke, |c, password| c.revoke(password.into()));
+    on!(on_ask_phrase, |c| c
+        .open_settings_modal(SettingsModal::Phrase));
+    on!(on_generate_phrase, |c, password| c
+        .generate_phrase(password.into()));
+    on!(on_ask_delete, |c| c
+        .open_settings_modal(SettingsModal::Delete));
+    on!(on_delete_account, |c, name, password| c
+        .delete_account(name.into(), password.into()));
+    on!(on_close_modal, |c| c.close_settings_modal());
+    on!(on_export_account, |c, password| c
+        .export_account(password.into()));
+    on!(on_pick_account_file, |c| c.pick_account_file());
+    on!(on_cancel_account_import, |c| c.cancel_account_import());
+    on!(on_run_account_import, |c| c.run_account_import());
+    on!(on_set_feature, |c, key, enabled| c
+        .set_feature(key.into(), enabled));
+    on!(on_choose_import_book, |c, index| c
+        .choose_import_book(index));
+    on!(on_choose_export_book, |c, index| c
+        .choose_export_book(index));
+    on!(on_import_contacts, |c| c.pick_contact_import());
+    on!(on_export_contacts, |c, password| c
+        .export_contacts(password.into()));
+    on!(on_import_bookmarks, |c| c.pick_bookmark_import());
+    on!(on_export_bookmarks, |c, password, html| c
+        .export_bookmarks(password.into(), html));
+    on!(on_export_tasks, |c, password| c
+        .export_tasks_from_settings(password.into()));
+}

@@ -5,6 +5,7 @@ mod calendar;
 mod contacts;
 mod demo;
 mod display;
+mod settings;
 mod tasks;
 
 use std::cell::RefCell;

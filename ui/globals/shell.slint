@@ -1,7 +1,7 @@
 export enum BannerKind { none, offline, halted, sign-in, rotation }
-export struct AccentOption { key: string, color: color }
-export enum Route { contacts, overview, calendar, notes, bookmarks, tasks, search }
-export enum DialogKind { none, settings, reconnect, rotation, phrase, sign-out, purge-contact, trash-contacts, trash-contact, discard-edit, delete-attachment }
+export struct AccentOption { key: string, label: string, color: color }
+export enum Route { contacts, overview, calendar, notes, bookmarks, tasks, search, settings }
+export enum DialogKind { none, reconnect, rotation, phrase, sign-out, purge-contact, trash-contacts, trash-contact, discard-edit, delete-attachment }
 
 // What the window frame shows: the sync banner, the outbox summary and the dialogs the vault's state can ask for. The host owns every decision.
 export global ShellBridge {
@@ -16,17 +16,18 @@ export global ShellBridge {
     in-out property <Route> route: Route.contacts;
 
     in-out property <DialogKind> dialog: DialogKind.none;
-    // Which settings tab is open: 0 general, 1 calendar.
-    in-out property <int> settings-tab;
     in property <bool> dialog-busy;
     in property <string> dialog-error;
     // The recovery phrase a key rotation issued, one "n. word" per entry.
     in property <[string]> new-phrase-words;
 
+    // What signing out of this device would lose, shown before it is confirmed.
+    in property <string> sign-out-text;
+
     // Set in the last seconds before the idle timer locks the vault.
     in property <string> idle-warning;
 
-    // Device choices (theme, auto-lock) and the account's accent, as the settings dialog shows them.
+    // Device choices (theme, auto-lock) and the account's accent, as Settings shows them.
     in property <int> theme-index;
     in property <[string]> auto-lock-labels;
     in property <int> auto-lock-index;

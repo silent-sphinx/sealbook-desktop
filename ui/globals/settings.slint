@@ -1,0 +1,83 @@
+import { MenuItem } from "../models.slint";
+
+export enum SettingsPage { username, password, devices, recovery, data, signout, delete, features, appearance, lock, contacts, calendar, bookmarks, tasks }
+export enum SettingsModal { none, phrase, revoke, delete }
+export enum NoticeTone { success, warning, error }
+
+export struct DeviceRow { id: string, name: string, detail: string, current: bool }
+export struct FeatureRow { key: string, label: string, description: string, enabled: bool, locked: bool }
+
+// What the Settings screen shows and asks for. The host owns every decision.
+export global SettingsBridge {
+    in-out property <SettingsPage> page: SettingsPage.username;
+    in property <string> username;
+    in property <string> notice-text;
+    in property <NoticeTone> notice-tone;
+    in property <bool> busy;
+    // Bumped after a form succeeds, so the page is rebuilt with empty fields.
+    in property <int> form-epoch;
+
+    in property <[DeviceRow]> devices;
+    in property <bool> devices-loading;
+    // True once the roster shows no other device, which makes sign-out riskier.
+    in property <bool> only-device;
+    in-out property <string> renaming-id;
+
+    in-out property <SettingsModal> modal: SettingsModal.none;
+    in property <string> modal-error;
+    in property <string> revoke-title;
+    in property <string> revoke-body;
+
+    // Which parts of Sealbook the account has switched on. The rail and this screen's sidebar follow them.
+    in property <[FeatureRow]> features;
+    in property <bool> show-contacts: true;
+    in property <bool> show-calendar: true;
+    in property <bool> show-notes: true;
+    in property <bool> show-bookmarks: true;
+    in property <bool> show-tasks: true;
+
+    // The account export file picked for import, if any.
+    in property <bool> import-picked;
+    in property <string> import-name;
+    in property <string> import-summary;
+    in property <string> import-warning;
+    in-out property <bool> import-overwrite;
+
+    // Where imported contacts go, and which book an export covers.
+    in property <[MenuItem]> import-books;
+    in property <string> import-book-label;
+    in property <[MenuItem]> export-books;
+    in property <string> export-book-label;
+
+    // The screen was opened from the rail.
+    callback opened();
+    callback open-page(SettingsPage);
+
+    callback change-username(string, string);
+    callback change-password(string, string, string);
+    callback rename-device(string, string);
+    // An empty id means every other device.
+    callback ask-revoke(string);
+    callback revoke(string);
+    callback ask-phrase();
+    callback generate-phrase(string);
+    callback ask-delete();
+    callback delete-account(string, string);
+    callback close-modal();
+
+    callback export-account(string);
+    callback pick-account-file();
+    callback cancel-account-import();
+    callback run-account-import();
+
+    callback set-feature(string, bool);
+
+    callback choose-import-book(int);
+    callback choose-export-book(int);
+    callback import-contacts();
+    callback export-contacts(string);
+    callback import-bookmarks();
+    // The flag asks for the browser's HTML format instead of JSON.
+    callback export-bookmarks(string, bool);
+    callback export-tasks(string);
+}

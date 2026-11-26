@@ -1191,6 +1191,7 @@ impl Controller {
 
     pub(super) fn calendar_palette() -> ModelRc<ModelRc<AccentOption>> {
         let swatch = |hex: &&str| AccentOption {
+            label: "".into(),
             key: (*hex).into(),
             color: hex_color(hex),
         };

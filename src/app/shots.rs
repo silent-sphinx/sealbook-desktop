@@ -238,9 +238,9 @@ pub fn calendar(
                 }
                 "dialog" => calendar.invoke_open_event("standup".into()),
                 "settings" => {
-                    let shell = ui.global::<ShellBridge>();
-                    shell.set_settings_tab(1);
-                    shell.set_dialog(DialogKind::Settings);
+                    ui.global::<ShellBridge>().set_route(Route::Settings);
+                    ui.global::<crate::SettingsBridge>()
+                        .invoke_open_page(crate::SettingsPage::Calendar);
                 }
                 "data" => {
                     calendar.invoke_open_data();

@@ -1,0 +1,268 @@
+use sealbook_client::ExportedObject;
+use sealbook_core::strength::password_strength;
+use sealbook_core::{
+    can_disable_feature, contacts_import, normalize_username, resolve_address_book_id, vcard_write,
+    CoreAccountImport, CoreAccountSettings, CoreContact, CoreContactFile, CoreDeviceEntry,
+};
+use uuid::Uuid;
+
+pub const MIN_USERNAME_CHARS: usize = 3;
+pub const MAX_USERNAME_CHARS: usize = 64;
+
+/// The new username as the server would store it, or why it cannot be used.
+pub fn new_username(typed: &str, current: &str) -> Result<String, String> {
+    let name = normalize_username(typed);
+    if name == current {
+        return Err("The new username is the same as the current one.".into());
+    }
+    if !(MIN_USERNAME_CHARS..=MAX_USERNAME_CHARS).contains(&name.chars().count()) {
+        return Err(format!(
+            "A username must be between {MIN_USERNAME_CHARS} and {MAX_USERNAME_CHARS} characters."
+        ));
+    }
+    Ok(name)
+}
+
+pub fn password_problem(current: &str, new: &str, confirm: &str, username: &str) -> Option<String> {
+    if current.is_empty() {
+        return Some("Enter your current password to confirm.".into());
+    }
+    let strength = password_strength(new, username);
+    if !strength.acceptable {
+        let detail = strength
+            .warning
+            .or_else(|| strength.suggestions.first().cloned())
+            .unwrap_or_else(|| "Try a longer password.".into());
+        return Some(format!("That password is too easy to guess. {detail}"));
+    }
+    (new != confirm).then(|| "The new passwords do not match.".into())
+}
+
+pub fn feature_label(key: &str) -> &'static str {
+    match key {
+        "contacts" => "Contacts",
+        "calendar" => "Calendar",
+        "notes" => "Notes",
+        "bookmarks" => "Bookmarks",
+        "tasks" => "Tasks",
+        _ => "Feature",
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Feature {
+    pub key: String,
+    pub label: &'static str,
+    pub description: &'static str,
+    pub enabled: bool,
+    /// The only one left on, which has to stay on.
+    pub locked: bool,
+}
+
+pub fn features(settings: &CoreAccountSettings) -> Vec<Feature> {
+    settings
+        .features
+        .iter()
+        .map(|flag| {
+            let locked = flag.enabled && !can_disable_feature(settings, &flag.key);
+            Feature {
+                key: flag.key.clone(),
+                label: feature_label(&flag.key),
+                description: if locked {
+                    "Your only enabled feature, so it has to stay on."
+                } else if flag.enabled {
+                    "Available on every device on this account."
+                } else {
+                    "Hidden on every device on this account."
+                },
+                enabled: flag.enabled,
+                locked,
+            }
+        })
+        .collect()
+}
+
+/// The title and warning of the prompt that revokes `targets`.
+pub fn revoke_prompt(targets: &[&CoreDeviceEntry]) -> (String, String) {
+    let title = match targets.len() {
+        1 => "Revoke this device?".to_string(),
+        count => format!("Revoke these {count} devices?"),
+    };
+    let names: Vec<&str> = targets.iter().map(|device| device.name.as_str()).collect();
+    let body = format!(
+        "{} will lose access immediately. Your vault key is rotated and every item re-encrypted, so any copy kept cannot be read. It also replaces your recovery phrase: the current one stops working and the new one is shown once, straight after.",
+        names.join(", ")
+    );
+    (title, body)
+}
+
+/// What the sign-out prompt adds about what would be lost.
+pub fn sign_out_warning(pending: usize, only_device: bool) -> String {
+    let mut text = String::new();
+    if pending > 0 {
+        let changes = if pending == 1 {
+            "1 change made on this device has".to_string()
+        } else {
+            format!("{pending} changes made on this device have")
+        };
+        text.push_str(&format!(
+            " {changes} not synced yet and will be lost: cancel and wait for the sync."
+        ));
+    }
+    text.push_str(if only_device {
+        " No other device is signed in, so your 24 recovery words are the only way back into this account."
+    } else {
+        " To get back in you will need to join from another signed-in device, or use your 24 recovery words."
+    });
+    text
+}
+
+pub fn count(number: usize, noun: &str) -> String {
+    format!("{number} {noun}{}", if number == 1 { "" } else { "s" })
+}
+
+/// The picked export file's line, and what to warn about before importing it.
+pub fn import_review(import: &CoreAccountImport, username: &str) -> (String, String) {
+    let summary = format!(
+        "{} from {}",
+        count(import.objects.len(), "item"),
+        import.source
+    );
+    let mut warnings = Vec::new();
+    if import.unreadable > 0 {
+        warnings.push(format!(
+            "This file is incomplete: {} could not be opened by the device that exported it, and importing will not bring them back.",
+            count(import.unreadable as usize, "item")
+        ));
+    }
+    if !import.source.starts_with(&format!("{username} at ")) {
+        warnings.push(format!(
+            "This file was exported from a different account. Importing it adds its contents to {username}."
+        ));
+    }
+    (summary, warnings.join(" "))
+}
+
+pub fn exported_objects(import: &CoreAccountImport) -> Result<Vec<ExportedObject>, String> {
+    import
+        .objects
+        .iter()
+        .map(|object| {
+            Ok(ExportedObject {
+                id: Uuid::parse_str(&object.id).map_err(|error| error.to_string())?,
+                content_type: object.content_type.clone(),
+                payload: object.payload.clone(),
+            })
+        })
+        .collect()
+}
+
+/// The cards in a contacts file, for `book`.
+pub fn read_contacts(name: &str, text: &str, book: &str) -> Result<CoreContactFile, String> {
+    let file = contacts_import(name, text, book).map_err(|error| error.to_string())?;
+    if file.contacts.is_empty() {
+        let why = file.skipped.first().map(|skipped| skipped.reason.clone());
+        return Err(match why {
+            Some(why) => format!("No contacts could be read from that file: {why}."),
+            None => "No contacts could be read from that file.".into(),
+        });
+    }
+    Ok(file)
+}
+
+/// The cards of `book`, or of every book, as one vCard file, with their count.
+pub fn contacts_vcard<'a>(
+    contacts: impl Iterator<Item = &'a CoreContact>,
+    book: Option<&str>,
+) -> (String, usize) {
+    let drafts: Vec<_> = contacts
+        .filter(|card| {
+            book.is_none_or(|book| {
+                resolve_address_book_id(Some(card.address_book_id.clone())) == book
+            })
+        })
+        .map(CoreContact::draft)
+        .collect();
+    (vcard_write(&drafts), drafts.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use sealbook_core::{contact_parse, contact_write, default_address_book_id, settings_parse};
+
+    use super::*;
+
+    #[test]
+    fn a_new_username_is_tidied_and_checked() {
+        assert_eq!(new_username("  grace ", "ada").as_deref(), Ok("grace"));
+        assert!(new_username("ada", "ada").is_err());
+        assert!(new_username("ab", "ada").is_err());
+        assert!(new_username(&"a".repeat(65), "ada").is_err());
+    }
+
+    #[test]
+    fn a_new_password_must_be_confirmed_strong_and_matching() {
+        let good = "correct horse battery staple lamp";
+        assert_eq!(password_problem("old", good, good, "ada"), None);
+        assert!(password_problem("", good, good, "ada").is_some());
+        assert!(password_problem("old", "password", "password", "ada").is_some());
+        assert!(password_problem("old", good, "something else", "ada").is_some());
+    }
+
+    #[test]
+    fn the_last_enabled_feature_is_locked_on() {
+        let rows = features(&settings_parse(""));
+        assert!(rows.iter().all(|row| row.enabled && !row.locked));
+        let one = settings_parse(
+            r#"{"features":{"contacts":false,"calendar":false,"notes":false,"bookmarks":false,"tasks":true}}"#,
+        );
+        let rows = features(&one);
+        let tasks = rows.iter().find(|row| row.key == "tasks").unwrap();
+        assert!(tasks.locked);
+        assert!(rows.iter().filter(|row| row.locked).count() == 1);
+    }
+
+    #[test]
+    fn signing_out_warns_about_unsent_changes_and_a_last_device() {
+        assert!(!sign_out_warning(0, false).contains("not synced"));
+        assert!(sign_out_warning(1, false).contains("1 change made on this device has"));
+        assert!(sign_out_warning(3, true).contains("3 changes"));
+        assert!(sign_out_warning(0, true).contains("No other device"));
+    }
+
+    #[test]
+    fn an_import_from_elsewhere_or_with_gaps_is_flagged() {
+        let mut import = CoreAccountImport {
+            objects: Vec::new(),
+            source: "ada at https://example.org".into(),
+            unreadable: 0,
+        };
+        assert_eq!(import_review(&import, "ada").1, "");
+        assert!(import_review(&import, "grace")
+            .1
+            .contains("different account"));
+        import.unreadable = 2;
+        assert!(import_review(&import, "ada").1.contains("2 items"));
+    }
+
+    #[test]
+    fn a_vcard_export_holds_the_chosen_book_and_reads_back() {
+        let book = default_address_book_id();
+        let (text, written) = contacts_vcard(std::iter::empty(), None);
+        assert_eq!((text.as_str(), written), ("", 0));
+
+        let file = read_contacts(
+            "cards.vcf",
+            "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ada Lovelace\r\nEND:VCARD\r\n",
+            &book,
+        )
+        .unwrap();
+        let raw = contact_write(&file.contacts[0], "2026-01-01T00:00:00Z").unwrap();
+        let card = contact_parse("one", &raw);
+        let (text, written) = contacts_vcard(std::iter::once(&card), Some(&book));
+        assert_eq!(written, 1);
+        assert!(text.contains("Ada Lovelace"));
+        assert_eq!(contacts_vcard(std::iter::once(&card), Some("other")).1, 0);
+        assert!(read_contacts("empty.vcf", "", &book).is_err());
+    }
+}

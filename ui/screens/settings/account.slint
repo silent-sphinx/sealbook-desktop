@@ -1,0 +1,342 @@
+import { Theme } from "../../theme.slint";
+import { ShellBridge, DialogKind } from "../../globals/shell.slint";
+import { SettingsBridge, DeviceRow } from "../../globals/settings.slint";
+import { SettingsGroup, SettingsList, SettingsRow, SettingsButton, ButtonKind, ActionRow, Callout, NoticeLine, PasswordField, Prose } from "../../components/settings-kit.slint";
+import { TextField } from "../../components/text-field.slint";
+import { Checkbox } from "../../components/checkbox.slint";
+import { Centred } from "../../components/centred.slint";
+
+export component UsernamePage inherits SettingsGroup {
+    title: "Change username";
+    description: "You sign in as " + SettingsBridge.username + ".";
+
+    function submit() {
+        if !SettingsBridge.busy {
+            SettingsBridge.change-username(name.text, secret.text);
+        }
+    }
+
+    HorizontalLayout {
+        alignment: start;
+        VerticalLayout {
+            width: 384px;
+            spacing: 14px;
+            name := TextField {
+                label: "New username";
+                placeholder: "3 to 64 characters";
+                enabled: !SettingsBridge.busy;
+                accepted => {
+                    root.submit();
+                }
+            }
+            secret := PasswordField {
+                label: "Current password";
+                placeholder: "To confirm it is you";
+                accepted => {
+                    root.submit();
+                }
+            }
+            NoticeLine { }
+            ActionRow {
+                SettingsButton {
+                    text: SettingsBridge.busy ? "Updating..." : "Update username";
+                    kind: ButtonKind.primary;
+                    enabled: !SettingsBridge.busy && name.text != "" && secret.text != "";
+                    clicked => {
+                        root.submit();
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component PasswordPage inherits SettingsGroup {
+    title: "Change password";
+    description: "Use a long password that is hard to guess. Other signed-in devices keep their own keys and are not signed out.";
+
+    function submit() {
+        if !SettingsBridge.busy {
+            SettingsBridge.change-password(current.text, next.text, confirm.text);
+        }
+    }
+
+    HorizontalLayout {
+        alignment: start;
+        VerticalLayout {
+            width: 384px;
+            spacing: 14px;
+            current := PasswordField {
+                label: "Current password";
+                placeholder: "";
+                accepted => {
+                    root.submit();
+                }
+            }
+            next := PasswordField {
+                label: "New password";
+                placeholder: "";
+                accepted => {
+                    root.submit();
+                }
+            }
+            confirm := PasswordField {
+                label: "Confirm new password";
+                placeholder: "";
+                accepted => {
+                    root.submit();
+                }
+            }
+            NoticeLine { }
+            ActionRow {
+                SettingsButton {
+                    text: SettingsBridge.busy ? "Updating..." : "Change password";
+                    kind: ButtonKind.primary;
+                    enabled: !SettingsBridge.busy && current.text != "" && next.text != "" && confirm.text != "";
+                    clicked => {
+                        root.submit();
+                    }
+                }
+            }
+        }
+    }
+}
+
+component DeviceItem inherits SettingsRow {
+    in property <DeviceRow> device;
+    property <bool> renaming: SettingsBridge.renaming-id == root.device.id;
+    property <string> draft;
+
+    label: root.device.name;
+    description: (root.device.current ? "This device · " : "") + root.device.detail;
+    icon: @image-url("../../../assets/icons/monitor.svg");
+    has-icon: true;
+
+    if root.renaming: VerticalLayout {
+        alignment: center;
+        field := TextField {
+            width: 200px;
+            placeholder: "Empty for a generated name";
+            init => {
+                self.text = root.device.name;
+                root.draft = self.text;
+                self.focus-field();
+                self.select-text();
+            }
+            edited(text) => {
+                root.draft = text;
+            }
+            accepted => {
+                SettingsBridge.rename-device(root.device.id, root.draft);
+            }
+        }
+    }
+    Centred {
+        SettingsButton {
+            text: root.renaming ? "Save" : "Rename";
+            small: true;
+            enabled: !SettingsBridge.busy;
+            clicked => {
+                if root.renaming {
+                    SettingsBridge.rename-device(root.device.id, root.draft);
+                } else {
+                    SettingsBridge.renaming-id = root.device.id;
+                }
+            }
+        }
+    }
+    if root.renaming || !root.device.current: Centred {
+        SettingsButton {
+            text: root.renaming ? "Cancel" : "Revoke";
+            small: true;
+            enabled: !SettingsBridge.busy;
+            clicked => {
+                if root.renaming {
+                    SettingsBridge.renaming-id = "";
+                } else {
+                    SettingsBridge.ask-revoke(root.device.id);
+                }
+            }
+        }
+    }
+}
+
+export component DevicesPage inherits SettingsGroup {
+    title: "Paired devices";
+    meta: SettingsBridge.devices.length == 0 ? "" : SettingsBridge.devices.length == 1 ? "1 device" : SettingsBridge.devices.length + " devices";
+    description: "Each device names itself and reports what it is. Revoking a device rotates the vault key and re-encrypts your data, so the removed device keeps nothing it can still read.";
+
+    if SettingsBridge.devices-loading && SettingsBridge.devices.length == 0: Prose {
+        text: "Loading devices...";
+    }
+    if SettingsBridge.devices.length > 0: SettingsList {
+        for device[index] in SettingsBridge.devices: DeviceItem {
+            device: device;
+            first: index == 0;
+        }
+    }
+    if SettingsBridge.devices.length > 2: HorizontalLayout {
+        alignment: start;
+        SettingsButton {
+            text: "Revoke all other devices";
+            enabled: !SettingsBridge.busy;
+            clicked => {
+                SettingsBridge.ask-revoke("");
+            }
+        }
+    }
+    NoticeLine { }
+}
+
+export component RecoveryPage inherits SettingsGroup {
+    title: "Generate a new recovery phrase";
+    description: "This mints a new vault key and re-encrypts everything under it, so anyone who has seen the old words can no longer read your vault.";
+
+    Callout {
+        text: "Your previously saved words stop working as soon as the new ones are made. Have somewhere ready to write them down.";
+    }
+    NoticeLine { }
+    ActionRow {
+        SettingsButton {
+            text: "Generate new phrase...";
+            enabled: !SettingsBridge.busy;
+            clicked => {
+                SettingsBridge.ask-phrase();
+            }
+        }
+    }
+}
+
+export component DataPage inherits VerticalLayout {
+    spacing: 28px;
+
+    SettingsGroup {
+        title: "Export account data";
+        description: "One JSON file holding everything in your vault: contacts and address books, calendars and events, notes and notebooks, bookmarks, tasks and your account preferences. The same file the Sealbook CLI writes.";
+
+        Callout {
+            danger: true;
+            text: "The file is decrypted. Anyone who opens it can read your whole vault, so keep it somewhere encrypted and delete it when you are done with it.";
+        }
+        secret := PasswordField {
+            accepted => {
+                SettingsBridge.export-account(self.text);
+            }
+        }
+        ActionRow {
+            SettingsButton {
+                text: "Export...";
+                enabled: !SettingsBridge.busy && secret.text != "";
+                clicked => {
+                    SettingsBridge.export-account(secret.text);
+                }
+            }
+        }
+    }
+
+    SettingsGroup {
+        title: "Import account data";
+        meta: ".json";
+        divided: true;
+        description: "Restore from a Sealbook account export, or move another account onto this one. Items keep the identities they had in the file, so restoring a backup rebuilds the vault rather than duplicating it.";
+
+        if !SettingsBridge.import-picked: ActionRow {
+            SettingsButton {
+                text: "Choose a file...";
+                enabled: !SettingsBridge.busy;
+                clicked => {
+                    SettingsBridge.pick-account-file();
+                }
+            }
+        }
+        if SettingsBridge.import-picked: SettingsList {
+            SettingsRow {
+                first: true;
+                label: SettingsBridge.import-name;
+                description: SettingsBridge.import-summary;
+            }
+        }
+        if SettingsBridge.import-picked && SettingsBridge.import-warning != "": Callout {
+            text: SettingsBridge.import-warning;
+        }
+        if SettingsBridge.import-picked: HorizontalLayout {
+            spacing: 10px;
+            Checkbox {
+                checked: SettingsBridge.import-overwrite;
+                enabled: !SettingsBridge.busy;
+                toggled => {
+                    SettingsBridge.import-overwrite = !SettingsBridge.import-overwrite;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+                Text {
+                    text: "Replace items this vault already holds";
+                    color: Theme.text;
+                    font-size: Theme.text-xs;
+                    wrap: word-wrap;
+                }
+                Prose {
+                    text: "Off by default: an item already here is the current one, and the file's copy may be older. Tick this to restore the file's version over it.";
+                    font-size: Theme.text-2xs;
+                }
+            }
+        }
+        if SettingsBridge.import-picked: ActionRow {
+            SettingsButton {
+                text: "Cancel";
+                enabled: !SettingsBridge.busy;
+                clicked => {
+                    SettingsBridge.cancel-account-import();
+                }
+            }
+            SettingsButton {
+                text: SettingsBridge.busy ? "Working..." : "Import";
+                kind: ButtonKind.primary;
+                enabled: !SettingsBridge.busy;
+                clicked => {
+                    SettingsBridge.run-account-import();
+                }
+            }
+        }
+    }
+
+    NoticeLine { }
+}
+
+export component SignOutPage inherits SettingsGroup {
+    title: "Sign out of this device";
+    description: "Removes this device's keys from this computer. Your account and everything in it stays on the server.";
+
+    Callout {
+        danger: true;
+        text: SettingsBridge.only-device ? "This is the only device signed in to " + SettingsBridge.username + ". Your 24 recovery words are the only way back in, so make sure you have them before you sign out." : "To get back in you will need another device that is still signed in, or your 24 recovery words.";
+    }
+    ActionRow {
+        SettingsButton {
+            text: "Sign out...";
+            clicked => {
+                ShellBridge.open-dialog(DialogKind.sign-out);
+            }
+        }
+    }
+}
+
+export component DeletePage inherits SettingsGroup {
+    title: "Delete account";
+    danger: true;
+    description: "Permanently erases your account, everything in your vault, your paired devices and your sessions from this server. This cannot be undone.";
+
+    NoticeLine { }
+    ActionRow {
+        SettingsButton {
+            text: "Delete account...";
+            kind: ButtonKind.danger;
+            enabled: !SettingsBridge.busy;
+            clicked => {
+                SettingsBridge.ask-delete();
+            }
+        }
+    }
+}

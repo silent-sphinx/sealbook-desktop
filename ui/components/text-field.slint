@@ -15,8 +15,11 @@ export component TextField inherits VerticalLayout {
     public function focus-field() {
         input.focus();
     }
+    public function select-text() {
+        input.select-all();
+    }
 
-    Text {
+    if root.label != "": Text {
         text: root.label;
         color: Theme.mute;
         font-size: Theme.text-xs;

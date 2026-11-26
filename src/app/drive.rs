@@ -16,7 +16,7 @@ use slint::{ComponentHandle, Model};
 use super::shots::save;
 use crate::{
     AppWindow, AuthBridge, AuthStep, CalendarBridge, ContactsBridge, DialogKind, Route,
-    ShellBridge, TasksBridge, Theme,
+    SettingsBridge, SettingsPage, ShellBridge, TasksBridge, Theme,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -31,7 +31,7 @@ pub enum Mode {
     Contacts,
     /// Signs in, creates two cards and links, then unlinks them from the other side.
     Linking,
-    /// Signs in, opens Settings and changes the theme, accent and auto-lock.
+    /// Signs in, then works every Settings page and the account actions on them.
     Settings,
     /// Signs in, trashes an address book with a card in it, finds it in the trash and restores it.
     Books,
@@ -114,7 +114,11 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
             let Some(ui) = weak.upgrade() else { return };
             let auth = ui.global::<AuthBridge>();
             // The calendar run waits for two reminders to fall due.
-            let limit = if plan.mode == Mode::Calendar { 300 } else { 60 };
+            let limit = match plan.mode {
+                Mode::Calendar => 300,
+                Mode::Settings => 240,
+                _ => 60,
+            };
             if started.elapsed() > Duration::from_secs(limit) {
                 eprintln!(
                     "drive: timed out in step {:?}, error: {:?}",
@@ -279,7 +283,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                     } else if plan.mode == Mode::Books {
                         books_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Settings {
-                        settings_step(&ui, &plan.dir, script)
+                        settings_step(&ui, &plan, script)
                     } else if plan.mode == Mode::Linking {
                         linking_step(&ui, &plan.dir, script)
                     } else {
@@ -1076,39 +1080,180 @@ fn books_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     false
 }
 
-/// Opens Settings, then picks dark, rose and 5 minutes, the way a person would.
-fn settings_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+/// Opens Settings, visits every page, then runs the account actions for real:
+/// rename a device, switch a feature, import files, change the password and the
+/// username, rotate the recovery phrase and delete the account.
+fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
+    let dir = plan.dir.as_path();
     let shell = ui.global::<ShellBridge>();
+    let settings = ui.global::<SettingsBridge>();
+    let shot = |name: &str| {
+        let _ = save(ui, dir, name);
+    };
     let report = |label: &str| {
         println!(
-            "drive: {label}: dialog {:?} theme {} dark {} accent {:?} auto-lock {}",
-            shell.get_dialog() as i32,
-            shell.get_theme_index(),
-            ui.global::<Theme>().get_dark(),
-            shell.get_accent_key(),
-            shell.get_auto_lock_index()
+            "drive: {label}: busy {} notice {:?} modal error {:?} user {}",
+            settings.get_busy(),
+            settings.get_notice_text(),
+            settings.get_modal_error(),
+            settings.get_username()
         );
     };
+    let next_password = format!("{} then some more words", plan.password);
+    let next_username = format!("{}two", plan.username);
     match step {
-        0 => shell.invoke_open_dialog(DialogKind::Settings),
-        1 => {
-            report("opened");
-            let _ = save(ui, dir, "s1-opened");
-            shell.invoke_set_theme_index(2);
+        0 => {
+            shell.set_route(Route::Settings);
+            settings.invoke_opened();
         }
         2 => {
-            report("dark");
+            shot("s01-username");
+            shell.invoke_set_theme_index(2);
             shell.invoke_set_accent("rose".into());
-        }
-        3 => {
-            report("rose");
             shell.invoke_set_auto_lock_index(1);
+            settings.invoke_open_page(SettingsPage::Appearance);
         }
-        4 => {
-            report("5 minutes");
-            let _ = save(ui, dir, "s2-changed");
+        5 => {
+            println!(
+                "drive: theme {} dark {} accent {} auto-lock {}",
+                shell.get_theme_index(),
+                ui.global::<Theme>().get_dark(),
+                shell.get_accent_key(),
+                shell.get_auto_lock_index()
+            );
+            shot("s02-appearance");
+            settings.invoke_open_page(SettingsPage::Devices);
         }
-        _ => return true,
+        12 => {
+            let devices = settings.get_devices();
+            println!("drive: {} device(s)", devices.row_count());
+            shot("s03-devices");
+            if let Some(device) = devices.row_data(0) {
+                settings.invoke_rename_device(device.id, "Writing desk".into());
+            }
+        }
+        17 => {
+            if let Some(device) = settings.get_devices().row_data(0) {
+                println!("drive: renamed to {}", device.name);
+            }
+            shot("s04-renamed");
+            settings.invoke_open_page(SettingsPage::Features);
+        }
+        19 => settings.invoke_set_feature("notes".into(), false),
+        23 => {
+            report("notes off");
+            println!("drive: rail shows notes {}", settings.get_show_notes());
+            shot("s05-features");
+            settings.invoke_open_page(SettingsPage::Contacts);
+        }
+        25 => {
+            shot("s06-contacts");
+            crate::app::controller::settings::drive_imports(
+                "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Imported Person\r\nEND:VCARD\r\n",
+                "[{\"url\":\"https://example.org\",\"title\":\"Imported page\"}]",
+            );
+        }
+        30 => {
+            let rows = ui.global::<ContactsBridge>().get_contacts().row_count();
+            println!("drive: contacts after import {rows}");
+            report("imports");
+            settings.invoke_open_page(SettingsPage::Lock);
+        }
+        32 => {
+            shot("s07-lock");
+            settings.invoke_open_page(SettingsPage::Calendar);
+        }
+        34 => {
+            shot("s08-calendar");
+            settings.invoke_open_page(SettingsPage::Bookmarks);
+        }
+        36 => {
+            shot("s09-bookmarks");
+            settings.invoke_open_page(SettingsPage::Tasks);
+        }
+        38 => {
+            shot("s10-tasks");
+            settings.invoke_open_page(SettingsPage::Data);
+        }
+        40 => {
+            shot("s11-data");
+            settings.invoke_open_page(SettingsPage::Password);
+        }
+        42 => {
+            shot("s12-password");
+            settings.invoke_change_password(
+                plan.password.as_str().into(),
+                next_password.as_str().into(),
+                next_password.as_str().into(),
+            );
+        }
+        58 => {
+            report("password");
+            shot("s13-password-done");
+            settings.invoke_open_page(SettingsPage::Username);
+        }
+        // The server allows only a few sign-ins a minute for one username.
+        230 => settings
+            .invoke_change_username(next_username.as_str().into(), next_password.as_str().into()),
+        246 => {
+            report("username");
+            shot("s14-username-done");
+            settings.invoke_open_page(SettingsPage::Recovery);
+        }
+        248 => {
+            shot("s15-recovery");
+            settings.invoke_ask_phrase();
+        }
+        249 => settings.invoke_generate_phrase("not the password".into()),
+        254 => {
+            report("wrong password");
+            shot("s16-wrong-password");
+            settings.invoke_generate_phrase(next_password.as_str().into());
+        }
+        274 => {
+            report("phrase");
+            println!(
+                "drive: phrase dialog {} with {} words",
+                shell.get_dialog() == DialogKind::Phrase,
+                shell.get_new_phrase_words().row_count()
+            );
+            shot("s17-phrase");
+            shell.invoke_close_dialog();
+        }
+        276 => settings.invoke_open_page(SettingsPage::Signout),
+        280 => {
+            shot("s18-signout");
+            shell.invoke_open_dialog(DialogKind::SignOut);
+        }
+        282 => {
+            println!("drive: sign-out adds{:?}", shell.get_sign_out_text());
+            shot("s19-signout-dialog");
+            shell.invoke_close_dialog();
+            settings.invoke_open_page(SettingsPage::Delete);
+        }
+        284 => {
+            shot("s20-delete");
+            settings.invoke_ask_delete();
+        }
+        286 => {
+            shot("s21-delete-modal");
+            settings.invoke_delete_account(
+                next_username.as_str().into(),
+                next_password.as_str().into(),
+            );
+        }
+        306 => {
+            let auth = ui.global::<AuthBridge>();
+            report("deleted");
+            println!(
+                "drive: auth step {} has accounts {}",
+                auth.get_step() as i32,
+                auth.get_has_accounts()
+            );
+            shot("s22-deleted");
+            return true;
+        }
+        _ => {}
     }
     false
 }
