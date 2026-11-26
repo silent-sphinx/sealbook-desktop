@@ -254,6 +254,24 @@ pub async fn join(
     }
 }
 
+/// Signs a just-approved device in, which is the only check of the password:
+/// pairing hands over device keys alone, and the account key comes with the
+/// login. Saving the device before this would seal it under whatever was typed.
+pub async fn sign_in_paired(
+    state: LocalState,
+    pinned: Option<CertificateDer<'static>>,
+    password: String,
+) -> Result<LocalState, ClientError> {
+    let mut client = SealbookClient::with_state_and_tls(state, pinned)?;
+    match client.login(&password).await {
+        // The password was right; the vault offers the owed rotation once open.
+        Ok(())
+        | Err(ClientError::RecoveryRotationPending | ClientError::UpgradeRotationPending) => {}
+        Err(error) => return Err(error),
+    }
+    client.state.ok_or(ClientError::NoState)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

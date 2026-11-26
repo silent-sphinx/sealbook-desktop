@@ -1,6 +1,6 @@
 //! Servers whose certificate a person has chosen to trust, kept next to the
 //! accounts. A server with a certificate from a public authority never lands
-//! here. This is trust on first use, as with SSH: the first connection asks, and
+//! here, and one that moves to such a certificate leaves. This is trust on first use, as with SSH: the first connection asks, and
 //! a later change of certificate is flagged instead of accepted quietly.
 
 use std::collections::BTreeMap;
@@ -36,14 +36,29 @@ pub fn standing(root: &Path, server: &str) -> Standing {
         })
 }
 
-/// Saves the pin by writing a temporary file and renaming it, so a crash cannot
-/// leave half a file that would forget every other server.
 pub fn save(root: &Path, server: &str, cert: &CertificateDer<'_>) -> Result<(), String> {
     let mut all = read(root);
     all.insert(server.to_string(), STANDARD.encode(cert.as_ref()));
+    write(root, &all)
+}
+
+/// Drops the pin for `server`, which then goes back to the public roots. For a
+/// server that moved to a publicly trusted certificate: pinning that one's leaf
+/// would refuse it again at every renewal.
+pub fn forget(root: &Path, server: &str) -> Result<(), String> {
+    let mut all = read(root);
+    if all.remove(server).is_none() {
+        return Ok(());
+    }
+    write(root, &all)
+}
+
+/// Writes a temporary file and renames it, so a crash cannot leave half a file
+/// that would forget every other server.
+fn write(root: &Path, all: &BTreeMap<String, String>) -> Result<(), String> {
     std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
     let temp = root.join(format!("{FILE}.tmp"));
-    let bytes = serde_json::to_vec_pretty(&all).map_err(|error| error.to_string())?;
+    let bytes = serde_json::to_vec_pretty(all).map_err(|error| error.to_string())?;
     std::fs::write(&temp, bytes).map_err(|error| error.to_string())?;
     std::fs::rename(&temp, root.join(FILE)).map_err(|error| error.to_string())
 }
@@ -85,6 +100,23 @@ mod tests {
         save(&dir, "https://b.example", &second).unwrap();
         save(&dir, "https://a.example", &newer).unwrap();
         assert_eq!(standing(&dir, "https://a.example"), Standing::Pinned(newer));
+        assert_eq!(
+            standing(&dir, "https://b.example"),
+            Standing::Pinned(second)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn forgetting_a_server_keeps_the_others() {
+        let dir = scratch("forget");
+        let first = CertificateDer::from(vec![1]);
+        let second = CertificateDer::from(vec![2]);
+        save(&dir, "https://a.example", &first).unwrap();
+        save(&dir, "https://b.example", &second).unwrap();
+        forget(&dir, "https://a.example").unwrap();
+        forget(&dir, "https://never.example").unwrap();
+        assert_eq!(standing(&dir, "https://a.example"), Standing::Unknown);
         assert_eq!(
             standing(&dir, "https://b.example"),
             Standing::Pinned(second)

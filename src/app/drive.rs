@@ -6,6 +6,7 @@
 //! device already holds; `--drive join ...` asks to join an account and waits for
 //! another device to approve it; `--drive recover ...` recovers an account with
 //! the phrase in `SEALBOOK_DRIVE_PHRASE`, taking the password as the new one.
+//! With `SEALBOOK_DRIVE_WRONG_PASSWORD` set, `join` first offers that password.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -98,6 +99,9 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
         .ok()
         .and_then(|text| text.parse().ok());
     let mut held_since = None::<Instant>;
+    // Tried first at the join password step, to show it is refused.
+    let mut wrong_password = std::env::var("SEALBOOK_DRIVE_WRONG_PASSWORD").ok();
+    let mut wrong_sent = false;
     let timer = slint::Timer::default();
     timer.start(
         slint::TimerMode::Repeated,
@@ -114,6 +118,12 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                 let _ = save(&ui, &plan.dir, "timeout");
                 let _ = slint::quit_event_loop();
                 return;
+            }
+            if wrong_sent && !auth.get_busy() && auth.get_step() == AuthStep::Joinpassword {
+                println!("drive: wrong password refused: {}", auth.get_error());
+                let _ = save(&ui, &plan.dir, "3-joinpassword-wrong");
+                auth.set_error("".into());
+                wrong_sent = false;
             }
             if !auth.get_error().is_empty() {
                 eprintln!("drive: the screen reports: {}", auth.get_error());
@@ -201,7 +211,13 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                         phase = Phase::Done;
                     } else if auth.get_step() == AuthStep::Joinpassword && !auth.get_busy() {
                         let _ = save(&ui, &plan.dir, "3-joinpassword");
-                        auth.invoke_finish_join(password);
+                        match wrong_password.take() {
+                            Some(wrong) => {
+                                auth.invoke_finish_join(wrong.into());
+                                wrong_sent = true;
+                            }
+                            None => auth.invoke_finish_join(password),
+                        }
                     }
                 }
                 Phase::Locking => {

@@ -47,6 +47,9 @@ type Retry = Box<dyn FnOnce(&Shared)>;
 struct TrustPrompt {
     server: String,
     cert: CertificateDer<'static>,
+    /// The certificate chains to a public root, so accepting drops the pin
+    /// instead of pinning a leaf that is replaced at every renewal.
+    public: bool,
     back: AuthStep,
     retry: Retry,
 }
@@ -261,6 +264,17 @@ impl Auth {
 }
 
 fn describe(error: &VaultError) -> String {
+    error.to_string()
+}
+
+/// Why the server did not let a device in.
+fn sign_in_refusal(error: &ClientError) -> String {
+    if error.http_status() == Some(0) {
+        return "The server could not be reached. Check the connection and try again.".into();
+    }
+    if error.is_wrong_password() {
+        return "That password is not right.".into();
+    }
     error.to_string()
 }
 
@@ -486,16 +500,32 @@ fn finish_join(auth: &Shared, password: &str) {
     if password.is_empty() {
         return auth.borrow().fail("Enter your password.");
     }
+    // Kept until the password is proved, so a mistyped one can be tried again
+    // without pairing afresh.
     let state = auth
-        .borrow_mut()
+        .borrow()
         .joining
-        .as_mut()
-        .and_then(|joining| joining.approved.take());
+        .as_ref()
+        .and_then(|joining| joining.approved.clone());
     let Some(state) = state else { return };
     auth.borrow().start();
-    let reply = auth.borrow().vault.adopt(*state, password.to_string());
+    let pinned = auth.borrow().trust.get();
+    let checked = flows::run({
+        let password = password.to_string();
+        move || flows::sign_in_paired(*state, pinned, password)
+    });
+    let password = password.to_string();
     let auth = Rc::clone(auth);
     let _ = slint::spawn_local(async move {
+        let state = match checked.await {
+            Ok(Ok(state)) => state,
+            Ok(Err(error)) => return auth.borrow().fail(&sign_in_refusal(&error)),
+            Err(_) => return auth.borrow().fail("Signing in stopped unexpectedly."),
+        };
+        if auth.borrow().joining.is_none() {
+            return;
+        }
+        let reply = auth.borrow().vault.adopt(state, password);
         match reply.await {
             Ok(Ok(entry)) => {
                 auth.borrow_mut().joining = None;
@@ -526,15 +556,17 @@ fn failed(auth: &Shared, error: ClientError, server: &str, retry: Retry) {
     let server = server.to_string();
     let _ = slint::spawn_local(async move {
         match probe.await {
-            Ok(Ok(cert)) => {
+            Ok(Ok(presented)) => {
                 let changed = matches!(
                     trust::standing(&auth.borrow().data_root, &server),
                     Standing::Pinned(_)
                 );
-                let print = certificate_fingerprint(&cert);
+                let print = certificate_fingerprint(&presented.certificate);
+                let public = presented.publicly_trusted;
                 auth.borrow_mut().prompt = Some(TrustPrompt {
                     server: server.clone(),
-                    cert,
+                    cert: presented.certificate,
+                    public,
                     back,
                     retry,
                 });
@@ -544,6 +576,7 @@ fn failed(auth: &Shared, error: ClientError, server: &str, retry: Retry) {
                     bridge.set_trust_server(server.as_str().into());
                     bridge.set_trust_fingerprint(print.as_str().into());
                     bridge.set_trust_changed(changed);
+                    bridge.set_trust_public(public);
                     bridge.set_step(AuthStep::Trust);
                 });
             }
@@ -561,7 +594,13 @@ fn trust_server(auth: &Shared) {
     let Some(prompt) = auth.borrow_mut().prompt.take() else {
         return;
     };
-    let saved = trust::save(&auth.borrow().data_root, &prompt.server, &prompt.cert);
+    // A publicly trusted certificate was refused only because a pin stood in
+    // its way, so the pin goes and the public roots take over.
+    let saved = if prompt.public {
+        trust::forget(&auth.borrow().data_root, &prompt.server)
+    } else {
+        trust::save(&auth.borrow().data_root, &prompt.server, &prompt.cert)
+    };
     if let Err(message) = saved {
         auth.borrow().with_bridge(|bridge| {
             bridge.set_step(prompt.back);
@@ -569,7 +608,9 @@ fn trust_server(auth: &Shared) {
         });
         return;
     }
-    auth.borrow().trust.set(Some(prompt.cert));
+    auth.borrow()
+        .trust
+        .set((!prompt.public).then_some(prompt.cert));
     auth.borrow().with_bridge(|bridge| {
         bridge.set_error("".into());
         bridge.set_step(prompt.back);

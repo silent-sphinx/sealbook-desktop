@@ -29,6 +29,9 @@ export global AuthBridge {
     in property <string> trust-fingerprint;
     // True when the server was trusted before with a different certificate.
     in property <bool> trust-changed;
+    // True when the new certificate is from a public authority; trusting it
+    // drops the saved certificate rather than replacing it.
+    in property <bool> trust-public;
     callback accept-trust();
     callback cancel-trust();
     callback cancel-join();
