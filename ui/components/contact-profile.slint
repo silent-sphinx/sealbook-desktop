@@ -10,17 +10,27 @@ component Chip inherits Rectangle {
 
     property <color> ink: root.tone == "like" ? Theme.success : root.tone == "dislike" ? Theme.danger : Theme.text;
 
-    width: label.preferred-width + 20px;
-    height: 26px;
+    // No fixed width, so a value wider than the pane shrinks and wraps inside the chip.
+    min-height: 26px;
     border-radius: Theme.radius-md;
     border-width: 1px;
     border-color: root.tone == "neutral" ? Theme.line : root.ink.with-alpha(0.3);
     background: root.tone == "neutral" ? Theme.bg.with-alpha(0.5) : root.ink.with-alpha(0.12);
 
-    label := Text {
-        text: root.text;
-        color: root.ink;
-        font-size: Theme.text-xs;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        Text {
+            text: root.text;
+            color: root.ink;
+            font-size: Theme.text-xs;
+            wrap: word-wrap;
+            // Otherwise the longest word is the minimum, and one without spaces still overflows.
+            min-width: 0;
+            vertical-alignment: center;
+        }
     }
 }
 
