@@ -168,3 +168,92 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
     );
     ui.run()
 }
+
+/// `sealbook-desktop --calendar-shots <dir>` writes each calendar view, the
+/// hover card and the event dialog on the demo data, in dark and light.
+pub fn calendar(
+    ui: &AppWindow,
+    dir: PathBuf,
+    controller: &Shared,
+) -> Result<(), slint::PlatformError> {
+    use crate::{CalendarBridge, DialogKind, Route, ShellBridge};
+
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
+    const VIEWS: [&str; 9] = [
+        "editor", "month", "week", "day", "year", "hover", "dialog", "settings", "data",
+    ];
+    let steps: Vec<(bool, &'static str)> = [true, false]
+        .into_iter()
+        .flat_map(|dark| VIEWS.into_iter().map(move |view| (dark, view)))
+        .collect();
+    let weak = ui.as_weak();
+    let controller = controller.clone();
+    let mut steps = steps.into_iter();
+    let mut pending: Option<String> = None;
+    let mut settled = false;
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(300),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            // One beat between a change and its shot, so timers a new view starts have fired.
+            if pending.is_some() && !settled {
+                slint::platform::update_timers_and_animations();
+                let _ = ui.window().take_snapshot();
+                settled = true;
+                return;
+            }
+            settled = false;
+            if let Some(name) = pending.take() {
+                slint::platform::update_timers_and_animations();
+                if let Err(error) = save(&ui, &dir, &name) {
+                    eprintln!("{error}");
+                }
+            }
+            let Some((dark, view)) = steps.next() else {
+                let _ = slint::quit_event_loop();
+                return;
+            };
+            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+            controller.borrow_mut().set_dark(dark);
+            ui.global::<ShellBridge>().set_route(Route::Calendar);
+            let calendar = ui.global::<CalendarBridge>();
+            calendar.invoke_close_dialog();
+            calendar.invoke_hover_day("".into());
+            calendar.invoke_close_data();
+            calendar.invoke_close_editor();
+            ui.global::<ShellBridge>().set_dialog(DialogKind::None);
+            calendar.invoke_go_home();
+            match view {
+                "editor" => calendar
+                    .invoke_edit_calendar(sealbook_core::default_calendar_id().as_str().into()),
+                "week" => calendar.invoke_select_mode(1),
+                "day" => calendar.invoke_select_mode(0),
+                "year" => calendar.invoke_select_mode(3),
+                "hover" => {
+                    let today = jiff::Zoned::now().date().to_string();
+                    calendar.invoke_hover_day(today.as_str().into());
+                }
+                "dialog" => calendar.invoke_open_event("standup".into()),
+                "settings" => {
+                    let shell = ui.global::<ShellBridge>();
+                    shell.set_settings_tab(1);
+                    shell.set_dialog(DialogKind::Settings);
+                }
+                "data" => {
+                    calendar.invoke_open_data();
+                    calendar.invoke_bulk_text("text".into(), "s".into());
+                    calendar.invoke_bulk_choose("title".into(), 3);
+                    calendar.invoke_bulk_text("title-text".into(), "Team: ".into());
+                }
+                _ => {}
+            }
+            // Conditional views are built on the first render.
+            let _ = ui.window().take_snapshot();
+            pending = Some(format!("{}-{view}", if dark { "dark" } else { "light" }));
+        },
+    );
+    ui.run()
+}

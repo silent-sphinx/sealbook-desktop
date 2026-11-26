@@ -12,6 +12,10 @@ export component TextField inherits VerticalLayout {
 
     spacing: 6px;
 
+    public function focus-field() {
+        input.focus();
+    }
+
     Text {
         text: root.label;
         color: Theme.mute;

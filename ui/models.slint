@@ -247,3 +247,143 @@ export struct BookmarkForm {
     tags: string,
     collection-id: string,
 }
+
+// One row of a month cell or the all-day strip. An empty `id` is a blank row kept so bars line up.
+export struct CalChip {
+    id: string,
+    source-id: string,
+    // Blank on a bar's later days, so the title shows once per week row.
+    title: string,
+    time: string,
+    color: color,
+    // The bar's text colour: the calendar colour where it reads on the page, else the text colour.
+    ink: color,
+    bar: bool,
+    starts: bool,
+    ends: bool,
+}
+
+export struct CalTask {
+    id: string,
+    title: string,
+    time: string,
+    overdue: bool,
+}
+
+export struct CalCell {
+    key: string,
+    day: int,
+    in-month: bool,
+    weekend: bool,
+    today: bool,
+    selected: bool,
+    rows: [CalChip],
+    more: int,
+    tasks: [CalTask],
+    more-tasks: int,
+}
+
+// A timed event in a day column, placed by minutes past midnight and its share of the width.
+export struct CalBlock {
+    id: string,
+    source-id: string,
+    title: string,
+    time: string,
+    color: color,
+    ink: color,
+    start: int,
+    end: int,
+    lane: int,
+    lanes: int,
+    compact: bool,
+}
+
+export struct CalColumn {
+    key: string,
+    weekday: string,
+    day: int,
+    today: bool,
+    selected: bool,
+    all-day: [CalChip],
+    tasks: [CalTask],
+    blocks: [CalBlock],
+}
+
+// A day in a year view's small month; `day` is 0 for padding outside the month.
+export struct CalMiniCell {
+    key: string,
+    day: int,
+    today: bool,
+    selected: bool,
+    marked: bool,
+}
+
+export struct CalMiniMonth {
+    title: string,
+    current: bool,
+    cells: [CalMiniCell],
+}
+
+export struct CalendarItem {
+    id: string,
+    name: string,
+    color: color,
+    shown: bool,
+    count: int,
+    favorite: bool,
+    archived: bool,
+    is-default: bool,
+}
+
+// A line in the hover card or the search results.
+export struct CalEntry {
+    id: string,
+    source-id: string,
+    title: string,
+    time: string,
+    color: color,
+}
+
+// The event dialog's typed fields. Lists (reminders, people) and menu choices live on the bridge.
+export struct EventForm {
+    title: string,
+    all-day: bool,
+    start-date: string,
+    start-time: string,
+    end-date: string,
+    end-time: string,
+    repeat: int,
+    custom-frequency: int,
+    custom-interval: string,
+    repeat-end: int,
+    repeat-count: string,
+    repeat-until: string,
+    calendar-index: int,
+    location: string,
+    notes: string,
+}
+
+// The bulk edit's typed fields and menu positions.
+export struct BulkFields {
+    text: string,
+    match-index: int,
+    case-sensitive: bool,
+    calendar-index: int,
+    from: string,
+    to: string,
+    title-action: int,
+    find: string,
+    replace: string,
+    title-text: string,
+    target-index: int,
+}
+
+export struct BulkRow {
+    id: string,
+    selected: bool,
+    title: string,
+    // Empty when the title stays as it is.
+    new-title: string,
+    detail: string,
+    color: color,
+}

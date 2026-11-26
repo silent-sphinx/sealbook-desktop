@@ -3,18 +3,10 @@ import { Theme } from "../theme.slint";
 import { AddressBookItem } from "../models.slint";
 import { AddressBookRow } from "address-book-row.slint";
 import { SidebarRow } from "sidebar-row.slint";
-import { Icon } from "icon.slint";
+import { ArchivedHeading, SidebarHeading, SidebarLink, SidebarTitleBar } from "sidebar-parts.slint";
 import { IconButton } from "icon-button.slint";
 import { HDivider, VDivider } from "divider.slint";
 import { Centred } from "centred.slint";
-
-component Heading inherits Text {
-    color: Theme.mute;
-    font-size: Theme.text-xs;
-    font-weight: Theme.weight-semibold;
-    vertical-alignment: center;
-    overflow: elide;
-}
 
 export component Sidebar inherits Rectangle {
     in property <[AddressBookItem]> books;
@@ -39,37 +31,13 @@ export component Sidebar inherits Rectangle {
     background: Theme.panel-tint;
 
     VerticalLayout {
-        Rectangle {
-            height: Theme.bar-height;
-            background: Theme.bg.with-alpha(0.7);
-            HorizontalLayout {
-                padding-left: 16px;
-                padding-right: 8px;
-                Text {
-                    text: "Contacts";
-                    horizontal-stretch: 1;
-                    color: title-touch.has-hover ? Theme.accent : Theme.text;
-                    font-size: Theme.text-base;
-                    font-weight: Theme.weight-semibold;
-                    vertical-alignment: center;
-                    title-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            root.go-home();
-                        }
-                    }
-                }
-                Centred {
-                    IconButton {
-                        icon: @image-url("../../assets/icons/sidebar.svg");
-                        clicked => {
-                            root.toggle-sidebar();
-                        }
-                    }
-                }
+        SidebarTitleBar {
+            title: "Contacts";
+            go-home => {
+                root.go-home();
             }
-            HDivider {
-                y: parent.height - 1px;
+            toggle-sidebar => {
+                root.toggle-sidebar();
             }
         }
 
@@ -86,25 +54,15 @@ export component Sidebar inherits Rectangle {
                     padding-left: 8px;
                     padding-right: 4px;
                     spacing: 4px;
-                    Heading {
+                    SidebarHeading {
                         text: "Address books";
                         horizontal-stretch: 1;
                     }
-                    if root.any-book-hidden: Text {
+                    if root.any-book-hidden: SidebarLink {
                         text: "Show all";
-                        color: show-all.has-hover ? Theme.accent : Theme.mute;
-                        font-size: Theme.text-xs;
-                        vertical-alignment: center;
-                        accessible-role: button;
-                        accessible-label: "Show all address books";
-                        accessible-action-default => {
+                        description: "Show all address books";
+                        clicked => {
                             root.show-all-books();
-                        }
-                        show-all := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.show-all-books();
-                            }
                         }
                     }
                     Centred {
@@ -133,45 +91,12 @@ export component Sidebar inherits Rectangle {
                     padding-top: 10px;
                     spacing: 2px;
 
-                    Rectangle {
-                        height: 28px;
-                        accessible-role: button;
-                        accessible-label: "Archived address books";
-                        accessible-action-default => {
+                    ArchivedHeading {
+                        description: "Archived address books";
+                        count: root.archived-books.length;
+                        expanded: root.archived-expanded;
+                        toggle => {
                             root.toggle-archived();
-                        }
-
-                        HorizontalLayout {
-                            padding-left: 8px;
-                            padding-right: 4px;
-                            spacing: 4px;
-                            Heading {
-                                text: "Archived";
-                                horizontal-stretch: 1;
-                                color: archived-touch.has-hover ? Theme.text : Theme.mute;
-                            }
-                            Text {
-                                text: root.archived-books.length;
-                                color: Theme.faint;
-                                font-size: Theme.text-2xs;
-                                vertical-alignment: center;
-                            }
-                            // As wide as the "+" above, so the two centre on one line.
-                            Rectangle {
-                                width: 24px;
-                                Icon {
-                                    source: @image-url("../../assets/icons/chevron.svg");
-                                    tint: archived-touch.has-hover ? Theme.text : Theme.mute;
-                                    rotation: root.archived-expanded ? 90deg : 0deg;
-                                }
-                            }
-                        }
-
-                        archived-touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.toggle-archived();
-                            }
                         }
                     }
 

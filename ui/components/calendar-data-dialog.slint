@@ -1,0 +1,428 @@
+import { Theme } from "../theme.slint";
+import { CalendarBridge } from "../globals/calendar.slint";
+import { Modal } from "modal.slint";
+import { Segmented } from "segmented.slint";
+import { TextField } from "text-field.slint";
+import { Picker } from "picker.slint";
+import { Checkbox } from "checkbox.slint";
+import { FormButton } from "form-button.slint";
+import { IconButton } from "icon-button.slint";
+import { Centred } from "centred.slint";
+import { HDivider } from "divider.slint";
+
+component Note inherits Text {
+    color: Theme.mute;
+    font-size: Theme.text-xs;
+    wrap: word-wrap;
+}
+
+component Label inherits Text {
+    color: Theme.mute;
+    font-size: Theme.text-xs;
+    font-weight: Theme.weight-medium;
+}
+
+component BulkTab inherits VerticalLayout {
+    property <string> text;
+    property <string> from;
+    property <string> to;
+    property <string> find;
+    property <string> replace;
+    property <string> title-text;
+    property <int> revision: CalendarBridge.data-revision;
+
+    function load() {
+        root.text = CalendarBridge.bulk.text;
+        root.from = CalendarBridge.bulk.from;
+        root.to = CalendarBridge.bulk.to;
+        root.find = CalendarBridge.bulk.find;
+        root.replace = CalendarBridge.bulk.replace;
+        root.title-text = CalendarBridge.bulk.title-text;
+    }
+    init => {
+        root.load();
+    }
+    changed revision => {
+        root.load();
+    }
+
+    spacing: 10px;
+
+    Note {
+        text: "Find events by title, calendar or date, then rename them, move them or delete them together. A repeating event is one entry, so a change applies to every occurrence.";
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            width: 170px;
+            spacing: 6px;
+            Label {
+                text: "Match";
+            }
+            Picker {
+                text: CalendarBridge.match-choices[CalendarBridge.bulk.match-index].label;
+                items: CalendarBridge.match-choices;
+                chosen(index) => {
+                    CalendarBridge.bulk-choose("match", index);
+                }
+            }
+        }
+        TextField {
+            label: "Text";
+            text <=> root.text;
+            edited(value) => {
+                CalendarBridge.bulk-text("text", value);
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Centred {
+            Checkbox {
+                checked: CalendarBridge.bulk.case-sensitive;
+                toggled => {
+                    CalendarBridge.bulk-toggle-case();
+                }
+            }
+        }
+        Text {
+            text: "Match case";
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+        }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            width: 220px;
+            spacing: 6px;
+            Label {
+                text: "In calendar";
+            }
+            Picker {
+                text: CalendarBridge.bulk-calendar-choices[CalendarBridge.bulk.calendar-index].label;
+                items: CalendarBridge.bulk-calendar-choices;
+                chosen(index) => {
+                    CalendarBridge.bulk-choose("calendar", index);
+                }
+            }
+        }
+        TextField {
+            label: "Starting on or after";
+            placeholder: "2026-01-31";
+            text <=> root.from;
+            edited(value) => {
+                CalendarBridge.bulk-text("from", value);
+            }
+        }
+        TextField {
+            label: "On or before";
+            placeholder: "2026-12-31";
+            text <=> root.to;
+            edited(value) => {
+                CalendarBridge.bulk-text("to", value);
+            }
+        }
+    }
+
+    if CalendarBridge.bulk-summary != "": HorizontalLayout {
+        spacing: 8px;
+        Centred {
+            Checkbox {
+                checked: CalendarBridge.bulk-all-selected;
+                mixed: CalendarBridge.bulk-some-selected;
+                toggled => {
+                    CalendarBridge.bulk-toggle-all();
+                }
+            }
+        }
+        Note {
+            text: CalendarBridge.bulk-summary;
+            vertical-alignment: center;
+        }
+    }
+    if CalendarBridge.bulk-rows.length > 0: Rectangle {
+        height: 180px;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.line-light;
+        clip: true;
+        Flickable {
+            interactive: false;
+            content-height: CalendarBridge.bulk-rows.length * 40px;
+            for row[index] in CalendarBridge.bulk-rows: Rectangle {
+                y: index * 40px;
+                height: 40px;
+                Checkbox {
+                    x: 10px;
+                    y: 10px;
+                    checked: row.selected;
+                    toggled => {
+                        CalendarBridge.bulk-toggle(row.id);
+                    }
+                }
+                Rectangle {
+                    x: 40px;
+                    y: 12px;
+                    width: 4px;
+                    height: 16px;
+                    border-radius: 2px;
+                    background: row.color;
+                }
+                Text {
+                    x: 52px;
+                    y: 4px;
+                    width: parent.width - 60px;
+                    text: row.new-title == "" ? row.title : row.title + "  →  " + row.new-title;
+                    color: row.selected ? Theme.text : Theme.mute;
+                    font-size: Theme.text-sm;
+                    overflow: elide;
+                }
+                Text {
+                    x: 52px;
+                    y: 22px;
+                    width: parent.width - 60px;
+                    text: row.detail;
+                    color: Theme.mute;
+                    font-size: Theme.text-2xs;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        VerticalLayout {
+            spacing: 6px;
+            Label {
+                text: "Titles";
+            }
+            Picker {
+                text: CalendarBridge.title-choices[CalendarBridge.bulk.title-action].label;
+                items: CalendarBridge.title-choices;
+                chosen(index) => {
+                    CalendarBridge.bulk-choose("title", index);
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 6px;
+            Label {
+                text: "Move to";
+            }
+            Picker {
+                text: CalendarBridge.target-choices[CalendarBridge.bulk.target-index].label;
+                items: CalendarBridge.target-choices;
+                chosen(index) => {
+                    CalendarBridge.bulk-choose("target", index);
+                }
+            }
+        }
+    }
+    if CalendarBridge.bulk.title-action == 2: HorizontalLayout {
+        spacing: 8px;
+        TextField {
+            label: "Find";
+            text <=> root.find;
+            edited(value) => {
+                CalendarBridge.bulk-text("find", value);
+            }
+        }
+        TextField {
+            label: "Replace with";
+            text <=> root.replace;
+            edited(value) => {
+                CalendarBridge.bulk-text("replace", value);
+            }
+        }
+    }
+    if CalendarBridge.bulk.title-action >= 3: TextField {
+        label: "Text";
+        text <=> root.title-text;
+        edited(value) => {
+            CalendarBridge.bulk-text("title-text", value);
+        }
+    }
+
+    HorizontalLayout {
+        spacing: 8px;
+        FormButton {
+            width: 150px;
+            text: "Delete " + CalendarBridge.bulk-selected-count + (CalendarBridge.bulk-selected-count == 1 ? " event" : " events");
+            danger: true;
+            enabled: !CalendarBridge.data-busy && CalendarBridge.bulk-selected-count > 0;
+            clicked => {
+                CalendarBridge.bulk-delete();
+            }
+        }
+        Rectangle { }
+        FormButton {
+            width: 150px;
+            text: "Update " + CalendarBridge.bulk-change-count + (CalendarBridge.bulk-change-count == 1 ? " event" : " events");
+            enabled: !CalendarBridge.data-busy && CalendarBridge.bulk-change-count > 0;
+            clicked => {
+                CalendarBridge.bulk-apply();
+            }
+        }
+    }
+}
+
+component ImportTab inherits VerticalLayout {
+    property <string> new-name;
+    spacing: 10px;
+
+    Note {
+        text: "Bring events in from Apple Calendar, Google Calendar or Outlook as an ICS file, or restore a Sealbook JSON backup.";
+    }
+    if CalendarBridge.import-count == 0: FormButton {
+        text: "Choose a file (.ics, .ical, .json)";
+        enabled: !CalendarBridge.data-busy;
+        clicked => {
+            CalendarBridge.pick-import();
+        }
+    }
+    if CalendarBridge.import-count > 0: VerticalLayout {
+        spacing: 10px;
+        Text {
+            text: CalendarBridge.import-summary;
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            wrap: word-wrap;
+        }
+        for line in CalendarBridge.import-preview: Note {
+            text: line;
+            wrap: no-wrap;
+            overflow: elide;
+        }
+        Label {
+            text: "Target calendar";
+        }
+        Picker {
+            text: CalendarBridge.import-target-choices[CalendarBridge.import-target-index].label;
+            items: CalendarBridge.import-target-choices;
+            chosen(index) => {
+                CalendarBridge.choose-import-target(index);
+            }
+        }
+        if CalendarBridge.import-creating: TextField {
+            label: "New calendar name";
+            placeholder: "e.g. Work, Personal, Travel";
+            text <=> root.new-name;
+            edited(value) => {
+                CalendarBridge.name-import-calendar(value);
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Rectangle { }
+            FormButton {
+                width: 88px;
+                text: "Cancel";
+                secondary: true;
+                clicked => {
+                    CalendarBridge.cancel-import();
+                }
+            }
+            FormButton {
+                width: 170px;
+                text: "Import " + CalendarBridge.import-count + (CalendarBridge.import-count == 1 ? " event" : " events");
+                enabled: !CalendarBridge.data-busy && (!CalendarBridge.import-creating || CalendarBridge.import-new-name != "");
+                clicked => {
+                    CalendarBridge.run-import();
+                }
+            }
+        }
+    }
+}
+
+component ExportTab inherits VerticalLayout {
+    property <string> password;
+    spacing: 10px;
+
+    Note {
+        text: "ICS opens in any calendar app. JSON keeps everything Sealbook stores, for a backup you can restore here. The file is not encrypted.";
+    }
+    Label {
+        text: "Source calendar";
+    }
+    Picker {
+        text: CalendarBridge.export-source-choices[CalendarBridge.export-source-index].label;
+        items: CalendarBridge.export-source-choices;
+        chosen(index) => {
+            CalendarBridge.choose-export("source", index);
+        }
+    }
+    Segmented {
+        labels: ["iCalendar (.ics)", "JSON backup (.json)"];
+        current: CalendarBridge.export-format-index;
+        picked(index) => {
+            CalendarBridge.choose-export("format", index);
+        }
+    }
+    TextField {
+        label: "Password";
+        placeholder: "Confirm with your password";
+        password: true;
+        text <=> root.password;
+        accepted => {
+            CalendarBridge.run-export(root.password);
+            root.password = "";
+        }
+    }
+    FormButton {
+        text: "Export " + CalendarBridge.export-count + (CalendarBridge.export-count == 1 ? " event" : " events");
+        enabled: !CalendarBridge.data-busy && CalendarBridge.export-count > 0 && root.password != "";
+        clicked => {
+            CalendarBridge.run-export(root.password);
+            root.password = "";
+        }
+    }
+}
+
+export component CalendarDataDialog inherits Modal {
+    card-width: 600px;
+    dismissable: !CalendarBridge.data-busy;
+    dismiss => {
+        CalendarBridge.close-data();
+    }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            Text {
+                text: "Calendar data";
+                color: Theme.text;
+                font-size: Theme.text-base;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                icon: @image-url("../../assets/icons/close.svg");
+                clicked => {
+                    CalendarBridge.close-data();
+                }
+            }
+        }
+        Segmented {
+            labels: ["Bulk edit", "Import", "Export"];
+            current: CalendarBridge.data-tab;
+            picked(index) => {
+                CalendarBridge.select-data-tab(index);
+            }
+        }
+        if CalendarBridge.data-tab == 0: BulkTab { }
+        if CalendarBridge.data-tab == 1: ImportTab { }
+        if CalendarBridge.data-tab == 2: ExportTab { }
+        if CalendarBridge.data-notice != "": Text {
+            text: CalendarBridge.data-notice;
+            color: CalendarBridge.data-notice-error ? Theme.danger : Theme.success;
+            font-size: Theme.text-sm;
+            wrap: word-wrap;
+        }
+    }
+}

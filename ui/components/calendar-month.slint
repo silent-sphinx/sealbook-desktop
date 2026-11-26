@@ -1,0 +1,201 @@
+import { Theme } from "../theme.slint";
+import { CalendarBridge } from "../globals/calendar.slint";
+import { EventChip, TaskMarkChip } from "calendar-chip.slint";
+import { HDivider, VDivider } from "divider.slint";
+import { CalendarHoverCard } from "calendar-hover-card.slint";
+
+// The month grid. Hovering an event or "+N more" opens a card listing the whole day.
+export component CalendarMonth inherits Rectangle {
+    // The day waiting to open its card, and where its cell sits.
+    property <string> pending-key;
+    property <length> pending-x;
+    property <length> pending-y;
+    property <length> pending-width;
+    property <length> card-x;
+    property <length> card-y;
+    property <bool> over-source;
+    property <bool> over-card;
+
+    property <length> head: 36px;
+    property <length> cell-width: self.width / 7;
+    property <length> cell-height: (self.height - root.head) / 6;
+
+    function enter(key: string, index: int) {
+        root.over-source = true;
+        root.pending-key = key;
+        root.pending-x = mod(index, 7) * root.cell-width;
+        root.pending-y = root.head + floor(index / 7) * root.cell-height;
+        root.pending-width = root.cell-width;
+        // With a card already open, another day takes over at once.
+        if CalendarBridge.hover-key != "" {
+            root.show-pending();
+        }
+    }
+
+    function show-pending() {
+        root.card-x = root.pending-x + root.pending-width + 6px + 256px <= root.width ? root.pending-x + root.pending-width + 6px : max(8px, root.pending-x - 262px);
+        root.card-y = root.pending-y;
+        CalendarBridge.hover-day(root.pending-key);
+    }
+
+    function close() {
+        root.pending-key = "";
+        root.over-source = false;
+        root.over-card = false;
+        if CalendarBridge.hover-key != "" {
+            CalendarBridge.hover-day("");
+        }
+    }
+
+    Timer {
+        interval: 350ms;
+        running: root.over-source && CalendarBridge.hover-key == "";
+        triggered => {
+            self.running = false;
+            root.show-pending();
+        }
+    }
+    Timer {
+        interval: 150ms;
+        running: !root.over-source && !root.over-card && CalendarBridge.hover-key != "";
+        triggered => {
+            root.close();
+        }
+    }
+
+    for label[index] in CalendarBridge.weekday-labels: Text {
+        x: index * root.cell-width;
+        y: 0;
+        width: root.cell-width;
+        height: root.head;
+        text: label.to-uppercase();
+        color: label == "Sat" || label == "Sun" ? Theme.faint : Theme.mute;
+        font-size: Theme.text-2xs;
+        font-weight: Theme.weight-semibold;
+        letter-spacing: Theme.label-tracking;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    HDivider {
+        y: root.head - 1px;
+    }
+
+    for cell[index] in CalendarBridge.month: Rectangle {
+        x: mod(index, 7) * root.cell-width;
+        y: root.head + floor(index / 7) * root.cell-height;
+        width: root.cell-width;
+        height: root.cell-height;
+        clip: true;
+        background: !cell.in-month ? Theme.panel-tint : cell.weekend ? Theme.panel.with-alpha(0.6) : transparent;
+
+        cell-touch := TouchArea {
+            clicked => {
+                root.close();
+                CalendarBridge.select-day(cell.key);
+            }
+            double-clicked => {
+                CalendarBridge.new-event(cell.key, -1);
+            }
+        }
+
+        Rectangle {
+            x: 6px;
+            y: 4px;
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            background: cell.today ? Theme.accent : transparent;
+            Text {
+                text: cell.day;
+                color: cell.today ? Theme.on-accent : cell.in-month ? Theme.text : Theme.faint;
+                font-size: Theme.text-xs;
+                font-weight: cell.today ? Theme.weight-semibold : 400;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        VerticalLayout {
+            y: 26px;
+            height: self.preferred-height;
+            spacing: 2px;
+            alignment: start;
+            for chip in cell.rows: EventChip {
+                chip: chip;
+                clicked => {
+                    root.close();
+                    CalendarBridge.open-event(chip.id);
+                }
+                hover-changed(over) => {
+                    if over {
+                        root.enter(cell.key, index);
+                    } else {
+                        root.over-source = false;
+                    }
+                }
+            }
+            if cell.more > 0: Text {
+                height: 16px;
+                text: "    +" + cell.more + " more";
+                color: Theme.mute;
+                font-size: Theme.text-2xs;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+                TouchArea {
+                    changed has-hover => {
+                        if self.has-hover {
+                            root.enter(cell.key, index);
+                        } else {
+                            root.over-source = false;
+                        }
+                    }
+                }
+            }
+            for task in cell.tasks: TaskMarkChip {
+                task: task;
+                clicked => {
+                    root.close();
+                    CalendarBridge.open-task(task.id);
+                }
+            }
+            if cell.more-tasks > 0: Text {
+                height: 16px;
+                text: "    +" + cell.more-tasks + " more tasks";
+                color: Theme.mute;
+                font-size: Theme.text-2xs;
+                vertical-alignment: center;
+                TouchArea {
+                    changed has-hover => {
+                        if self.has-hover {
+                            root.enter(cell.key, index);
+                        } else {
+                            root.over-source = false;
+                        }
+                    }
+                }
+            }
+        }
+
+        if cell.selected: Rectangle {
+            border-width: 1px;
+            border-color: Theme.accent-line;
+        }
+        VDivider {
+            x: parent.width - 1px;
+        }
+        HDivider {
+            y: parent.height - 1px;
+        }
+    }
+
+    if CalendarBridge.hover-key != "": CalendarHoverCard {
+        x: root.card-x;
+        y: max(8px, min(root.card-y, root.height - self.height - 8px));
+        hovered(over) => {
+            root.over-card = over;
+        }
+        chosen => {
+            root.close();
+        }
+    }
+}

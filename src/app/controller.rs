@@ -15,12 +15,17 @@ use sealbook_core::{
 };
 use sealbook_vault::edits::new_id;
 use sealbook_vault::{trash, EditContext};
-use sealbook_vault::{AccountEntry, EventSink, KeyChange, VaultEvent, VaultHandle, VaultModel};
+use sealbook_vault::{
+    AccountEntry, EventSink, KeyChange, SyncStatus, VaultEvent, VaultHandle, VaultModel,
+};
 use slint::ComponentHandle;
 use slint::{ModelRc, SharedString, VecModel};
 
 mod bookmarks;
+mod calendar;
+mod calendar_data;
 mod network;
+mod reminders;
 pub(crate) mod tasks;
 
 use super::accents::{ACCENTS_DARK, ACCENTS_LIGHT, DEFAULT_ACCENT};
@@ -29,6 +34,7 @@ use super::prefs::DevicePrefs;
 use super::status::Status;
 use super::theme::{self, ThemeMode};
 use crate::bookmarks::bridge::BookmarksView;
+use crate::calendar::bridge::CalendarView;
 use crate::contacts::attachments;
 use crate::contacts::books;
 use crate::contacts::bridge::ContactsView;
@@ -41,7 +47,8 @@ use crate::demo::DemoData;
 use crate::tasks::bridge::TasksView;
 use crate::tasks::model::TaskView;
 use crate::{
-    AccentOption, AppWindow, AuthBridge, ContactsBridge, DialogKind, MenuItem, ShellBridge,
+    AccentOption, AppWindow, AuthBridge, CalendarBridge, ContactsBridge, DialogKind, MenuItem,
+    Route, ShellBridge,
 };
 
 /// Somewhere to go that would drop an open draft, held while the person is
@@ -87,6 +94,9 @@ pub struct Controller {
     tasks: TasksView,
     bookmarks: BookmarksView,
     bookmark_state: bookmarks::BookmarkState,
+    calendar_view: CalendarView,
+    calendar: calendar::CalendarState,
+    reminders: reminders::Reminders,
     task_view: TaskView,
     selected_task: Option<String>,
     reload_task_detail: bool,
@@ -125,6 +135,7 @@ impl Controller {
             ui: ui.as_weak(),
             source,
             vault,
+            calendar: calendar::CalendarState::new(data_root.as_deref()),
             data_root,
             account: None,
             status: Status::default(),
@@ -132,6 +143,8 @@ impl Controller {
             tasks: TasksView::new(ui),
             bookmarks: BookmarksView::new(ui),
             bookmark_state: bookmarks::BookmarkState::default(),
+            calendar_view: CalendarView::new(ui),
+            reminders: reminders::Reminders::new(),
             task_view: TaskView::default(),
             selected_task: None,
             reload_task_detail: false,
@@ -336,6 +349,7 @@ impl Controller {
         self.refresh_network();
         self.refresh_tasks();
         self.refresh_bookmarks();
+        self.refresh_calendar();
     }
 
     /// Routes what the vault reports to the views it affects.
@@ -356,6 +370,8 @@ impl Controller {
                     self.show_prefs();
                 }
                 self.source = Source::Live(model);
+                self.reminders.unlocked();
+                self.refill_reminders();
                 if let Some(accent) = accent {
                     self.accent = accent;
                     self.restyle();
@@ -375,8 +391,17 @@ impl Controller {
                 {
                     self.refresh_bookmarks();
                 }
+                if changes.touches(CorePayloadKind::Calendar)
+                    || changes.touches(CorePayloadKind::CalendarEvent)
+                    || changes.touches(CorePayloadKind::Task)
+                    || changes.touches(CorePayloadKind::AccountSettings)
+                {
+                    self.refresh_calendar();
+                }
             }
             VaultEvent::Locked => {
+                // Before the model goes: the queue keeps firing without it.
+                self.reminders.locked();
                 self.editing = None;
                 self.close_viewer();
                 self.network = network::NetworkState::default();
@@ -384,6 +409,14 @@ impl Controller {
                 self.state = ViewState::default();
                 self.task_view = TaskView::default();
                 self.bookmark_state = bookmarks::BookmarkState::default();
+                self.calendar.locked();
+                self.calendar_view.reset();
+                if let Some(ui) = self.ui.upgrade() {
+                    let calendar = ui.global::<CalendarBridge>();
+                    calendar.set_dialog_open(false);
+                    calendar.set_data_open(false);
+                    calendar.set_confirm_open(false);
+                }
                 self.refresh();
                 if let Some(ui) = self.ui.upgrade() {
                     let shell = ui.global::<ShellBridge>();
@@ -396,6 +429,17 @@ impl Controller {
                 }
             }
             VaultEvent::Notice(message) => toast(&self.ui, &message, false),
+            VaultEvent::Sync(SyncStatus::Synced) => {
+                if !self.calendar.synced {
+                    self.calendar.synced = true;
+                    let on_calendar = self.ui.upgrade().is_some_and(|ui| {
+                        ui.global::<ShellBridge>().get_route() == Route::Calendar
+                    });
+                    if on_calendar {
+                        self.ensure_default_calendar();
+                    }
+                }
+            }
             VaultEvent::Sync(_) | VaultEvent::SignInNeeded | VaultEvent::RotationOwed { .. } => {}
         }
     }
@@ -1723,6 +1767,7 @@ fn sign_out(controller: &Shared) {
         let _ = reply.await;
         let removed = crate::auth::screen::remove_saved_account(&root, &account);
         let mut this = controller.borrow_mut();
+        this.reminders.clear();
         this.account = None;
         this.with_shell(|shell| {
             shell.set_dialog_busy(false);
@@ -1817,6 +1862,9 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     wire_shell(ui, controller);
     tasks::wire(ui, controller);
     bookmarks::wire(ui, controller);
+    calendar::wire(ui, controller);
+    calendar_data::wire(ui, controller);
+    reminders::wire(controller);
     network::wire(ui, controller);
     partial_date::wire(ui);
     let bridge = ui.global::<ContactsBridge>();
@@ -2119,6 +2167,29 @@ fn report(
 #[cfg(debug_assertions)]
 pub fn drive_upload(paths: Vec<PathBuf>) {
     with_controller(|controller| controller.upload_paths(paths));
+}
+
+/// For the debug driver, which has no file picker to press.
+#[cfg(debug_assertions)]
+pub fn drive_calendar_import(name: &str, bytes: &[u8]) {
+    with_controller(|controller| controller.load_calendar_import(name, bytes));
+}
+
+/// The export as the save dialog would be handed it, as (text, file name).
+#[cfg(debug_assertions)]
+pub fn drive_calendar_export() -> (String, String) {
+    let mut document = Default::default();
+    with_controller(|controller| {
+        if let Some((text, name, _)) = controller.calendar_export_document() {
+            document = (text, name);
+        }
+    });
+    document
+}
+
+/// Drops queued reminders when the account is removed from the lock screen.
+pub fn forget_reminders() {
+    with_controller(|controller| controller.reminders.clear());
 }
 
 fn with_controller(apply: impl FnOnce(&mut Controller)) {

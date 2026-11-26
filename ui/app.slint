@@ -6,6 +6,12 @@ import { AuthBridge, AuthStep } from "globals/auth.slint";
 import { ShellBridge, BannerKind, DialogKind, AccentOption, Route } from "globals/shell.slint";
 import { TasksBridge } from "globals/tasks.slint";
 import { BookmarksBridge } from "globals/bookmarks.slint";
+import { CalendarBridge } from "globals/calendar.slint";
+import { CalendarScreen } from "screens/calendar-screen.slint";
+import { CalendarEventDialog } from "components/calendar-event-dialog.slint";
+import { CalendarEditor } from "components/calendar-editor.slint";
+import { CalendarDataDialog } from "components/calendar-data-dialog.slint";
+import { ConfirmDialog } from "components/confirm-dialog.slint";
 import { BookmarksScreen } from "screens/bookmarks-screen.slint";
 import { TasksScreen } from "screens/tasks-screen.slint";
 import { ComingSoon } from "screens/coming-soon.slint";
@@ -33,13 +39,15 @@ export { AuthBridge, AuthStep } from "globals/auth.slint";
 export { ShellBridge, BannerKind, DialogKind, AccentOption, Route } from "globals/shell.slint";
 export { TasksBridge } from "globals/tasks.slint";
 export { BookmarksBridge } from "globals/bookmarks.slint";
-export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData, TaskRow, TaskListItem, TaskForm, MenuItem, BookmarkRow, BookmarkCollectionItem, BookmarkForm } from "models.slint";
+export { CalendarBridge } from "globals/calendar.slint";
+export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData, TaskRow, TaskListItem, TaskForm, MenuItem, BookmarkRow, BookmarkCollectionItem, BookmarkForm, CalChip, CalTask, CalCell, CalBlock, CalColumn, CalMiniCell, CalMiniMonth, CalendarItem, CalEntry, EventForm, BulkFields, BulkRow } from "models.slint";
 
 export component AppWindow inherits Window {
     in property <string> account-initial;
     in-out property <string> search-text;
     in-out property <bool> sidebar-open: true;
     in-out property <bool> archived-expanded: true;
+    in-out property <bool> calendar-archived-expanded: true;
     in-out property <length> list-width: 352px;
 
     title: "Sealbook";
@@ -241,9 +249,16 @@ export component AppWindow inherits Window {
             title: "Overview";
             icon: @image-url("../assets/icons/home.svg");
         }
-        if ShellBridge.route == Route.calendar: ComingSoon {
-            title: "Calendar";
-            icon: @image-url("../assets/icons/calendar.svg");
+        if ShellBridge.route == Route.calendar: CalendarScreen {
+            horizontal-stretch: 1;
+            sidebar-open: root.sidebar-open;
+            archived-expanded: root.calendar-archived-expanded;
+            toggle-sidebar => {
+                root.sidebar-open = !root.sidebar-open;
+            }
+            toggle-archived => {
+                root.calendar-archived-expanded = !root.calendar-archived-expanded;
+            }
         }
         if ShellBridge.route == Route.notes: ComingSoon {
             title: "Notes";
@@ -256,6 +271,36 @@ export component AppWindow inherits Window {
             title: "Search";
             icon: @image-url("../assets/icons/search.svg");
         }
+        }
+    }
+
+    if AuthBridge.step == AuthStep.main && CalendarBridge.dialog-open: CalendarEventDialog {
+        width: root.width;
+        height: root.height;
+    }
+
+    if AuthBridge.step == AuthStep.main && CalendarBridge.editor-open: CalendarEditor {
+        width: root.width;
+        height: root.height;
+    }
+
+    if AuthBridge.step == AuthStep.main && CalendarBridge.data-open: CalendarDataDialog {
+        width: root.width;
+        height: root.height;
+    }
+
+    if AuthBridge.step == AuthStep.main && CalendarBridge.confirm-open: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: CalendarBridge.confirm-title;
+        body: CalendarBridge.confirm-body;
+        confirm-text: CalendarBridge.confirm-text;
+        danger: true;
+        confirm => {
+            CalendarBridge.confirm-action();
+        }
+        dismiss => {
+            CalendarBridge.cancel-confirm();
         }
     }
 

@@ -1,0 +1,200 @@
+import { Theme } from "../theme.slint";
+import { CalendarBridge } from "../globals/calendar.slint";
+import { CalendarSidebar } from "../components/calendar-sidebar.slint";
+import { CalendarMonth } from "../components/calendar-month.slint";
+import { CalendarTimeline } from "../components/calendar-timeline.slint";
+import { CalendarYear } from "../components/calendar-year.slint";
+import { Segmented } from "../components/segmented.slint";
+import { IconButton } from "../components/icon-button.slint";
+import { FormButton } from "../components/form-button.slint";
+import { PrimaryButton } from "../components/primary-button.slint";
+import { SearchField } from "../components/search-field.slint";
+import { HDivider } from "../components/divider.slint";
+import { Centred } from "../components/centred.slint";
+
+export component CalendarScreen inherits Rectangle {
+    in property <bool> sidebar-open: true;
+    in property <bool> archived-expanded: true;
+    callback toggle-sidebar();
+    callback toggle-archived();
+
+    background: Theme.bg;
+
+    init => {
+        CalendarBridge.opened();
+    }
+
+    HorizontalLayout {
+        if root.sidebar-open: CalendarSidebar {
+            archived-expanded: root.archived-expanded;
+            toggle-archived => {
+                root.toggle-archived();
+            }
+            toggle-sidebar => {
+                root.toggle-sidebar();
+            }
+        }
+
+        main := VerticalLayout {
+            horizontal-stretch: 1;
+
+            HorizontalLayout {
+                height: Theme.bar-height;
+                padding-left: root.sidebar-open ? 16px : 8px;
+                padding-right: 12px;
+                spacing: 8px;
+                if !root.sidebar-open: Centred {
+                    IconButton {
+                        icon: @image-url("../../assets/icons/sidebar.svg");
+                        clicked => {
+                            root.toggle-sidebar();
+                        }
+                    }
+                }
+                Text {
+                    text: CalendarBridge.heading;
+                    color: Theme.text;
+                    font-size: Theme.text-base;
+                    font-weight: Theme.weight-semibold;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    overflow: elide;
+                }
+                Centred {
+                    IconButton {
+                        icon: @image-url("../../assets/icons/arrow-left.svg");
+                        clicked => {
+                            CalendarBridge.step(-1);
+                        }
+                    }
+                }
+                Centred {
+                    FormButton {
+                        text: "Today";
+                        width: 68px;
+                        secondary: true;
+                        clicked => {
+                            CalendarBridge.go-today();
+                        }
+                    }
+                }
+                Centred {
+                    IconButton {
+                        icon: @image-url("../../assets/icons/arrow-right.svg");
+                        clicked => {
+                            CalendarBridge.step(1);
+                        }
+                    }
+                }
+                Centred {
+                    Segmented {
+                        width: 232px;
+                        labels: ["Day", "Week", "Month", "Year"];
+                        current: CalendarBridge.mode;
+                        picked(index) => {
+                            CalendarBridge.select-mode(index);
+                        }
+                    }
+                }
+                Centred {
+                    SearchField {
+                        width: 180px;
+                        placeholder: "Search events";
+                        text <=> CalendarBridge.search-query;
+                        edited(text) => {
+                            CalendarBridge.search(text);
+                        }
+                    }
+                }
+                if CalendarBridge.editable: Centred {
+                    PrimaryButton {
+                        text: "New event";
+                        icon: @image-url("../../assets/icons/plus.svg");
+                        clicked => {
+                            CalendarBridge.new-event("", -1);
+                        }
+                    }
+                }
+            }
+            HDivider { }
+
+            if CalendarBridge.mode == 2: CalendarMonth {
+                vertical-stretch: 1;
+            }
+            if CalendarBridge.mode == 0 || CalendarBridge.mode == 1: CalendarTimeline {
+                vertical-stretch: 1;
+            }
+            if CalendarBridge.mode == 3: CalendarYear {
+                vertical-stretch: 1;
+            }
+        }
+    }
+
+    // Search results hang under the search field.
+    if CalendarBridge.search-query != "": Rectangle {
+        x: root.width - self.width - 12px;
+        y: Theme.bar-height - 4px;
+        width: 340px;
+        height: min(max(1, CalendarBridge.search-results.length) * 44px + 12px, root.height - 80px);
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.line-light;
+        background: Theme.elevated;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: #00000050;
+        clip: true;
+
+        TouchArea { }
+        if CalendarBridge.search-results.length == 0: Text {
+            text: "No events match";
+            color: Theme.mute;
+            font-size: Theme.text-sm;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        Flickable {
+            content-height: CalendarBridge.search-results.length * 44px + 12px;
+            for result[index] in CalendarBridge.search-results: Rectangle {
+                x: 6px;
+                y: 6px + index * 44px;
+                width: parent.width - 12px;
+                height: 42px;
+                border-radius: Theme.radius-md;
+                background: pick.has-hover ? Theme.hover : transparent;
+                Rectangle {
+                    x: 8px;
+                    y: 9px;
+                    width: 4px;
+                    height: 24px;
+                    border-radius: 2px;
+                    background: result.color;
+                }
+                Text {
+                    x: 20px;
+                    y: 5px;
+                    width: parent.width - 28px;
+                    text: result.title;
+                    color: Theme.text;
+                    font-size: Theme.text-sm;
+                    overflow: elide;
+                }
+                Text {
+                    x: 20px;
+                    y: 23px;
+                    width: parent.width - 28px;
+                    text: result.time;
+                    color: Theme.mute;
+                    font-size: Theme.text-2xs;
+                    overflow: elide;
+                }
+                pick := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        CalendarBridge.pick-result(result.source-id);
+                    }
+                }
+            }
+        }
+    }
+}

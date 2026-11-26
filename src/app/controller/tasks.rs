@@ -68,7 +68,7 @@ impl Controller {
         self.tasks.show_detail(&ui, detail.as_ref(), reload);
     }
 
-    fn select_task(&mut self, id: String) {
+    pub(super) fn select_task(&mut self, id: String) {
         self.selected_task = Some(id);
         self.reload_task_detail = true;
         self.refresh_tasks();

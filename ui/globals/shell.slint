@@ -16,6 +16,8 @@ export global ShellBridge {
     in-out property <Route> route: Route.contacts;
 
     in-out property <DialogKind> dialog: DialogKind.none;
+    // Which settings tab is open: 0 general, 1 calendar.
+    in-out property <int> settings-tab;
     in property <bool> dialog-busy;
     in property <string> dialog-error;
     // The recovery phrase a key rotation issued, one "n. word" per entry.

@@ -1,0 +1,234 @@
+import { Theme } from "../theme.slint";
+import { CalendarBridge } from "../globals/calendar.slint";
+import { CalColumn, CalBlock } from "../models.slint";
+import { EventChip, TaskMarkChip } from "calendar-chip.slint";
+import { HDivider, VDivider } from "divider.slint";
+
+component EventBlock inherits Rectangle {
+    in property <CalBlock> block;
+    callback clicked();
+
+    border-radius: Theme.radius-md;
+    background: root.block.color.with-alpha(touch.has-hover ? 0.3 : 0.22);
+    clip: true;
+
+    Rectangle {
+        x: 0;
+        width: 2px;
+        background: root.block.color;
+    }
+    VerticalLayout {
+        x: 8px;
+        y: 2px;
+        width: parent.width - 12px;
+        height: self.preferred-height;
+        alignment: start;
+        Text {
+            text: root.block.title;
+            color: root.block.ink;
+            font-size: Theme.text-2xs;
+            font-weight: Theme.weight-medium;
+            overflow: elide;
+        }
+        if !root.block.compact: Text {
+            text: root.block.time;
+            color: root.block.ink.with-alpha(0.7);
+            font-size: Theme.text-2xs;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// The day and week views: a header of days, the all-day strip and 24 hour rows of 48px.
+export component CalendarTimeline inherits Rectangle {
+    property <length> gutter: 56px;
+    property <length> hour: 48px;
+    property <int> columns: CalendarBridge.columns.length;
+    property <length> column-width: (self.width - root.gutter) / max(1, root.columns);
+    property <int> revision: CalendarBridge.scroll-revision;
+
+    function scroll() {
+        scroller.content-y = -max(0px, min(CalendarBridge.scroll-minutes / 60 * root.hour, 24 * root.hour - scroller.height));
+    }
+
+    changed revision => {
+        root.scroll();
+    }
+    // The height is not known when the view is first built.
+    Timer {
+        interval: 30ms;
+        running: true;
+        triggered => {
+            self.running = false;
+            root.scroll();
+        }
+    }
+
+    VerticalLayout {
+        // The day headings.
+        Rectangle {
+            height: 56px;
+            for column[index] in CalendarBridge.columns: Rectangle {
+                x: root.gutter + index * root.column-width;
+                width: root.column-width;
+                background: header-touch.has-hover ? Theme.hover : transparent;
+                header-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        CalendarBridge.select-day(column.key);
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    Text {
+                        text: column.weekday.to-uppercase();
+                        color: Theme.mute;
+                        font-size: Theme.text-2xs;
+                        font-weight: Theme.weight-semibold;
+                        horizontal-alignment: center;
+                    }
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 26px;
+                            height: 26px;
+                            border-radius: 13px;
+                            background: column.today ? Theme.accent : column.selected ? Theme.surface : transparent;
+                            Text {
+                                text: column.day;
+                                color: column.today ? Theme.on-accent : Theme.text;
+                                font-size: Theme.text-sm;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+                VDivider {
+                    x: 0;
+                }
+            }
+            HDivider {
+                y: parent.height - 1px;
+            }
+        }
+
+        // All-day and multi-day events, then due tasks.
+        if CalendarBridge.all-day-rows > 0: Rectangle {
+            height: CalendarBridge.all-day-rows * 18px + 10px;
+            Text {
+                x: 0;
+                y: 6px;
+                width: root.gutter - 8px;
+                text: "ALL DAY";
+                color: Theme.mute;
+                font-size: 10px;
+                horizontal-alignment: right;
+            }
+            for column[index] in CalendarBridge.columns: Rectangle {
+                x: root.gutter + index * root.column-width;
+                width: root.column-width;
+                VerticalLayout {
+                    y: 5px;
+                    height: self.preferred-height;
+                    spacing: 2px;
+                    for chip in column.all-day: EventChip {
+                        chip: chip;
+                        clicked => {
+                            CalendarBridge.open-event(chip.id);
+                        }
+                    }
+                    for task in column.tasks: TaskMarkChip {
+                        task: task;
+                        clicked => {
+                            CalendarBridge.open-task(task.id);
+                        }
+                    }
+                }
+                VDivider {
+                    x: 0;
+                }
+            }
+            HDivider {
+                y: parent.height - 1px;
+            }
+        }
+
+        scroller := Flickable {
+            vertical-stretch: 1;
+            interactive: false;
+            content-height: 24 * root.hour;
+
+            for h in 24: Rectangle {
+                x: 0;
+                y: h * root.hour;
+                width: root.width;
+                height: root.hour;
+                Text {
+                    x: 0;
+                    y: 3px;
+                    width: root.gutter - 8px;
+                    text: (h < 10 ? "0" : "") + h + ":00";
+                    color: Theme.mute;
+                    font-size: Theme.text-2xs;
+                    horizontal-alignment: right;
+                }
+                HDivider {
+                    y: parent.height - 1px;
+                }
+            }
+
+            for column[index] in CalendarBridge.columns: Rectangle {
+                x: root.gutter + index * root.column-width;
+                y: 0;
+                width: root.column-width;
+                height: 24 * root.hour;
+                background: column.today ? Theme.accent-faint : transparent;
+
+                for h in 24: Rectangle {
+                    y: h * root.hour;
+                    height: root.hour;
+                    background: slot.has-hover ? Theme.hover : transparent;
+                    slot := TouchArea {
+                        clicked => {
+                            CalendarBridge.new-event(column.key, h);
+                        }
+                    }
+                }
+                for block in column.blocks: EventBlock {
+                    block: block;
+                    x: parent.width * block.lane / block.lanes + 2px;
+                    width: parent.width / block.lanes - 4px;
+                    y: block.start / 60 * root.hour;
+                    height: max(16px, (block.end - block.start) / 60 * root.hour - 2px);
+                    clicked => {
+                        CalendarBridge.open-event(block.id);
+                    }
+                }
+                if column.today: Rectangle {
+                    y: CalendarBridge.now-minutes / 60 * root.hour;
+                    height: 1px;
+                    background: Theme.danger;
+                    Rectangle {
+                        x: -3px;
+                        y: -3px;
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 4px;
+                        background: Theme.danger;
+                    }
+                }
+                VDivider {
+                    x: 0;
+                }
+            }
+        }
+    }
+}

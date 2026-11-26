@@ -1,0 +1,143 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { CalendarBridge } from "../globals/calendar.slint";
+import { CalendarItem } from "../models.slint";
+import { AddressBookRow } from "address-book-row.slint";
+import { ArchivedHeading, SidebarHeading, SidebarLink, SidebarTitleBar } from "sidebar-parts.slint";
+import { SidebarRow } from "sidebar-row.slint";
+import { IconButton } from "icon-button.slint";
+import { HDivider, VDivider } from "divider.slint";
+import { Centred } from "centred.slint";
+
+component CalendarListRow inherits AddressBookRow {
+    in property <CalendarItem> item;
+
+    book: { name: root.item.name, tone: root.item.color, selected: root.item.shown };
+    editable: CalendarBridge.editable;
+    clicked => {
+        CalendarBridge.toggle-calendar(root.item.id);
+    }
+    edit => {
+        CalendarBridge.edit-calendar(root.item.id);
+    }
+}
+
+export component CalendarSidebar inherits Rectangle {
+    in property <bool> archived-expanded;
+    callback toggle-archived();
+    callback toggle-sidebar();
+
+    width: Theme.sidebar-width;
+    background: Theme.panel-tint;
+
+    VerticalLayout {
+        SidebarTitleBar {
+            title: "Calendar";
+            go-home => {
+                CalendarBridge.go-home();
+            }
+            toggle-sidebar => {
+                root.toggle-sidebar();
+            }
+        }
+
+        ScrollView {
+            VerticalLayout {
+                padding: 8px;
+                padding-top: 12px;
+                spacing: 2px;
+                alignment: start;
+
+                if CalendarBridge.favourites.length > 0: VerticalLayout {
+                    padding-bottom: 10px;
+                    spacing: 2px;
+
+                    HorizontalLayout {
+                        height: 28px;
+                        padding-left: 8px;
+                        SidebarHeading {
+                            text: "Favourites";
+                        }
+                    }
+                    for item in CalendarBridge.favourites: CalendarListRow {
+                        item: item;
+                    }
+                }
+
+                HorizontalLayout {
+                    height: 28px;
+                    padding-left: 8px;
+                    padding-right: 4px;
+                    spacing: 4px;
+                    SidebarHeading {
+                        text: "Calendars";
+                        horizontal-stretch: 1;
+                    }
+                    if !CalendarBridge.all-shown: SidebarLink {
+                        text: "Show all";
+                        description: "Show all calendars";
+                        clicked => {
+                            CalendarBridge.show-all();
+                        }
+                    }
+                    if CalendarBridge.editable: Centred {
+                        IconButton {
+                            icon: @image-url("../../assets/icons/plus.svg");
+                            size: 24px;
+                            clicked => {
+                                CalendarBridge.new-calendar();
+                            }
+                        }
+                    }
+                }
+
+                for item in CalendarBridge.calendars: CalendarListRow {
+                    item: item;
+                }
+
+                if CalendarBridge.archived.length > 0: VerticalLayout {
+                    padding-top: 10px;
+                    spacing: 2px;
+
+                    ArchivedHeading {
+                        description: "Archived calendars";
+                        count: CalendarBridge.archived.length;
+                        expanded: root.archived-expanded;
+                        toggle => {
+                            root.toggle-archived();
+                        }
+                    }
+
+                    if root.archived-expanded: VerticalLayout {
+                        spacing: 2px;
+                        for item in CalendarBridge.archived: CalendarListRow {
+                            item: item;
+                        }
+                    }
+                }
+            }
+        }
+
+        if CalendarBridge.tasks-enabled: VerticalLayout {
+            HDivider { }
+
+            VerticalLayout {
+                padding: 8px;
+
+                SidebarRow {
+                    icon: CalendarBridge.task-overlay ? @image-url("../../assets/icons/check.svg") : @image-url("../../assets/icons/eye-off.svg");
+                    label: "Tasks with a due date";
+                    active: CalendarBridge.task-overlay;
+                    clicked => {
+                        CalendarBridge.toggle-task-overlay();
+                    }
+                }
+            }
+        }
+    }
+
+    VDivider {
+        x: parent.width - 1px;
+        height: parent.height;
+    }
+}

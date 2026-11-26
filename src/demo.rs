@@ -3,14 +3,19 @@
 
 use base64::Engine;
 use sealbook_core::{
-    address_book_parse, address_book_write, contact_parse, contact_write, CoreAddressBook,
-    CoreAddressBookDraft, CoreChannelKind, CoreContact, CoreContactChannel, CoreContactDraft,
-    CoreContactProfile, CoreContactWork, CoreProfilePerson,
+    address_book_parse, address_book_write, calendar_parse, calendar_write, contact_parse,
+    contact_write, default_calendar_id, event_parse, event_write, CoreAddressBook,
+    CoreAddressBookDraft, CoreCalendar, CoreCalendarDraft, CoreCalendarEvent,
+    CoreCalendarEventDraft, CoreChannelKind, CoreContact, CoreContactChannel, CoreContactDraft,
+    CoreContactProfile, CoreContactWork, CoreProfilePerson, CoreRecurrence,
+    CoreRecurrenceFrequency,
 };
 
 pub struct DemoData {
     pub contacts: Vec<CoreContact>,
     pub books: Vec<CoreAddressBook>,
+    pub calendars: Vec<CoreCalendar>,
+    pub events: Vec<CoreCalendarEvent>,
 }
 
 const START_BOOK: &str = "example-university";
@@ -355,7 +360,101 @@ pub fn data() -> DemoData {
         book(START_BOOK, UNIVERSITY, "#7aa2f7", true),
         book("riverside-academy", "Riverside Academy", "#f7768e", true),
     ];
-    DemoData { contacts, books }
+    let (calendars, events) = calendar_data(jiff::Zoned::now().date());
+    DemoData {
+        contacts,
+        books,
+        calendars,
+        events,
+    }
+}
+
+/// Two calendars and a week of events around `today`, written and read back
+/// through core so they are what a real vault would hold.
+fn calendar_data(today: jiff::civil::Date) -> (Vec<CoreCalendar>, Vec<CoreCalendarEvent>) {
+    let now = "2026-10-20T19:45:00Z";
+    let calendar = |id: &str, name: &str, color: &str| {
+        let draft = CoreCalendarDraft {
+            name: name.into(),
+            color: color.into(),
+            ..CoreCalendarDraft::default()
+        };
+        calendar_parse(id, &calendar_write(&draft, now).expect("demo calendar"))
+    };
+    let personal = default_calendar_id();
+    let calendars = vec![
+        calendar(&personal, "Personal", "#7aa2f7"),
+        calendar("work", "Work", "#9ece6a"),
+    ];
+    let day = |offset: i64| {
+        let date = today
+            .checked_add(jiff::Span::new().days(offset))
+            .unwrap_or(today);
+        format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day())
+    };
+    let event = |id: &str, title: &str, calendar: &str, start: String, end: Option<String>| {
+        let draft = CoreCalendarEventDraft {
+            title: title.into(),
+            start,
+            end,
+            timezone: Some("UTC".into()),
+            calendar_id: Some(calendar.into()),
+            ..CoreCalendarEventDraft::default()
+        };
+        event_parse(id, &event_write(&draft, now).expect("demo event"))
+    };
+    let at = |offset: i64, time: &str| Some(format!("{}T{time}:00Z", day(offset)));
+    let mut standup = event(
+        "standup",
+        "Standup",
+        "work",
+        at(0, "09:30").unwrap_or_default(),
+        at(0, "09:45"),
+    );
+    standup.recurrence = Some(CoreRecurrence {
+        frequency: CoreRecurrenceFrequency::Weekly,
+        interval: None,
+        until: None,
+        count: None,
+        weekdays: vec![1, 2, 3, 4, 5],
+        day_of_month: None,
+        nth_weekday: None,
+        extra: None,
+    });
+    let events = vec![
+        standup,
+        event(
+            "review",
+            "Design review",
+            "work",
+            at(0, "10:00").unwrap_or_default(),
+            at(0, "11:30"),
+        ),
+        event(
+            "call",
+            "Supplier call",
+            "work",
+            at(0, "11:00").unwrap_or_default(),
+            at(0, "11:30"),
+        ),
+        event(
+            "lunch",
+            "Lunch with Owen",
+            &personal,
+            at(1, "12:30").unwrap_or_default(),
+            at(1, "13:30"),
+        ),
+        event("trip", "Conference trip", "work", day(2), Some(day(4))),
+        event("birthday", "Ada's birthday", &personal, day(-2), None),
+        event(
+            "dentist",
+            "Dentist",
+            &personal,
+            at(-1, "16:00").unwrap_or_default(),
+            at(-1, "16:45"),
+        ),
+    ];
+    (calendars, events)
 }
 
 #[cfg(test)]

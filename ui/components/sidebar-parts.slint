@@ -1,0 +1,123 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+import { IconButton } from "icon-button.slint";
+import { HDivider } from "divider.slint";
+import { Centred } from "centred.slint";
+
+export component SidebarHeading inherits Text {
+    color: Theme.mute;
+    font-size: Theme.text-xs;
+    font-weight: Theme.weight-semibold;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// The bar at the top of a sidebar: the screen's name, which goes home, and the button that hides the sidebar.
+export component SidebarTitleBar inherits Rectangle {
+    in property <string> title;
+    callback go-home();
+    callback toggle-sidebar();
+
+    height: Theme.bar-height;
+    background: Theme.bg.with-alpha(0.7);
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 8px;
+        Text {
+            text: root.title;
+            horizontal-stretch: 1;
+            color: title-touch.has-hover ? Theme.accent : Theme.text;
+            font-size: Theme.text-base;
+            font-weight: Theme.weight-semibold;
+            vertical-alignment: center;
+            title-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.go-home();
+                }
+            }
+        }
+        Centred {
+            IconButton {
+                icon: @image-url("../../assets/icons/sidebar.svg");
+                clicked => {
+                    root.toggle-sidebar();
+                }
+            }
+        }
+    }
+    HDivider {
+        y: parent.height - 1px;
+    }
+}
+
+// The "Show all" link beside a heading, for when something in its list is switched off.
+export component SidebarLink inherits Text {
+    in property <string> description;
+    callback clicked();
+
+    color: touch.has-hover ? Theme.accent : Theme.mute;
+    font-size: Theme.text-xs;
+    vertical-alignment: center;
+    accessible-role: button;
+    accessible-label: root.description;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// The heading that folds the archived rows away.
+export component ArchivedHeading inherits Rectangle {
+    in property <string> description;
+    in property <int> count;
+    in property <bool> expanded;
+    callback toggle();
+
+    height: 28px;
+    accessible-role: button;
+    accessible-label: root.description;
+    accessible-action-default => {
+        root.toggle();
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 4px;
+        SidebarHeading {
+            text: "Archived";
+            horizontal-stretch: 1;
+            color: touch.has-hover ? Theme.text : Theme.mute;
+        }
+        Text {
+            text: root.count;
+            color: Theme.faint;
+            font-size: Theme.text-2xs;
+            vertical-alignment: center;
+        }
+        // As wide as the "+" of the list above, so the two centre on one line.
+        Rectangle {
+            width: 24px;
+            Icon {
+                source: @image-url("../../assets/icons/chevron.svg");
+                tint: touch.has-hover ? Theme.text : Theme.mute;
+                rotation: root.expanded ? 90deg : 0deg;
+            }
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.toggle();
+        }
+    }
+}

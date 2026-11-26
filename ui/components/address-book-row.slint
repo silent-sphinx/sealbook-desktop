@@ -28,19 +28,20 @@ component ToneBox inherits Rectangle {
 
 export component AddressBookRow inherits Rectangle {
     in property <AddressBookItem> book;
+    in property <bool> editable: true;
     callback clicked();
     callback edit();
 
     height: 32px;
     border-radius: Theme.radius-lg;
-    property <bool> hovered: touch.has-hover || edit-button.hovered;
+    property <bool> hovered: touch.has-hover || (root.editable && edit-button.hovered);
 
     background: root.hovered ? Theme.hover : transparent;
 
     HorizontalLayout {
         padding-left: 8px;
         // Keeps a long name clear of the pencil.
-        padding-right: root.hovered ? 32px : 8px;
+        padding-right: root.hovered && root.editable ? 32px : 8px;
         spacing: 10px;
 
         ToneBox {
@@ -66,6 +67,7 @@ export component AddressBookRow inherits Rectangle {
     }
 
     edit-button := IconButton {
+        visible: root.editable;
         opacity: root.hovered ? 1 : 0;
         x: parent.width - self.width - 4px;
         y: (parent.height - self.height) / 2;

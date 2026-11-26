@@ -15,8 +15,8 @@ use slint::{ComponentHandle, Model};
 
 use super::shots::save;
 use crate::{
-    AppWindow, AuthBridge, AuthStep, ContactsBridge, DialogKind, Route, ShellBridge, TasksBridge,
-    Theme,
+    AppWindow, AuthBridge, AuthStep, CalendarBridge, ContactsBridge, DialogKind, Route,
+    ShellBridge, TasksBridge, Theme,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -53,6 +53,10 @@ pub enum Mode {
     /// Signs in, links a few cards in two clusters, then works the network map:
     /// hover, drag, zoom, every contact, and opening a card from it.
     Network,
+    /// Signs in, then works the calendar: events (typing a title with real key
+    /// events), a series edit, hide, archive, delete, import, bulk edit, a wrong
+    /// export password, and reminders firing before and after a lock.
+    Calendar,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -109,7 +113,9 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
         move || {
             let Some(ui) = weak.upgrade() else { return };
             let auth = ui.global::<AuthBridge>();
-            if started.elapsed() > Duration::from_secs(60) {
+            // The calendar run waits for two reminders to fall due.
+            let limit = if plan.mode == Mode::Calendar { 300 } else { 60 };
+            if started.elapsed() > Duration::from_secs(limit) {
                 eprintln!(
                     "drive: timed out in step {:?}, error: {:?}",
                     auth.get_step() as i32,
@@ -254,7 +260,9 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                     }
                 }
                 Phase::Scripting => {
-                    let finished = if plan.mode == Mode::Bookmarks {
+                    let finished = if plan.mode == Mode::Calendar {
+                        calendar_step(&ui, &plan.dir, script)
+                    } else if plan.mode == Mode::Bookmarks {
                         bookmarks_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Tasks {
                         tasks_step(&ui, &plan.dir, script)
@@ -307,6 +315,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                                 | Mode::Shots
                                 | Mode::Tasks
                                 | Mode::Bookmarks
+                                | Mode::Calendar
                         ) {
                             phase = Phase::Scripting;
                         } else if plan.mode == Mode::Lifecycle && cycle == 0 {
@@ -1876,6 +1885,256 @@ fn network_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 "drive: basic mode: map shown {}",
                 contacts.get_network_shown()
             );
+            return true;
+        }
+        _ => {}
+    }
+    false
+}
+
+/// Types into whatever has focus, as a keyboard would.
+fn type_text(ui: &AppWindow, text: &str) {
+    use slint::platform::WindowEvent;
+    for c in text.chars() {
+        let text: slint::SharedString = c.to_string().into();
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+}
+
+/// A local day and `HH:MM`, `minutes` from now.
+fn minutes_ahead(minutes: i64) -> (String, String) {
+    let at = jiff::Zoned::now()
+        .checked_add(jiff::Span::new().minutes(minutes))
+        .unwrap_or_else(|_| jiff::Zoned::now());
+    (
+        at.date().to_string(),
+        format!("{:02}:{:02}", at.hour(), at.minute()),
+    )
+}
+
+fn calendar_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    let calendar = ui.global::<CalendarBridge>();
+    let today = jiff::Zoned::now().date();
+    let key = |offset: i64| {
+        today
+            .checked_add(jiff::Span::new().days(offset))
+            .unwrap_or(today)
+            .to_string()
+    };
+    let cell = |day: &str| calendar.get_month().iter().find(|c| c.key == day);
+    let titles = |day: &str| -> Vec<String> {
+        cell(day)
+            .map(|c| {
+                c.rows
+                    .iter()
+                    .filter(|r| !r.id.is_empty())
+                    .map(|r| format!("{} {}", r.time, r.title).trim().to_string())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let report = |label: &str| {
+        let list = |m: slint::ModelRc<crate::CalendarItem>| -> Vec<String> {
+            m.iter()
+                .map(|c| {
+                    format!(
+                        "{}{} ({})",
+                        if c.shown { "" } else { "hidden " },
+                        c.name,
+                        c.count
+                    )
+                })
+                .collect()
+        };
+        println!(
+            "drive: {label}: today {:?} tomorrow {:?} calendars {:?} archived {:?} error {:?} notice {:?}",
+            titles(&key(0)),
+            titles(&key(1)),
+            list(calendar.get_calendars()),
+            list(calendar.get_archived()),
+            calendar.get_form_error(),
+            calendar.get_data_notice()
+        );
+    };
+    let work = || {
+        calendar
+            .get_calendars()
+            .iter()
+            .chain(calendar.get_archived().iter())
+            .find(|c| c.name == "Work")
+            .map(|c| c.id)
+            .unwrap_or_default()
+    };
+    let chip_id = |day: &str, title: &str| {
+        cell(day)
+            .and_then(|c| c.rows.iter().find(|r| r.title == title).map(|r| r.id))
+            .unwrap_or_default()
+    };
+    let pick_calendar = |name: &str| {
+        if let Some(index) = calendar
+            .get_calendar_choices()
+            .iter()
+            .position(|c| c.label == name)
+        {
+            calendar.invoke_choose("calendar".into(), index as i32);
+        }
+    };
+    // A new event starting `minutes` from now that reminds at its start.
+    let reminding = |title: &str, minutes: i64| {
+        let (day, time) = minutes_ahead(minutes);
+        calendar.invoke_new_event(day.as_str().into(), -1);
+        calendar.invoke_edit_field("title".into(), title.into());
+        calendar.invoke_edit_field("start-time".into(), time.as_str().into());
+        // "At time of event" is the last preset.
+        let last = calendar.get_alert_choices().row_count() as i32 - 1;
+        calendar.invoke_add_alert(last);
+        println!(
+            "drive: {title} at {day} {time}, reminders {:?}",
+            calendar.get_alerts().iter().collect::<Vec<_>>()
+        );
+        calendar.invoke_save_event();
+    };
+
+    match step {
+        0 => {
+            ui.global::<ShellBridge>().set_route(Route::Calendar);
+        }
+        3 => {
+            report("start");
+            calendar.invoke_save_calendar("".into(), "Work".into(), "".into(), false);
+        }
+        // The title is typed with real key events, into the field that has focus.
+        6 => calendar.invoke_new_event(key(0).as_str().into(), 9),
+        8 => {
+            type_text(ui, "Planning");
+            pick_calendar("Work");
+        }
+        9 => {
+            let _ = save(ui, dir, "c1-dialog");
+            type_text(ui, " day");
+        }
+        10 => calendar.invoke_save_event(),
+        14 => {
+            report("typed event");
+            calendar.invoke_new_event(key(0).as_str().into(), 11);
+            calendar.invoke_edit_field("title".into(), "Standup".into());
+            calendar.invoke_choose("repeat".into(), 1);
+            pick_calendar("Work");
+            calendar.invoke_save_event();
+        }
+        18 => {
+            calendar.invoke_new_event(key(0).as_str().into(), -1);
+            calendar.invoke_edit_field("title".into(), "Offsite".into());
+            calendar.invoke_set_all_day(true);
+            calendar.invoke_edit_field("end-date".into(), key(2).as_str().into());
+            calendar.invoke_save_event();
+        }
+        22 => {
+            report("three events");
+            let _ = save(ui, dir, "c2-month");
+            // Tomorrow's occurrence: saving it must change the whole series.
+            calendar.invoke_open_event(chip_id(&key(1), "Standup"));
+            calendar.invoke_edit_field("title".into(), "Daily standup".into());
+            calendar.invoke_save_event();
+        }
+        26 => {
+            report("series edited");
+            calendar.invoke_toggle_calendar(work());
+        }
+        30 => {
+            report("work hidden");
+            calendar.invoke_show_all();
+        }
+        34 => {
+            report("shown again");
+            calendar.invoke_toggle_calendar_archive(work());
+        }
+        38 => {
+            report("work archived");
+            calendar.invoke_toggle_calendar_archive(work());
+        }
+        42 => {
+            report("restored");
+            calendar.invoke_open_event(chip_id(&key(0), "Planning day"));
+            calendar.invoke_delete_event();
+        }
+        46 => {
+            report("planning deleted");
+            calendar.invoke_select_mode(1);
+        }
+        48 => {
+            let _ = save(ui, dir, "c3-week");
+            calendar.invoke_select_mode(0);
+        }
+        50 => {
+            let _ = save(ui, dir, "c4-day");
+            calendar.invoke_select_mode(3);
+        }
+        52 => {
+            let _ = save(ui, dir, "c5-year");
+            calendar.invoke_select_mode(2);
+            calendar.invoke_search("standup".into());
+        }
+        54 => {
+            println!(
+                "drive: search results {:?}",
+                calendar
+                    .get_search_results()
+                    .iter()
+                    .map(|r| format!("{} {}", r.title, r.time))
+                    .collect::<Vec<_>>()
+            );
+            calendar.invoke_search("".into());
+            calendar.invoke_open_data();
+            calendar.invoke_select_data_tab(1);
+            super::controller::drive_calendar_import(
+                "calendar.ics",
+                include_bytes!(
+                    "../../../sealbook/crates/sealbook-protocol/fixtures/imports/calendar.ics"
+                ),
+            );
+            println!("drive: import {}", calendar.get_import_summary());
+            let new = calendar.get_import_target_choices().row_count() as i32 - 1;
+            calendar.invoke_choose_import_target(new);
+            calendar.invoke_name_import_calendar("Imported".into());
+            let _ = save(ui, dir, "c6-import");
+            calendar.invoke_run_import();
+        }
+        59 => {
+            report("imported");
+            calendar.invoke_select_data_tab(0);
+            calendar.invoke_bulk_text("text".into(), "Daily ".into());
+            calendar.invoke_bulk_choose("title".into(), 1);
+            println!("drive: bulk {}", calendar.get_bulk_summary());
+            calendar.invoke_bulk_apply();
+        }
+        64 => {
+            report("bulk stripped");
+            calendar.invoke_select_data_tab(2);
+            calendar.invoke_run_export("not the password".into());
+        }
+        72 => {
+            report("wrong export password");
+            let (text, name) = super::controller::drive_calendar_export();
+            println!(
+                "drive: export {name}: {} events",
+                text.matches("BEGIN:VEVENT").count()
+            );
+            calendar.invoke_close_data();
+        }
+        74 => reminding("Reminder unlocked", 2),
+        78 => reminding("Reminder locked", 4),
+        // Steps are 400 ms apart: lock after the first reminder, before the second.
+        400 => {
+            println!("drive: locking");
+            ui.global::<ShellBridge>().invoke_lock();
+        }
+        // Past the second reminder.
+        660 => {
+            let _ = save(ui, dir, "c7-locked");
             return true;
         }
         _ => {}

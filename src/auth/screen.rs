@@ -689,6 +689,7 @@ fn sign_out(auth: &Shared) {
     let _ = slint::spawn_local(async move {
         let _ = reply.await;
         let removed = remove_saved_account(&root, &account);
+        crate::app::controller::forget_reminders();
         let Some(ui) = auth.borrow().ui.upgrade() else {
             return;
         };

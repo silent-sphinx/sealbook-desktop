@@ -1,0 +1,108 @@
+import { Theme } from "../theme.slint";
+import { CalChip, CalTask } from "../models.slint";
+import { Icon } from "icon.slint";
+
+// One 16px event row of a month cell or the all-day strip: a tinted bar, or a dot with a time and title.
+export component EventChip inherits Rectangle {
+    in property <CalChip> chip;
+    // Padding of the cell around the chip, which a bar reaches through where it carries on.
+    in property <length> inset: 4px;
+    callback clicked();
+    callback hover-changed(bool);
+
+    height: 16px;
+
+    if root.chip.id != "": Rectangle {
+        x: root.chip.bar && !root.chip.starts ? 0px : root.inset;
+        width: parent.width - self.x - (root.chip.bar && !root.chip.ends ? 0px : root.inset);
+        background: root.chip.bar ? root.chip.color.with-alpha(0.22) : touch.has-hover ? Theme.surface : transparent;
+        border-top-left-radius: !root.chip.bar || root.chip.starts ? Theme.radius-md : 0px;
+        border-bottom-left-radius: !root.chip.bar || root.chip.starts ? Theme.radius-md : 0px;
+        border-top-right-radius: !root.chip.bar || root.chip.ends ? Theme.radius-md : 0px;
+        border-bottom-right-radius: !root.chip.bar || root.chip.ends ? Theme.radius-md : 0px;
+        clip: true;
+
+        if root.chip.bar && root.chip.starts: Rectangle {
+            x: 0;
+            width: 2px;
+            background: root.chip.color;
+        }
+        HorizontalLayout {
+            padding-left: root.chip.bar ? 6px : 4px;
+            padding-right: 4px;
+            spacing: 4px;
+            if !root.chip.bar: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: root.chip.color;
+                }
+            }
+            if !root.chip.bar && root.chip.time != "": Text {
+                text: root.chip.time;
+                color: Theme.mute;
+                font-size: Theme.text-2xs;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.chip.title;
+                color: root.chip.bar ? root.chip.ink : Theme.text;
+                font-size: Theme.text-2xs;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+                min-width: 0px;
+                overflow: elide;
+            }
+        }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.clicked();
+            }
+            changed has-hover => {
+                root.hover-changed(self.has-hover);
+            }
+        }
+    }
+}
+
+export component TaskMarkChip inherits Rectangle {
+    in property <CalTask> task;
+    callback clicked();
+
+    height: 16px;
+    border-radius: Theme.radius-md;
+    background: touch.has-hover ? Theme.surface : transparent;
+
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        spacing: 4px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: @image-url("../../assets/icons/tasks.svg");
+                size: 11px;
+                tint: root.task.overdue ? Theme.danger : Theme.mute;
+            }
+        }
+        Text {
+            text: (root.task.time == "" ? "" : root.task.time + " ") + root.task.title;
+            color: root.task.overdue ? Theme.danger : touch.has-hover ? Theme.text : Theme.mute;
+            font-size: Theme.text-2xs;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}

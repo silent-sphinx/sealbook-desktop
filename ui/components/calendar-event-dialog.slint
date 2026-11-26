@@ -1,0 +1,520 @@
+import { Theme } from "../theme.slint";
+import { CalendarBridge } from "../globals/calendar.slint";
+import { EventForm } from "../models.slint";
+import { Modal } from "modal.slint";
+import { TextField } from "text-field.slint";
+import { Checkbox } from "checkbox.slint";
+import { Picker } from "picker.slint";
+import { PartialDateField } from "date-fields.slint";
+import { FormButton } from "form-button.slint";
+import { Icon } from "icon.slint";
+import { Centred } from "centred.slint";
+import { HDivider } from "divider.slint";
+
+component Label inherits Text {
+    width: 72px;
+    color: Theme.mute;
+    font-size: Theme.text-sm;
+    vertical-alignment: center;
+}
+
+component TimeField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    callback edited(string);
+
+    width: 76px;
+    height: 32px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent-dim : Theme.line-light;
+    background: Theme.bg;
+
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        color: Theme.text;
+        font-size: Theme.text-sm;
+        vertical-alignment: center;
+        single-line: true;
+        selection-background-color: Theme.accent-soft;
+        selection-foreground-color: Theme.text;
+        edited => {
+            root.edited(self.text);
+        }
+        accepted => {
+            CalendarBridge.save-event();
+        }
+    }
+}
+
+// A removable pill: a reminder or a participant.
+component Chip inherits Rectangle {
+    in property <string> text;
+    callback remove();
+
+    height: 24px;
+    border-radius: 12px;
+    background: Theme.surface;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 6px;
+        spacing: 6px;
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+        }
+        Centred {
+            Icon {
+                source: @image-url("../../assets/icons/close.svg");
+                size: 10px;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.remove();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The modal that creates or edits an event. Typed fields are copied in when `form-revision` bumps,
+// so a sync never overwrites what is being typed.
+export component CalendarEventDialog inherits Modal {
+    // The fields hold their own text; these are the values they start from.
+    property <string> title;
+    property <string> start-date;
+    property <string> start-time;
+    property <string> end-date;
+    property <string> end-time;
+    property <string> interval;
+    property <string> count;
+    property <string> until;
+    property <string> location;
+    property <string> notes;
+    property <int> revision: CalendarBridge.form-revision;
+    property <int> end-revision: CalendarBridge.end-revision;
+
+    card-width: 480px;
+    dismissable: !CalendarBridge.form-busy;
+    dismiss => {
+        CalendarBridge.close-dialog();
+    }
+
+    function load() {
+        root.title = CalendarBridge.form.title;
+        root.start-date = CalendarBridge.form.start-date;
+        root.start-time = CalendarBridge.form.start-time;
+        root.interval = CalendarBridge.form.custom-interval;
+        root.count = CalendarBridge.form.repeat-count;
+        root.until = CalendarBridge.form.repeat-until;
+        root.location = CalendarBridge.form.location;
+        root.notes = CalendarBridge.form.notes;
+        root.load-end();
+    }
+    function load-end() {
+        root.end-date = CalendarBridge.form.end-date;
+        root.end-time = CalendarBridge.form.end-time;
+    }
+
+    init => {
+        root.load();
+    }
+    changed revision => {
+        root.load();
+    }
+    changed end-revision => {
+        root.load-end();
+    }
+
+    property <length> body-height: min(680px, root.height - 48px);
+
+    VerticalLayout {
+        min-height: root.body-height;
+        max-height: root.body-height;
+
+        Flickable {
+            vertical-stretch: 1;
+            interactive: false;
+            content-height: fields.preferred-height;
+            fields := VerticalLayout {
+                padding: 20px;
+                spacing: 12px;
+                alignment: start;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    Rectangle {
+                        width: 4px;
+                        border-radius: 2px;
+                        background: CalendarBridge.form-color;
+                    }
+                    title-field := TextField {
+                        label: CalendarBridge.dialog-editing ? "Edit event" : "New event";
+                        placeholder: "Event title";
+                        text <=> root.title;
+                        edited(text) => {
+                            CalendarBridge.edit-field("title", text);
+                        }
+                        accepted => {
+                            CalendarBridge.save-event();
+                        }
+                    }
+                    // After the modal has taken focus for Escape, the title takes it back.
+                    Timer {
+                        interval: 20ms;
+                        running: true;
+                        triggered => {
+                            self.running = false;
+                            title-field.focus-field();
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    height: 24px;
+                    Centred {
+                        Checkbox {
+                            checked: CalendarBridge.form.all-day;
+                            toggled => {
+                                CalendarBridge.set-all-day(!CalendarBridge.form.all-day);
+                            }
+                        }
+                    }
+                    Text {
+                        text: "All day";
+                        color: Theme.text;
+                        font-size: Theme.text-sm;
+                        vertical-alignment: center;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label {
+                        text: "Starts";
+                    }
+                    PartialDateField {
+                        horizontal-stretch: 1;
+                        name: "Start date";
+                        value: root.start-date;
+                        edited(value) => {
+                            root.start-date = value;
+                            CalendarBridge.edit-field("start-date", value);
+                        }
+                    }
+                    if !CalendarBridge.form.all-day: TimeField {
+                        text: root.start-time;
+                        edited(value) => {
+                            CalendarBridge.edit-field("start-time", value);
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label {
+                        text: "Ends";
+                    }
+                    PartialDateField {
+                        horizontal-stretch: 1;
+                        name: "End date";
+                        value: root.end-date;
+                        edited(value) => {
+                            root.end-date = value;
+                            CalendarBridge.edit-field("end-date", value);
+                        }
+                    }
+                    if !CalendarBridge.form.all-day: TimeField {
+                        text: root.end-time;
+                        edited(value) => {
+                            CalendarBridge.edit-field("end-time", value);
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label {
+                        text: "Repeat";
+                    }
+                    Picker {
+                        horizontal-stretch: 1;
+                        text: CalendarBridge.repeat-choices[CalendarBridge.form.repeat].label;
+                        items: CalendarBridge.repeat-choices;
+                        chosen(index) => {
+                            CalendarBridge.choose("repeat", index);
+                        }
+                    }
+                }
+                // Custom is the last choice.
+                if CalendarBridge.form.repeat == 7: HorizontalLayout {
+                    spacing: 8px;
+                    Label {
+                        text: "Every";
+                    }
+                    TimeField {
+                        text: root.interval;
+                        edited(value) => {
+                            CalendarBridge.edit-field("custom-interval", value);
+                        }
+                    }
+                    Picker {
+                        horizontal-stretch: 1;
+                        text: CalendarBridge.frequency-choices[CalendarBridge.form.custom-frequency].label;
+                        items: CalendarBridge.frequency-choices;
+                        chosen(index) => {
+                            CalendarBridge.choose("frequency", index);
+                        }
+                    }
+                }
+                if CalendarBridge.form.repeat != 0: HorizontalLayout {
+                    spacing: 8px;
+                    Label {
+                        text: "Until";
+                    }
+                    Picker {
+                        horizontal-stretch: 1;
+                        text: CalendarBridge.repeat-end-choices[CalendarBridge.form.repeat-end].label;
+                        items: CalendarBridge.repeat-end-choices;
+                        chosen(index) => {
+                            CalendarBridge.choose("repeat-end", index);
+                        }
+                    }
+                }
+                if CalendarBridge.form.repeat != 0 && CalendarBridge.form.repeat-end == 1: HorizontalLayout {
+                    spacing: 8px;
+                    Label {
+                        text: "Times";
+                    }
+                    TimeField {
+                        text: root.count;
+                        edited(value) => {
+                            CalendarBridge.edit-field("repeat-count", value);
+                        }
+                    }
+                    Rectangle { }
+                }
+                if CalendarBridge.form.repeat != 0 && CalendarBridge.form.repeat-end == 2: HorizontalLayout {
+                    spacing: 8px;
+                    Label {
+                        text: "Last date";
+                    }
+                    PartialDateField {
+                        horizontal-stretch: 1;
+                        name: "Last date";
+                        value: root.until;
+                        edited(value) => {
+                            root.until = value;
+                            CalendarBridge.edit-field("repeat-until", value);
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label {
+                        text: "Remind";
+                        vertical-alignment: top;
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 6px;
+                        for alert[index] in CalendarBridge.alerts: HorizontalLayout {
+                            alignment: start;
+                            Chip {
+                                text: alert;
+                                remove => {
+                                    CalendarBridge.remove-alert(index);
+                                }
+                            }
+                        }
+                        if CalendarBridge.alert-choices.length > 0: Picker {
+                            text: CalendarBridge.alerts.length == 0 ? "Add reminder" : "Add another";
+                            items: CalendarBridge.alert-choices;
+                            chosen(index) => {
+                                CalendarBridge.add-alert(index);
+                            }
+                        }
+                    }
+                }
+
+                HDivider { }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    Label {
+                        text: "Calendar";
+                    }
+                    Picker {
+                        horizontal-stretch: 1;
+                        text: CalendarBridge.form.calendar-index < 0 ? "Choose a calendar" : CalendarBridge.calendar-choices[CalendarBridge.form.calendar-index].label;
+                        items: CalendarBridge.calendar-choices;
+                        chosen(index) => {
+                            CalendarBridge.choose("calendar", index);
+                        }
+                    }
+                }
+
+                TextField {
+                    label: "Location";
+                    placeholder: "Add location";
+                    text <=> root.location;
+                    edited(text) => {
+                        CalendarBridge.edit-field("location", text);
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "People";
+                        color: Theme.mute;
+                        font-size: Theme.text-xs;
+                        font-weight: Theme.weight-medium;
+                    }
+                    for name[index] in CalendarBridge.participants: HorizontalLayout {
+                        alignment: start;
+                        Chip {
+                            text: name;
+                            remove => {
+                                CalendarBridge.remove-participant(index);
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 34px;
+                        border-radius: Theme.radius-lg;
+                        border-width: 1px;
+                        border-color: person.has-focus ? Theme.accent-dim : Theme.line-light;
+                        background: Theme.bg;
+                        if person.text == "": Text {
+                            x: 12px;
+                            text: "Add a name and press Enter";
+                            color: Theme.faint;
+                            font-size: Theme.text-sm;
+                            vertical-alignment: center;
+                        }
+                        person := TextInput {
+                            x: 12px;
+                            width: parent.width - 24px;
+                            height: parent.height;
+                            color: Theme.text;
+                            font-size: Theme.text-sm;
+                            vertical-alignment: center;
+                            single-line: true;
+                            edited => {
+                                CalendarBridge.suggest(self.text);
+                            }
+                            accepted => {
+                                CalendarBridge.add-participant(self.text);
+                                self.text = "";
+                            }
+                        }
+                    }
+                    for suggestion in CalendarBridge.participant-suggestions: Rectangle {
+                        height: 28px;
+                        border-radius: Theme.radius-md;
+                        background: pick.has-hover ? Theme.hover : transparent;
+                        Text {
+                            x: 12px;
+                            text: suggestion;
+                            color: Theme.text;
+                            font-size: Theme.text-sm;
+                            vertical-alignment: center;
+                        }
+                        pick := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                person.text = "";
+                                CalendarBridge.add-participant(suggestion);
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "Notes";
+                        color: Theme.mute;
+                        font-size: Theme.text-xs;
+                        font-weight: Theme.weight-medium;
+                    }
+                    Rectangle {
+                        height: 80px;
+                        border-radius: Theme.radius-lg;
+                        border-width: 1px;
+                        border-color: notes-input.has-focus ? Theme.accent-dim : Theme.line-light;
+                        background: Theme.bg;
+                        clip: true;
+                        notes-input := TextInput {
+                            x: 12px;
+                            y: 8px;
+                            width: parent.width - 24px;
+                            height: parent.height - 16px;
+                            text <=> root.notes;
+                            wrap: word-wrap;
+                            single-line: false;
+                            color: Theme.text;
+                            font-size: Theme.text-sm;
+                            selection-background-color: Theme.accent-soft;
+                            selection-foreground-color: Theme.text;
+                            edited => {
+                                CalendarBridge.edit-field("notes", self.text);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        HDivider { }
+        if CalendarBridge.form-error != "": VerticalLayout {
+            padding: 12px;
+            padding-bottom: 0px;
+            Text {
+                text: CalendarBridge.form-error;
+                color: Theme.danger;
+                font-size: Theme.text-sm;
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            padding: 14px;
+            spacing: 8px;
+            if CalendarBridge.dialog-editing: FormButton {
+                text: "Delete";
+                width: 88px;
+                danger: true;
+                enabled: !CalendarBridge.form-busy;
+                clicked => {
+                    CalendarBridge.delete-event();
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            FormButton {
+                text: "Cancel";
+                width: 88px;
+                secondary: true;
+                enabled: !CalendarBridge.form-busy;
+                clicked => {
+                    CalendarBridge.close-dialog();
+                }
+            }
+            FormButton {
+                text: CalendarBridge.form-busy ? "Saving" : CalendarBridge.dialog-editing ? "Save changes" : "Save event";
+                width: 128px;
+                enabled: !CalendarBridge.form-busy && root.title != "";
+                clicked => {
+                    CalendarBridge.save-event();
+                }
+            }
+        }
+    }
+}

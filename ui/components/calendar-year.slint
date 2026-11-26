@@ -1,0 +1,80 @@
+import { Theme } from "../theme.slint";
+import { CalendarBridge } from "../globals/calendar.slint";
+import { CalMiniMonth } from "../models.slint";
+
+component MiniMonth inherits Rectangle {
+    in property <CalMiniMonth> month;
+    property <length> cell: self.width / 7;
+
+    height: 22px + 7 * 26px;
+
+    Text {
+        x: 4px;
+        y: 0;
+        height: 22px;
+        text: root.month.title;
+        color: root.month.current ? Theme.accent : Theme.text;
+        font-size: Theme.text-sm;
+        font-weight: Theme.weight-semibold;
+        vertical-alignment: center;
+    }
+    for label[index] in CalendarBridge.weekday-labels: Text {
+        x: index * root.cell;
+        y: 24px;
+        width: root.cell;
+        height: 22px;
+        text: label;
+        color: Theme.faint;
+        font-size: 10px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    for day[index] in root.month.cells: Rectangle {
+        x: mod(index, 7) * root.cell + (root.cell - 24px) / 2;
+        y: 48px + floor(index / 7) * 24px;
+        width: 24px;
+        height: 24px;
+        visible: day.day > 0;
+        border-radius: 12px;
+        background: day.today ? Theme.accent : day.selected || touch.has-hover ? Theme.surface : transparent;
+        Text {
+            text: day.day;
+            color: day.today ? Theme.on-accent : Theme.text;
+            font-size: Theme.text-2xs;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if day.marked && !day.today: Rectangle {
+            x: (parent.width - 4px) / 2;
+            y: parent.height - 4px;
+            width: 4px;
+            height: 4px;
+            border-radius: 2px;
+            background: Theme.accent;
+        }
+        touch := TouchArea {
+            enabled: day.day > 0;
+            mouse-cursor: pointer;
+            clicked => {
+                CalendarBridge.open-day(day.key);
+            }
+        }
+    }
+}
+
+export component CalendarYear inherits Rectangle {
+    property <int> across: self.width >= 1000px ? 4 : self.width >= 720px ? 3 : 2;
+    property <length> gap: 28px;
+    property <length> month-width: (self.width - root.gap * (root.across + 1)) / root.across;
+    property <length> month-height: 22px + 7 * 26px;
+
+    Flickable {
+        content-height: ceil(12 / root.across) * (root.month-height + root.gap) + root.gap;
+        for month[index] in CalendarBridge.year: MiniMonth {
+            month: month;
+            x: root.gap + mod(index, root.across) * (root.month-width + root.gap);
+            y: root.gap + floor(index / root.across) * (root.month-height + root.gap);
+            width: root.month-width;
+        }
+    }
+}

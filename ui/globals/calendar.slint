@@ -1,0 +1,172 @@
+import { AccentOption } from "shell.slint";
+import { BulkFields, BulkRow, CalCell, CalColumn, CalMiniMonth, CalendarItem, CalEntry, EventForm, MenuItem } from "../models.slint";
+
+// What the Calendar screen shows and the actions it can take. The host owns every decision.
+export global CalendarBridge {
+    // 0 day, 1 week, 2 month, 3 year.
+    in property <int> mode: 2;
+    in property <string> heading;
+    in property <[string]> weekday-labels;
+    in property <[CalCell]> month;
+    in property <[CalColumn]> columns;
+    in property <int> all-day-rows;
+    // Minutes past midnight the timeline opens on, and a counter that bumps when it should scroll there.
+    in property <int> scroll-minutes;
+    in property <int> scroll-revision;
+    in property <int> now-minutes;
+    in property <[CalMiniMonth]> year;
+
+    in property <[CalendarItem]> favourites;
+    in property <[CalendarItem]> calendars;
+    in property <[CalendarItem]> archived;
+    in property <bool> all-shown: true;
+    in property <bool> tasks-enabled;
+    in property <bool> task-overlay: true;
+    in property <bool> editable: true;
+
+    // The hover card: the day it is for and its lines.
+    in property <string> hover-key;
+    in property <string> hover-title;
+    in property <[CalEntry]> hover-entries;
+    in property <[CalEntry]> hover-tasks;
+
+    in-out property <string> search-query;
+    in property <[CalEntry]> search-results;
+
+    // The event dialog. `form-revision` bumps when every field should reload, `end-revision` when only the end moved.
+    in property <bool> dialog-open;
+    in property <bool> dialog-editing;
+    in property <EventForm> form;
+    in property <int> form-revision;
+    in property <int> end-revision;
+    in property <string> form-error;
+    in property <bool> form-busy;
+    in property <color> form-color;
+    in property <[MenuItem]> repeat-choices;
+    in property <[MenuItem]> frequency-choices;
+    in property <[MenuItem]> repeat-end-choices;
+    in property <[MenuItem]> calendar-choices;
+    in property <[string]> alerts;
+    in property <[MenuItem]> alert-choices;
+    in property <[string]> participants;
+    in property <[string]> participant-suggestions;
+
+    // The calendar editor. An empty id is a new calendar.
+    in property <bool> editor-open;
+    in property <string> editor-id;
+    in property <string> editor-name;
+    in-out property <string> editor-color;
+    in-out property <bool> editor-favourite;
+    in property <bool> editor-archived;
+    in property <bool> editor-default;
+    in property <string> editor-error;
+    in property <[[AccentOption]]> palette;
+
+    // A confirmation the screen is asking for (move all events to the trash, delete a calendar).
+    in property <bool> confirm-open;
+    in property <string> confirm-title;
+    in property <string> confirm-body;
+    in property <string> confirm-text;
+
+    callback opened();
+    callback confirm-action();
+    callback cancel-confirm();
+    callback select-mode(int);
+    callback step(int);
+    callback go-today();
+    callback go-home();
+    callback select-day(string);
+    callback open-day(string);
+    callback new-event(string, int);
+    callback open-event(string);
+    callback open-task(string);
+    callback hover-day(string);
+    callback search(string);
+    callback pick-result(string);
+
+    callback toggle-calendar(string);
+    callback show-all();
+    callback toggle-task-overlay();
+    callback new-calendar();
+    callback edit-calendar(string);
+    callback save-calendar(string, string, string, bool);
+    callback toggle-calendar-archive(string);
+    callback purge-calendar(string);
+    callback delete-calendar(string);
+    callback close-editor();
+
+    callback edit-field(string, string);
+    callback set-all-day(bool);
+    callback choose(string, int);
+    callback add-alert(int);
+    callback remove-alert(int);
+    callback add-participant(string);
+    callback remove-participant(int);
+    callback suggest(string);
+    callback save-event();
+    callback delete-event();
+    callback close-dialog();
+
+    // Calendar settings kept on this device, shown in the Settings dialog.
+    in property <int> week-start-index;
+    in property <string> zone-label;
+    in property <[string]> zone-matches;
+    in property <bool> notifications: true;
+    callback set-week-start(int);
+    callback search-zone(string);
+    callback pick-zone(int);
+    callback use-system-zone();
+    callback set-notifications(bool);
+
+    // The data dialog: 0 bulk edit, 1 import, 2 export. `data-revision` bumps when its fields should reload.
+    in property <bool> data-open;
+    in property <int> data-tab;
+    in property <int> data-revision;
+    in property <bool> data-busy;
+    in property <string> data-notice;
+    in property <bool> data-notice-error;
+
+    in property <BulkFields> bulk;
+    in property <[BulkRow]> bulk-rows;
+    in property <string> bulk-summary;
+    in property <bool> bulk-all-selected;
+    in property <bool> bulk-some-selected;
+    in property <int> bulk-selected-count;
+    in property <int> bulk-change-count;
+    in property <[MenuItem]> match-choices;
+    in property <[MenuItem]> bulk-calendar-choices;
+    in property <[MenuItem]> title-choices;
+    in property <[MenuItem]> target-choices;
+
+    in property <string> import-summary;
+    in property <[string]> import-preview;
+    in property <int> import-count;
+    in property <[MenuItem]> import-target-choices;
+    in property <int> import-target-index;
+    // The last target choice creates a calendar, named here.
+    in property <bool> import-creating;
+    in property <string> import-new-name;
+
+    in property <[MenuItem]> export-source-choices;
+    in property <int> export-source-index;
+    in property <int> export-format-index;
+    in property <int> export-count;
+
+    callback open-data();
+    callback close-data();
+    callback select-data-tab(int);
+    callback bulk-text(string, string);
+    callback bulk-choose(string, int);
+    callback bulk-toggle-case();
+    callback bulk-toggle(string);
+    callback bulk-toggle-all();
+    callback bulk-apply();
+    callback bulk-delete();
+    callback pick-import();
+    callback cancel-import();
+    callback choose-import-target(int);
+    callback name-import-calendar(string);
+    callback run-import();
+    callback choose-export(string, int);
+    callback run-export(string);
+}

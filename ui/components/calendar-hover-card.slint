@@ -1,0 +1,111 @@
+import { Theme } from "../theme.slint";
+import { CalendarBridge } from "../globals/calendar.slint";
+import { CalEntry } from "../models.slint";
+import { HDivider } from "divider.slint";
+
+component EntryLine inherits Rectangle {
+    in property <CalEntry> entry;
+    callback clicked();
+
+    height: 26px;
+    border-radius: Theme.radius-md;
+    background: touch.has-hover ? Theme.hover : transparent;
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                border-radius: 4px;
+                background: root.entry.color;
+            }
+        }
+        Text {
+            width: 52px;
+            text: root.entry.time;
+            color: Theme.mute;
+            font-size: Theme.text-2xs;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.entry.title;
+            color: Theme.text;
+            font-size: Theme.text-xs;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component CalendarHoverCard inherits Rectangle {
+    callback hovered(bool);
+    callback chosen();
+
+    property <int> lines: CalendarBridge.hover-entries.length + CalendarBridge.hover-tasks.length;
+
+    width: 256px;
+    height: min(40px + root.lines * 28px + 8px, 384px);
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.line-light;
+    background: Theme.elevated;
+    drop-shadow-blur: 16px;
+    drop-shadow-color: #00000050;
+    clip: true;
+
+    TouchArea {
+        changed has-hover => {
+            root.hovered(self.has-hover);
+        }
+
+        VerticalLayout {
+            Text {
+                height: 34px;
+                x: 12px;
+                width: parent.width - 24px;
+                text: CalendarBridge.hover-title;
+                color: Theme.text;
+                font-size: Theme.text-xs;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            HDivider { }
+            Flickable {
+                content-height: list.preferred-height;
+                list := VerticalLayout {
+                    padding: 6px;
+                    spacing: 2px;
+                    alignment: start;
+                    for entry in CalendarBridge.hover-entries: EntryLine {
+                        entry: entry;
+                        clicked => {
+                            root.chosen();
+                            CalendarBridge.open-event(entry.id);
+                        }
+                    }
+                    for entry in CalendarBridge.hover-tasks: EntryLine {
+                        entry: entry;
+                        clicked => {
+                            root.chosen();
+                            CalendarBridge.open-task(entry.id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

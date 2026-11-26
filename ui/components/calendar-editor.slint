@@ -1,0 +1,153 @@
+import { Theme } from "../theme.slint";
+import { CalendarBridge } from "../globals/calendar.slint";
+import { TextField } from "text-field.slint";
+import { FormButton } from "form-button.slint";
+import { Checkbox } from "checkbox.slint";
+import { Modal } from "modal.slint";
+
+// Creates or manages one calendar: rename, colour, favourite, archive and delete. The default calendar cannot be deleted.
+export component CalendarEditor inherits Modal {
+    in-out property <string> name;
+
+    card-width: 400px;
+    dismiss => {
+        CalendarBridge.close-editor();
+    }
+
+    init => {
+        root.name = CalendarBridge.editor-name;
+    }
+
+    function save() {
+        CalendarBridge.save-calendar(CalendarBridge.editor-id, root.name, CalendarBridge.editor-color, CalendarBridge.editor-favourite);
+    }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+
+        Text {
+            text: CalendarBridge.editor-id == "" ? "New calendar" : "Calendar";
+            color: Theme.text;
+            font-size: Theme.text-base;
+            font-weight: Theme.weight-semibold;
+        }
+
+        TextField {
+            label: "Name";
+            text <=> root.name;
+            accepted => {
+                root.save();
+            }
+        }
+
+        Text {
+            text: "COLOUR";
+            color: Theme.mute;
+            font-size: Theme.text-2xs;
+            font-weight: Theme.weight-semibold;
+            letter-spacing: 0.6px;
+        }
+        VerticalLayout {
+            spacing: 6px;
+            for shade in CalendarBridge.palette: HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                for option in shade: Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: 13px;
+                    border-width: 2px;
+                    border-color: option.key == CalendarBridge.editor-color ? Theme.text : transparent;
+                    Rectangle {
+                        width: 18px;
+                        height: 18px;
+                        border-radius: 9px;
+                        background: option.color;
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            CalendarBridge.editor-color = option.key;
+                        }
+                    }
+                }
+            }
+        }
+
+        // An archived calendar is not listed under favourites.
+        if !CalendarBridge.editor-archived: HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Checkbox {
+                checked: CalendarBridge.editor-favourite;
+                toggled => {
+                    CalendarBridge.editor-favourite = !CalendarBridge.editor-favourite;
+                }
+            }
+            Text {
+                text: "Show in favourites";
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                vertical-alignment: center;
+            }
+        }
+
+        if CalendarBridge.editor-error != "": Text {
+            text: CalendarBridge.editor-error;
+            color: Theme.danger;
+            font-size: Theme.text-sm;
+            wrap: word-wrap;
+        }
+
+        if CalendarBridge.editor-id != "": VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                FormButton {
+                    horizontal-stretch: 1;
+                    text: CalendarBridge.editor-archived ? "Unarchive" : "Archive";
+                    secondary: true;
+                    clicked => {
+                        CalendarBridge.toggle-calendar-archive(CalendarBridge.editor-id);
+                    }
+                }
+                if !CalendarBridge.editor-default: FormButton {
+                    horizontal-stretch: 1;
+                    text: "Move to trash";
+                    secondary: true;
+                    clicked => {
+                        CalendarBridge.delete-calendar(CalendarBridge.editor-id);
+                    }
+                }
+            }
+            FormButton {
+                text: "Move all events to trash";
+                secondary: true;
+                clicked => {
+                    CalendarBridge.purge-calendar(CalendarBridge.editor-id);
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            FormButton {
+                width: 96px;
+                text: "Cancel";
+                secondary: true;
+                clicked => {
+                    CalendarBridge.close-editor();
+                }
+            }
+            FormButton {
+                width: 120px;
+                text: "Save";
+                clicked => {
+                    root.save();
+                }
+            }
+        }
+    }
+}
