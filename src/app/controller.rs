@@ -313,9 +313,10 @@ impl Controller {
 
     pub fn set_dark(&mut self, dark: bool) {
         self.dark = dark;
-        self.refresh();
+        self.refresh_all();
     }
 
+    /// Redraws Contacts and its network map, the screens a contact change reaches.
     pub fn refresh(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let (contacts, books) = match &self.source {
@@ -345,8 +346,15 @@ impl Controller {
         bridge.set_bulk_restores(self.state.view == View::ArchivedContacts);
         bridge.set_detailed(self.state.detailed);
         self.show_attachments_access();
-        self.contacts.show(&ui, &snapshot, self.dark);
+        self.contacts
+            .show(&ui, &snapshot, self.dark, contacts.iter().copied());
         self.refresh_network();
+    }
+
+    /// Redraws every screen, for changes that reach them all: the theme, a
+    /// lock, the first frame.
+    pub fn refresh_all(&mut self) {
+        self.refresh();
         self.refresh_tasks();
         self.refresh_bookmarks();
         self.refresh_calendar();
@@ -381,7 +389,8 @@ impl Controller {
                     || changes.touches(CorePayloadKind::AddressBook)
                 {
                     self.refresh();
-                } else if changes.touches(CorePayloadKind::Task)
+                }
+                if changes.touches(CorePayloadKind::Task)
                     || changes.touches(CorePayloadKind::TaskList)
                 {
                     self.refresh_tasks();
@@ -417,7 +426,7 @@ impl Controller {
                     calendar.set_data_open(false);
                     calendar.set_confirm_open(false);
                 }
-                self.refresh();
+                self.refresh_all();
                 if let Some(ui) = self.ui.upgrade() {
                     let shell = ui.global::<ShellBridge>();
                     shell.set_dialog(DialogKind::None);
@@ -1533,13 +1542,35 @@ impl Controller {
         match editing.apply(&change) {
             Ok(()) => {
                 self.show_form_error("");
-                self.refresh();
+                self.refresh_draft();
             }
             Err(message) => {
                 toast(&self.ui, &message, true);
                 reset_fields(&self.ui);
             }
         }
+    }
+
+    /// Redraws only the detail pane: a draft keystroke cannot change the list.
+    fn refresh_draft(&mut self) {
+        let (Some(ui), Some(editing)) = (self.ui.upgrade(), &self.editing) else {
+            return;
+        };
+        let (contacts, books) = match &self.source {
+            Source::Demo(data) => (
+                data.contacts.iter().collect::<Vec<_>>(),
+                data.books.iter().collect::<Vec<_>>(),
+            ),
+            Source::Live(model) => (model.contacts().collect(), model.address_books().collect()),
+        };
+        let detail = model::detail(
+            &editing.preview,
+            &contacts,
+            &books,
+            self.state.detailed,
+            false,
+        );
+        self.contacts.show_detail(&ui, Some(&detail), self.dark);
     }
 
     /// Writes the draft to the vault and shows the saved card.

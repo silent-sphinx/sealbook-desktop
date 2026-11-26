@@ -25,3 +25,8 @@ notify-rust = "4.19"
 [build-dependencies]
 slint-build = "1.19"
 
+
+# Image decoding, Slint's renderer and the crypto are far too slow unoptimised:
+# a debug build took seconds to decode a large address book's photos.
+[profile.dev.package."*"]
+opt-level = 3

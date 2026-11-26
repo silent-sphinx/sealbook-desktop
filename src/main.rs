@@ -127,7 +127,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let controller = Rc::new(RefCell::new(controller));
     controller::wire(&ui, &controller);
     controller::install(&controller);
-    controller.borrow_mut().refresh();
+    controller.borrow_mut().refresh_all();
     // Demo data has no vault to lock and no device prefs to keep.
     if vault.is_some() {
         let override_timeout = flag_value("--auto-lock-seconds")

@@ -68,35 +68,83 @@ pub fn decode_photo(uri: &str) -> Option<Image> {
     Some(Image::from_rgba8(buffer))
 }
 
-/// Decoded photos by what they were decoded from, kept only while a row or the
-/// open card still shows them.
+/// Decoded photos by what they were decoded from. A photo stays while any card
+/// still holds it, not only while a row shows it, so narrowing the list with a
+/// search and widening it again decodes nothing.
 #[derive(Default)]
 struct PhotoCache {
-    images: HashMap<u64, Option<Image>>,
-    used: Vec<u64>,
+    /// Buckets by [`PhotoCache::key`]; a bucket holds every URI sharing that key.
+    images: HashMap<u64, Vec<CachedPhoto>>,
+    generation: u64,
+}
+
+struct CachedPhoto {
+    uri: String,
+    image: Option<Image>,
+    generation: u64,
 }
 
 impl PhotoCache {
-    fn get(&mut self, uri: &str) -> Option<Image> {
+    /// A photo URI runs to tens of kilobytes and every row is looked up on every
+    /// refresh, so the key samples its ends; a full comparison settles a match.
+    fn key(uri: &str) -> u64 {
+        const SAMPLE: usize = 256;
+        let bytes = uri.as_bytes();
         let mut hasher = DefaultHasher::new();
-        uri.hash(&mut hasher);
-        let key = hasher.finish();
-        self.used.push(key);
-        self.images
-            .entry(key)
-            .or_insert_with(|| {
+        bytes.len().hash(&mut hasher);
+        bytes[..bytes.len().min(SAMPLE)].hash(&mut hasher);
+        bytes[bytes.len().saturating_sub(SAMPLE)..].hash(&mut hasher);
+        hasher.finish()
+    }
+
+    fn entry(&mut self, uri: &str) -> &mut CachedPhoto {
+        let generation = self.generation;
+        let bucket = self.images.entry(Self::key(uri)).or_default();
+        let index = match bucket.iter().position(|cached| cached.uri == uri) {
+            Some(index) => index,
+            None => {
                 let image = decode_photo(uri);
                 if image.is_none() {
                     eprintln!("a contact photo could not be read");
                 }
-                image
-            })
-            .clone()
+                bucket.push(CachedPhoto {
+                    uri: uri.to_string(),
+                    image,
+                    generation,
+                });
+                bucket.len() - 1
+            }
+        };
+        let cached = &mut bucket[index];
+        cached.generation = generation;
+        cached
     }
 
+    fn get(&mut self, uri: &str) -> Option<Image> {
+        self.entry(uri).image.clone()
+    }
+
+    /// Keeps a photo through the next sweep without decoding it if it is not
+    /// already held: a card nobody has looked at yet costs nothing.
+    fn keep(&mut self, uri: &str) {
+        let generation = self.generation;
+        if let Some(cached) = self
+            .images
+            .get_mut(&Self::key(uri))
+            .and_then(|bucket| bucket.iter_mut().find(|cached| cached.uri == uri))
+        {
+            cached.generation = generation;
+        }
+    }
+
+    /// Drops every photo not fetched or kept since the last sweep.
     fn sweep(&mut self) {
-        let used = std::mem::take(&mut self.used);
-        self.images.retain(|key, _| used.contains(key));
+        let generation = self.generation;
+        self.images.retain(|_, bucket| {
+            bucket.retain(|cached| cached.generation == generation);
+            !bucket.is_empty()
+        });
+        self.generation += 1;
     }
 }
 
@@ -360,7 +408,15 @@ impl ContactsView {
             .set_picker_rows(ModelRc::new(VecModel::from(rows)));
     }
 
-    pub fn show(&mut self, ui: &AppWindow, snapshot: &Snapshot, dark: bool) {
+    /// `cards` are every card the account holds, whose photos stay decoded
+    /// whether or not the list shows them now.
+    pub fn show<'a>(
+        &mut self,
+        ui: &AppWindow,
+        snapshot: &Snapshot,
+        dark: bool,
+        cards: impl IntoIterator<Item = &'a CoreContact>,
+    ) {
         let bridge = ui.global::<ContactsBridge>();
         self.books
             .apply(snapshot.books.iter().map(|row| book(row, dark)).collect());
@@ -406,15 +462,24 @@ impl ContactsView {
         bridge.set_empty_detail(snapshot.empty.detail.as_str().into());
         bridge.set_empty_action_label(snapshot.empty.action_label.as_str().into());
         bridge.set_empty_action(snapshot.empty.action.key().into());
-        bridge.set_has_detail(snapshot.detail.is_some());
+        self.show_detail(ui, snapshot.detail.as_ref(), dark);
+        for uri in cards.into_iter().filter_map(|card| card.avatar.as_deref()) {
+            self.photos.keep(uri);
+        }
+        self.photos.sweep();
+    }
+
+    /// Puts one card in the detail pane, leaving the list as it is.
+    pub fn show_detail(&mut self, ui: &AppWindow, data: Option<&DetailData>, dark: bool) {
+        let bridge = ui.global::<ContactsBridge>();
+        let photos = &mut self.photos;
+        bridge.set_has_detail(data.is_some());
         // Cleared when nothing is selected, so the panel never holds the last card's text.
-        bridge.set_detail(match &snapshot.detail {
+        bridge.set_detail(match data {
             Some(data) => detail(photos, data, dark),
             None => ContactDetail::default(),
         });
-        let files: Vec<AttachmentRow> = snapshot
-            .detail
-            .as_ref()
+        let files: Vec<AttachmentRow> = data
             .map_or(&[][..], |d| &d.attachments)
             .iter()
             .map(|file| {
@@ -429,8 +494,7 @@ impl ContactsView {
             })
             .collect();
         sync_rows(&self.attachments, files);
-        self.photos.sweep();
-        self.show_lists(snapshot.detail.as_ref());
+        self.show_lists(data);
     }
 
     /// The open card's editable lists, set row by row so a field being typed in
@@ -602,6 +666,37 @@ mod tests {
         assert_eq!(tone("7aa2f7", true), Color::from_rgb_u8(0x7a, 0xa2, 0xf7));
         assert_eq!(tone("#fff", true), Color::from_rgb_u8(0x88, 0x88, 0x88));
         assert_eq!(tone("blue", true), Color::from_rgb_u8(0x88, 0x88, 0x88));
+    }
+
+    #[test]
+    fn photos_stay_cached_only_while_a_card_holds_them() {
+        let svg = |fill: &str| {
+            // Alike at both ends and in length, so only a full comparison tells them apart.
+            let padding = " ".repeat(300);
+            let markup = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">{padding}<rect width="8" height="8" fill="{fill}"/>{padding}</svg>"#
+            );
+            format!("data:image/svg+xml,{markup}")
+        };
+        let (red, blue) = (svg("#ff0000"), svg("#0000ff"));
+        assert_eq!(PhotoCache::key(&red), PhotoCache::key(&blue));
+
+        let mut photos = PhotoCache::default();
+        assert!(photos.get(&red).is_some());
+        assert!(photos.get(&blue).is_some());
+        let held = |photos: &PhotoCache| photos.images.values().map(Vec::len).sum::<usize>();
+        assert_eq!(held(&photos), 2);
+        photos.sweep();
+
+        // Not shown this time, but its card still exists.
+        photos.keep(&red);
+        photos.sweep();
+        assert_eq!(held(&photos), 1);
+        assert_eq!(photos.images[&PhotoCache::key(&red)][0].uri, red);
+
+        photos.keep(&blue);
+        photos.sweep();
+        assert_eq!(held(&photos), 0);
     }
 
     #[test]

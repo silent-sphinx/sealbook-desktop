@@ -4,7 +4,7 @@
 //!
 //! Nothing here touches Slint, so every rule is tested without a window.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use sealbook_core::{
     address_book_tone, ContactIndex, CoreAddressBook, CoreBookName, CoreChannelKind, CoreContact,
@@ -1053,9 +1053,13 @@ fn listed<'a>(
         .copied()
         .filter(|contact| in_view(contact, &state.view, &hidden))
         .collect();
+    let by_id: HashMap<&str, &CoreContact> = shown
+        .iter()
+        .map(|contact| (contact.id.as_str(), *contact))
+        .collect();
     ordered_ids(&shown, books, &state.search)
         .iter()
-        .filter_map(|id| shown.iter().copied().find(|contact| contact.id == *id))
+        .filter_map(|id| by_id.get(id.as_str()).copied())
         .collect()
 }
 
