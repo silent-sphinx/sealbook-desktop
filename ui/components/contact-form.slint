@@ -1,7 +1,8 @@
 import { Theme } from "../theme.slint";
 import { ContactsBridge } from "../globals/contacts.slint";
 import { ChannelRow } from "../models.slint";
-import { FormSection, FieldLabel, FormInput, KindSelect, ValueRow, EntryCard, DateRangeFields } from "form-controls.slint";
+import { FormSection, FieldLabel, FormInput, KindSelect, ValueRow, EntryCard } from "form-controls.slint";
+import { PartialDateField, DateRangeFields } from "date-fields.slint";
 
 // The contact form the detail pane shows while a card is being edited or made, laid out as sealbook-web's ContactForm.
 // Every field reports each keystroke to the draft; nothing reaches the vault until Save.
@@ -295,9 +296,9 @@ component DetailSections inherits VerticalLayout {
                 VerticalLayout {
                     horizontal-stretch: 1;
                     spacing: 8px;
-                    FormInput {
+                    PartialDateField {
+                        name: "Date";
                         value: row.value;
-                        placeholder: "YYYY-MM-DD";
                         edited(text) => {
                             ContactsBridge.edit-entry("date", index, "value", text);
                         }
@@ -581,10 +582,9 @@ component ProfileSections inherits VerticalLayout {
                         ContactsBridge.edit-entry("event", index, "title", text);
                     }
                 }
-                FormInput {
+                PartialDateField {
                     pill: "When";
                     value: row.date;
-                    placeholder: "YYYY-MM-DD";
                     edited(text) => {
                         ContactsBridge.edit-entry("event", index, "date", text);
                     }

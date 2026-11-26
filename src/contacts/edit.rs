@@ -772,20 +772,6 @@ fn tidied(mut draft: CoreContactDraft) -> CoreContactDraft {
     draft
 }
 
-fn check_date(value: &str) -> Result<(), String> {
-    if is_partial_date(value) {
-        Ok(())
-    } else {
-        Err(format!(
-            "\u{201c}{value}\u{201d} is not a date. Dates look like 2026, 2026-11 or 2026-11-25."
-        ))
-    }
-}
-
-fn check_optional_date(value: &Option<String>) -> Result<(), String> {
-    value.as_deref().map_or(Ok(()), check_date)
-}
-
 /// Why a tidied draft cannot be saved, naming the first value at fault.
 fn check(draft: &CoreContactDraft) -> Result<(), String> {
     if draft.name.is_empty() {
@@ -796,26 +782,6 @@ fn check(draft: &CoreContactDraft) -> Result<(), String> {
             "\u{201c}{}\u{201d} needs an @ to be an email address.",
             email.value
         ));
-    }
-    for date in &draft.dates {
-        check_date(&date.date)?;
-    }
-    for work in &draft.work {
-        check_optional_date(&work.start)?;
-        check_optional_date(&work.end)?;
-    }
-    for address in &draft.addresses {
-        check_optional_date(&address.start)?;
-        check_optional_date(&address.end)?;
-    }
-    if let Some(profile) = &draft.profile {
-        for item in &profile.relationships {
-            check_optional_date(&item.start)?;
-            check_optional_date(&item.end)?;
-        }
-        for event in &profile.timeline {
-            check_optional_date(&event.date)?;
-        }
     }
     Ok(())
 }
@@ -1105,6 +1071,25 @@ mod tests {
     }
 
     #[test]
+    fn dates_another_client_wrote_as_words_do_not_block_a_save() {
+        let words = "August 2024";
+        let session = session(&[
+            add(Section::Date, "birthday", words),
+            add(Section::Event, "Moved", words),
+            add(Section::Work, "Acme", ""),
+            entry(Section::Work, 0, "start", words),
+            text("nickname", "Ad"),
+        ]);
+        let draft = session.finish().unwrap();
+        let raw = sealbook_core::contact_write(&draft, "2026-11-26T00:00:00Z").unwrap();
+        let saved = contact_parse("ada", &raw);
+        assert_eq!(saved.dates.last().unwrap().date, words);
+        assert_eq!(saved.work[0].start.as_deref(), Some(words));
+        let events = saved.profile.unwrap().timeline;
+        assert_eq!(events.last().unwrap().date.as_deref(), Some(words));
+    }
+
+    #[test]
     fn typing_keeps_what_was_typed_and_save_trims_it() {
         let session = session(&[
             text("nickname", "  Ad "),
@@ -1198,24 +1183,9 @@ mod tests {
     }
 
     #[test]
-    fn save_names_the_first_bad_email_or_date() {
+    fn save_names_the_first_bad_email() {
         let bad_email = session(&[add(Section::Email, "nope", "")]);
         assert!(bad_email.finish().unwrap_err().contains("nope"));
-        let bad_date = session(&[add(Section::Date, "Birthday", "April")]);
-        assert!(bad_date.finish().unwrap_err().contains("April"));
-        let bad_start = session(&[
-            add(Section::Work, "Acme", ""),
-            entry(Section::Work, 0, "start", "spring"),
-        ]);
-        assert!(bad_start.finish().unwrap_err().contains("spring"));
-        let bad_event = session(&[add(Section::Event, "Moved", "soon")]);
-        assert!(bad_event.finish().unwrap_err().contains("soon"));
-        // A bad date on a row Save drops is no reason to refuse it.
-        let dropped = session(&[
-            add(Section::Work, "", ""),
-            entry(Section::Work, 0, "start", "spring"),
-        ]);
-        assert!(dropped.finish().is_ok());
     }
 
     #[test]

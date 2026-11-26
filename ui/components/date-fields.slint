@@ -1,0 +1,346 @@
+import { Theme } from "../theme.slint";
+import { ContactsBridge } from "../globals/contacts.slint";
+import { DateBridge } from "../globals/date.slint";
+import { DateParts } from "../models.slint";
+import { FormInput } from "form-controls.slint";
+import { Checkbox } from "checkbox.slint";
+
+component GridCell inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked();
+
+    border-radius: Theme.radius-md;
+    background: root.selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        color: root.selected ? Theme.accent : Theme.text;
+        font-size: Theme.text-sm;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// The day or month part: its value, or its name while unset, over a grid with a None row on top.
+// A grid rather than a list, since a popup does not scroll and 31 rows would not fit.
+component PickSegment inherits Rectangle {
+    in property <string> name;
+    in property <string> text;
+    in property <bool> set;
+    in property <bool> enabled: true;
+    in property <int> count;
+    in property <int> selected;
+    // Cell text from 1; the number itself when empty.
+    in property <[string]> labels;
+    in property <int> columns;
+    in property <length> cell-width;
+    callback picked(int);
+
+    property <length> cell-height: 30px;
+    property <length> grid-width: root.columns * root.cell-width;
+    property <length> grid-height: ceil(root.count / root.columns) * root.cell-height;
+
+    background: root.enabled && touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.name + ": " + root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            popup.show();
+        }
+    }
+
+    Text {
+        width: parent.width;
+        height: parent.height;
+        text: root.text;
+        color: !root.enabled ? Theme.faint : root.set ? Theme.text : Theme.mute;
+        font-size: Theme.text-sm;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => {
+            popup.show();
+        }
+    }
+
+    popup := PopupWindow {
+        // Right-aligned to the segment, so the grid stays inside the pane.
+        x: root.width - self.width;
+        y: root.height + 4px;
+        width: root.grid-width + 8px;
+        height: root.grid-height + root.cell-height + 8px;
+
+        Rectangle {
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.line-light;
+            background: Theme.elevated;
+
+            GridCell {
+                x: 4px;
+                y: 4px;
+                width: root.grid-width;
+                height: root.cell-height;
+                text: "None";
+                selected: root.selected == 0;
+                clicked => {
+                    root.picked(0);
+                }
+            }
+            for index in root.count: GridCell {
+                x: 4px + mod(index, root.columns) * root.cell-width;
+                y: 4px + root.cell-height * (1 + floor(index / root.columns));
+                width: root.cell-width;
+                height: root.cell-height;
+                text: root.labels.length > 0 ? root.labels[index] : index + 1;
+                selected: root.selected == index + 1;
+                clicked => {
+                    root.picked(index + 1);
+                }
+            }
+        }
+    }
+}
+
+component PartDivider inherits Rectangle {
+    width: 1px;
+    Rectangle {
+        y: (parent.height - 18px) / 2;
+        height: 18px;
+        background: Theme.line;
+    }
+}
+
+// A date at year, month or day precision, entered as day, month and year, as sealbook-web's PartialDateInput.
+// The parts keep a draft while the year is incomplete, since nothing can be stored without one.
+// A stored date always wins over the draft, and a value that is not a date stays editable as text.
+export component PartialDateField inherits Rectangle {
+    in property <string> value;
+    in property <string> pill;
+    // What a screen reader calls the field when it has no pill.
+    in property <string> name: root.pill;
+    callback edited(string);
+
+    property <[string]> months: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    property <DateParts> stored: DateBridge.parse(root.value);
+    property <DateParts> draft;
+    property <DateParts> shown: root.stored.iso ? root.stored : root.draft;
+    property <bool> freeform: root.value != "" && !root.stored.iso;
+    property <int> reset: ContactsBridge.edit-reset;
+
+    function commit(year: string, month: int, day: int) {
+        root.draft = DateBridge.compose(year, month, day);
+        if root.draft.stored != root.value {
+            root.edited(root.draft.stored);
+        }
+    }
+
+    changed reset => {
+        root.draft = DateBridge.compose("", 0, 0);
+    }
+
+    min-width: row.min-width;
+    height: 32px;
+
+    if root.freeform: FormInput {
+        width: parent.width;
+        pill: root.pill;
+        value: root.value;
+        edited(text) => {
+            root.edited(text);
+        }
+    }
+
+    Rectangle {
+        visible: !root.freeform;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.accent-dim : Theme.line-light;
+        background: Theme.bg;
+
+        row := HorizontalLayout {
+            padding-left: 5px;
+            padding-right: 1px;
+            padding-top: 1px;
+            padding-bottom: 1px;
+            if root.pill != "": VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 22px;
+                    width: pill-text.preferred-width + 14px;
+                    border-radius: Theme.radius-md;
+                    background: Theme.surface;
+                    pill-text := Text {
+                        text: root.pill.to-uppercase();
+                        color: Theme.mute.with-alpha(0.8);
+                        font-size: 10px;
+                        font-weight: Theme.weight-semibold;
+                        letter-spacing: 0.6px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            PickSegment {
+                width: 40px;
+                name: root.name + " day";
+                text: root.shown.day > 0 ? root.shown.day : "Day";
+                set: root.shown.day > 0;
+                enabled: root.shown.month > 0;
+                count: DateBridge.days-in(root.shown.year, root.shown.month);
+                selected: root.shown.day;
+                columns: 7;
+                cell-width: 32px;
+                picked(day) => {
+                    root.commit(root.shown.year, root.shown.month, day);
+                }
+            }
+            PartDivider { }
+            PickSegment {
+                width: 52px;
+                name: root.name + " month";
+                text: root.shown.month > 0 ? root.months[root.shown.month - 1] : "Month";
+                set: root.shown.month > 0;
+                count: 12;
+                labels: root.months;
+                selected: root.shown.month;
+                columns: 3;
+                cell-width: 56px;
+                picked(month) => {
+                    root.commit(root.shown.year, month, root.shown.day);
+                }
+            }
+            PartDivider { }
+            Rectangle {
+                width: 50px;
+
+                property <string> year: root.shown.year;
+                changed year => {
+                    if input.text != self.year {
+                        input.text = self.year;
+                    }
+                }
+                init => {
+                    input.text = self.year;
+                }
+
+                if input.text == "": Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: "Year";
+                    color: Theme.mute;
+                    font-size: Theme.text-sm;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                input := TextInput {
+                    width: parent.width;
+                    height: parent.height;
+                    single-line: true;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    color: Theme.text;
+                    font-size: Theme.text-sm;
+                    selection-background-color: Theme.accent-soft;
+                    selection-foreground-color: Theme.text;
+                    accessible-label: root.name + " year";
+                    edited => {
+                        root.commit(self.text, root.shown.month, root.shown.day);
+                        // Puts back what the rules kept, dropping letters and a fifth digit.
+                        if self.text != root.draft.year {
+                            self.text = root.draft.year;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A start and finish date with a Current toggle. A current entry has no finish date, so the toggle hides that field.
+export component DateRangeFields inherits VerticalLayout {
+    in property <string> section;
+    in property <int> index;
+    in property <string> start-date;
+    in property <string> end-date;
+    in property <bool> current;
+    in property <string> start-label: "Started";
+    in property <string> end-label: "Finished";
+    in property <string> current-label: "Current";
+
+    spacing: 8px;
+    // Stacked, since a form column is often too narrow for two date fields side by side.
+    PartialDateField {
+        pill: root.start-label;
+        value: root.start-date;
+        edited(text) => {
+            ContactsBridge.edit-entry(root.section, root.index, "start", text);
+        }
+    }
+    if !root.current: PartialDateField {
+        pill: root.end-label;
+        value: root.end-date;
+        edited(text) => {
+            ContactsBridge.edit-entry(root.section, root.index, "end", text);
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        Rectangle {
+            height: 28px;
+            width: toggle-row.preferred-width + 16px;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: root.current ? Theme.accent-dim.with-alpha(0.6) : Theme.line.with-alpha(0.6);
+            background: root.current ? Theme.accent.with-alpha(0.1) : transparent;
+            toggle-row := HorizontalLayout {
+                x: 8px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Checkbox {
+                        width: 14px;
+                        height: 14px;
+                        checked: root.current;
+                        toggled => {
+                            ContactsBridge.toggle-current(root.section, root.index);
+                        }
+                    }
+                }
+                Text {
+                    text: root.current-label;
+                    color: root.current ? Theme.text : Theme.mute;
+                    font-size: Theme.text-xs;
+                    font-weight: Theme.weight-medium;
+                    vertical-alignment: center;
+                }
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    ContactsBridge.toggle-current(root.section, root.index);
+                }
+            }
+        }
+    }
+}

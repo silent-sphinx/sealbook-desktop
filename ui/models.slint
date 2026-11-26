@@ -95,6 +95,16 @@ export struct RelationshipRow {
     note: string,
 }
 
+// A date field's parts: the four-digit-at-most year as typed, and month and day with 0 for none.
+// `iso` marks parts that make a storable date, whose value is `stored`.
+export struct DateParts {
+    iso: bool,
+    year: string,
+    month: int,
+    day: int,
+    stored: string,
+}
+
 export struct EventRow {
     title: string,
     date: string,

@@ -35,6 +35,7 @@ use crate::contacts::bridge::ContactsView;
 use crate::contacts::edit::{self, Change, Editing, Relation, Section};
 use crate::contacts::links::is_contact_href;
 use crate::contacts::model::{self, View, ViewState};
+use crate::contacts::partial_date;
 use crate::contacts::photo;
 use crate::demo::DemoData;
 use crate::tasks::bridge::TasksView;
@@ -1632,7 +1633,7 @@ fn pair_writes(
     Ok(writes)
 }
 
-/// Puts every in-place field back to the card's value, for an edit that was refused or changed nothing.
+/// Puts every form field back to the card's value, dropping typed text and half-entered dates.
 fn reset_fields(ui: &slint::Weak<AppWindow>) {
     if let Some(ui) = ui.upgrade() {
         let bridge = ui.global::<ContactsBridge>();
@@ -1817,6 +1818,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     tasks::wire(ui, controller);
     bookmarks::wire(ui, controller);
     network::wire(ui, controller);
+    partial_date::wire(ui);
     let bridge = ui.global::<ContactsBridge>();
 
     let shared = Rc::clone(controller);
@@ -1913,10 +1915,13 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
         let Some(section) = Section::parse(&section) else {
             return;
         };
-        shared.borrow_mut().change_card(Change::Remove {
+        let mut this = shared.borrow_mut();
+        this.change_card(Change::Remove {
             section,
             index: index.max(0) as usize,
         });
+        // Rows are reused by position, so a half-entered date would move to the next entry.
+        reset_fields(&this.ui);
     });
     let shared = Rc::clone(controller);
     bridge.on_set_kind(move |section, index, kind| {

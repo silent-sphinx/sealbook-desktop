@@ -68,7 +68,7 @@ export global ContactsBridge {
     in property <bool> network-can-zoom-in;
     in property <bool> network-can-zoom-out;
     in property <bool> network-can-reset;
-    // Counts refused edits, so a field that kept its typed text goes back to the card's value.
+    // Counts refused edits and removed entries, so fields drop typed text and half-entered dates that no longer belong to their row.
     in property <int> edit-reset;
     // How many cards are ticked for a bulk change, and which way the list leans.
     in property <int> checked-count;

@@ -1,0 +1,9 @@
+import { DateParts } from "../models.slint";
+
+// The date field's rules, answered by the host. A month or day of 0 is none.
+export global DateBridge {
+    pure callback parse(string) -> DateParts;
+    // The typed year, month and day as the field should show them, with the value to store.
+    pure callback compose(string, int, int) -> DateParts;
+    pure callback days-in(string, int) -> int;
+}

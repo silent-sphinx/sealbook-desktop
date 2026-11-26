@@ -4,7 +4,6 @@ import { MenuItem } from "../models.slint";
 import { Icon } from "icon.slint";
 import { IconButton } from "icon-button.slint";
 import { Menu } from "menu.slint";
-import { Checkbox } from "checkbox.slint";
 import { SectionLabel } from "section-label.slint";
 
 // A form section, as the web's contact form has them: a rule above (except the first), the title, and Add or Remove on the right.
@@ -271,80 +270,6 @@ export component EntryCard inherits Rectangle {
                 hover-tint: Theme.danger;
                 clicked => {
                     root.remove();
-                }
-            }
-        }
-    }
-}
-
-// A start and finish date with a Current toggle. A current entry has no finish date, so the toggle hides that field.
-export component DateRangeFields inherits VerticalLayout {
-    in property <string> section;
-    in property <int> index;
-    in property <string> start-date;
-    in property <string> end-date;
-    in property <bool> current;
-    in property <string> start-label: "Started";
-    in property <string> end-label: "Finished";
-    in property <string> current-label: "Current";
-
-    spacing: 8px;
-    HorizontalLayout {
-        spacing: 8px;
-        FormInput {
-            horizontal-stretch: 1;
-            pill: root.start-label;
-            placeholder: "YYYY-MM-DD";
-            value: root.start-date;
-            edited(text) => {
-                ContactsBridge.edit-entry(root.section, root.index, "start", text);
-            }
-        }
-        if !root.current: FormInput {
-            horizontal-stretch: 1;
-            pill: root.end-label;
-            placeholder: "YYYY-MM-DD";
-            value: root.end-date;
-            edited(text) => {
-                ContactsBridge.edit-entry(root.section, root.index, "end", text);
-            }
-        }
-    }
-    HorizontalLayout {
-        alignment: start;
-        Rectangle {
-            height: 28px;
-            width: toggle-row.preferred-width + 16px;
-            border-radius: Theme.radius-md;
-            border-width: 1px;
-            border-color: root.current ? Theme.accent-dim.with-alpha(0.6) : Theme.line.with-alpha(0.6);
-            background: root.current ? Theme.accent.with-alpha(0.1) : transparent;
-            toggle-row := HorizontalLayout {
-                x: 8px;
-                spacing: 8px;
-                VerticalLayout {
-                    alignment: center;
-                    Checkbox {
-                        width: 14px;
-                        height: 14px;
-                        checked: root.current;
-                        toggled => {
-                            ContactsBridge.toggle-current(root.section, root.index);
-                        }
-                    }
-                }
-                Text {
-                    text: root.current-label;
-                    color: root.current ? Theme.text : Theme.mute;
-                    font-size: Theme.text-xs;
-                    font-weight: Theme.weight-medium;
-                    vertical-alignment: center;
-                }
-            }
-            TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    ContactsBridge.toggle-current(root.section, root.index);
                 }
             }
         }
