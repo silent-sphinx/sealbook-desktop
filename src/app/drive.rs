@@ -1532,8 +1532,9 @@ fn parity_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             let ada = id_of("Ada Parity");
             println!("drive: menu on a ticked row {:?}", menu(&ada));
             let _ = save(ui, dir, "p3-all-ticked");
-            shell.invoke_open_dialog(DialogKind::MoveContacts);
-            let _ = save(ui, dir, "p4-move-dialog");
+            contacts.invoke_toggle_check(ada.clone().into(), false);
+            let _ = save(ui, dir, "p3-some-ticked");
+            contacts.invoke_check_all();
             contacts.invoke_bulk_move_new("Parity Book".into());
         }
         10 | 11 => {}

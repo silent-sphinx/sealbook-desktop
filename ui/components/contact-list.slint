@@ -2,7 +2,6 @@ import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { ContactRow, MenuItem } from "../models.slint";
 import { ContactListRow } from "contact-row.slint";
-import { BulkBar } from "bulk-bar.slint";
 import { FormButton } from "form-button.slint";
 
 export component ContactList inherits Rectangle {
@@ -11,15 +10,11 @@ export component ContactList inherits Rectangle {
     in property <string> empty-detail;
     in property <string> empty-action-label;
     in property <int> checked-count;
-    in property <bool> bulk-restores;
     in property <bool> bulk-allowed: true;
     callback select-contact(string);
     callback toggle-check(string, bool);
     callback clear-checked();
     callback check-all();
-    callback archive();
-    callback move-to();
-    callback trash();
     callback empty-action();
     pure callback row-menu(string) -> [MenuItem];
     callback row-chosen(string, int);
@@ -43,27 +38,6 @@ export component ContactList inherits Rectangle {
         }
 
         VerticalLayout {
-            if root.checked-count > 0: BulkBar {
-                count: root.checked-count;
-                all: root.checked-count == root.contacts.length;
-                restores: root.bulk-restores;
-                clear => {
-                    root.clear-checked();
-                }
-                toggle-all => {
-                    root.check-all();
-                }
-                archive => {
-                    root.archive();
-                }
-                move-to => {
-                    root.move-to();
-                }
-                trash => {
-                    root.trash();
-                }
-            }
-
             if root.contacts.length > 0: ListView {
                 vertical-stretch: 1;
                 for contact in root.contacts: ContactListRow {

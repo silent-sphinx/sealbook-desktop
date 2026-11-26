@@ -19,6 +19,7 @@ import { AuthScreen } from "screens/auth-screen.slint";
 import { NavRail } from "components/nav-rail.slint";
 import { Sidebar } from "components/sidebar.slint";
 import { TopBar } from "components/top-bar.slint";
+import { BulkBar } from "components/bulk-bar.slint";
 import { ContactList } from "components/contact-list.slint";
 import { Splitter } from "components/splitter.slint";
 import { DetailPanel } from "components/detail-panel.slint";
@@ -122,6 +123,31 @@ export component AppWindow inherits Window {
                     }
                 }
 
+                if ContactsBridge.checked-count > 0: BulkBar {
+                    count: ContactsBridge.checked-count;
+                    total: ContactsBridge.contacts.length;
+                    restores: ContactsBridge.bulk-restores;
+                    books: ContactsBridge.books;
+                    clear => {
+                        ContactsBridge.clear-checked();
+                    }
+                    toggle-all => {
+                        ContactsBridge.check-all();
+                    }
+                    archive => {
+                        ContactsBridge.bulk-archive();
+                    }
+                    move-to(id) => {
+                        ContactsBridge.bulk-move(id);
+                    }
+                    move-new(name) => {
+                        ContactsBridge.bulk-move-new(name);
+                    }
+                    trash => {
+                        ShellBridge.open-dialog(DialogKind.trash-contacts);
+                    }
+                }
+
                 HorizontalLayout {
                     vertical-stretch: 1;
 
@@ -146,7 +172,6 @@ export component AppWindow inherits Window {
                             ContactsBridge.row-chosen(id, index);
                         }
                         checked-count: ContactsBridge.checked-count;
-                        bulk-restores: ContactsBridge.bulk-restores;
                         bulk-allowed: ContactsBridge.bulk-allowed;
                         select-contact(id) => {
                             ContactsBridge.select-contact(id);
@@ -156,15 +181,6 @@ export component AppWindow inherits Window {
                         }
                         clear-checked => {
                             ContactsBridge.clear-checked();
-                        }
-                        archive => {
-                            ContactsBridge.bulk-archive();
-                        }
-                        move-to => {
-                            ShellBridge.open-dialog(DialogKind.move-contacts);
-                        }
-                        trash => {
-                            ShellBridge.open-dialog(DialogKind.trash-contacts);
                         }
                     }
 

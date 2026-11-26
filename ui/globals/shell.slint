@@ -1,7 +1,7 @@
 export enum BannerKind { none, offline, halted, sign-in, rotation }
 export struct AccentOption { key: string, color: color }
 export enum Route { contacts, overview, calendar, notes, bookmarks, tasks, search }
-export enum DialogKind { none, settings, reconnect, rotation, phrase, sign-out, purge-contact, trash-contacts, move-contacts, trash-contact, discard-edit, delete-attachment }
+export enum DialogKind { none, settings, reconnect, rotation, phrase, sign-out, purge-contact, trash-contacts, trash-contact, discard-edit, delete-attachment }
 
 // What the window frame shows: the sync banner, the outbox summary and the dialogs the vault's state can ask for. The host owns every decision.
 export global ShellBridge {
