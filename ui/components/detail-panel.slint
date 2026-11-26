@@ -266,53 +266,52 @@ export component DetailPanel inherits Rectangle {
         }
     }
 
+    // Not repeated over the draft's id: that model is rebuilt whenever `detail` changes, which would
+    // replace the field being typed in on every keystroke.
     if root.has-detail && ContactsBridge.editing: VerticalLayout {
-        // Repeated over the draft's id, so a new form never starts from the last one's fields.
-        for card-id in ContactsBridge.editing-new ? ["new"] : [root.detail.id]: VerticalLayout {
-            Rectangle {
-                background: Theme.accent.with-alpha(0.05);
-                DetailHeader {
-                    detail: root.detail;
-                    close => {
-                        root.close();
-                    }
-                    photo => {
-                        root.photo();
-                    }
-                    remove-photo => {
-                        root.remove-photo();
-                    }
+        Rectangle {
+            background: Theme.accent.with-alpha(0.05);
+            DetailHeader {
+                detail: root.detail;
+                close => {
+                    root.close();
                 }
-                HDivider {
-                    y: parent.height - 1px;
-                    background: Theme.accent-dim.with-alpha(0.5);
+                photo => {
+                    root.photo();
+                }
+                remove-photo => {
+                    root.remove-photo();
                 }
             }
-            if ContactsBridge.form-error != "": Rectangle {
-                height: error-text.preferred-height + 20px;
-                background: Theme.danger.with-alpha(0.1);
-                error-text := Text {
-                    x: Theme.gutter;
-                    width: parent.width - Theme.gutter * 2;
-                    text: ContactsBridge.form-error;
-                    color: Theme.danger;
-                    font-size: Theme.text-xs;
-                    wrap: word-wrap;
-                    vertical-alignment: center;
-                }
-                HDivider {
-                    y: parent.height - 1px;
-                    background: Theme.danger.with-alpha(0.3);
-                }
+            HDivider {
+                y: parent.height - 1px;
+                background: Theme.accent-dim.with-alpha(0.5);
             }
-            ScrollView {
-                vertical-stretch: 1;
-                horizontal-scrollbar-policy: always-off;
-                VerticalLayout {
-                    alignment: start;
-                    ContactForm {
-                        available-width: root.width;
-                    }
+        }
+        if ContactsBridge.form-error != "": Rectangle {
+            height: error-text.preferred-height + 20px;
+            background: Theme.danger.with-alpha(0.1);
+            error-text := Text {
+                x: Theme.gutter;
+                width: parent.width - Theme.gutter * 2;
+                text: ContactsBridge.form-error;
+                color: Theme.danger;
+                font-size: Theme.text-xs;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+            HDivider {
+                y: parent.height - 1px;
+                background: Theme.danger.with-alpha(0.3);
+            }
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: always-off;
+            VerticalLayout {
+                alignment: start;
+                ContactForm {
+                    available-width: root.width;
                 }
             }
         }
