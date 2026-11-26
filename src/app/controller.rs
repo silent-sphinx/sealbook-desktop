@@ -33,6 +33,7 @@ use crate::contacts::attachments;
 use crate::contacts::books;
 use crate::contacts::bridge::ContactsView;
 use crate::contacts::edit::{self, Change, Editing, Relation, Section};
+use crate::contacts::links::is_contact_href;
 use crate::contacts::model::{self, View, ViewState};
 use crate::contacts::photo;
 use crate::demo::DemoData;
@@ -1953,6 +1954,17 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     });
     let shared = Rc::clone(controller);
     bridge.on_link_to(move |id| shared.borrow_mut().link_to(id.into()));
+    let weak = ui.as_weak();
+    bridge.on_open_href(move |href| {
+        // The UI hands back what the bridge gave it; anything else is not opened.
+        if !is_contact_href(&href) {
+            eprintln!("open-href: refusing {href:?}");
+            return;
+        }
+        if let Err(error) = open::that_detached(href.as_str()) {
+            toast(&weak, &format!("Could not open it: {error}"), true);
+        }
+    });
     let shared = Rc::clone(controller);
     bridge.on_close_picker(move || shared.borrow_mut().close_picker());
     let shared = Rc::clone(controller);

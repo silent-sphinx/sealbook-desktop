@@ -4,115 +4,183 @@ import { ChannelRow } from "../models.slint";
 import { Icon } from "icon.slint";
 import { SectionHeader } from "section-header.slint";
 
-// A value on the card as read, taking no room when empty. One line elides; prose is selectable so it can be copied.
+// Prose on the card as read, selectable so it can be copied. Takes no room when empty.
 export component ReadText inherits Rectangle {
     in property <string> value;
-    in property <bool> multiline;
     in property <color> text-color: Theme.text;
     in property <length> font-size: Theme.text-sm;
-    in property <int> font-weight: 400;
 
     visible: root.value != "";
-    height: root.value == "" ? 0px : root.multiline ? input.preferred-height + 12px : 28px;
-
-    if !root.multiline: Text {
-        x: 0;
-        width: parent.width;
-        height: parent.height;
-        text: root.value;
-        color: root.text-color;
-        font-size: root.font-size;
-        font-weight: root.font-weight;
-        vertical-alignment: center;
-        overflow: elide;
-    }
+    height: root.value == "" ? 0px : input.preferred-height;
 
     input := TextInput {
         x: 0;
-        y: 6px;
-        visible: root.multiline;
+        y: 0;
+        width: parent.width;
         height: self.preferred-height;
-        text: root.multiline ? root.value : "";
+        text: root.value;
         read-only: true;
         single-line: false;
         wrap: word-wrap;
         color: root.text-color;
         font-size: root.font-size;
-        font-weight: root.font-weight;
         selection-background-color: Theme.accent-soft;
         selection-foreground-color: Theme.text;
     }
 }
 
-// The kind of an entry (HOME, WORK), muted on the right.
-export component KindLabel inherits VerticalLayout {
-    in property <string> text;
-    padding-top: 7px;
-    alignment: start;
-    Text {
-        text: root.text.to-uppercase();
-        color: Theme.mute.with-alpha(0.7);
-        font-size: Theme.text-2xs;
-        letter-spacing: 0.6px;
-        horizontal-alignment: right;
-    }
+// The hairline under every row of the read view.
+export component RowRule inherits Rectangle {
+    height: 1px;
+    background: Theme.line-soft;
 }
 
-// One entry's frame: a leading icon and the fields as children, over a hairline.
-export component RowFrame inherits Rectangle {
+// A small uppercase tag on the right of a row: an entry's kind or when it ran.
+component TrailingMeta inherits Text {
+    color: Theme.mute.with-alpha(0.75);
+    font-size: Theme.text-2xs;
+    font-weight: Theme.weight-medium;
+    letter-spacing: 0.6px;
+    horizontal-alignment: right;
+    vertical-alignment: center;
+}
+
+// A single value with a leading icon and its kind on the right, as the web's FieldRow.
+// With an `href` it is a link: it lights up on hover and opens in the system's app.
+export component FieldRow inherits Rectangle {
     in property <image> icon;
+    in property <string> value;
+    in property <string> label;
+    in property <string> href;
+
+    property <bool> lit: root.href != "" && touch.has-hover;
+
+    height: 40px;
+    background: root.lit ? Theme.surface.with-alpha(0.4) : transparent;
+
+    touch := TouchArea {
+        enabled: root.href != "";
+        mouse-cursor: root.href != "" ? pointer : default;
+        clicked => {
+            ContactsBridge.open-href(root.href);
+        }
+    }
 
     HorizontalLayout {
         padding-left: Theme.gutter;
         padding-right: Theme.gutter;
-        padding-top: 6px;
-        padding-bottom: 6px;
         spacing: 12px;
-        VerticalLayout {
-            padding-top: 6px;
-            alignment: start;
-            Icon {
-                source: root.icon;
-                tint: Theme.mute.with-alpha(0.6);
+        Icon {
+            source: root.icon;
+            tint: root.lit ? Theme.accent : Theme.mute.with-alpha(0.6);
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.value;
+            color: root.lit ? Theme.accent : Theme.text;
+            font-size: Theme.text-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.label != "": TrailingMeta {
+            horizontal-stretch: 0;
+            text: root.label.to-uppercase();
+        }
+    }
+    RowRule {
+        y: parent.height - 1px;
+    }
+}
+
+// A record of several fields, as the web's EntryRow: a title with a muted tag beside it, an optional
+// tag on the right, then a subtitle and a note underneath. A leading element goes in as children.
+export component EntryRow inherits Rectangle {
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <string> title;
+    in property <string> inline-meta;
+    in property <string> trailing-meta;
+    in property <string> subtitle;
+    in property <string> note;
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: 12px;
+            padding-bottom: 12px;
+            spacing: 12px;
+            if root.has-icon: VerticalLayout {
+                alignment: start;
+                padding-top: 2px;
+                Icon {
+                    source: root.icon;
+                    tint: Theme.mute.with-alpha(0.6);
+                }
+            }
+            @children
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 0;
+                        text: root.title;
+                        color: Theme.text;
+                        font-size: Theme.text-sm;
+                        font-weight: Theme.weight-medium;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    if root.inline-meta != "": Text {
+                        horizontal-stretch: 0;
+                        text: root.inline-meta;
+                        color: Theme.mute;
+                        font-size: Theme.text-xs;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                    if root.trailing-meta != "": TrailingMeta {
+                        horizontal-stretch: 0;
+                        text: root.trailing-meta.to-uppercase();
+                    }
+                }
+                ReadText {
+                    value: root.subtitle;
+                    text-color: Theme.mute;
+                    font-size: Theme.text-xs;
+                }
+                ReadText {
+                    value: root.note;
+                    text-color: Theme.mute;
+                    font-size: Theme.text-xs;
+                }
             }
         }
-        @children
-    }
-
-    Rectangle {
-        y: parent.height - 1px;
-        height: 1px;
-        background: Theme.line-soft;
+        RowRule { }
     }
 }
 
-// When an entry ran: "March 2019 - Present".
-export component Period inherits VerticalLayout {
-    in property <string> text;
-    padding-top: 7px;
-    alignment: start;
-    Text {
-        text: root.text;
-        color: Theme.mute.with-alpha(0.8);
-        font-size: Theme.text-2xs;
-        letter-spacing: 0.4px;
-    }
-}
+// A paragraph across the section, such as the notes.
+export component ProseBlock inherits VerticalLayout {
+    in property <string> value;
 
-component ChannelList inherits VerticalLayout {
-    in property <[ChannelRow]> rows;
-    in property <image> icon;
-
-    for row in root.rows: RowFrame {
-        icon: root.icon;
+    VerticalLayout {
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
+        padding-top: 12px;
+        padding-bottom: 12px;
         ReadText {
-            horizontal-stretch: 1;
-            value: row.value;
-        }
-        KindLabel {
-            text: row.label;
+            value: root.value;
         }
     }
+    RowRule { }
 }
 
 export component Block inherits VerticalLayout {
@@ -125,125 +193,83 @@ export component Block inherits VerticalLayout {
     @children
 }
 
-// The left column: how to reach them, the dates that matter, where they work. Empty sections are left out.
-export component ContactLeftColumn inherits VerticalLayout {
-    alignment: start;
+component ChannelList inherits VerticalLayout {
+    in property <[ChannelRow]> rows;
+    in property <image> icon;
 
-    Block {
-        title: "Contact";
-        shown: ContactsBridge.emails.length > 0 || ContactsBridge.phones.length > 0 || ContactsBridge.socials.length > 0;
-        ChannelList {
-            rows: ContactsBridge.emails;
-            icon: @image-url("../../assets/icons/mail.svg");
-        }
-        ChannelList {
-            rows: ContactsBridge.phones;
-            icon: @image-url("../../assets/icons/phone.svg");
-        }
-        for row in ContactsBridge.socials: RowFrame {
-            icon: @image-url("../../assets/icons/link.svg");
-            ReadText {
-                width: 110px;
-                value: row.platform;
-                text-color: Theme.mute;
-            }
-            ReadText {
-                horizontal-stretch: 1;
-                value: row.handle;
-            }
-        }
-    }
-
-    Block {
-        title: "Dates";
-        shown: ContactsBridge.dates.length > 0;
-        for row in ContactsBridge.dates: RowFrame {
-            icon: @image-url("../../assets/icons/calendar.svg");
-            ReadText {
-                horizontal-stretch: 1;
-                value: row.shown;
-            }
-            KindLabel {
-                text: row.custom && row.label == "" ? "Custom" : row.label;
-            }
-        }
-    }
-
-    Block {
-        title: "Workplace";
-        shown: ContactsBridge.work.length > 0;
-        for row in ContactsBridge.work: RowFrame {
-            icon: @image-url("../../assets/icons/briefcase.svg");
-            VerticalLayout {
-                horizontal-stretch: 1;
-                ReadText {
-                    value: row.organisation;
-                }
-                ReadText {
-                    value: row.title;
-                    text-color: Theme.mute;
-                    font-size: Theme.text-xs;
-                }
-                if ContactsBridge.detailed: ReadText {
-                    value: row.note;
-                    text-color: Theme.mute;
-                    font-size: Theme.text-xs;
-                }
-            }
-            if ContactsBridge.detailed: Period {
-                text: row.period;
-            }
-        }
+    for row in root.rows: FieldRow {
+        icon: root.icon;
+        value: row.value;
+        label: row.label;
+        href: row.href;
     }
 }
 
-// The right column: where they live, and the notes.
-export component ContactRightColumn inherits VerticalLayout {
-    alignment: start;
+// How to reach them: emails, phones and socials.
+export component ReachSection inherits Block {
+    title: "Contact";
+    shown: ContactsBridge.emails.length > 0 || ContactsBridge.phones.length > 0 || ContactsBridge.socials.length > 0;
 
-    Block {
-        title: "Addresses";
-        shown: ContactsBridge.addresses.length > 0;
-        for row in ContactsBridge.addresses: RowFrame {
-            icon: @image-url("../../assets/icons/home.svg");
-            VerticalLayout {
-                horizontal-stretch: 1;
-                for line in [row.street1, row.street2, row.locality, row.region, row.postcode, row.country]: ReadText {
-                    value: line;
-                }
-            }
-            VerticalLayout {
-                spacing: 2px;
-                alignment: start;
-                KindLabel {
-                    text: row.label;
-                }
-                if ContactsBridge.detailed && row.period != "": Text {
-                    text: row.period;
-                    color: Theme.mute.with-alpha(0.8);
-                    font-size: Theme.text-2xs;
-                    horizontal-alignment: right;
-                }
-            }
-        }
+    ChannelList {
+        rows: ContactsBridge.emails;
+        icon: @image-url("../../assets/icons/mail.svg");
     }
+    ChannelList {
+        rows: ContactsBridge.phones;
+        icon: @image-url("../../assets/icons/phone.svg");
+    }
+    for row in ContactsBridge.socials: FieldRow {
+        icon: @image-url("../../assets/icons/link.svg");
+        value: row.handle;
+        label: row.platform;
+    }
+}
 
-    if ContactsBridge.detail.notes != "": SectionHeader {
-        title: "Notes";
+export component DatesSection inherits Block {
+    title: "Dates";
+    shown: ContactsBridge.dates.length > 0;
+
+    for row in ContactsBridge.dates: FieldRow {
+        icon: @image-url("../../assets/icons/calendar.svg");
+        value: row.shown;
+        label: row.custom && row.label == "" ? "Custom" : row.label;
     }
-    if ContactsBridge.detail.notes != "": Rectangle {
-        height: notes.height + 16px;
-        notes := ReadText {
-            x: Theme.gutter;
-            y: 8px;
-            width: parent.width - Theme.gutter * 2;
-            multiline: true;
-            value: ContactsBridge.detail.notes;
-        }
-        Rectangle {
-            y: parent.height - 1px;
-            height: 1px;
-            background: Theme.line-soft;
-        }
+}
+
+// Where they work; in detailed mode with when it ran and a note.
+export component WorkSection inherits Block {
+    title: "Workplace";
+    shown: ContactsBridge.work.length > 0;
+
+    for row in ContactsBridge.work: EntryRow {
+        has-icon: true;
+        icon: @image-url("../../assets/icons/briefcase.svg");
+        title: row.organisation != "" ? row.organisation : row.title;
+        subtitle: row.organisation != "" ? row.title : "";
+        trailing-meta: ContactsBridge.detailed ? row.period : "";
+        note: ContactsBridge.detailed ? row.note : "";
+    }
+}
+
+export component AddressSection inherits Block {
+    title: "Addresses";
+    shown: ContactsBridge.addresses.length > 0;
+
+    for row in ContactsBridge.addresses: EntryRow {
+        has-icon: true;
+        icon: @image-url("../../assets/icons/home.svg");
+        title: row.heading;
+        inline-meta: row.label;
+        subtitle: row.rest;
+        trailing-meta: ContactsBridge.detailed ? row.period : "";
+    }
+}
+
+export component NotesSection inherits Block {
+    title: "Notes";
+    shown: ContactsBridge.detail.notes != "";
+
+    if ContactsBridge.detail.notes != "": ProseBlock {
+        value: ContactsBridge.detail.notes;
     }
 }

@@ -13,9 +13,10 @@ use slint::{
 
 use sealbook_core::CoreContact;
 
+use super::links::{mailto_href, tel_href};
 use super::model::{
-    self, AvatarData as Avatar, BookRow, ChannelData, ContactRowData, DetailData, LinkedData,
-    Snapshot,
+    self, timeline, AvatarData as Avatar, BookRow, ChannelData, ContactRowData, DetailData,
+    EventData, LinkedData, Snapshot,
 };
 use super::network::{self, Frame, Graph};
 use crate::app::keyed_model::{sync_rows, KeyedModel};
@@ -145,14 +146,21 @@ fn people(photos: &mut PhotoCache, list: &[LinkedData], dark: bool) -> ModelRc<L
             id: person.contact_id.as_deref().unwrap_or_default().into(),
             name: person.name.as_str().into(),
             avatar: avatar(photos, &person.avatar, dark),
+            relation: person.relation.as_str().into(),
+            note: person.note.as_str().into(),
         })
         .collect();
     ModelRc::new(VecModel::from(people))
 }
 
 fn channels(list: &[ChannelData]) -> Vec<ChannelRow> {
+    linked_channels(list, |_| None)
+}
+
+fn linked_channels(list: &[ChannelData], href: impl Fn(&str) -> Option<String>) -> Vec<ChannelRow> {
     list.iter()
         .map(|channel| ChannelRow {
+            href: href(&channel.value).unwrap_or_default().into(),
             value: channel.value.as_str().into(),
             label: channel.label.as_str().into(),
             kind: channel.kind.as_str().into(),
@@ -198,9 +206,11 @@ pub struct ContactsView {
     interests: Rc<VecModel<ChannelRow>>,
     music: Rc<VecModel<ChannelRow>>,
     food: Rc<VecModel<ChannelRow>>,
+    food_read: Rc<VecModel<ChannelRow>>,
     pets: Rc<VecModel<PetRow>>,
     relationships: Rc<VecModel<RelationshipRow>>,
     events: Rc<VecModel<EventRow>>,
+    timeline: Rc<VecModel<EventRow>>,
     custom: Rc<VecModel<CustomRow>>,
     attachments: Rc<VecModel<AttachmentRow>>,
     network_nodes: Rc<VecModel<NetworkNode>>,
@@ -223,9 +233,11 @@ impl ContactsView {
             interests: Rc::default(),
             music: Rc::default(),
             food: Rc::default(),
+            food_read: Rc::default(),
             pets: Rc::default(),
             relationships: Rc::default(),
             events: Rc::default(),
+            timeline: Rc::default(),
             custom: Rc::default(),
             attachments: Rc::default(),
             network_nodes: Rc::default(),
@@ -245,9 +257,11 @@ impl ContactsView {
         bridge.set_interests(ModelRc::from(view.interests.clone()));
         bridge.set_music(ModelRc::from(view.music.clone()));
         bridge.set_food(ModelRc::from(view.food.clone()));
+        bridge.set_food_read(ModelRc::from(view.food_read.clone()));
         bridge.set_pets(ModelRc::from(view.pets.clone()));
         bridge.set_relationships(ModelRc::from(view.relationships.clone()));
         bridge.set_events(ModelRc::from(view.events.clone()));
+        bridge.set_timeline(ModelRc::from(view.timeline.clone()));
         bridge.set_custom(ModelRc::from(view.custom.clone()));
         bridge.set_attachments(ModelRc::from(view.attachments.clone()));
         bridge.set_network_nodes(ModelRc::from(view.network_nodes.clone()));
@@ -421,8 +435,14 @@ impl ContactsView {
     /// The open card's editable lists, set row by row so a field being typed in
     /// keeps its focus while the card's other fields change underneath it.
     fn show_lists(&self, detail: Option<&DetailData>) {
-        sync_rows(&self.emails, channels(detail.map_or(&[], |d| &d.emails)));
-        sync_rows(&self.phones, channels(detail.map_or(&[], |d| &d.phones)));
+        sync_rows(
+            &self.emails,
+            linked_channels(detail.map_or(&[], |d| &d.emails), mailto_href),
+        );
+        sync_rows(
+            &self.phones,
+            linked_channels(detail.map_or(&[], |d| &d.phones), tel_href),
+        );
         sync_rows(
             &self.work,
             detail
@@ -446,6 +466,13 @@ impl ContactsView {
                 .map_or(&[][..], |d| &d.addresses)
                 .iter()
                 .map(|address| {
+                    let mut shown = address
+                        .lines
+                        .iter()
+                        .map(|line| line.trim())
+                        .filter(|line| !line.is_empty());
+                    let heading = shown.next().unwrap_or_default().into();
+                    let rest = shown.collect::<Vec<_>>().join(", ").into();
                     let [street1, street2, locality, region, postcode, country] =
                         address.lines.clone().map(SharedString::from);
                     AddressRow {
@@ -457,6 +484,8 @@ impl ContactsView {
                         label: address.label.as_str().into(),
                         kind: address.kind.as_str().into(),
                         custom_label: address.custom_label.as_str().into(),
+                        heading,
+                        rest,
                         street1,
                         street2,
                         locality,
@@ -497,7 +526,11 @@ impl ContactsView {
             channels(detail.map_or(&[], |d| &d.interests)),
         );
         sync_rows(&self.music, channels(detail.map_or(&[], |d| &d.music)));
-        sync_rows(&self.food, channels(detail.map_or(&[], |d| &d.food)));
+        let food = channels(detail.map_or(&[], |d| &d.food));
+        let (likes, dislikes): (Vec<_>, Vec<_>) =
+            food.iter().cloned().partition(|row| row.kind != "dislike");
+        sync_rows(&self.food_read, [likes, dislikes].concat());
+        sync_rows(&self.food, food);
         sync_rows(
             &self.pets,
             detail
@@ -506,6 +539,7 @@ impl ContactsView {
                 .map(|pet| PetRow {
                     name: pet.name.as_str().into(),
                     species: pet.species.as_str().into(),
+                    note: pet.note.as_str().into(),
                 })
                 .collect(),
         );
@@ -521,20 +555,20 @@ impl ContactsView {
                     end: item.end.as_str().into(),
                     current: item.current,
                     period: item.period.as_str().into(),
+                    note: item.note.as_str().into(),
                 })
                 .collect(),
         );
+        let event_row = |event: &EventData| EventRow {
+            title: event.title.as_str().into(),
+            date: event.date.as_str().into(),
+            description: event.description.as_str().into(),
+        };
+        let events = detail.map_or(&[][..], |d| &d.events);
+        sync_rows(&self.events, events.iter().map(event_row).collect());
         sync_rows(
-            &self.events,
-            detail
-                .map_or(&[][..], |d| &d.events)
-                .iter()
-                .map(|event| EventRow {
-                    title: event.title.as_str().into(),
-                    date: event.date.as_str().into(),
-                    description: event.description.as_str().into(),
-                })
-                .collect(),
+            &self.timeline,
+            timeline(events).iter().map(event_row).collect(),
         );
         sync_rows(
             &self.custom,

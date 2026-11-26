@@ -33,6 +33,8 @@ export struct ChannelRow {
     label: string,
     kind: string,
     custom-label: string,
+    // What clicking it opens (mailto: or tel:), or empty when it is not something to open.
+    href: string,
 }
 
 // When a workplace or address ran. `index` is its place on the card, which the shown order need not keep; `period` is the range in words.
@@ -56,6 +58,9 @@ export struct AddressRow {
     label: string,
     kind: string,
     custom-label: string,
+    // The address as read: its first line, then the rest joined with commas.
+    heading: string,
+    rest: string,
     street1: string,
     street2: string,
     locality: string,
@@ -77,6 +82,7 @@ export struct DateRow {
 export struct PetRow {
     name: string,
     species: string,
+    note: string,
 }
 
 export struct RelationshipRow {
@@ -86,6 +92,7 @@ export struct RelationshipRow {
     end: string,
     current: bool,
     period: string,
+    note: string,
 }
 
 export struct EventRow {
@@ -142,6 +149,8 @@ export struct LinkedPerson {
     id: string,
     name: string,
     avatar: AvatarData,
+    relation: string,
+    note: string,
 }
 
 export struct ContactDetail {

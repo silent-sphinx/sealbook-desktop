@@ -17,6 +17,8 @@ export global Theme {
     out property <color> text: dark ? #ececec : #1c1c1c;
     out property <color> mute: dark ? #8f8f8f : #666666;
     out property <color> danger: dark ? #d27a7a : #b3403c;
+    // Not in the shared fixture: the web's --color-success, with a darker light-mode shade for contrast.
+    out property <color> success: dark ? #8fbf73 : #3d7a2c;
 
     out property <color> on-accent: dark ? bg : #ffffff;
     // Neighbouring hues of the accent, so gradients follow whichever accent the account picked.

@@ -1,51 +1,125 @@
 import { Theme } from "../theme.slint";
 import { ContactsBridge } from "../globals/contacts.slint";
 import { ChannelRow } from "../models.slint";
-import { SectionHeader } from "section-header.slint";
-import { ReadText, KindLabel, RowFrame, Block, Period } from "contact-fields.slint";
+import { Block, EntryRow, ProseBlock, ReadText, RowRule } from "contact-fields.slint";
 
-// A list of single values, such as interests and music. `kinds` shows each row's label (food: Like, Dislike).
-component ValueList inherits VerticalLayout {
+component Chip inherits Rectangle {
+    in property <string> text;
+    // neutral, like or dislike, as the web's chip tones.
+    in property <string> tone: "neutral";
+
+    property <color> ink: root.tone == "like" ? Theme.success : root.tone == "dislike" ? Theme.danger : Theme.text;
+
+    width: label.preferred-width + 20px;
+    height: 26px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.tone == "neutral" ? Theme.line : root.ink.with-alpha(0.3);
+    background: root.tone == "neutral" ? Theme.bg.with-alpha(0.5) : root.ink.with-alpha(0.12);
+
+    label := Text {
+        text: root.text;
+        color: root.ink;
+        font-size: Theme.text-xs;
+    }
+}
+
+// Values as wrapping chips. With `kinds`, likes show green and dislikes red.
+component ChipList inherits VerticalLayout {
     in property <[ChannelRow]> rows;
     in property <bool> kinds;
 
-    for row in root.rows: RowFrame {
-        ReadText {
-            horizontal-stretch: 1;
-            value: row.value;
-        }
-        if root.kinds: KindLabel {
-            text: row.label;
+    FlexboxLayout {
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 6px;
+        for row in root.rows: Chip {
+            text: row.value;
+            tone: !root.kinds ? "neutral" : row.kind == "dislike" ? "dislike" : "like";
         }
     }
+    RowRule { }
 }
 
-component Prose inherits Rectangle {
-    in property <string> value;
+// Life events down a line, oldest first.
+component Timeline inherits VerticalLayout {
+    padding-left: Theme.gutter;
+    padding-right: Theme.gutter;
+    padding-top: 12px;
+    padding-bottom: 12px;
 
-    height: field.height + 16px;
-    field := ReadText {
-        x: Theme.gutter;
-        y: 8px;
-        width: parent.width - Theme.gutter * 2;
-        multiline: true;
-        value: root.value;
-    }
     Rectangle {
-        y: parent.height - 1px;
-        height: 1px;
-        background: Theme.line-soft;
+        height: events.preferred-height;
+        // The line the dots sit on.
+        Rectangle {
+            x: 0;
+            y: 4px;
+            width: 1px;
+            height: parent.height - 4px;
+            background: Theme.line.with-alpha(0.7);
+        }
+        events := VerticalLayout {
+            x: 16px;
+            width: parent.width - 16px;
+            spacing: 12px;
+            for row in ContactsBridge.timeline: VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    Rectangle {
+                        width: 0;
+                        // A dot on the line, 16px to the left of the text.
+                        Rectangle {
+                            x: -20px;
+                            y: (parent.height - 8px) / 2;
+                            width: 8px;
+                            height: 8px;
+                            border-radius: 4px;
+                            border-width: 1px;
+                            border-color: Theme.accent-dim;
+                            background: Theme.accent.with-alpha(0.4);
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: row.title;
+                        color: Theme.text;
+                        font-size: Theme.text-sm;
+                        font-weight: Theme.weight-medium;
+                        overflow: elide;
+                    }
+                    if row.date != "": Rectangle {
+                        width: 12px;
+                    }
+                    if row.date != "": Text {
+                        horizontal-stretch: 0;
+                        text: row.date.to-uppercase();
+                        color: Theme.mute.with-alpha(0.8);
+                        font-size: Theme.text-2xs;
+                        letter-spacing: 0.6px;
+                        vertical-alignment: center;
+                    }
+                }
+                ReadText {
+                    value: row.description;
+                    text-color: Theme.mute;
+                    font-size: Theme.text-xs;
+                }
+            }
+        }
     }
 }
 
-// The left column: how they came into your life and what they like.
-export component ContactProfileLeft inherits VerticalLayout {
+// What they are like, in the web's order: how we met, interests, food, music, pets,
+// relationships, life events, then the sections the person named themselves.
+export component AboutSections inherits VerticalLayout {
     alignment: start;
 
     Block {
         title: "How we met";
         shown: ContactsBridge.detail.how-we-met != "";
-        if ContactsBridge.detail.how-we-met != "": Prose {
+        if ContactsBridge.detail.how-we-met != "": ProseBlock {
             value: ContactsBridge.detail.how-we-met;
         }
     }
@@ -53,99 +127,58 @@ export component ContactProfileLeft inherits VerticalLayout {
     Block {
         title: "Interests";
         shown: ContactsBridge.interests.length > 0;
-        ValueList {
+        if ContactsBridge.interests.length > 0: ChipList {
             rows: ContactsBridge.interests;
-        }
-    }
-
-    Block {
-        title: "Music tastes";
-        shown: ContactsBridge.music.length > 0;
-        ValueList {
-            rows: ContactsBridge.music;
         }
     }
 
     Block {
         title: "Food likes & dislikes";
         shown: ContactsBridge.food.length > 0;
-        ValueList {
-            rows: ContactsBridge.food;
+        if ContactsBridge.food.length > 0: ChipList {
+            rows: ContactsBridge.food-read;
             kinds: true;
         }
     }
-}
 
-// The right column: the pets, the relationships and the life events.
-export component ContactProfileRight inherits VerticalLayout {
-    alignment: start;
+    Block {
+        title: "Music tastes";
+        shown: ContactsBridge.music.length > 0;
+        if ContactsBridge.music.length > 0: ChipList {
+            rows: ContactsBridge.music;
+        }
+    }
 
     Block {
         title: "Pets";
         shown: ContactsBridge.pets.length > 0;
-        for row in ContactsBridge.pets: RowFrame {
-            ReadText {
-                horizontal-stretch: 1;
-                value: row.name;
-            }
-            ReadText {
-                horizontal-stretch: 1;
-                value: row.species;
-                text-color: Theme.mute;
-            }
+        for row in ContactsBridge.pets: EntryRow {
+            title: row.name;
+            inline-meta: row.species;
+            note: row.note;
         }
     }
 
     Block {
         title: "Relationship history";
         shown: ContactsBridge.relationships.length > 0;
-        for row in ContactsBridge.relationships: RowFrame {
-            ReadText {
-                horizontal-stretch: 1;
-                value: row.name;
-            }
-            ReadText {
-                horizontal-stretch: 1;
-                value: row.kind;
-                text-color: Theme.mute;
-            }
-            // A current relationship reads as running to the present, with no badge.
-            Period {
-                text: row.period;
-            }
+        for row in ContactsBridge.relationships: EntryRow {
+            title: row.name;
+            inline-meta: row.kind;
+            trailing-meta: row.period;
+            note: row.note;
         }
     }
 
     Block {
         title: "Life events";
-        shown: ContactsBridge.events.length > 0;
-        for row in ContactsBridge.events: RowFrame {
-            VerticalLayout {
-                horizontal-stretch: 1;
-                ReadText {
-                    value: row.title;
-                }
-                ReadText {
-                    value: row.description;
-                    multiline: true;
-                    font-size: Theme.text-xs;
-                    text-color: Theme.mute;
-                }
-            }
-            Period {
-                text: row.date;
-            }
-        }
+        shown: ContactsBridge.timeline.length > 0;
+        if ContactsBridge.timeline.length > 0: Timeline { }
     }
-}
 
-// Sections the person names themselves, each a title and some text, across the full width.
-export component ContactCustomSections inherits VerticalLayout {
-    for row in ContactsBridge.custom: VerticalLayout {
-        SectionHeader {
-            title: row.title;
-        }
-        Prose {
+    for row in ContactsBridge.custom: Block {
+        title: row.title != "" ? row.title : "Custom section";
+        ProseBlock {
             value: row.text;
         }
     }

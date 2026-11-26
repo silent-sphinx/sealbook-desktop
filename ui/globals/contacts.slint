@@ -31,9 +31,13 @@ export global ContactsBridge {
     in property <[ChannelRow]> interests;
     in property <[ChannelRow]> music;
     in property <[ChannelRow]> food;
+    // Food for reading: likes first, then dislikes. `food` keeps card order for the form.
+    in property <[ChannelRow]> food-read;
     in property <[PetRow]> pets;
     in property <[RelationshipRow]> relationships;
     in property <[EventRow]> events;
+    // The life events for reading: oldest first, dates in words. `events` keeps card order for the form.
+    in property <[EventRow]> timeline;
     in property <[CustomRow]> custom;
     // The open card's files, and the section's state: adding is off offline, in the demo and in the trash.
     in property <[AttachmentRow]> attachments;
@@ -140,6 +144,8 @@ export global ContactsBridge {
     callback bulk-trash();
     callback bulk-move(string);
     callback close-detail();
+    // Opens an email or phone row's `href` in the system's mail or calling app.
+    callback open-href(string);
     callback unlink(string, string);
     callback search-edited(string);
     // The map's pointer and controls, all in pane pixels.

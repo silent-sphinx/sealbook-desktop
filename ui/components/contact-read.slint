@@ -1,0 +1,176 @@
+import { Theme } from "../theme.slint";
+import { ContactsBridge } from "../globals/contacts.slint";
+import { ContactDetail } from "../models.slint";
+import { VDivider } from "divider.slint";
+import { ReachSection, DatesSection, WorkSection, AddressSection, NotesSection } from "contact-fields.slint";
+import { AboutSections } from "contact-profile.slint";
+import { PersonColumn } from "person-column.slint";
+
+// Family, friends and colleagues, side by side or stacked. A list shows when it has
+// someone in it or when someone can be linked, as on the web.
+component PeopleSections inherits Rectangle {
+    in property <ContactDetail> detail;
+    in property <bool> columns;
+    in property <bool> can-link;
+    // The width it is laid out in, given from outside so the columns don't depend on their own content.
+    in property <length> available-width;
+    callback unlink(string, string);
+    callback open-person(string);
+    callback link(string);
+
+    property <bool> family: root.can-link || root.detail.family.length > 0;
+    property <bool> friends: root.can-link || root.detail.friends.length > 0;
+    property <bool> colleagues: root.can-link || root.detail.colleagues.length > 0;
+    property <int> shown: (root.family ? 1 : 0) + (root.friends ? 1 : 0) + (root.colleagues ? 1 : 0);
+    // Even columns whatever their content, as the web's grid of equal fractions.
+    property <length> column-width: root.columns && root.shown > 0 ? (root.available-width - (root.shown - 1) * 1px) / root.shown : root.available-width;
+
+    min-height: lists.min-height;
+    preferred-height: lists.preferred-height;
+
+    lists := HorizontalLayout {
+        if !root.columns: VerticalLayout {
+            width: root.available-width;
+            alignment: start;
+            if root.family: PersonColumn {
+                title: "Family";
+                people: root.detail.family;
+                can-link: root.can-link;
+                unlink(id) => { root.unlink("family", id); }
+                open(id) => { root.open-person(id); }
+                link => { root.link("family"); }
+            }
+            if root.friends: PersonColumn {
+                title: "Friends";
+                people: root.detail.friends;
+                can-link: root.can-link;
+                unlink(id) => { root.unlink("friends", id); }
+                open(id) => { root.open-person(id); }
+                link => { root.link("friends"); }
+            }
+            if root.colleagues: PersonColumn {
+                title: "Colleagues";
+                people: root.detail.colleagues;
+                can-link: root.can-link;
+                unlink(id) => { root.unlink("colleagues", id); }
+                open(id) => { root.open-person(id); }
+                link => { root.link("colleagues"); }
+            }
+        }
+        if root.columns && root.family: PersonColumn {
+            width: root.column-width;
+            title: "Family";
+            people: root.detail.family;
+            can-link: root.can-link;
+            unlink(id) => { root.unlink("family", id); }
+            open(id) => { root.open-person(id); }
+            link => { root.link("family"); }
+        }
+        if root.columns && root.family && root.friends: VDivider { }
+        if root.columns && root.friends: PersonColumn {
+            width: root.column-width;
+            title: "Friends";
+            people: root.detail.friends;
+            can-link: root.can-link;
+            unlink(id) => { root.unlink("friends", id); }
+            open(id) => { root.open-person(id); }
+            link => { root.link("friends"); }
+        }
+        if root.columns && root.colleagues && (root.family || root.friends): VDivider { }
+        if root.columns && root.colleagues: PersonColumn {
+            width: root.column-width;
+            title: "Colleagues";
+            people: root.detail.colleagues;
+            can-link: root.can-link;
+            unlink(id) => { root.unlink("colleagues", id); }
+            open(id) => { root.open-person(id); }
+            link => { root.link("colleagues"); }
+        }
+    }
+}
+
+// The open card as read. Laid out as the web's detail pane: with an "about" side, the card's own
+// details and its people run down the left and the about sections fill the right. Without one, the
+// details split across both sides and the people span the width below. Two columns only when the
+// pane is wide enough and both sides have something in them; otherwise one column.
+export component ContactRead inherits VerticalLayout {
+    in property <ContactDetail> detail;
+    // The pane's width. The ScrollView's content takes its width from this layout, so reading
+    // `width` here would loop.
+    in property <length> available-width;
+    callback unlink(string, string);
+    callback open-person(string);
+    callback link(string);
+
+    property <bool> wide: root.available-width >= 768px;
+    property <bool> can-link: !root.detail.trashed;
+    property <bool> has-reach: ContactsBridge.emails.length > 0 || ContactsBridge.phones.length > 0 || ContactsBridge.socials.length > 0;
+    property <bool> has-dates: ContactsBridge.dates.length > 0;
+    property <bool> has-work: ContactsBridge.work.length > 0;
+    property <bool> has-addresses: ContactsBridge.addresses.length > 0;
+    property <bool> has-notes: root.detail.notes != "";
+    property <bool> has-about: ContactsBridge.detailed && (root.detail.how-we-met != "" || ContactsBridge.interests.length > 0 || ContactsBridge.food.length > 0 || ContactsBridge.music.length > 0 || ContactsBridge.pets.length > 0 || ContactsBridge.relationships.length > 0 || ContactsBridge.timeline.length > 0 || ContactsBridge.custom.length > 0);
+    property <bool> has-people: ContactsBridge.detailed && (root.can-link || root.detail.family.length > 0 || root.detail.friends.length > 0 || root.detail.colleagues.length > 0);
+    property <bool> left-filled: root.has-reach || root.has-dates || root.has-work || (root.has-about && (root.has-addresses || root.has-notes || root.has-people));
+    property <bool> right-filled: root.has-about || root.has-addresses || root.has-notes;
+    property <bool> two-columns: root.wide && root.left-filled && root.right-filled;
+
+    alignment: start;
+
+    if root.two-columns: HorizontalLayout {
+        VerticalLayout {
+            width: (root.available-width - 1px) / 2;
+            alignment: start;
+            ReachSection { }
+            if root.has-about: AddressSection { }
+            DatesSection { }
+            WorkSection { }
+            if root.has-about: NotesSection { }
+            if root.has-about && root.has-people: PeopleSections {
+                detail: root.detail;
+                available-width: (root.available-width - 1px) / 2;
+                can-link: root.can-link;
+                unlink(section, id) => { root.unlink(section, id); }
+                open-person(id) => { root.open-person(id); }
+                link(section) => { root.link(section); }
+            }
+        }
+        VDivider { }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: start;
+            if root.has-about: AboutSections { }
+            if !root.has-about: AddressSection { }
+            if !root.has-about: NotesSection { }
+        }
+    }
+
+    if !root.two-columns: VerticalLayout {
+        alignment: start;
+        ReachSection { }
+        if root.has-about: AddressSection { }
+        DatesSection { }
+        WorkSection { }
+        if !root.has-about: AddressSection { }
+        NotesSection { }
+        if root.has-about && root.has-people: PeopleSections {
+            detail: root.detail;
+            available-width: root.available-width;
+            can-link: root.can-link;
+            unlink(section, id) => { root.unlink(section, id); }
+            open-person(id) => { root.open-person(id); }
+            link(section) => { root.link(section); }
+        }
+        if root.has-about: AboutSections { }
+    }
+
+    if !root.has-about && root.has-people: PeopleSections {
+        detail: root.detail;
+        available-width: root.available-width;
+        columns: root.wide;
+        can-link: root.can-link;
+        unlink(section, id) => { root.unlink(section, id); }
+        open-person(id) => { root.open-person(id); }
+        link(section) => { root.link(section); }
+    }
+}

@@ -4,67 +4,94 @@ import { Avatar } from "avatar.slint";
 import { Centred } from "centred.slint";
 import { SectionHeader } from "section-header.slint";
 import { ActionRow } from "field-row.slint";
+import { ReadText, RowRule } from "contact-fields.slint";
 
 component PersonRow inherits Rectangle {
     in property <LinkedPerson> person;
+    in property <bool> show-relation;
+    in property <bool> can-unlink: true;
     callback unlink();
     callback open();
 
-    height: 52px;
-
-    HorizontalLayout {
-        padding-left: Theme.gutter;
-        padding-right: 12px;
-        spacing: 12px;
-        Centred {
-            Avatar {
-                data: root.person.avatar;
-                size: 28px;
-                font-size: Theme.text-2xs;
+    VerticalLayout {
+        HorizontalLayout {
+            padding-left: Theme.gutter;
+            padding-right: 12px;
+            padding-top: 10px;
+            padding-bottom: 10px;
+            spacing: 12px;
+            Centred {
+                Avatar {
+                    data: root.person.avatar;
+                    size: 28px;
+                    font-size: Theme.text-2xs;
+                }
             }
-        }
-        Text {
-            text: root.person.name;
-            horizontal-stretch: 1;
-            color: name-touch.has-hover && root.person.id != "" ? Theme.accent : Theme.text;
-            font-size: Theme.text-sm;
-            vertical-alignment: center;
-            overflow: elide;
-            // A name with no card behind it has nothing to open.
-            name-touch := TouchArea {
-                mouse-cursor: root.person.id != "" ? pointer : default;
-                clicked => {
-                    if root.person.id != "" {
-                        root.open();
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        horizontal-stretch: 0;
+                        text: root.person.name;
+                        color: name-touch.has-hover && root.person.id != "" ? Theme.accent : Theme.text;
+                        font-size: Theme.text-sm;
+                        font-weight: Theme.weight-medium;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        // A name with no card behind it has nothing to open.
+                        name-touch := TouchArea {
+                            mouse-cursor: root.person.id != "" ? pointer : default;
+                            clicked => {
+                                if root.person.id != "" {
+                                    root.open();
+                                }
+                            }
+                        }
+                    }
+                    if root.show-relation && root.person.relation != "": Text {
+                        horizontal-stretch: 0;
+                        text: root.person.relation;
+                        color: Theme.mute;
+                        font-size: Theme.text-xs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                }
+                ReadText {
+                    value: root.person.note;
+                    text-color: Theme.mute;
+                    font-size: Theme.text-xs;
+                }
+            }
+            // Only a linked card can be unlinked; a name typed on its own stays until the card is edited.
+            if root.person.id != "" && root.can-unlink: Centred {
+                Rectangle {
+                    width: unlink-text.preferred-width + 16px;
+                    height: 24px;
+                    border-radius: Theme.radius-md;
+                    background: unlink-touch.has-hover ? Theme.danger.with-alpha(0.1) : transparent;
+                    unlink-text := Text {
+                        text: "Unlink";
+                        color: unlink-touch.has-hover ? Theme.danger : Theme.mute;
+                        font-size: Theme.text-2xs;
+                        font-weight: Theme.weight-medium;
+                    }
+                    unlink-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.unlink();
+                        }
                     }
                 }
             }
         }
-        Centred {
-        Rectangle {
-            width: unlink-text.preferred-width + 16px;
-            height: 24px;
-            border-radius: Theme.radius-md;
-            background: unlink-touch.has-hover ? Theme.danger.with-alpha(0.1) : transparent;
-            unlink-text := Text {
-                text: "Unlink";
-                color: unlink-touch.has-hover ? Theme.danger : Theme.mute;
-                font-size: Theme.text-2xs;
-            }
-            unlink-touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    root.unlink();
-                }
-            }
-        }
-        }
-    }
-
-    Rectangle {
-        y: parent.height - 1px;
-        height: 1px;
-        background: Theme.line-soft;
+        RowRule { }
     }
 }
 
@@ -72,6 +99,8 @@ component PersonRow inherits Rectangle {
 export component PersonColumn inherits VerticalLayout {
     in property <string> title;
     in property <[LinkedPerson]> people;
+    // Off for a trashed card, which can only be read.
+    in property <bool> can-link: true;
     callback unlink(string);
     callback open(string);
     callback link();
@@ -83,6 +112,8 @@ export component PersonColumn inherits VerticalLayout {
     }
     for person in root.people: PersonRow {
         person: person;
+        show-relation: root.title == "Family";
+        can-unlink: root.can-link;
         unlink => {
             root.unlink(person.id);
         }
@@ -90,7 +121,7 @@ export component PersonColumn inherits VerticalLayout {
             root.open(person.id);
         }
     }
-    ActionRow {
+    if root.can-link: ActionRow {
         icon: @image-url("../../assets/icons/link.svg");
         text: "Link a contact";
         clicked => {

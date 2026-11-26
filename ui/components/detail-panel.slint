@@ -10,10 +10,8 @@ import { Centred } from "centred.slint";
 import { FormButton } from "form-button.slint";
 import { ContactForm } from "contact-form.slint";
 import { SectionHeader } from "section-header.slint";
-import { ContactLeftColumn, ContactRightColumn } from "contact-fields.slint";
-import { ContactProfileLeft, ContactProfileRight, ContactCustomSections } from "contact-profile.slint";
+import { ContactRead } from "contact-read.slint";
 import { ContactsBridge } from "../globals/contacts.slint";
-import { PersonColumn } from "person-column.slint";
 import { ContactAttachments } from "contact-attachments.slint";
 import { NetworkMap } from "network-map.slint";
 import { HDivider, VDivider } from "divider.slint";
@@ -355,75 +353,17 @@ export component DetailPanel inherits Rectangle {
 
             // A trashed address book has only its header: no fields, links or attachments.
             if !root.detail.is-book: VerticalLayout {
-                // Explicit fractions keep the columns even whatever their content. The
-                // ScrollView's own size doesn't follow its content, so this can't loop.
-                HorizontalLayout {
-                    ContactLeftColumn {
-                        width: (root.width - 1px) / 2;
+                ContactRead {
+                    detail: root.detail;
+                    available-width: root.width;
+                    unlink(section, id) => {
+                        root.unlink(section, id);
                     }
-                    VDivider { }
-                    ContactRightColumn {
-                        horizontal-stretch: 1;
+                    open-person(id) => {
+                        root.open-person(id);
                     }
-                }
-
-                // The profile and people are detailed mode's; basic mode keeps them on the card unseen.
-                if ContactsBridge.detailed: HorizontalLayout {
-                    ContactProfileLeft {
-                        width: (root.width - 1px) / 2;
-                    }
-                    VDivider { }
-                    ContactProfileRight {
-                        horizontal-stretch: 1;
-                    }
-                }
-
-                if ContactsBridge.detailed: ContactCustomSections { }
-
-                if ContactsBridge.detailed: HorizontalLayout {
-                    PersonColumn {
-                        width: (root.width - 2px) / 3;
-                        title: "Family";
-                        people: root.detail.family;
-                        unlink(id) => {
-                            root.unlink("family", id);
-                        }
-                        open(id) => {
-                            root.open-person(id);
-                        }
-                        link => {
-                            root.link("family");
-                        }
-                    }
-                    VDivider { }
-                    PersonColumn {
-                        width: (root.width - 2px) / 3;
-                        title: "Friends";
-                        people: root.detail.friends;
-                        unlink(id) => {
-                            root.unlink("friends", id);
-                        }
-                        open(id) => {
-                            root.open-person(id);
-                        }
-                        link => {
-                            root.link("friends");
-                        }
-                    }
-                    VDivider { }
-                    PersonColumn {
-                        horizontal-stretch: 1;
-                        title: "Colleagues";
-                        people: root.detail.colleagues;
-                        unlink(id) => {
-                            root.unlink("colleagues", id);
-                        }
-                        open(id) => {
-                            root.open-person(id);
-                        }
-                        link => {
-                            root.link("colleagues");
-                        }
+                    link(section) => {
+                        root.link(section);
                     }
                 }
 

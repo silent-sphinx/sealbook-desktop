@@ -211,6 +211,7 @@ pub struct DateData {
 pub struct PetData {
     pub name: String,
     pub species: String,
+    pub note: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -221,6 +222,7 @@ pub struct RelationshipData {
     pub end: String,
     pub current: bool,
     pub period: String,
+    pub note: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -257,6 +259,9 @@ pub struct LinkedData {
     pub contact_id: Option<String>,
     pub name: String,
     pub avatar: AvatarData,
+    /// How they are related, such as "Sister"; only family shows it.
+    pub relation: String,
+    pub note: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -611,16 +616,22 @@ fn linked(
                 .contact_id
                 .as_deref()
                 .and_then(|id| contacts.iter().find(|contact| contact.id == id));
+            let relation = entry.relation.clone().unwrap_or_default();
+            let note = entry.note.clone().unwrap_or_default();
             match card {
                 Some(card) => LinkedData {
                     contact_id: Some(card.id.clone()),
                     name: card.display_name.clone(),
                     avatar: avatar(card),
+                    relation,
+                    note,
                 },
                 None => LinkedData {
                     contact_id: None,
                     name: entry.name.clone(),
                     avatar: plain_avatar(&entry.name),
+                    relation,
+                    note,
                 },
             }
         })
@@ -826,6 +837,7 @@ pub fn detail(
             .map(|pet| PetData {
                 name: pet.name.clone(),
                 species: pet.species.clone().unwrap_or_default(),
+                note: pet.note.clone().unwrap_or_default(),
             })
             .collect(),
         relationships: profile
@@ -838,6 +850,7 @@ pub fn detail(
                 end: item.end.clone().unwrap_or_default(),
                 current: item.current,
                 period: span(0, item.start.as_deref(), item.end.as_deref(), item.current).period,
+                note: item.note.clone().unwrap_or_default(),
             })
             .collect(),
         events: profile
@@ -1127,12 +1140,62 @@ pub fn build(all: &[&CoreContact], books: &[&CoreAddressBook], state: &ViewState
     }
 }
 
+/// The life events as the read view's timeline: oldest first, with the date in
+/// words. Events with no readable date keep their card order at the end.
+pub fn timeline(events: &[EventData]) -> Vec<EventData> {
+    let mut ordered: Vec<(Option<u32>, &EventData)> = events
+        .iter()
+        .map(|event| (date_order(&event.date), event))
+        .collect();
+    ordered.sort_by_key(|(key, _)| (key.is_none(), *key));
+    ordered
+        .into_iter()
+        .map(|(_, event)| EventData {
+            date: format_partial_date(&event.date),
+            ..event.clone()
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use sealbook_core::{address_book_parse, contact_parse};
     use serde_json::json;
 
     use super::*;
+
+    fn event(title: &str, date: &str) -> EventData {
+        EventData {
+            title: title.into(),
+            date: date.into(),
+            description: String::new(),
+        }
+    }
+
+    #[test]
+    fn timeline_runs_oldest_first_with_undated_events_last() {
+        let events = [
+            event("Moved", "2021-06"),
+            event("Someday", ""),
+            event("Born", "1990-03-04"),
+            event("Graduated", "2012"),
+            event("Unknown", "a while ago"),
+        ];
+        let shown: Vec<(String, String)> = timeline(&events)
+            .into_iter()
+            .map(|event| (event.title, event.date))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Born".to_string(), "4 March 1990".to_string()),
+                ("Graduated".into(), "2012".into()),
+                ("Moved".into(), "June 2021".into()),
+                ("Someday".into(), String::new()),
+                ("Unknown".into(), "a while ago".into()),
+            ]
+        );
+    }
 
     fn card(id: &str, name: &str, book: &str, extra: serde_json::Value) -> CoreContact {
         let mut payload = json!({
