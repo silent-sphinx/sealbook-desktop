@@ -28,17 +28,19 @@ component ToneBox inherits Rectangle {
 
 export component AddressBookRow inherits Rectangle {
     in property <AddressBookItem> book;
-    in property <bool> archived;
     callback clicked();
     callback edit();
 
     height: 32px;
     border-radius: Theme.radius-lg;
-    background: touch.has-hover ? Theme.hover : transparent;
+    property <bool> hovered: touch.has-hover || edit-button.hovered;
+
+    background: root.hovered ? Theme.hover : transparent;
 
     HorizontalLayout {
         padding-left: 8px;
-        padding-right: 8px;
+        // Keeps a long name clear of the pencil.
+        padding-right: root.hovered ? 32px : 8px;
         spacing: 10px;
 
         ToneBox {
@@ -48,16 +50,11 @@ export component AddressBookRow inherits Rectangle {
         Text {
             text: root.book.name;
             horizontal-stretch: 1;
-            color: root.book.selected || touch.has-hover ? Theme.text : Theme.mute;
+            color: root.book.selected || root.hovered ? Theme.text : Theme.mute;
             font-size: Theme.text-sm;
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
             overflow: elide;
-        }
-        if root.archived: Icon {
-            source: @image-url("../../assets/icons/archive.svg");
-            size: 14px;
-            tint: Theme.accent;
         }
     }
 
@@ -69,7 +66,7 @@ export component AddressBookRow inherits Rectangle {
     }
 
     edit-button := IconButton {
-        opacity: touch.has-hover || edit-button.hovered ? 1 : 0;
+        opacity: root.hovered ? 1 : 0;
         x: parent.width - self.width - 4px;
         y: (parent.height - self.height) / 2;
         icon: @image-url("../../assets/icons/pencil.svg");

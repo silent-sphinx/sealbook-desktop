@@ -134,6 +134,7 @@ export global ContactsBridge {
     // Switches one address book on or off in the list.
     callback select-book(string);
     callback show-all-books();
+    in property <bool> any-book-hidden;
     callback select-archived-contacts();
     callback select-trash();
     callback select-contact(string);

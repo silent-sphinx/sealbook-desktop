@@ -7,7 +7,6 @@ export component SidebarRow inherits Rectangle {
     in property <string> label;
     in property <int> count: -1;
     in property <bool> active;
-    in property <float> icon-rotation: 0;
     callback clicked();
 
     height: 32px;
@@ -22,7 +21,6 @@ export component SidebarRow inherits Rectangle {
         Icon {
             source: root.icon;
             tint: root.active || touch.has-hover ? Theme.text : Theme.mute;
-            rotation: root.icon-rotation * 1deg;
         }
         Text {
             text: root.label;

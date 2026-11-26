@@ -396,6 +396,7 @@ impl ContactsView {
                 .map(|row| SharedString::from(row.id.as_str()))
                 .collect::<Vec<_>>(),
         )));
+        bridge.set_any_book_hidden(snapshot.books.iter().any(|book| !book.selected));
         bridge.set_checked_count(snapshot.checked_count as i32);
         bridge.set_archived_contacts_count(snapshot.archived_count as i32);
         bridge.set_archived_contacts_active(snapshot.archived_active);
