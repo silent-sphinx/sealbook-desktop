@@ -61,8 +61,11 @@ export component AuthField inherits VerticalLayout {
                 tint: input.has-focus ? Theme.accent : Theme.faint;
             }
 
-            Rectangle {
+            viewport := Rectangle {
                 horizontal-stretch: 1;
+                // Without this, the input's own width widens the row and pushes the eye outside the field.
+                min-width: 0px;
+                clip: true;
 
                 Text {
                     width: parent.width;
@@ -76,7 +79,10 @@ export component AuthField inherits VerticalLayout {
                 }
 
                 input := TextInput {
-                    width: parent.width;
+                    // A single-line TextInput does not scroll itself, so it is shifted to keep the cursor in view.
+                    property <length> scroll;
+                    x: min(0px, max(viewport.width - self.width, self.scroll));
+                    width: max(viewport.width, self.preferred-width + self.text-cursor-width);
                     height: parent.height;
                     enabled: root.enabled;
                     input-type: root.password && !root.revealed ? InputType.password : InputType.text;
@@ -88,6 +94,10 @@ export component AuthField inherits VerticalLayout {
                     selection-foreground-color: Theme.text;
                     accepted => {
                         root.accepted();
+                    }
+                    cursor-position-changed(position) => {
+                        // Start from the visible offset, which the x binding may have clamped.
+                        self.scroll = max(-position.x, min(self.x, viewport.width - position.x - self.text-cursor-width));
                     }
                 }
             }
