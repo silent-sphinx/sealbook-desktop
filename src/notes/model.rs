@@ -478,9 +478,22 @@ pub fn build(inputs: &Inputs) -> Snapshot {
     };
 
     let ordered = tree_order(&books);
+    let parents = resolved_parents(&pairs(&books));
+    // The viewed notebook and its ancestors, whose children the sidebar lists.
+    let open: HashSet<String> = match inputs.view {
+        NotesView::Notebook(id) => ancestor_ids(&pairs(&books), id)
+            .into_iter()
+            .chain([id.clone()])
+            .collect(),
+        NotesView::Overview | NotesView::Trash => HashSet::new(),
+    };
     let mut sidebar: Vec<NotebookData> = ordered
         .iter()
-        .filter(|(id, _, _)| !archived.contains(id))
+        .filter(|(id, _, depth)| {
+            let revealed = *depth == 0
+                || matches!(parents.get(id), Some(Some(parent)) if open.contains(parent));
+            revealed && !archived.contains(id)
+        })
         .map(|(id, _, depth)| data(id, *depth))
         .collect();
     // The default notebook exists for every account, written or not.
@@ -569,7 +582,6 @@ pub fn build(inputs: &Inputs) -> Snapshot {
                     (above, name)
                 })
                 .collect();
-            let parents = resolved_parents(&pairs(&books));
             snapshot.covers = ordered
                 .iter()
                 .filter(|(child, _, _)| {
@@ -778,6 +790,33 @@ mod tests {
         assert_eq!(titles(&page.rows), ["in b"]);
         assert_eq!(ids(&page.covers), ["c"]);
         assert_eq!(page.crumbs, [("a".to_string(), "a".to_string())]);
+    }
+
+    #[test]
+    fn the_sidebar_opens_only_the_path_to_the_viewed_notebook() {
+        let books = [
+            book("a", None, false, false),
+            book("b", Some("a"), false, false),
+            book("c", Some("b"), false, false),
+            book("d", Some("a"), false, false),
+            book("e", None, false, false),
+            book("f", Some("e"), false, false),
+        ];
+        let shown = |view| {
+            let page = snapshot(&[], &books, view, "");
+            ids(&page.notebooks)
+                .into_iter()
+                .filter(|id| *id != default_notebook_id())
+                .map(String::from)
+                .collect::<Vec<_>>()
+        };
+        let viewing = |id: &str| shown(NotesView::Notebook(id.into()));
+        assert_eq!(shown(NotesView::Overview), ["a", "e"]);
+        assert_eq!(shown(NotesView::Trash), ["a", "e"]);
+        assert_eq!(viewing("a"), ["a", "b", "d", "e"]);
+        assert_eq!(viewing("b"), ["a", "b", "c", "d", "e"]);
+        assert_eq!(viewing("c"), ["a", "b", "c", "d", "e"]);
+        assert_eq!(viewing("e"), ["a", "e", "f"]);
     }
 
     #[test]
