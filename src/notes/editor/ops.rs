@@ -2,17 +2,20 @@
 
 use std::time::Instant;
 
-use sealbook_core::markdown::{self, Table, TableCell, TableLayout};
+use sealbook_core::markdown::{self, Align, TableFill};
 
 use super::doc::{self, Block, BlockKind, Ids, Item};
 use super::history::History;
 use super::marks::{self, boundary, Mark};
 use super::rules::{self, Command, Entry, Shape};
+use super::table::{Area, Grid, Spot};
 
 /// The block being typed in. Offsets are UTF-8 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Focus {
     pub block: u64,
+    /// The cell, when the block is a table.
+    pub cell: Option<Spot>,
     pub caret: usize,
     /// The other end of the selection, equal to `caret` with nothing selected.
     pub anchor: usize,
@@ -22,6 +25,7 @@ impl Focus {
     fn at(block: u64, caret: usize) -> Self {
         Self {
             block,
+            cell: None,
             caret,
             anchor: caret,
         }
@@ -57,6 +61,31 @@ pub enum Press {
     Escape,
 }
 
+/// A button on the table toolbar. All but `Delete` act on the selected cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TableAction {
+    InsertRow,
+    DeleteRow,
+    InsertColumn,
+    DeleteColumn,
+    Merge,
+    Split,
+    Fill(Option<TableFill>),
+    Height(Option<u32>),
+    Align(Option<Align>),
+    Delete,
+}
+
+/// What the toolbar offers for the selected cells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TableState {
+    pub area: Area,
+    pub can_delete_row: bool,
+    pub can_delete_column: bool,
+    pub can_merge: bool,
+    pub can_split: bool,
+}
+
 #[derive(Clone, Debug)]
 struct Snapshot {
     blocks: Vec<Block>,
@@ -76,30 +105,13 @@ pub struct NoteEditor {
     blocks: Vec<Block>,
     ids: Ids,
     focus: Option<Focus>,
+    /// The far corner of a selection of cells, from the one being typed in.
+    reach: Option<Spot>,
     /// Goes up whenever the editor itself changes the focused text or caret, so
     /// the screen knows to load them into a fresh input.
     generation: u32,
     history: History<Snapshot>,
     slash: Option<Slash>,
-}
-
-fn empty_cell() -> TableCell {
-    TableCell {
-        children: Vec::new(),
-        raw: String::new(),
-        span: 1,
-    }
-}
-
-/// Three columns, a header and two rows.
-fn new_table() -> Table {
-    let row = || vec![empty_cell(), empty_cell(), empty_cell()];
-    Table {
-        align: vec![None; 3],
-        header: row(),
-        rows: vec![row(), row()],
-        layout: TableLayout::default(),
-    }
 }
 
 fn shared_quotes(a: &[u64], b: &[u64]) -> Vec<u64> {
@@ -124,6 +136,7 @@ impl NoteEditor {
     pub fn reload(&mut self, body: &str) {
         self.blocks = doc::load(body, &mut self.ids);
         self.focus = None;
+        self.reach = None;
         self.slash = None;
         self.history = History::default();
         self.generation += 1;
@@ -168,13 +181,22 @@ impl NoteEditor {
     fn restore(&mut self, snapshot: Snapshot) {
         self.blocks = snapshot.blocks;
         self.focus = snapshot.focus;
+        self.reach = None;
         self.slash = None;
         self.generation += 1;
     }
 
     fn place(&mut self, id: u64, caret: usize) {
         self.focus = Some(Focus::at(id, caret));
+        self.reach = None;
         self.generation += 1;
+    }
+
+    fn place_cell(&mut self, id: u64, cell: Spot, caret: usize) {
+        self.place(id, caret);
+        if let Some(focus) = &mut self.focus {
+            focus.cell = Some(cell);
+        }
     }
 
     /// Respells a block's inline markdown the way it will be stored.
@@ -186,9 +208,25 @@ impl NoteEditor {
         }
     }
 
+    /// As [`Self::settle_text`], for whatever was being typed in.
+    fn settle(&mut self, focus: Focus) {
+        let Some(spot) = focus.cell else {
+            self.settle_text(focus.block);
+            return;
+        };
+        let Some(index) = self.index(focus.block) else {
+            return;
+        };
+        if let BlockKind::Table(grid) = &mut self.blocks[index].kind {
+            if let Some(cell) = grid.cell_mut(spot) {
+                cell.text = doc::to_source(&cell.inline());
+            }
+        }
+    }
+
     fn move_focus(&mut self, id: u64, caret: usize) {
         if let Some(old) = self.focus.filter(|old| old.block != id) {
-            self.settle_text(old.block);
+            self.settle(old);
             self.slash = None;
         }
         let length = self.index(id).map_or(0, |i| self.blocks[i].text.len());
@@ -207,10 +245,163 @@ impl NoteEditor {
 
     pub fn blur(&mut self) {
         if let Some(focus) = self.focus.take() {
-            self.settle_text(focus.block);
+            self.settle(focus);
+            self.reach = None;
             self.slash = None;
             self.generation += 1;
         }
+    }
+
+    /// Puts the caret in a table's cell. With `extend`, the cells from the one
+    /// being typed in to this one are selected instead.
+    pub fn focus_cell(&mut self, id: u64, spot: Spot, extend: bool) {
+        let Some(end) = self.grid(id).and_then(|grid| grid.cell(spot)) else {
+            return;
+        };
+        let end = end.text.len();
+        let focused = self.focus.filter(|focus| focus.block == id);
+        if extend && focused.is_some_and(|focus| focus.cell.is_some()) {
+            self.reach = Some(spot);
+            return;
+        }
+        if focused.is_some_and(|focus| focus.cell == Some(spot)) {
+            self.reach = None;
+            return;
+        }
+        self.move_cell(id, spot, end);
+    }
+
+    fn move_cell(&mut self, id: u64, spot: Spot, caret: usize) {
+        if let Some(old) = self.focus {
+            self.settle(old);
+        }
+        self.slash = None;
+        // Typing in the next cell is a step of its own.
+        self.history.pause();
+        let length = self
+            .grid(id)
+            .and_then(|grid| grid.cell(spot))
+            .map_or(0, |cell| cell.text.len());
+        self.place_cell(id, spot, caret.min(length));
+    }
+
+    /// Moves to a cell, with the caret at its end.
+    fn enter_cell(&mut self, id: u64, spot: Spot) {
+        self.move_cell(id, spot, usize::MAX);
+    }
+
+    fn grid(&self, id: u64) -> Option<&Grid> {
+        match &self.blocks[self.index(id)?].kind {
+            BlockKind::Table(grid) => Some(grid),
+            _ => None,
+        }
+    }
+
+    /// The cells selected in the table being typed in.
+    pub fn cell_area(&self) -> Option<Area> {
+        let focus = self.focus?;
+        let spot = focus.cell?;
+        self.grid(focus.block)?
+            .area(spot, self.reach.unwrap_or(spot))
+    }
+
+    pub fn table_state(&self) -> Option<TableState> {
+        let area = self.cell_area()?;
+        let grid = self.grid(self.focus?.block)?;
+        Some(TableState {
+            area,
+            can_delete_row: area.bottom - area.top < grid.rows(),
+            can_delete_column: area.right - area.left < grid.columns(),
+            can_merge: grid.cells_in(area).count() > 1,
+            can_split: grid
+                .cells_in(area)
+                .any(|cell| cell.rows > 1 || cell.columns > 1),
+        })
+    }
+
+    pub fn table_action(&mut self, action: TableAction) {
+        let (Some(state), Some(focus)) = (self.table_state(), self.focus) else {
+            return;
+        };
+        let (Some(index), Some(spot)) = (self.index(focus.block), focus.cell) else {
+            return;
+        };
+        if action == TableAction::Delete {
+            self.remove_block(focus.block);
+            return;
+        }
+        let area = state.area;
+        let refused = match action {
+            TableAction::DeleteRow => !state.can_delete_row,
+            TableAction::DeleteColumn => !state.can_delete_column,
+            TableAction::Merge => !state.can_merge,
+            TableAction::Split => !state.can_split,
+            _ => false,
+        };
+        if refused {
+            return;
+        }
+        self.record();
+        let BlockKind::Table(grid) = &mut self.blocks[index].kind else {
+            return;
+        };
+        // Where the caret goes when the cells themselves change.
+        let next = match action {
+            TableAction::InsertRow => {
+                grid.insert_row(area.bottom);
+                Some(spot)
+            }
+            TableAction::InsertColumn => {
+                grid.insert_column(area.right);
+                Some(spot)
+            }
+            TableAction::DeleteRow => {
+                grid.delete_rows(area.top, area.bottom);
+                grid.at(area.top.min(grid.rows() - 1), area.left)
+                    .map(|cell| cell.spot())
+            }
+            TableAction::DeleteColumn => {
+                grid.delete_columns(area.left, area.right);
+                grid.at(area.top, area.left.min(grid.columns() - 1))
+                    .map(|cell| cell.spot())
+            }
+            TableAction::Merge => grid.merge(area),
+            TableAction::Split => {
+                let merged: Vec<Spot> = grid.cells_in(area).map(|cell| cell.spot()).collect();
+                for each in merged {
+                    grid.split(each);
+                }
+                Some(spot)
+            }
+            TableAction::Fill(fill) => {
+                grid.set_fill(area, fill);
+                None
+            }
+            TableAction::Height(height) => {
+                grid.set_height(area, height);
+                None
+            }
+            TableAction::Align(align) => {
+                grid.set_align(area, align);
+                None
+            }
+            TableAction::Delete => None,
+        };
+        let Some(next) = next else {
+            // The menu took the keyboard, so the input is made again. The
+            // selection stays, for a second choice.
+            self.generation += 1;
+            return;
+        };
+        // A merged cell holds new text; otherwise the caret's cell reads as before.
+        let keeps_caret = next == spot && action != TableAction::Merge;
+        let end = self.blocks[index].field(Some(next)).len();
+        let caret = if keeps_caret {
+            focus.caret.min(end)
+        } else {
+            end
+        };
+        self.place_cell(focus.block, next, caret);
     }
 
     /// The caret moved without the text changing.
@@ -243,10 +434,13 @@ impl NoteEditor {
         if let Some(id) = self
             .blocks
             .iter()
-            .find(|block| block.kind.is_text())
+            .find(|block| takes_caret(block))
             .map(|block| block.id)
         {
-            self.focus_block(id, Some(0));
+            match self.grid(id).map(Grid::first) {
+                Some(first) => self.move_cell(id, first, 0),
+                None => self.focus_block(id, Some(0)),
+            }
         } else {
             self.focus_end();
         }
@@ -255,21 +449,37 @@ impl NoteEditor {
     /// The input's text changed. `caret` is where it now is.
     pub fn typed(&mut self, id: u64, text: &str, caret: usize, now: Instant) {
         let Some(index) = self.index(id) else { return };
-        if !self.blocks[index].kind.is_text() || self.blocks[index].text == text {
+        let cell = self
+            .focus
+            .filter(|focus| focus.block == id)
+            .and_then(|focus| focus.cell);
+        let block = &self.blocks[index];
+        if (cell.is_none() && !block.kind.is_text()) || block.field(cell) == text {
             return;
         }
-        let old = std::mem::take(&mut self.blocks[index].text);
+        let old = block.field(cell).to_string();
         let caret = boundary(text, caret);
         let (from, inserted) = inserted_text(&old, text, caret);
-        let before = || {
-            let mut snapshot = self.snapshot();
-            snapshot.blocks[index].text = old.clone();
-            snapshot
-        };
-        let snapshot = before();
-        self.history.record_typing(id, now, || snapshot);
-        self.blocks[index].text = text.to_string();
-        self.focus = Some(Focus::at(id, caret));
+        let mut before = self.snapshot();
+        before.blocks[index].set_field(cell, old.clone());
+        self.history.record_typing(id, now, || before);
+        self.blocks[index].set_field(cell, text.to_string());
+        self.focus = Some(Focus {
+            cell,
+            ..Focus::at(id, caret)
+        });
+        self.reach = None;
+        if cell.is_some() {
+            // A cell is one line of markdown.
+            if text.contains('\n') {
+                let line = text.replace("\r\n", " ").replace('\n', " ");
+                let end = line.len();
+                self.blocks[index].set_field(cell, line);
+                self.selected(end.min(caret), end.min(caret));
+                self.generation += 1;
+            }
+            return;
+        }
 
         // Only a paste can bring a newline in along with anything else.
         if self.blocks[index].kind.is_prose() && inserted.len() > 1 && inserted.contains('\n') {
@@ -411,6 +621,10 @@ impl NoteEditor {
             return true;
         }
         let collapsed = caret == anchor;
+        if let Some(spot) = self.focus.and_then(|focus| focus.cell) {
+            let length = self.blocks[index].field(Some(spot)).len();
+            return self.press_cell(index, spot, press, (collapsed, caret, length));
+        }
         let length = self.blocks[index].text.len();
         match press {
             Press::Enter { shift, command } => self.enter(index, shift, command),
@@ -427,6 +641,97 @@ impl NoteEditor {
                 true
             }
             Press::Backspace | Press::Delete | Press::Undo | Press::Redo => false,
+        }
+    }
+
+    fn press_cell(
+        &mut self,
+        index: usize,
+        spot: Spot,
+        press: Press,
+        (collapsed, caret, length): (bool, usize, usize),
+    ) -> bool {
+        let id = self.blocks[index].id;
+        let BlockKind::Table(grid) = &self.blocks[index].kind else {
+            return false;
+        };
+        let (above, below) = (grid.above(spot), grid.below(spot));
+        let (rows, next, previous) = (
+            grid.rows(),
+            grid.neighbour(spot, true),
+            grid.neighbour(spot, false),
+        );
+        match press {
+            // A cell is one line.
+            Press::Enter {
+                shift: true,
+                command: false,
+            } => true,
+            Press::Enter { command: true, .. } => {
+                self.record();
+                self.open_below(index, String::new());
+                true
+            }
+            Press::Enter { .. } => {
+                match below {
+                    Some(below) => self.enter_cell(id, below),
+                    None => self.leave_table(index),
+                }
+                true
+            }
+            Press::Tab { shift: false } => {
+                match next {
+                    Some(next) => self.enter_cell(id, next),
+                    // Tab from the last cell carries on into a new row.
+                    None => {
+                        self.record();
+                        if let BlockKind::Table(grid) = &mut self.blocks[index].kind {
+                            grid.insert_row(rows);
+                        }
+                        self.enter_cell(id, (rows, 0));
+                    }
+                }
+                true
+            }
+            Press::Tab { shift: true } => {
+                if let Some(previous) = previous {
+                    self.enter_cell(id, previous);
+                }
+                true
+            }
+            Press::Up => match above {
+                Some(above) => {
+                    self.enter_cell(id, above);
+                    true
+                }
+                None => self.step(index, false),
+            },
+            Press::Down => {
+                match below {
+                    Some(below) => self.enter_cell(id, below),
+                    None => self.leave_table(index),
+                }
+                true
+            }
+            // Nothing joins across cells.
+            Press::Backspace => collapsed && caret == 0,
+            Press::Delete => collapsed && caret == length,
+            Press::MoveUp => self.shift_block(id, false),
+            Press::MoveDown => self.shift_block(id, true),
+            Press::Mark(mark) => self.mark(index, mark),
+            Press::Escape => {
+                self.blur();
+                true
+            }
+            Press::Undo | Press::Redo => false,
+        }
+    }
+
+    /// On from a table's last row: to what follows it, or to a new paragraph.
+    fn leave_table(&mut self, index: usize) {
+        if !self.step(index, true) {
+            self.record();
+            self.open_below(index, String::new());
         }
     }
 
@@ -615,10 +920,13 @@ impl NoteEditor {
                     self.record();
                     self.blocks.remove(index);
                     self.focus = None;
-                    if previous.kind.is_text() {
-                        self.place(previous.id, previous.text.len());
-                    } else {
-                        self.generation += 1;
+                    match &previous.kind {
+                        BlockKind::Table(grid) => {
+                            let last = grid.last();
+                            let end = previous.field(Some(last)).len();
+                            self.place_cell(previous.id, last, end);
+                        }
+                        _ => self.place(previous.id, previous.text.len()),
                     }
                 }
             }
@@ -665,12 +973,22 @@ impl NoteEditor {
         } else {
             Box::new(self.blocks[..index].iter().rev())
         };
-        let found = candidates
-            .find(|block| block.kind.is_text())
-            .map(|block| (block.id, if down { 0 } else { block.text.len() }));
+        let found = candidates.find(|block| takes_caret(block)).map(|block| {
+            let cell = match &block.kind {
+                BlockKind::Table(grid) if down => Some(grid.first()),
+                BlockKind::Table(grid) => Some(grid.last_row_start()),
+                _ => None,
+            };
+            let caret = if down { 0 } else { block.field(cell).len() };
+            (block.id, cell, caret)
+        });
         drop(candidates);
         match found {
-            Some((id, caret)) => {
+            Some((id, Some(cell), caret)) => {
+                self.move_cell(id, cell, caret);
+                true
+            }
+            Some((id, None, caret)) => {
                 self.move_focus(id, caret);
                 true
             }
@@ -784,17 +1102,17 @@ impl NoteEditor {
         let Some(focus) = self.focus else {
             return false;
         };
-        if !self.blocks[index].kind.is_prose() {
+        if focus.cell.is_none() && !self.blocks[index].kind.is_prose() {
             return true;
         }
         self.record();
         let (from, to) = focus.range();
-        let (text, from, to) = marks::toggle(&self.blocks[index].text, from, to, mark);
-        self.blocks[index].text = text;
+        let (text, from, to) = marks::toggle(self.blocks[index].field(focus.cell), from, to, mark);
+        self.blocks[index].set_field(focus.cell, text);
         self.focus = Some(Focus {
-            block: focus.block,
             caret: to,
             anchor: from,
+            ..focus
         });
         self.generation += 1;
         true
@@ -806,7 +1124,7 @@ impl NoteEditor {
             return String::new();
         };
         self.focused_index()
-            .and_then(|index| marks::link_at(&self.blocks[index].text, focus.caret))
+            .and_then(|index| marks::link_at(self.blocks[index].field(focus.cell), focus.caret))
             .map(|(_, _, target)| target.to_string())
             .unwrap_or_default()
     }
@@ -817,14 +1135,18 @@ impl NoteEditor {
         let Some(index) = self.index(focus.block) else {
             return;
         };
-        if !self.blocks[index].kind.is_prose() {
+        if focus.cell.is_none() && !self.blocks[index].kind.is_prose() {
             return;
         }
         self.record();
         let (from, to) = focus.range();
-        let (text, _, caret) = marks::set_link(&self.blocks[index].text, from, to, href);
-        self.blocks[index].text = text;
-        self.place(focus.block, caret);
+        let (text, _, caret) =
+            marks::set_link(self.blocks[index].field(focus.cell), from, to, href);
+        self.blocks[index].set_field(focus.cell, text);
+        match focus.cell {
+            Some(cell) => self.place_cell(focus.block, cell, caret),
+            None => self.place(focus.block, caret),
+        }
     }
 
     /// Puts quotes and list depths back in order after blocks have moved.
@@ -970,12 +1292,12 @@ impl NoteEditor {
 
     /// Puts a block that takes no text at `index`: in place of an empty
     /// paragraph there, otherwise after it. The caret goes below.
-    fn insert_standalone(&mut self, index: usize, kind: BlockKind) {
+    fn insert_standalone(&mut self, index: usize, kind: BlockKind) -> u64 {
         let current = &self.blocks[index];
         let quotes = current.quotes.clone();
         let replace = current.kind == BlockKind::Paragraph && current.is_empty();
-        let id = self.ids.next();
-        let mut block = Block::new(id, kind, String::new());
+        let inserted = self.ids.next();
+        let mut block = Block::new(inserted, kind, String::new());
         block.quotes = quotes.clone();
         let at = if replace {
             self.blocks[index] = block;
@@ -999,6 +1321,7 @@ impl NoteEditor {
         });
         self.normalise();
         self.place(next, 0);
+        inserted
     }
 
     fn follow_slash(&mut self, id: u64, opened: bool, caret: usize) {
@@ -1129,7 +1452,9 @@ impl NoteEditor {
                 None
             }
             Command::Table => {
-                self.insert_standalone(index, BlockKind::Table(new_table()));
+                // Three columns, a header and two rows.
+                let table = self.insert_standalone(index, BlockKind::Table(Grid::new(3, 3)));
+                self.place_cell(table, (0, 0), 0);
                 return;
             }
             Command::Rule => {
@@ -1151,6 +1476,10 @@ impl NoteEditor {
         let caret = caret.min(self.index(id).map_or(0, |i| self.blocks[i].text.len()));
         self.place(id, caret);
     }
+}
+
+fn takes_caret(block: &Block) -> bool {
+    block.kind.is_text() || matches!(block.kind, BlockKind::Table(_))
 }
 
 /// What a keystroke or paste added: where it starts, and the text. The caret

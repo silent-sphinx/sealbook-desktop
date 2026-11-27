@@ -14,7 +14,7 @@ use super::render::{self, Cell, DisplayBlock, Kind};
 use crate::app::keyed_model::{sync_rows, KeyedModel};
 use crate::{
     AppWindow, MenuItem, NoteBlock, NoteBlockKind, NoteCell, NoteCommand, NoteCrumb, NoteRow,
-    NoteTableRow, NoteTrashRow, NotebookItem, NotesBridge,
+    NoteTrashRow, NotebookItem, NotesBridge,
 };
 
 /// A note photo as far as it has loaded.
@@ -36,6 +36,9 @@ pub struct NotesViewModels {
     blocks: KeyedModel<NoteBlock, (i32, i32, i32)>,
     /// Highlighted code, since every keystroke redraws the rows.
     painted: RefCell<HashMap<(String, String, bool), String>>,
+    /// Each table's cells, by block id. A table keeps its model so that typing
+    /// updates the cell's row and the input in it survives.
+    tables: RefCell<HashMap<i32, std::rc::Rc<VecModel<NoteCell>>>>,
     commands: std::rc::Rc<VecModel<NoteCommand>>,
 }
 
@@ -77,8 +80,16 @@ fn styled(markup: &str) -> StyledText {
 
 fn cell(cell: &Cell) -> NoteCell {
     NoteCell {
-        text: styled(&cell.markup),
-        span: cell.span as i32,
+        // An empty cell still needs a line's height, to be seen and clicked.
+        text: styled(if cell.markup.is_empty() {
+            "&#32;"
+        } else {
+            &cell.markup
+        }),
+        row: cell.row as i32,
+        column: cell.column as i32,
+        rowspan: cell.rows as i32,
+        colspan: cell.columns as i32,
         align: match cell.align {
             Some(Align::Center) => 1,
             Some(Align::Right) => 2,
@@ -86,23 +97,34 @@ fn cell(cell: &Cell) -> NoteCell {
         },
         filled: cell.fill.is_some(),
         fill: cell.fill.map(fill_colour).unwrap_or_default(),
+        height: cell.height.unwrap_or(0) as f32,
+        ..Default::default()
     }
 }
 
-/// A block with no table gets the default model, which compares equal to
-/// itself, so a sync does not redraw every block.
-fn table_rows(block: &DisplayBlock) -> ModelRc<NoteTableRow> {
-    if block.rows.is_empty() {
-        return ModelRc::default();
+/// Marks the cells the editor has selected, and loads the one being typed in.
+fn edit_cells(
+    cells: &mut [NoteCell],
+    editor: &NoteEditor,
+    source: &crate::notes::editor::doc::Block,
+) {
+    let (Some(focus), BlockKind::Table(grid)) = (editor.focus(), &source.kind) else {
+        return;
+    };
+    let Some(typing) = focus.cell.filter(|_| focus.block == source.id) else {
+        return;
+    };
+    let area = editor.cell_area();
+    let several = area.is_some_and(|area| grid.cells_in(area).count() > 1);
+    for (cell, each) in cells.iter_mut().zip(grid.cells()) {
+        cell.selected = several && area.is_some_and(|area| area.holds(each));
+        if each.spot() == typing {
+            cell.editing = true;
+            cell.source = each.text.as_str().into();
+            cell.caret = focus.caret as i32;
+            cell.anchor = focus.anchor as i32;
+        }
     }
-    let rows: Vec<NoteTableRow> = block
-        .rows
-        .iter()
-        .map(|cells| NoteTableRow {
-            cells: ModelRc::new(VecModel::from(cells.iter().map(cell).collect::<Vec<_>>())),
-        })
-        .collect();
-    ModelRc::new(VecModel::from(rows))
 }
 
 fn block(block: &DisplayBlock, photos: &HashMap<String, Photo>, code: Option<&str>) -> NoteBlock {
@@ -133,7 +155,6 @@ fn block(block: &DisplayBlock, photos: &HashMap<String, Photo>, code: Option<&st
         photo_id: block.photo_id.as_str().into(),
         alt: block.alt.as_str().into(),
         columns: block.columns as i32,
-        rows: table_rows(block),
         ..Default::default()
     }
 }
@@ -170,6 +191,7 @@ impl NotesViewModels {
             trash: KeyedModel::new(|item| item.id.clone()),
             blocks: KeyedModel::new(row_key),
             painted: Default::default(),
+            tables: Default::default(),
             commands: Default::default(),
         };
         let bridge = ui.global::<NotesBridge>();
@@ -273,15 +295,29 @@ impl NotesViewModels {
         block(block_, photos, self.painted(block_, dark).as_deref())
     }
 
+    fn cells(&self, id: i32, cells: Vec<NoteCell>) -> ModelRc<NoteCell> {
+        let mut tables = self.tables.borrow_mut();
+        let model = tables.entry(id).or_default();
+        sync_rows(model, cells);
+        ModelRc::from(model.clone())
+    }
+
     /// A note that can only be read.
     pub fn show_body(&self, blocks: &[DisplayBlock], photos: &HashMap<String, Photo>, dark: bool) {
         self.blocks.apply(
             blocks
                 .iter()
                 .enumerate()
-                .map(|(index, each)| NoteBlock {
-                    id: index as i32,
-                    ..self.drawn(each, photos, dark)
+                .map(|(index, each)| {
+                    let id = index as i32;
+                    let mut row = NoteBlock {
+                        id,
+                        ..self.drawn(each, photos, dark)
+                    };
+                    if each.kind == Kind::Table {
+                        row.cells = self.cells(id, each.cells.iter().map(cell).collect());
+                    }
+                    row
                 })
                 .collect(),
         );
@@ -304,7 +340,7 @@ impl NotesViewModels {
         for (index, source) in blocks.iter().enumerate() {
             let id = source.id as i32;
             let focused = focus.filter(|focus| focus.block == source.id);
-            let pieces = match focused {
+            let pieces = match focused.filter(|focus| focus.cell.is_none()) {
                 Some(_) => vec![render::editing_shape(blocks, index)],
                 None => render::editor_pieces(blocks, index),
             };
@@ -323,6 +359,11 @@ impl NotesViewModels {
                 if shape.kind == Kind::Code {
                     row.marker = shape.language.as_str().into();
                 }
+                if shape.kind == Kind::Table {
+                    let mut cells: Vec<NoteCell> = shape.cells.iter().map(cell).collect();
+                    edit_cells(&mut cells, editor, source);
+                    row.cells = self.cells(id, cells);
+                }
                 if untouched {
                     row.placeholder = PLACEHOLDER.into();
                 }
@@ -340,6 +381,12 @@ impl NotesViewModels {
             }
         }
         self.blocks.apply(rows);
+        let bridge = ui.global::<NotesBridge>();
+        let table = editor.table_state();
+        bridge.set_table_can_delete_row(table.is_some_and(|t| t.can_delete_row));
+        bridge.set_table_can_delete_column(table.is_some_and(|t| t.can_delete_column));
+        bridge.set_table_can_merge(table.is_some_and(|t| t.can_merge));
+        bridge.set_table_can_split(table.is_some_and(|t| t.can_split));
 
         let (entries, chosen) = editor.slash_menu().unwrap_or_default();
         sync_rows(
@@ -359,5 +406,6 @@ impl NotesViewModels {
         self.blocks.apply(Vec::new());
         self.commands.set_vec(Vec::new());
         self.painted.borrow_mut().clear();
+        self.tables.borrow_mut().clear();
     }
 }

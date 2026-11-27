@@ -53,6 +53,11 @@ impl<T> History<T> {
         self.redo.clear();
     }
 
+    /// Ends a run of typing, so what comes next is a step of its own.
+    pub fn pause(&mut self) {
+        self.typing = None;
+    }
+
     pub fn undo(&mut self, current: T) -> Option<T> {
         let previous = self.undo.pop()?;
         self.typing = None;

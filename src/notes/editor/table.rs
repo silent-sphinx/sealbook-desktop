@@ -1,0 +1,523 @@
+//! A table as a grid in which every position belongs to exactly one cell, so
+//! that rows and columns can be added, removed and merged. Core's table keeps
+//! cells as the markdown spells them, placeholders included; this converts both
+//! ways.
+
+use std::collections::{HashMap, HashSet};
+
+use sealbook_core::markdown::{Align, Inline, Table, TableCell, TableFill, TableLayout};
+
+use super::doc;
+
+/// The tallest row core keeps.
+const MAX_HEIGHT: u32 = 2000;
+
+/// A cell's top left corner, as (row, column). The header is row 0.
+pub type Spot = (usize, usize);
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Cell {
+    pub row: usize,
+    pub column: usize,
+    pub rows: usize,
+    pub columns: usize,
+    /// Inline markdown.
+    pub text: String,
+    pub fill: Option<TableFill>,
+    /// As for a block: the loaded tree stands while the text is untouched.
+    loaded: Option<(String, Vec<Inline>)>,
+}
+
+impl Cell {
+    fn empty(row: usize, column: usize) -> Self {
+        Self {
+            row,
+            column,
+            rows: 1,
+            columns: 1,
+            text: String::new(),
+            fill: None,
+            loaded: None,
+        }
+    }
+
+    pub fn spot(&self) -> Spot {
+        (self.row, self.column)
+    }
+
+    pub fn inline(&self) -> Vec<Inline> {
+        match &self.loaded {
+            Some((text, tree)) if *text == self.text => tree.clone(),
+            _ => doc::parse_source(&self.text),
+        }
+    }
+
+    fn covers(&self, row: usize, column: usize) -> bool {
+        (self.row..self.row + self.rows).contains(&row)
+            && (self.column..self.column + self.columns).contains(&column)
+    }
+}
+
+/// Rows `top..bottom` by columns `left..right`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Area {
+    pub top: usize,
+    pub left: usize,
+    pub bottom: usize,
+    pub right: usize,
+}
+
+impl Area {
+    pub fn holds(&self, cell: &Cell) -> bool {
+        cell.row >= self.top
+            && cell.row < self.bottom
+            && cell.column >= self.left
+            && cell.column < self.right
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Grid {
+    /// One entry per column.
+    align: Vec<Option<Align>>,
+    /// One entry per row.
+    heights: Vec<Option<u32>>,
+    /// In reading order.
+    cells: Vec<Cell>,
+    /// The table as loaded, and the grid it made. An untouched table is
+    /// written from this, as even a span the grid had to trim stays as it was.
+    loaded: Option<Box<(Table, Grid)>>,
+}
+
+impl Grid {
+    pub fn new(columns: usize, rows: usize) -> Self {
+        let (columns, rows) = (columns.max(1), rows.max(1));
+        Self {
+            loaded: None,
+            align: vec![None; columns],
+            heights: vec![None; rows],
+            cells: (0..rows)
+                .flat_map(|row| (0..columns).map(move |column| Cell::empty(row, column)))
+                .collect(),
+        }
+    }
+
+    pub fn from_table(table: &Table) -> Self {
+        let spelled: Vec<&[TableCell]> = std::iter::once(table.header.as_slice())
+            .chain(table.rows.iter().map(Vec::as_slice))
+            .collect();
+        let rows = spelled.len();
+        let columns = table.align.len().max(1);
+
+        // A position a rowspan reaches is spelled as a placeholder, which is no
+        // cell. This follows core's serialiser, so an untouched table is
+        // written back as it would have been.
+        let mut placeholders = HashSet::new();
+        let mut kept = Vec::new();
+        for (row, cells) in spelled.iter().enumerate() {
+            let mut column = 0;
+            let mut real = Vec::new();
+            for cell in *cells {
+                let at = (row as u32, column as u32);
+                let rowspan = table.layout.rowspans.get(&at).map_or(1, |n| *n as usize);
+                let span = cell.span.max(1) as usize;
+                if !placeholders.contains(&(row, column)) {
+                    real.push((cell, column, rowspan));
+                }
+                for below in 1..rowspan.min(rows) {
+                    for across in 0..span {
+                        placeholders.insert((row + below, column + across));
+                    }
+                }
+                column += span;
+            }
+            kept.push(real);
+        }
+
+        let mut taken: HashMap<Spot, ()> = HashMap::new();
+        let mut out = Vec::new();
+        for (row, cells) in kept.into_iter().enumerate() {
+            let mut column = 0;
+            for (cell, spelled_column, rowspan) in cells {
+                while taken.contains_key(&(row, column)) {
+                    column += 1;
+                }
+                if column >= columns {
+                    break;
+                }
+                let span = cell.span.max(1) as usize;
+                let width = (column..columns.min(column + span))
+                    .take_while(|each| !taken.contains_key(&(row, *each)))
+                    .count();
+                let height = (row..rows.min(row + rowspan.max(1)))
+                    .take_while(|r| (column..column + width).all(|c| !taken.contains_key(&(*r, c))))
+                    .count();
+                for r in row..row + height {
+                    for c in column..column + width {
+                        taken.insert((r, c), ());
+                    }
+                }
+                let text = doc::to_source(&cell.children);
+                out.push(Cell {
+                    row,
+                    column,
+                    rows: height,
+                    columns: width,
+                    loaded: Some((text.clone(), cell.children.clone())),
+                    text,
+                    fill: table
+                        .layout
+                        .fills
+                        .get(&(row as u32, spelled_column as u32))
+                        .copied(),
+                });
+                column += span;
+            }
+        }
+
+        let mut grid = Self {
+            align: (0..columns)
+                .map(|column| table.align.get(column).copied().flatten())
+                .collect(),
+            heights: (0..rows)
+                .map(|row| table.layout.heights.get(&(row as u32)).copied())
+                .collect(),
+            cells: out,
+            loaded: None,
+        };
+        grid.fill_gaps();
+        let as_loaded = grid.clone();
+        grid.loaded = Some(Box::new((table.clone(), as_loaded)));
+        grid
+    }
+
+    pub fn to_table(&self) -> Table {
+        if let Some(loaded) = &self.loaded {
+            let (table, was) = &**loaded;
+            if (&was.align, &was.heights, &was.cells) == (&self.align, &self.heights, &self.cells) {
+                return table.clone();
+            }
+        }
+        self.spell()
+    }
+
+    fn spell(&self) -> Table {
+        let mut rows: Vec<Vec<TableCell>> = Vec::with_capacity(self.rows());
+        for row in 0..self.rows() {
+            let mut spelled = Vec::new();
+            let mut column = 0;
+            while column < self.columns() {
+                match self.cells.iter().find(|cell| cell.spot() == (row, column)) {
+                    Some(cell) => {
+                        spelled.push(TableCell {
+                            children: cell.inline(),
+                            raw: cell.text.clone(),
+                            span: cell.columns as u32,
+                        });
+                        column += cell.columns;
+                    }
+                    None => {
+                        spelled.push(TableCell {
+                            children: Vec::new(),
+                            raw: String::new(),
+                            span: 1,
+                        });
+                        column += 1;
+                    }
+                }
+            }
+            rows.push(spelled);
+        }
+
+        let mut layout = TableLayout::default();
+        for (row, height) in self.heights.iter().enumerate() {
+            if let Some(height) = height {
+                layout.heights.insert(row as u32, *height);
+            }
+        }
+        for cell in &self.cells {
+            let at = (cell.row as u32, cell.column as u32);
+            if let Some(fill) = cell.fill {
+                layout.fills.insert(at, fill);
+            }
+            if cell.rows > 1 {
+                layout.rowspans.insert(at, cell.rows as u32);
+            }
+        }
+        let header = rows.remove(0);
+        Table {
+            align: self.align.clone(),
+            header,
+            rows,
+            layout,
+        }
+    }
+
+    pub fn rows(&self) -> usize {
+        self.heights.len()
+    }
+
+    pub fn columns(&self) -> usize {
+        self.align.len()
+    }
+
+    pub fn cells(&self) -> &[Cell] {
+        &self.cells
+    }
+
+    pub fn align(&self, column: usize) -> Option<Align> {
+        self.align.get(column).copied().flatten()
+    }
+
+    pub fn height(&self, row: usize) -> Option<u32> {
+        self.heights.get(row).copied().flatten()
+    }
+
+    /// The cell covering a position.
+    pub fn at(&self, row: usize, column: usize) -> Option<&Cell> {
+        self.cells.iter().find(|cell| cell.covers(row, column))
+    }
+
+    pub fn cell(&self, spot: Spot) -> Option<&Cell> {
+        self.cells.iter().find(|cell| cell.spot() == spot)
+    }
+
+    pub fn cell_mut(&mut self, spot: Spot) -> Option<&mut Cell> {
+        self.cells.iter_mut().find(|cell| cell.spot() == spot)
+    }
+
+    pub fn first(&self) -> Spot {
+        (0, 0)
+    }
+
+    /// The first cell of the last row that has one.
+    pub fn last_row_start(&self) -> Spot {
+        self.at(self.rows() - 1, 0).map_or((0, 0), Cell::spot)
+    }
+
+    pub fn last(&self) -> Spot {
+        self.cells.last().map_or((0, 0), Cell::spot)
+    }
+
+    /// The cell after, or before, `spot` in reading order.
+    pub fn neighbour(&self, spot: Spot, forward: bool) -> Option<Spot> {
+        let at = self.cells.iter().position(|cell| cell.spot() == spot)?;
+        let next = if forward {
+            at.checked_add(1)
+        } else {
+            at.checked_sub(1)
+        }?;
+        self.cells.get(next).map(Cell::spot)
+    }
+
+    pub fn below(&self, spot: Spot) -> Option<Spot> {
+        let cell = self.cell(spot)?;
+        self.at(cell.row + cell.rows, spot.1).map(Cell::spot)
+    }
+
+    pub fn above(&self, spot: Spot) -> Option<Spot> {
+        let row = spot.0.checked_sub(1)?;
+        self.at(row, spot.1).map(Cell::spot)
+    }
+
+    /// The smallest rectangle holding both cells that cuts no cell in two.
+    pub fn area(&self, a: Spot, b: Spot) -> Option<Area> {
+        let (a, b) = (self.cell(a)?, self.cell(b)?);
+        let mut area = Area {
+            top: a.row.min(b.row),
+            left: a.column.min(b.column),
+            bottom: (a.row + a.rows).max(b.row + b.rows),
+            right: (a.column + a.columns).max(b.column + b.columns),
+        };
+        loop {
+            let before = area;
+            for cell in &self.cells {
+                let touches = cell.row < before.bottom
+                    && cell.row + cell.rows > before.top
+                    && cell.column < before.right
+                    && cell.column + cell.columns > before.left;
+                if touches {
+                    area.top = area.top.min(cell.row);
+                    area.left = area.left.min(cell.column);
+                    area.bottom = area.bottom.max(cell.row + cell.rows);
+                    area.right = area.right.max(cell.column + cell.columns);
+                }
+            }
+            if area == before {
+                return Some(area);
+            }
+        }
+    }
+
+    pub fn cells_in(&self, area: Area) -> impl Iterator<Item = &Cell> {
+        self.cells.iter().filter(move |cell| area.holds(cell))
+    }
+
+    fn sort(&mut self) {
+        self.cells.sort_by_key(Cell::spot);
+    }
+
+    fn fill_gaps(&mut self) {
+        for row in 0..self.rows() {
+            for column in 0..self.columns() {
+                if self.at(row, column).is_none() {
+                    self.cells.push(Cell::empty(row, column));
+                }
+            }
+        }
+        self.sort();
+    }
+
+    /// A new row before row `at`. A cell reaching across the line grows into it.
+    pub fn insert_row(&mut self, at: usize) {
+        let at = at.min(self.rows());
+        for cell in &mut self.cells {
+            if cell.row >= at {
+                cell.row += 1;
+            } else if cell.row + cell.rows > at {
+                cell.rows += 1;
+            }
+        }
+        self.heights.insert(at, None);
+        self.fill_gaps();
+    }
+
+    pub fn insert_column(&mut self, at: usize) {
+        let at = at.min(self.columns());
+        for cell in &mut self.cells {
+            if cell.column >= at {
+                cell.column += 1;
+            } else if cell.column + cell.columns > at {
+                cell.columns += 1;
+            }
+        }
+        self.align.insert(at, None);
+        self.fill_gaps();
+    }
+
+    /// Removes rows `top..bottom`. Refused if that would be all of them.
+    pub fn delete_rows(&mut self, top: usize, bottom: usize) -> bool {
+        let bottom = bottom.min(self.rows());
+        if top >= bottom || bottom - top == self.rows() {
+            return false;
+        }
+        self.cells.retain_mut(|cell| {
+            let (start, length) = shrink(cell.row, cell.rows, top, bottom);
+            (cell.row, cell.rows) = (start, length);
+            length > 0
+        });
+        self.heights.drain(top..bottom);
+        self.sort();
+        true
+    }
+
+    pub fn delete_columns(&mut self, left: usize, right: usize) -> bool {
+        let right = right.min(self.columns());
+        if left >= right || right - left == self.columns() {
+            return false;
+        }
+        self.cells.retain_mut(|cell| {
+            let (start, length) = shrink(cell.column, cell.columns, left, right);
+            (cell.column, cell.columns) = (start, length);
+            length > 0
+        });
+        self.align.drain(left..right);
+        self.sort();
+        true
+    }
+
+    /// Makes the cells of `area` one, keeping all their text. Returns it.
+    pub fn merge(&mut self, area: Area) -> Option<Spot> {
+        if self.cells_in(area).count() < 2 {
+            return None;
+        }
+        let text: Vec<&str> = self
+            .cells_in(area)
+            .map(|cell| cell.text.trim())
+            .filter(|text| !text.is_empty())
+            .collect();
+        let text = text.join(" ");
+        let fill = self.at(area.top, area.left)?.fill;
+        self.cells.retain(|cell| !area.holds(cell));
+        self.cells.push(Cell {
+            row: area.top,
+            column: area.left,
+            rows: area.bottom - area.top,
+            columns: area.right - area.left,
+            text,
+            fill,
+            loaded: None,
+        });
+        self.sort();
+        Some((area.top, area.left))
+    }
+
+    /// Breaks a merged cell into single ones, the first keeping the text.
+    pub fn split(&mut self, spot: Spot) -> bool {
+        let Some(cell) = self.cell_mut(spot) else {
+            return false;
+        };
+        if cell.rows == 1 && cell.columns == 1 {
+            return false;
+        }
+        let (rows, columns, fill) = (cell.rows, cell.columns, cell.fill);
+        (cell.rows, cell.columns) = (1, 1);
+        for row in spot.0..spot.0 + rows {
+            for column in spot.1..spot.1 + columns {
+                if (row, column) != spot {
+                    let mut each = Cell::empty(row, column);
+                    each.fill = fill;
+                    self.cells.push(each);
+                }
+            }
+        }
+        self.sort();
+        true
+    }
+
+    pub fn set_fill(&mut self, area: Area, fill: Option<TableFill>) {
+        for cell in &mut self.cells {
+            if area.holds(cell) {
+                cell.fill = fill;
+            }
+        }
+    }
+
+    pub fn set_height(&mut self, area: Area, height: Option<u32>) {
+        let height = height.map(|height| height.clamp(1, MAX_HEIGHT));
+        for row in area.top..area.bottom.min(self.rows()) {
+            self.heights[row] = height;
+        }
+    }
+
+    /// Aligns whole columns, as the markdown can say no more than that. A merged
+    /// header cell has one alignment, so its columns are set together.
+    pub fn set_align(&mut self, area: Area, align: Option<Align>) {
+        let (mut left, mut right) = (area.left, area.right);
+        for cell in self.cells.iter().filter(|cell| cell.row == 0) {
+            if cell.column < area.right && cell.column + cell.columns > area.left {
+                left = left.min(cell.column);
+                right = right.max(cell.column + cell.columns);
+            }
+        }
+        for column in left..right.min(self.columns()) {
+            self.align[column] = align;
+        }
+    }
+}
+
+/// What is left of the span `start..start + length` once `from..to` is removed.
+fn shrink(start: usize, length: usize, from: usize, to: usize) -> (usize, usize) {
+    let end = start + length;
+    let removed = end.min(to).saturating_sub(start.max(from));
+    let start = if start >= to {
+        start - (to - from)
+    } else {
+        start.min(from)
+    };
+    (start, length - removed)
+}
+
+#[cfg(test)]
+#[path = "table_tests.rs"]
+mod tests;

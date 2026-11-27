@@ -9,3 +9,4 @@ pub mod history;
 pub mod marks;
 pub mod ops;
 pub mod rules;
+pub mod table;

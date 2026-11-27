@@ -2,7 +2,9 @@
 //! is kept as marks on each block, so splitting, merging and moving a block are
 //! plain list operations. Core's tree is rebuilt only to be written.
 
-use sealbook_core::markdown::{self, Inline, ListItem, Table};
+use sealbook_core::markdown::{self, Inline, ListItem};
+
+use super::table::{Grid, Spot};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -31,7 +33,7 @@ pub enum BlockKind {
         id: String,
         alt: String,
     },
-    Table(Table),
+    Table(Grid),
 }
 
 impl BlockKind {
@@ -109,7 +111,33 @@ impl Block {
         if self.kind.is_prose() {
             collect(&self.inline(), &mut out);
         }
+        if let BlockKind::Table(grid) = &self.kind {
+            for cell in grid.cells() {
+                collect(&cell.inline(), &mut out);
+            }
+        }
         out
+    }
+
+    /// The text an input on this block edits: a table's cell, or the block's own.
+    pub fn field(&self, cell: Option<Spot>) -> &str {
+        match (&self.kind, cell) {
+            (BlockKind::Table(grid), Some(spot)) => {
+                grid.cell(spot).map_or("", |cell| cell.text.as_str())
+            }
+            _ => &self.text,
+        }
+    }
+
+    pub fn set_field(&mut self, cell: Option<Spot>, text: String) {
+        match (&mut self.kind, cell) {
+            (BlockKind::Table(grid), Some(spot)) => {
+                if let Some(cell) = grid.cell_mut(spot) {
+                    cell.text = text;
+                }
+            }
+            _ => self.text = text,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -243,7 +271,7 @@ fn flatten(
                 out.push(plain(kind, text.clone(), ids.next(), quotes));
             }
             markdown::Block::Table(table) => out.push(plain(
-                BlockKind::Table(table.clone()),
+                BlockKind::Table(Grid::from_table(table)),
                 String::new(),
                 ids.next(),
                 quotes,
@@ -314,7 +342,7 @@ fn rebuild(blocks: &[Block], level: usize) -> Vec<markdown::Block> {
                     alt: alt.clone(),
                 }],
             }),
-            BlockKind::Table(table) => out.push(markdown::Block::Table(table.clone())),
+            BlockKind::Table(grid) => out.push(markdown::Block::Table(grid.to_table())),
             BlockKind::Item(_) => {}
         }
         at += 1;

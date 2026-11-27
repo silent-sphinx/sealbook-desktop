@@ -1,5 +1,5 @@
 import { AccentOption } from "shell.slint";
-import { NoteRow, NotebookItem, NoteTrashRow, NoteCrumb, NoteBlock, NoteKey, NoteCommand, MenuItem } from "../models.slint";
+import { NoteRow, NotebookItem, NoteTrashRow, NoteCrumb, NoteBlock, NoteKey, NoteCommand, NoteTableAction, MenuItem } from "../models.slint";
 
 export enum NotesDialog { none, rename-note, notebook, confirm, link }
 
@@ -110,6 +110,15 @@ export global NotesBridge {
     callback pick-command(int);
     callback block-menu(int) -> [MenuItem];
     callback block-menu-chosen(int, int);
+    // A cell clicked; with `extend`, the cells up to it are selected.
+    callback focus-cell(int, int, int, bool, length, length);
+    // What the table toolbar allows for the selected cells.
+    in property <bool> table-can-delete-row;
+    in property <bool> table-can-delete-column;
+    in property <bool> table-can-merge;
+    in property <bool> table-can-split;
+    // The int is the row chosen from the colour, height or alignment menu.
+    callback table-action(NoteTableAction, int);
     callback drop-block();
     callback insert-photo();
     callback resize-photo(string, int);

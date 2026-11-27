@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { NotesBridge } from "../globals/notes.slint";
-import { NoteBlock, NoteBlockKind, NoteCell, NoteKey } from "../models.slint";
+import { NoteBlock, NoteBlockKind, NoteCell, NoteKey, NoteTableAction, MenuItem } from "../models.slint";
 import { Checkbox } from "checkbox.slint";
 import { Icon } from "icon.slint";
 import { ContextMenu } from "context-menu.slint";
@@ -14,29 +14,12 @@ component Prose inherits StyledText {
     }
 }
 
-component CellView inherits Rectangle {
-    in property <NoteCell> cell;
-    in property <bool> header;
-
-    border-width: 0.5px;
-    border-color: Theme.line-light;
-    background: root.cell.filled ? root.cell.fill : root.header ? Theme.section-bg : transparent;
-
-    VerticalLayout {
-        padding: 8px;
-        Prose {
-            text: root.cell.text;
-            default-font-size: Theme.text-sm;
-            horizontal-alignment: root.cell.align == 1 ? center : root.cell.align == 2 ? right : left;
-        }
-    }
-}
-
 // The one block being typed in, showing its markdown.
 component BlockInput inherits VerticalLayout {
     in property <NoteBlock> block;
     in property <length> font-size: Theme.text-base;
     in property <string> font-family: Theme.font-family;
+    in property <TextHorizontalAlignment> alignment-of-text: TextHorizontalAlignment.left;
     // Where the caret is, from the top of the input.
     property <length> caret-y;
     property <length> line: probe.preferred-height;
@@ -139,6 +122,7 @@ component BlockInput inherits VerticalLayout {
         font-weight: root.block.kind == NoteBlockKind.heading ? Theme.weight-semibold : 400;
         single-line: false;
         wrap: word-wrap;
+        horizontal-alignment: root.alignment-of-text;
         selection-background-color: Theme.accent-soft;
         selection-foreground-color: Theme.text;
         init => {
@@ -169,6 +153,218 @@ component BlockInput inherits VerticalLayout {
             color: Theme.faint;
             font-size: root.font-size;
             overflow: elide;
+        }
+    }
+}
+
+component CellView inherits Rectangle {
+    in property <NoteBlock> block;
+    in property <NoteCell> cell;
+
+    border-width: root.cell.editing ? 1.5px : 0.5px;
+    border-color: root.cell.editing ? Theme.accent : Theme.line-light;
+    background: root.cell.selected ? Theme.accent-soft
+        : root.cell.filled ? root.cell.fill
+        : root.cell.row == 0 ? Theme.section-bg : transparent;
+
+    HorizontalLayout {
+        // Holds the row to its chosen height. A min-height on the text would
+        // instead let a long cell be squeezed.
+        Rectangle {
+            width: 0px;
+            horizontal-stretch: 0;
+            min-height: root.cell.height;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding: 8px;
+            alignment: start;
+            if !root.cell.editing: Prose {
+                text: root.cell.text;
+                default-font-size: Theme.text-sm;
+                horizontal-alignment: root.cell.align == 1 ? center : root.cell.align == 2 ? right : left;
+            }
+            if root.cell.editing: BlockInput {
+                // The input only needs to know who it speaks for and what to show.
+                block: {
+                    id: root.block.id,
+                    generation: root.block.generation,
+                    source: root.cell.source,
+                    caret: root.cell.caret,
+                    anchor: root.cell.anchor,
+                };
+                font-size: Theme.text-sm;
+                alignment-of-text: root.cell.align == 1 ? TextHorizontalAlignment.center
+                    : root.cell.align == 2 ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+            }
+        }
+    }
+
+    // StyledText takes every press, so this lies over it.
+    if root.block.editable && !root.cell.editing: TouchArea {
+        property <bool> extend;
+        mouse-cursor: text;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                self.extend = event.modifiers.shift;
+            }
+        }
+        clicked => {
+            NotesBridge.focus-cell(root.block.id, root.cell.row, root.cell.column, self.extend,
+                self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+        }
+    }
+}
+
+component ToolButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked(length, length);
+
+    width: caption.preferred-width + 16px;
+    height: 26px;
+    border-radius: Theme.radius-md;
+    background: root.enabled && touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked(0px, self.height);
+        }
+    }
+
+    caption := Text {
+        text: root.label;
+        color: root.enabled ? Theme.text : Theme.faint;
+        font-size: Theme.text-xs;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: self.enabled ? pointer : default;
+        clicked => {
+            root.clicked(self.mouse-x, self.mouse-y);
+        }
+    }
+}
+
+// Under the table being typed in, so that showing it never moves a cell from
+// under the pointer.
+component TableToolbar inherits Rectangle {
+    // The menus' rows, in the order the controller reads them back.
+    property <[MenuItem]> colours: [
+        { label: "No colour" }, { label: "Grey" }, { label: "Red" }, { label: "Amber" },
+        { label: "Green" }, { label: "Blue" }, { label: "Purple" },
+    ];
+    property <[MenuItem]> heights: [
+        { label: "Automatic height" }, { label: "Short" }, { label: "Medium" },
+        { label: "Tall" }, { label: "Extra tall" },
+    ];
+    property <[MenuItem]> alignments: [
+        { label: "Default alignment" }, { label: "Left" }, { label: "Centre" }, { label: "Right" },
+    ];
+
+    height: 68px;
+
+    function act(action: NoteTableAction) {
+        NotesBridge.table-action(action, 0);
+    }
+
+    VerticalLayout {
+        padding-top: 6px;
+        spacing: 4px;
+        alignment: start;
+        HorizontalLayout {
+            alignment: start;
+            spacing: 2px;
+            ToolButton {
+                label: "+ Row";
+                clicked => {
+                    root.act(NoteTableAction.insert-row);
+                }
+            }
+            ToolButton {
+                label: "− Row";
+                enabled: NotesBridge.table-can-delete-row;
+                clicked => {
+                    root.act(NoteTableAction.delete-row);
+                }
+            }
+            ToolButton {
+                label: "+ Column";
+                clicked => {
+                    root.act(NoteTableAction.insert-column);
+                }
+            }
+            ToolButton {
+                label: "− Column";
+                enabled: NotesBridge.table-can-delete-column;
+                clicked => {
+                    root.act(NoteTableAction.delete-column);
+                }
+            }
+            ToolButton {
+                label: "Merge";
+                enabled: NotesBridge.table-can-merge;
+                clicked => {
+                    root.act(NoteTableAction.merge);
+                }
+            }
+            ToolButton {
+                label: "Split";
+                enabled: NotesBridge.table-can-split;
+                clicked => {
+                    root.act(NoteTableAction.split);
+                }
+            }
+        }
+        HorizontalLayout {
+            alignment: start;
+            spacing: 2px;
+            ToolButton {
+                label: "Colour";
+                clicked(x, y) => {
+                    colour-menu.open-at(x, y);
+                }
+                colour-menu := ContextMenu {
+                    items: root.colours;
+                    chosen(index) => {
+                        NotesBridge.table-action(NoteTableAction.fill, index);
+                    }
+                }
+            }
+            ToolButton {
+                label: "Height";
+                clicked(x, y) => {
+                    height-menu.open-at(x, y);
+                }
+                height-menu := ContextMenu {
+                    items: root.heights;
+                    chosen(index) => {
+                        NotesBridge.table-action(NoteTableAction.height, index);
+                    }
+                }
+            }
+            ToolButton {
+                label: "Align";
+                clicked(x, y) => {
+                    align-menu.open-at(x, y);
+                }
+                align-menu := ContextMenu {
+                    items: root.alignments;
+                    chosen(index) => {
+                        NotesBridge.table-action(NoteTableAction.align, index);
+                    }
+                }
+            }
+            ToolButton {
+                label: "Delete table";
+                clicked => {
+                    root.act(NoteTableAction.delete);
+                }
+            }
         }
     }
 }
@@ -454,14 +650,21 @@ export component NoteBlockView inherits Rectangle {
 
             if root.block.kind == NoteBlockKind.table: VerticalLayout {
                 alignment: start;
-                for row[index] in root.block.rows: HorizontalLayout {
+                HorizontalLayout {
                     alignment: start;
-                    for cell in row.cells: CellView {
-                        width: root.room * cell.span / max(1, root.block.columns);
-                        cell: cell;
-                        header: index == 0;
+                    GridLayout {
+                        for cell in root.block.cells: CellView {
+                            row: cell.row;
+                            col: cell.column;
+                            rowspan: cell.rowspan;
+                            colspan: cell.colspan;
+                            width: root.room * cell.colspan / max(1, root.block.columns);
+                            block: root.block;
+                            cell: cell;
+                        }
                     }
                 }
+                if root.block.editing: TableToolbar { }
             }
         }
     }

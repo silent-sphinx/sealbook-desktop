@@ -151,3 +151,27 @@ fn a_write_over_a_change_not_yet_seen_keeps_both() {
         "first, mine\n\nsecond, theirs"
     );
 }
+
+#[test]
+fn each_toolbar_menu_row_names_one_action() {
+    let action = |kind, row| table_action_for(kind, row);
+    assert_eq!(
+        action(NoteTableAction::Fill, 0),
+        Some(TableAction::Fill(None))
+    );
+    assert_eq!(
+        action(NoteTableAction::Fill, 6),
+        Some(TableAction::Fill(Some(TableFill::Purple)))
+    );
+    assert_eq!(action(NoteTableAction::Fill, 7), None);
+    assert_eq!(
+        action(NoteTableAction::Height, 4),
+        Some(TableAction::Height(Some(104)))
+    );
+    assert_eq!(action(NoteTableAction::Height, 5), None);
+    assert_eq!(
+        action(NoteTableAction::Align, 2),
+        Some(TableAction::Align(Some(Align::Center)))
+    );
+    assert_eq!(action(NoteTableAction::Merge, 0), Some(TableAction::Merge));
+}

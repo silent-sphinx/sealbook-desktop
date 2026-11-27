@@ -62,8 +62,8 @@ pub enum Mode {
     /// `SEALBOOK_DRIVE_NOTES_CHECK` set it only lists what a run left behind.
     Notes,
     /// Signs in, then writes a note in the block editor with real key and
-    /// pointer events. With `SEALBOOK_DRIVE_NOTES_CHECK` set it only prints the
-    /// stored body of the note a run left behind.
+    /// pointer events. With `SEALBOOK_DRIVE_NOTES_CHECK` set to a note's title
+    /// it only prints that note's stored body.
     NotesEdit,
 }
 
@@ -125,7 +125,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
             let limit = match plan.mode {
                 Mode::Calendar => 300,
                 Mode::Settings => 240,
-                Mode::Notes | Mode::NotesEdit => 150,
+                Mode::Notes | Mode::NotesEdit => 220,
                 _ => 60,
             };
             if started.elapsed() > Duration::from_secs(limit) {
@@ -1734,9 +1734,9 @@ fn notes_edit_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             .unwrap_or_default()
     };
     ui.global::<ShellBridge>().set_route(Route::Notes);
-    if std::env::var_os("SEALBOOK_DRIVE_NOTES_CHECK").is_some() {
+    if let Some(title) = std::env::var_os("SEALBOOK_DRIVE_NOTES_CHECK") {
         match step {
-            4 => bridge.invoke_press_note(row_id("Edited"), false, false),
+            4 => bridge.invoke_press_note(row_id(&title.to_string_lossy()), false, false),
             6 => {
                 stored("stored body");
                 return true;
@@ -1930,10 +1930,114 @@ fn notes_edit_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         }
         26 => {
             type_keys(ui, " kept");
-            stored("before lock");
-            ui.global::<ShellBridge>().invoke_lock();
+            stored("before tables");
+            bridge.invoke_close_note();
+            bridge.invoke_new_note();
+        }
+        27 => {
+            bridge.invoke_title_edited(bridge.get_open_id(), "Tables".into());
+            bridge.invoke_title_accepted();
         }
         28 => {
+            type_keys(ui, "/table\n");
+            // Tab walks the cells, and adds a row after the last one.
+            for cell in [
+                "Room", "Seats", "Booked", "North", "40", "yes", "Annex", "12", "no",
+            ] {
+                type_keys(ui, cell);
+                press_key(ui, &[], Key::Tab);
+            }
+            type_keys(ui, "extra");
+            stored("table typed");
+        }
+        29 => {
+            let _ = save(ui, dir, "t1-typed");
+        }
+        30 => {
+            // A real click on the drawn "North" cell, past the end of its text.
+            click_at(ui, 651.0, 164.0);
+        }
+        31 => {
+            type_keys(ui, "ern");
+            stored("cell clicked and typed");
+        }
+        32 => {
+            use slint::platform::WindowEvent;
+            let shift = || slint::SharedString::from(Key::Shift);
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: shift() });
+            click_at(ui, 904.0, 196.0);
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text: shift() });
+        }
+        33 => {
+            let _ = save(ui, dir, "t2-selected");
+            println!(
+                "drive: can merge {} can split {}",
+                bridge.get_table_can_merge(),
+                bridge.get_table_can_split()
+            );
+            // The Merge button.
+            click_at(ui, 805.0, 263.0);
+        }
+        34 => {
+            type_keys(ui, " merged");
+            stored("merged then typed");
+            let _ = save(ui, dir, "t3-merged");
+        }
+        35 => {
+            // The Colour button.
+            click_at(ui, 551.0, 293.0);
+        }
+        36 => {
+            let _ = save(ui, dir, "t4-colours");
+            // "Amber" in the open menu.
+            click_at(ui, 612.0, 421.0);
+        }
+        37 => {
+            type_keys(ui, "?");
+            stored("coloured then typed");
+            click_at(ui, 659.0, 293.0);
+        }
+        // "Right" in the alignment menu.
+        38 => click_at(ui, 712.0, 421.0),
+        39 => {
+            type_keys(ui, ".");
+            stored("aligned then typed");
+            // Split.
+            click_at(ui, 854.0, 263.0);
+        }
+        40 => {
+            type_keys(ui, "s");
+            stored("split then typed");
+            // "+ Row".
+            click_at(ui, 551.0, 263.0);
+        }
+        41 => {
+            type_keys(ui, "r");
+            stored("row added then typed");
+            // "- Row", which the new row has pushed down.
+            click_at(ui, 605.0, 295.0);
+        }
+        42 => {
+            type_keys(ui, "d");
+            stored("row deleted then typed");
+            click_at(ui, 607.0, 293.0);
+        }
+        // "Tall" in the height menu.
+        43 => click_at(ui, 660.0, 421.0),
+        44 => {
+            type_keys(ui, "h");
+            stored("height then typed");
+            let _ = save(ui, dir, "t5-finished");
+            press_key(ui, &[], Key::Escape);
+        }
+        45 => {
+            let _ = save(ui, dir, "t6-drawn");
+            stored("table final");
+            ui.global::<ShellBridge>().invoke_lock();
+        }
+        47 => {
             println!(
                 "drive: locked: open {:?} blocks {} commands {}",
                 bridge.get_open_id(),

@@ -43,7 +43,7 @@ fn type_in(editor: &mut NoteEditor, text: &str) {
 fn insert(editor: &mut NoteEditor, text: &str, now: Instant) {
     let focus = editor.focus.expect("a focused block");
     let index = editor.index(focus.block).unwrap();
-    let mut next = editor.blocks[index].text.clone();
+    let mut next = editor.blocks[index].field(focus.cell).to_string();
     let (from, to) = focus.range();
     next.replace_range(from..to, text);
     editor.typed(focus.block, &next, from + text.len(), now);
@@ -323,12 +323,13 @@ fn the_slash_menu_closes_on_a_space_or_escape() {
 #[test]
 fn a_new_table_survives_being_written_and_read() {
     let mut editor = editing("|");
-    type_in(&mut editor, "/table\nafter");
+    type_in(&mut editor, "/table\nName");
     let written = editor.markdown();
     let again = NoteEditor::load(&written);
     assert!(matches!(again.blocks[0].kind, BlockKind::Table(_)));
     assert_eq!(again.markdown(), written);
-    assert!(written.ends_with("after"));
+    // The caret starts in the first cell.
+    assert!(written.starts_with("| Name |"), "{written}");
 }
 
 #[test]
@@ -386,4 +387,178 @@ fn removing_every_block_leaves_somewhere_to_type() {
     editor.remove_block(editor.blocks[0].id);
     assert_eq!(editor.blocks.len(), 1);
     assert_eq!(editor.markdown(), "");
+}
+
+const TABLE: &str = "| a | b |\n| --- | --- |\n| 1 | 2 |";
+
+fn table_id(editor: &NoteEditor) -> u64 {
+    editor
+        .blocks
+        .iter()
+        .find(|block| matches!(block.kind, BlockKind::Table(_)))
+        .unwrap()
+        .id
+}
+
+/// An editor on `body` with the caret at the end of a cell of its table.
+fn in_cell(body: &str, row: usize, column: usize) -> NoteEditor {
+    let mut editor = NoteEditor::load(body);
+    let id = table_id(&editor);
+    editor.focus_cell(id, (row, column), false);
+    editor
+}
+
+fn cell_of(editor: &NoteEditor) -> (usize, usize) {
+    editor.focus.unwrap().cell.expect("a cell")
+}
+
+#[test]
+fn typing_in_a_cell_changes_only_that_cell() {
+    let mut editor = in_cell(TABLE, 1, 0);
+    type_in(&mut editor, "0 # /");
+    assert!(editor.slash_menu().is_none());
+    assert_eq!(
+        editor.markdown(),
+        "| a | b |\n| --- | --- |\n| 10 # / | 2 |"
+    );
+    press(&mut editor, Press::Undo);
+    assert_eq!(editor.markdown(), TABLE);
+}
+
+#[test]
+fn each_cell_typed_in_is_its_own_undo_step() {
+    let mut editor = in_cell(TABLE, 1, 0);
+    type_in(&mut editor, "x");
+    press(&mut editor, Press::Tab { shift: false });
+    type_in(&mut editor, "y");
+    press(&mut editor, Press::Undo);
+    assert_eq!(editor.markdown(), "| a | b |\n| --- | --- |\n| 1x | 2 |");
+}
+
+#[test]
+fn a_pasted_newline_becomes_a_space_in_a_cell() {
+    let mut editor = in_cell(TABLE, 1, 0);
+    editor.typed(table_id(&editor), "1 two\nlines", 11, Instant::now());
+    assert_eq!(
+        editor.markdown(),
+        "| a | b |\n| --- | --- |\n| 1 two lines | 2 |"
+    );
+}
+
+#[test]
+fn tab_walks_the_cells_and_adds_a_row_after_the_last() {
+    let mut editor = in_cell(TABLE, 0, 0);
+    for expected in [(0, 1), (1, 0), (1, 1), (2, 0)] {
+        assert!(press(&mut editor, Press::Tab { shift: false }));
+        assert_eq!(cell_of(&editor), expected);
+    }
+    assert!(press(&mut editor, Press::Tab { shift: true }));
+    assert_eq!(cell_of(&editor), (1, 1));
+    assert!(editor.markdown().ends_with("| 1 | 2 |\n|  |  |"));
+}
+
+#[test]
+fn enter_and_arrows_move_through_the_table_and_out_of_it() {
+    let mut editor = in_cell(&format!("above\n\n{TABLE}"), 0, 1);
+    press(&mut editor, ENTER);
+    assert_eq!(cell_of(&editor), (1, 1));
+    press(&mut editor, ENTER);
+    type_in(&mut editor, "below");
+    assert_eq!(editor.markdown(), format!("above\n\n{TABLE}\n\nbelow"));
+    // Back up into the last row, then up and out of the top.
+    editor.selected(0, 0);
+    press(&mut editor, Press::Up);
+    assert_eq!(cell_of(&editor), (1, 0));
+    press(&mut editor, Press::Up);
+    press(&mut editor, Press::Up);
+    assert_eq!(editor.focus.unwrap().cell, None);
+    press(&mut editor, Press::Down);
+    assert_eq!(cell_of(&editor), (0, 0));
+}
+
+#[test]
+fn backspace_and_delete_stay_inside_a_cell() {
+    let mut editor = in_cell(TABLE, 1, 1);
+    editor.selected(0, 0);
+    assert!(press(&mut editor, Press::Backspace));
+    editor.selected(1, 1);
+    assert!(press(&mut editor, Press::Delete));
+    assert_eq!(editor.markdown(), TABLE);
+}
+
+#[test]
+fn marks_and_links_work_in_a_cell() {
+    let mut editor = in_cell("| a |\n| --- |\n| word |", 1, 0);
+    editor.selected(4, 0);
+    press(&mut editor, Press::Mark(Mark::Bold));
+    assert!(editor.markdown().ends_with("| **word** |"));
+    let focus = editor.focus.unwrap();
+    editor.set_link(focus, "https://example.com/");
+    assert!(editor.markdown().contains("](https://example.com/)"));
+    assert_eq!(editor.blocks[0].links(), ["https://example.com/"]);
+    assert_eq!(cell_of(&editor), (1, 0));
+}
+
+#[test]
+fn shift_click_selects_cells_to_merge_and_undo_brings_them_back() {
+    let mut editor = in_cell(TABLE, 1, 0);
+    let id = table_id(&editor);
+    assert!(!editor.table_state().unwrap().can_merge);
+    editor.focus_cell(id, (1, 1), true);
+    assert_eq!(cell_of(&editor), (1, 0), "the caret stays");
+    assert!(editor.table_state().unwrap().can_merge);
+    editor.selected(0, 0);
+    editor.table_action(TableAction::Merge);
+    assert_eq!(editor.markdown(), "| a | b |\n| --- | --- |\n| 1 2 ||");
+    assert_eq!(editor.focus.unwrap().caret, 3, "after the joined text");
+    assert!(editor.table_state().unwrap().can_split);
+    editor.table_action(TableAction::Split);
+    assert_eq!(editor.markdown(), "| a | b |\n| --- | --- |\n| 1 2 |  |");
+    press(&mut editor, Press::Undo);
+    press(&mut editor, Press::Undo);
+    assert_eq!(editor.markdown(), TABLE);
+}
+
+#[test]
+fn the_toolbar_adds_and_removes_rows_and_columns() {
+    let mut editor = in_cell(TABLE, 1, 0);
+    editor.table_action(TableAction::InsertRow);
+    editor.table_action(TableAction::InsertColumn);
+    assert_eq!(
+        editor.markdown(),
+        "| a |  | b |\n| --- | --- | --- |\n| 1 |  | 2 |\n|  |  |  |"
+    );
+    assert_eq!(cell_of(&editor), (1, 0));
+    press(&mut editor, Press::Tab { shift: false });
+    editor.table_action(TableAction::DeleteColumn);
+    editor.table_action(TableAction::DeleteRow);
+    assert_eq!(editor.markdown(), "| a | b |\n| --- | --- |\n|  |  |");
+    assert!(editor.focus.unwrap().cell.is_some());
+}
+
+#[test]
+fn a_refused_toolbar_action_leaves_no_undo_step() {
+    let mut editor = in_cell("| a |\n| --- |", 0, 0);
+    let state = editor.table_state().unwrap();
+    assert!(!state.can_delete_row && !state.can_delete_column);
+    editor.table_action(TableAction::DeleteRow);
+    editor.table_action(TableAction::Merge);
+    assert!(editor.history.undo(editor.snapshot()).is_none());
+}
+
+#[test]
+fn deleting_a_table_drops_the_caret_and_can_be_undone() {
+    let mut editor = in_cell(&format!("{TABLE}\n\nafter"), 0, 0);
+    editor.table_action(TableAction::Delete);
+    assert_eq!(editor.markdown(), "after");
+    assert!(editor.focus.is_none());
+}
+
+#[test]
+fn backspace_on_an_empty_line_after_a_table_goes_into_it() {
+    let mut editor = in_cell(TABLE, 1, 1);
+    press(&mut editor, ENTER);
+    assert!(press(&mut editor, Press::Backspace));
+    assert_eq!(cell_of(&editor), (1, 1));
+    assert_eq!(editor.markdown(), TABLE);
 }

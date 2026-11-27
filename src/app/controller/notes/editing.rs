@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use sealbook_core::markdown::attachment_ids_in;
+use sealbook_core::markdown::{attachment_ids_in, Align, TableFill, TABLE_FILLS};
 use sealbook_core::{CoreNote, CoreNoteAttachment, PendingWrite};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, ModelRc, TimerMode};
@@ -15,11 +15,11 @@ use crate::contacts::bridge::decode_photo;
 use crate::notes::bridge::{menu, Photo};
 use crate::notes::editor::autosave::Autosave;
 use crate::notes::editor::marks::{self, Mark};
-use crate::notes::editor::ops::{NoteEditor, Press};
+use crate::notes::editor::ops::{NoteEditor, Press, TableAction};
 use crate::notes::editor::rules::Command;
 use crate::notes::model;
 use crate::notes::render;
-use crate::{AppWindow, MenuItem, NoteKey, NotesBridge, NotesDialog, Theme};
+use crate::{AppWindow, MenuItem, NoteKey, NoteTableAction, NotesBridge, NotesDialog, Theme};
 
 /// The open note while it can be changed.
 pub(super) struct Draft {
@@ -143,6 +143,39 @@ fn press_for(key: NoteKey, shift: bool, command: bool) -> Option<Press> {
         NoteKey::Redo => Press::Redo,
         NoteKey::Escape => Press::Escape,
         NoteKey::Link => return None,
+    })
+}
+
+/// The row heights the web's toolbar offers, after "Automatic".
+const ROW_HEIGHTS: [u32; 4] = [32, 48, 72, 104];
+
+/// `choice` is the menu row, which for colour, height and alignment starts
+/// with "none".
+fn table_action_for(action: NoteTableAction, choice: usize) -> Option<TableAction> {
+    let pick = choice.checked_sub(1);
+    // A row past the menu's end names nothing, and must not read as "none".
+    fn chosen<T: Copy>(pick: Option<usize>, from: &[T]) -> Option<Option<T>> {
+        match pick {
+            None => Some(None),
+            Some(at) => from.get(at).copied().map(Some),
+        }
+    }
+    Some(match action {
+        NoteTableAction::InsertRow => TableAction::InsertRow,
+        NoteTableAction::DeleteRow => TableAction::DeleteRow,
+        NoteTableAction::InsertColumn => TableAction::InsertColumn,
+        NoteTableAction::DeleteColumn => TableAction::DeleteColumn,
+        NoteTableAction::Merge => TableAction::Merge,
+        NoteTableAction::Split => TableAction::Split,
+        NoteTableAction::Fill => {
+            let fills: [TableFill; 6] = TABLE_FILLS;
+            TableAction::Fill(chosen(pick, &fills)?)
+        }
+        NoteTableAction::Height => TableAction::Height(chosen(pick, &ROW_HEIGHTS)?),
+        NoteTableAction::Align => {
+            TableAction::Align(chosen(pick, &[Align::Left, Align::Center, Align::Right])?)
+        }
+        NoteTableAction::Delete => TableAction::Delete,
     })
 }
 
@@ -419,10 +452,24 @@ impl Controller {
         }
     }
 
-    /// A click on a block's drawn text. The input that replaces it is then
-    /// clicked in the same place, which puts the caret about where it was aimed.
+    /// A click on a block's drawn text.
     fn click_block(&mut self, id: i32, x: f32, y: f32) {
         self.change_note(|editor| editor.focus_block(id as u64, None));
+        self.click_again(x, y);
+    }
+
+    fn click_cell(&mut self, id: i32, (row, column): (usize, usize), extend: bool, at: (f32, f32)) {
+        let before = self.draft_mut().map(|draft| draft.editor.generation());
+        self.change_note(|editor| editor.focus_cell(id as u64, (row, column), extend));
+        // Only a cell that has just become the input needs the caret placed.
+        if self.draft_mut().map(|draft| draft.editor.generation()) != before {
+            self.click_again(at.0, at.1);
+        }
+    }
+
+    /// Clicks the input that has just replaced the clicked text, in the same
+    /// place, which puts the caret about where it was aimed.
+    fn click_again(&mut self, x: f32, y: f32) {
         let ui = self.ui.clone();
         slint::Timer::single_shot(Duration::from_millis(20), move || {
             let Some(ui) = ui.upgrade() else { return };
@@ -740,6 +787,13 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     when_free!(on_caret_moved, |c, id, generation, caret, anchor| c
         .caret_moved(id, generation, at(caret), at(anchor)));
     on!(on_focus_block, |c, id, x, y| c.click_block(id, x, y));
+    on!(on_focus_cell, |c, id, row, column, extend, x, y| c
+        .click_cell(id, (at(row), at(column)), extend, (x, y)));
+    on!(on_table_action, |c, action, choice| {
+        if let Some(action) = table_action_for(action, at(choice)) {
+            c.change_note(|editor| editor.table_action(action));
+        }
+    });
     on!(on_focus_end, |c| c.change_note(NoteEditor::focus_end));
     on!(on_title_edited, |c, id, text| c
         .type_title(&id, text.into()));

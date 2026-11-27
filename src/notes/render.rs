@@ -3,9 +3,10 @@
 //! from the note's own text, so the note follows our rules and not Slint's.
 //! The escaping rules are in `docs/spikes.md`.
 
-use sealbook_core::markdown::{self, safe_href, Align, Block, Inline, ListItem, Table, TableFill};
+use sealbook_core::markdown::{self, safe_href, Align, Block, Inline, ListItem, TableFill};
 
 use super::editor::doc::{self, BlockKind};
+use super::editor::table::Grid;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
@@ -22,7 +23,12 @@ pub enum Kind {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Cell {
     pub markup: String,
-    pub span: u32,
+    pub row: u32,
+    pub column: u32,
+    pub rows: u32,
+    pub columns: u32,
+    /// The row's chosen height in pixels.
+    pub height: Option<u32>,
     pub align: Option<Align>,
     pub fill: Option<TableFill>,
 }
@@ -46,8 +52,8 @@ pub struct DisplayBlock {
     pub photo_id: String,
     pub alt: String,
     pub columns: u32,
-    /// A table's rows, the header first.
-    pub rows: Vec<Vec<Cell>>,
+    /// A table's cells in reading order. Row 0 is the header.
+    pub cells: Vec<Cell>,
 }
 
 /// Where the blocks being walked sit.
@@ -100,7 +106,7 @@ fn walk(blocks: &[Block], place: Place, out: &mut Vec<DisplayBlock>) {
                 out.push(shape);
             }
             Block::Rule => out.push(placed(Kind::Rule, place)),
-            Block::Table(table) => out.push(table_block(table, place)),
+            Block::Table(table) => out.push(table_block(&Grid::from_table(table), place)),
         }
     }
 }
@@ -317,7 +323,7 @@ pub fn editor_pieces(blocks: &[doc::Block], index: usize) -> Vec<DisplayBlock> {
             shape.alt = alt.clone();
             out.push(shape);
         }
-        BlockKind::Table(table) => out.push(table_block(table, place)),
+        BlockKind::Table(grid) => out.push(table_block(grid, place)),
     }
     out
 }
@@ -351,28 +357,22 @@ pub fn editing_shape(blocks: &[doc::Block], index: usize) -> DisplayBlock {
     }
 }
 
-fn table_block(table: &Table, place: Place) -> DisplayBlock {
+fn table_block(grid: &Grid, place: Place) -> DisplayBlock {
     let mut shape = placed(Kind::Table, place);
-    shape.columns = table.align.len() as u32;
-    shape.rows = std::iter::once(&table.header)
-        .chain(&table.rows)
-        .enumerate()
-        .map(|(row, cells)| {
-            let mut column = 0;
-            cells
-                .iter()
-                .map(|cell| {
-                    let at = (row as u32, column);
-                    let align = table.align.get(column as usize).copied().flatten();
-                    column += cell.span;
-                    Cell {
-                        markup: markup(&cell.children),
-                        span: cell.span,
-                        align,
-                        fill: table.layout.fills.get(&at).copied(),
-                    }
-                })
-                .collect()
+    shape.columns = grid.columns() as u32;
+    shape.cells = grid
+        .cells()
+        .iter()
+        .map(|cell| Cell {
+            markup: markup(&cell.inline()),
+            row: cell.row as u32,
+            column: cell.column as u32,
+            rows: cell.rows as u32,
+            columns: cell.columns as u32,
+            align: grid.align(cell.column),
+            fill: cell.fill,
+            // A taller cell takes its height from the rows it covers.
+            height: grid.height(cell.row).filter(|_| cell.rows == 1),
         })
         .collect();
     shape
@@ -493,7 +493,7 @@ mod tests {
     fn markups(blocks: &[DisplayBlock]) -> impl Iterator<Item = &str> {
         blocks.iter().flat_map(|block| {
             std::iter::once(block.markup.as_str())
-                .chain(block.rows.iter().flatten().map(|cell| cell.markup.as_str()))
+                .chain(block.cells.iter().map(|cell| cell.markup.as_str()))
         })
     }
 
@@ -607,8 +607,31 @@ mod tests {
         )
         .remove(0);
         assert_eq!((table.kind, table.columns), (Kind::Table, 3));
-        assert_eq!(table.rows[0][0].span, 2);
-        assert_eq!(table.rows[0][1].align, Some(Align::Right));
-        assert_eq!(table.rows[1][2].fill, Some(TableFill::Amber));
+        assert_eq!(table.cells[0].columns, 2);
+        assert_eq!(table.cells[1].align, Some(Align::Right));
+        assert_eq!(table.cells[4].fill, Some(TableFill::Amber));
+    }
+
+    #[test]
+    fn a_cell_below_a_taller_one_keeps_its_column() {
+        let table = blocks(
+            "| a | b |\n| --- | --- |\n| up | 2 |\n|  | 4 |\n<!-- sealbook:table h=1:48 rs=1.0:2 -->",
+        )
+        .remove(0);
+        let places: Vec<_> = table
+            .cells
+            .iter()
+            .map(|cell| (cell.row, cell.column, cell.rows, cell.height))
+            .collect();
+        assert_eq!(
+            places,
+            [
+                (0, 0, 1, None),
+                (0, 1, 1, None),
+                (1, 0, 2, None),
+                (1, 1, 1, Some(48)),
+                (2, 1, 1, None),
+            ]
+        );
     }
 }

@@ -424,15 +424,23 @@ export enum NoteBlockKind { text, heading, item, code, rule, photo, table }
 
 export struct NoteCell {
     text: styled-text,
-    span: int,
+    // The header is row 0.
+    row: int,
+    column: int,
+    rowspan: int,
+    colspan: int,
     // 0 left, 1 centre, 2 right.
     align: int,
     filled: bool,
     fill: color,
-}
-
-export struct NoteTableRow {
-    cells: [NoteCell],
+    // The row's chosen height, or 0 to fit the text.
+    height: length,
+    selected: bool,
+    editing: bool,
+    // The markdown and caret, for the cell being typed in.
+    source: string,
+    caret: int,
+    anchor: int,
 }
 
 // One block of a note body, as the note page draws it.
@@ -453,7 +461,7 @@ export struct NoteBlock {
     photo-width: length,
     alt: string,
     columns: int,
-    rows: [NoteTableRow],
+    cells: [NoteCell],
     photo-id: string,
 
     // The rest is the editor's; a note that is only read leaves it unset.
@@ -480,4 +488,8 @@ export enum NoteKey {
 export struct NoteCommand {
     label: string,
     hint: string,
+}
+
+export enum NoteTableAction {
+    insert-row, delete-row, insert-column, delete-column, merge, split, fill, height, align, delete,
 }
