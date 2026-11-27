@@ -1713,6 +1713,42 @@ fn click_at(ui: &AppWindow, x: f32, y: f32) {
         .dispatch_event(WindowEvent::PointerReleased { position, button });
 }
 
+/// Each table toolbar button's middle, from the middle of the toolbar.
+mod table_tool {
+    pub const ADD_ROW: f32 = -151.5;
+    pub const DELETE_ROW: f32 = -121.5;
+    pub const MERGE: f32 = -20.5;
+    pub const SPLIT: f32 = 9.5;
+    pub const COLOUR: f32 = 50.5;
+    pub const HEIGHT: f32 = 80.5;
+    pub const ALIGN: f32 = 110.5;
+}
+
+/// Where a toolbar button is while the bar is above the selected cells, which
+/// it is in a note too short to scroll.
+fn table_tool_at(ui: &AppWindow, tool: f32) -> (f32, f32) {
+    let bridge = ui.global::<crate::NotesBridge>();
+    let x = bridge.get_table_cells_x() + bridge.get_table_cells_width() / 2.0;
+    // It sits higher over the first row, to clear the column grips.
+    let lift = if bridge.get_table_top() == 0 {
+        34.0
+    } else {
+        22.0
+    };
+    (x + tool, bridge.get_table_cells_top() - lift)
+}
+
+fn click_table_tool(ui: &AppWindow, tool: f32) {
+    let (x, y) = table_tool_at(ui, tool);
+    click_at(ui, x, y);
+}
+
+/// A row of the list a toolbar button has open.
+fn click_table_choice(ui: &AppWindow, tool: f32, row: u8) {
+    let (x, y) = table_tool_at(ui, tool);
+    click_at(ui, x + 40.0, y + 36.0 + 30.0 * f32::from(row));
+}
+
 fn notes_edit_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     use crate::app::controller::notes;
     use crate::NotesBridge;
@@ -1977,8 +2013,7 @@ fn notes_edit_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 bridge.get_table_can_merge(),
                 bridge.get_table_can_split()
             );
-            // The Merge button.
-            click_at(ui, 805.0, 263.0);
+            click_table_tool(ui, table_tool::MERGE);
         }
         34 => {
             type_keys(ui, " merged");
@@ -1986,46 +2021,42 @@ fn notes_edit_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             let _ = save(ui, dir, "t3-merged");
         }
         35 => {
-            // The Colour button.
-            click_at(ui, 551.0, 293.0);
+            click_table_tool(ui, table_tool::COLOUR);
         }
         36 => {
             let _ = save(ui, dir, "t4-colours");
             // "Amber" in the open menu.
-            click_at(ui, 612.0, 421.0);
+            click_table_choice(ui, table_tool::COLOUR, 3);
         }
         37 => {
             type_keys(ui, "?");
             stored("coloured then typed");
-            click_at(ui, 659.0, 293.0);
+            click_table_tool(ui, table_tool::ALIGN);
         }
         // "Right" in the alignment menu.
-        38 => click_at(ui, 712.0, 421.0),
+        38 => click_table_choice(ui, table_tool::ALIGN, 3),
         39 => {
             type_keys(ui, ".");
             stored("aligned then typed");
-            // Split.
-            click_at(ui, 854.0, 263.0);
+            click_table_tool(ui, table_tool::SPLIT);
         }
         40 => {
             type_keys(ui, "s");
             stored("split then typed");
-            // "+ Row".
-            click_at(ui, 551.0, 263.0);
+            click_table_tool(ui, table_tool::ADD_ROW);
         }
         41 => {
             type_keys(ui, "r");
             stored("row added then typed");
-            // "- Row", which the new row has pushed down.
-            click_at(ui, 605.0, 295.0);
+            click_table_tool(ui, table_tool::DELETE_ROW);
         }
         42 => {
             type_keys(ui, "d");
             stored("row deleted then typed");
-            click_at(ui, 607.0, 293.0);
+            click_table_tool(ui, table_tool::HEIGHT);
         }
         // "Tall" in the height menu.
-        43 => click_at(ui, 660.0, 421.0),
+        43 => click_table_choice(ui, table_tool::HEIGHT, 3),
         44 => {
             type_keys(ui, "h");
             stored("height then typed");

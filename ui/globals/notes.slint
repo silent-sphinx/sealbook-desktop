@@ -119,6 +119,58 @@ export global NotesBridge {
     in property <bool> table-can-split;
     // The int is the row chosen from the colour, height or alignment menu.
     callback table-action(NoteTableAction, int);
+    // Whether a table cell is being typed in.
+    in property <bool> table-active;
+    // Where the selected cells are in the window, for the toolbar to hover by.
+    in-out property <length> table-cells-x;
+    in-out property <length> table-cells-width;
+    in-out property <length> table-cells-top;
+    in-out property <length> table-cells-bottom;
+    // The selected cells' rows and columns, the end of each excluded.
+    in property <int> table-top;
+    in property <int> table-bottom;
+    in property <int> table-left;
+    in property <int> table-right;
+    in property <bool> cells-selected;
+    // The ticked row of the colour, height and alignment lists, or -1 where the
+    // cells differ or the height is not a preset.
+    in property <int> table-fill;
+    in property <int> table-height;
+    in property <int> table-align;
+    // The shared exact height in pixels, or "".
+    in property <string> table-height-px;
+    // The colour list's swatches, without its "No colour" row.
+    in property <[color]> table-swatches;
+    callback table-exact-height(string);
+
+    // The table whose cells are being dragged across (0 for none), the cell the
+    // drag began on, and where the pointer is in the window.
+    in-out property <int> cell-drag;
+    // Set once the drag reaches a second cell, so letting go is not a click.
+    in-out property <bool> cells-dragged;
+    in-out property <int> cell-drag-row;
+    in-out property <int> cell-drag-column;
+    in-out property <length> cell-drag-x;
+    in-out property <length> cell-drag-y;
+    callback drag-cells(int, int, int, int, int);
+    // A cell right clicked, or a row or column grip pressed: each selects, then
+    // lists what the menu offers.
+    callback cell-menu(int, int, int) -> [MenuItem];
+    callback grip-menu(int, bool, int) -> [MenuItem];
+    callback table-menu-chosen(int);
+
+    // Where each column starts and the last ends, for the shares, the room the
+    // table has and a line being dragged (0 for none).
+    pure callback column-edges([int], length, int, length) -> [length];
+    // The table (0 for none) and the line before a column being dragged, and
+    // how far it has gone.
+    in-out property <int> resize-block;
+    in-out property <int> resize-line;
+    in-out property <length> resize-moved;
+    // The table, the line, how far it went and the room the table has.
+    callback resize-columns(int, int, length, length);
+    callback even-columns(int);
+
     callback drop-block();
     callback insert-photo();
     callback resize-photo(string, int);

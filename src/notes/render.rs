@@ -52,6 +52,8 @@ pub struct DisplayBlock {
     pub photo_id: String,
     pub alt: String,
     pub columns: u32,
+    /// A table's columns' shares of its width, 0 for one without.
+    pub shares: Vec<u32>,
     /// A table's cells in reading order. Row 0 is the header.
     pub cells: Vec<Cell>,
 }
@@ -360,6 +362,7 @@ pub fn editing_shape(blocks: &[doc::Block], index: usize) -> DisplayBlock {
 fn table_block(grid: &Grid, place: Place) -> DisplayBlock {
     let mut shape = placed(Kind::Table, place);
     shape.columns = grid.columns() as u32;
+    shape.shares = grid.shares();
     shape.cells = grid
         .cells()
         .iter()

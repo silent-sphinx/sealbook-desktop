@@ -3,12 +3,13 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-use sealbook_core::markdown::{Align, TableFill};
+use sealbook_core::markdown::{Align, TableFill, TABLE_FILLS};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, StyledText, VecModel};
 
 use super::editor::doc::BlockKind;
 use super::editor::highlight;
 use super::editor::ops::NoteEditor;
+use super::editor::table::{fit_columns, move_line, ROW_HEIGHTS};
 use super::model::{NotebookData, Snapshot};
 use super::render::{self, Cell, DisplayBlock, Kind};
 use crate::app::keyed_model::{sync_rows, KeyedModel};
@@ -39,14 +40,24 @@ pub struct NotesViewModels {
     /// Each table's cells, by block id. A table keeps its model so that typing
     /// updates the cell's row and the input in it survives.
     tables: RefCell<HashMap<i32, std::rc::Rc<VecModel<NoteCell>>>>,
+    /// Each editable table's row and column grips, by block id.
+    grips: RefCell<HashMap<i32, [std::rc::Rc<VecModel<i32>>; 2]>>,
+    /// Each table's column shares, by block id, kept so an unchanged row stays
+    /// unchanged.
+    shares: RefCell<HashMap<i32, std::rc::Rc<VecModel<i32>>>>,
+    /// The generation of the input in each table being typed in, by block id.
+    inputs: RefCell<HashMap<i32, std::rc::Rc<VecModel<i32>>>>,
     commands: std::rc::Rc<VecModel<NoteCommand>>,
 }
 
 const PLACEHOLDER: &str = "Write something. Press / for blocks, or type markdown.";
 
 /// An editing row is a new row each generation, which gives it a fresh input.
+/// A table's row stays, as a menu or a drag across its cells has to outlive the
+/// caret moving; the cell being typed in has its input remade by itself.
 fn row_key(row: &NoteBlock) -> (i32, i32, i32) {
-    let input = if row.editing { row.generation + 1 } else { 0 };
+    let remade = row.editing && row.kind != NoteBlockKind::Table;
+    let input = if remade { row.generation + 1 } else { 0 };
     (row.id, row.piece, input)
 }
 
@@ -55,6 +66,18 @@ pub fn colour(hex: &str) -> Color {
     u32::from_str_radix(hex.trim_start_matches('#'), 16)
         .map(|value| Color::from_argb_encoded(0xff00_0000 | value))
         .unwrap_or_default()
+}
+
+/// The row of a list headed by "none" that `value` is on, or -1 for no row.
+fn menu_row<T: PartialEq>(value: Option<Option<T>>, listed: &[T]) -> i32 {
+    match value {
+        Some(None) => 0,
+        Some(Some(value)) => listed
+            .iter()
+            .position(|each| *each == value)
+            .map_or(-1, |at| at as i32 + 1),
+        None => -1,
+    }
 }
 
 /// A cell fill, faint enough that the text stays readable in either theme.
@@ -170,6 +193,21 @@ fn notebook(data: &NotebookData) -> NotebookItem {
     }
 }
 
+/// Where each column of a table starts, and where the last ends, with the line
+/// before column `line` dragged `moved` pixels (line 0 for no drag).
+pub fn column_edges(shares: &ModelRc<i32>, room: f32, line: usize, moved: f32) -> ModelRc<f32> {
+    let shares: Vec<u32> = shares.iter().map(|share| share.max(0) as u32).collect();
+    let mut widths = fit_columns(&shares, room);
+    move_line(&mut widths, line, moved);
+    let edges: Vec<f32> = std::iter::once(0.0)
+        .chain(widths.iter().scan(0.0, |at, width| {
+            *at += width;
+            Some(*at)
+        }))
+        .collect();
+    ModelRc::new(VecModel::from(edges))
+}
+
 pub fn menu(labels: impl IntoIterator<Item = (String, bool)>) -> ModelRc<MenuItem> {
     let items: Vec<MenuItem> = labels
         .into_iter()
@@ -192,6 +230,9 @@ impl NotesViewModels {
             blocks: KeyedModel::new(row_key),
             painted: Default::default(),
             tables: Default::default(),
+            grips: Default::default(),
+            shares: Default::default(),
+            inputs: Default::default(),
             commands: Default::default(),
         };
         let bridge = ui.global::<NotesBridge>();
@@ -202,6 +243,12 @@ impl NotesViewModels {
         bridge.set_trash(view.trash.model());
         bridge.set_note_blocks(view.blocks.model());
         bridge.set_commands(ModelRc::from(view.commands.clone()));
+        // Solid, as a swatch is too small to read at a cell's faintness.
+        let swatches: Vec<Color> = TABLE_FILLS
+            .iter()
+            .map(|fill| fill_colour(*fill).with_alpha(1.0))
+            .collect();
+        bridge.set_table_swatches(ModelRc::new(VecModel::from(swatches)));
         view
     }
 
@@ -302,6 +349,33 @@ impl NotesViewModels {
         ModelRc::from(model.clone())
     }
 
+    fn grips(&self, id: i32, lines: [u32; 2]) -> [ModelRc<i32>; 2] {
+        let mut grips = self.grips.borrow_mut();
+        let models = grips.entry(id).or_default();
+        std::array::from_fn(|axis| {
+            sync_rows(&models[axis], (0..lines[axis] as i32).collect());
+            ModelRc::from(models[axis].clone())
+        })
+    }
+
+    fn shares(&self, id: i32, shares: &[u32]) -> ModelRc<i32> {
+        let mut kept = self.shares.borrow_mut();
+        let model = kept.entry(id).or_default();
+        sync_rows(model, shares.iter().map(|share| *share as i32).collect());
+        ModelRc::from(model.clone())
+    }
+
+    /// A one-row model, reset when the generation moves on so that whatever
+    /// repeats over it is made again.
+    fn input(&self, id: i32, generation: i32) -> ModelRc<i32> {
+        let mut inputs = self.inputs.borrow_mut();
+        let model = inputs.entry(id).or_default();
+        if model.row_data(0) != Some(generation) {
+            model.set_vec(vec![generation]);
+        }
+        ModelRc::from(model.clone())
+    }
+
     /// A note that can only be read.
     pub fn show_body(&self, blocks: &[DisplayBlock], photos: &HashMap<String, Photo>, dark: bool) {
         self.blocks.apply(
@@ -315,6 +389,7 @@ impl NotesViewModels {
                         ..self.drawn(each, photos, dark)
                     };
                     if each.kind == Kind::Table {
+                        row.column_shares = self.shares(id, &each.shares);
                         row.cells = self.cells(id, each.cells.iter().map(cell).collect());
                     }
                     row
@@ -362,7 +437,14 @@ impl NotesViewModels {
                 if shape.kind == Kind::Table {
                     let mut cells: Vec<NoteCell> = shape.cells.iter().map(cell).collect();
                     edit_cells(&mut cells, editor, source);
+                    if let Some(typing) = cells.iter_mut().find(|cell| cell.editing) {
+                        typing.input = self.input(id, editor.generation() as i32);
+                    }
+                    let rows = shape.cells.iter().map(|cell| cell.row + cell.rows).max();
+                    [row.row_grips, row.column_grips] =
+                        self.grips(id, [rows.unwrap_or(0), shape.columns]);
                     row.cells = self.cells(id, cells);
+                    row.column_shares = self.shares(id, &shape.shares);
                 }
                 if untouched {
                     row.placeholder = PLACEHOLDER.into();
@@ -387,6 +469,27 @@ impl NotesViewModels {
         bridge.set_table_can_delete_column(table.is_some_and(|t| t.can_delete_column));
         bridge.set_table_can_merge(table.is_some_and(|t| t.can_merge));
         bridge.set_table_can_split(table.is_some_and(|t| t.can_split));
+        let area = table.map(|t| t.area);
+        bridge.set_table_active(table.is_some());
+        bridge.set_table_top(area.map_or(0, |a| a.top as i32));
+        bridge.set_table_bottom(area.map_or(0, |a| a.bottom as i32));
+        bridge.set_table_left(area.map_or(0, |a| a.left as i32));
+        bridge.set_table_right(area.map_or(0, |a| a.right as i32));
+        bridge.set_cells_selected(table.is_some_and(|t| t.can_merge));
+        bridge.set_table_fill(menu_row(table.and_then(|t| t.fill), &TABLE_FILLS));
+        let height = table.and_then(|t| t.height);
+        bridge.set_table_height(menu_row(height, &ROW_HEIGHTS));
+        bridge.set_table_height_px(
+            height
+                .flatten()
+                .map(|px| px.to_string())
+                .unwrap_or_default()
+                .into(),
+        );
+        bridge.set_table_align(menu_row(
+            table.and_then(|t| t.align),
+            &[Align::Left, Align::Center, Align::Right],
+        ));
 
         let (entries, chosen) = editor.slash_menu().unwrap_or_default();
         sync_rows(
@@ -407,5 +510,8 @@ impl NotesViewModels {
         self.commands.set_vec(Vec::new());
         self.painted.borrow_mut().clear();
         self.tables.borrow_mut().clear();
+        self.grips.borrow_mut().clear();
+        self.shares.borrow_mut().clear();
+        self.inputs.borrow_mut().clear();
     }
 }

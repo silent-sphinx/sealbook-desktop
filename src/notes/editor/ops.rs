@@ -59,6 +59,16 @@ pub enum Press {
     Undo,
     Redo,
     Escape,
+    /// Grows or shrinks a selection of cells.
+    Extend(Side),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Up,
+    Down,
+    Left,
+    Right,
 }
 
 /// A button on the table toolbar. All but `Delete` act on the selected cells.
@@ -73,6 +83,8 @@ pub enum TableAction {
     Fill(Option<TableFill>),
     Height(Option<u32>),
     Align(Option<Align>),
+    /// Drops every column's width, whatever is selected.
+    EvenColumns,
     Delete,
 }
 
@@ -84,6 +96,18 @@ pub struct TableState {
     pub can_delete_column: bool,
     pub can_merge: bool,
     pub can_split: bool,
+    /// Whether any column has a width of its own.
+    pub sized: bool,
+    /// What every selected cell shares, or `None` where they differ.
+    pub fill: Option<Option<TableFill>>,
+    pub height: Option<Option<u32>>,
+    pub align: Option<Option<Align>>,
+}
+
+/// The one value they all have, if they agree.
+fn shared<T: PartialEq>(mut values: impl Iterator<Item = T>) -> Option<T> {
+    let first = values.next()?;
+    values.all(|value| value == first).then_some(first)
 }
 
 #[derive(Clone, Debug)]
@@ -271,6 +295,96 @@ impl NoteEditor {
         self.move_cell(id, spot, end);
     }
 
+    /// Selects the cells from the one covering `from` to the one covering `to`,
+    /// typing in the first.
+    pub fn select_cells(&mut self, id: u64, from: Spot, to: Spot) {
+        let Some(grid) = self.grid(id) else { return };
+        let covering = |(row, column): Spot| grid.at(row, column).map(|cell| cell.spot());
+        let (Some(from), Some(to)) = (covering(from), covering(to)) else {
+            return;
+        };
+        let typing = self
+            .focus
+            .is_some_and(|focus| focus.block == id && focus.cell == Some(from));
+        if !typing {
+            self.move_cell(id, from, usize::MAX);
+        }
+        self.reach = (to != from).then_some(to);
+    }
+
+    /// Readies the cell menu: a cell outside the selection becomes the selection.
+    pub fn context_cell(&mut self, id: u64, spot: Spot) {
+        let selected = self.focus.is_some_and(|focus| focus.block == id)
+            && self.cell_area().is_some_and(|area| {
+                self.grid(id)
+                    .and_then(|grid| grid.cell(spot))
+                    .is_some_and(|cell| area.holds(cell))
+            });
+        if !selected {
+            self.select_cells(id, spot, spot);
+        }
+    }
+
+    pub fn select_row(&mut self, id: u64, row: usize) {
+        let Some(grid) = self.grid(id) else { return };
+        let last = grid.columns() - 1;
+        self.select_cells(id, (row, 0), (row, last));
+    }
+
+    pub fn select_column(&mut self, id: u64, column: usize) {
+        let Some(grid) = self.grid(id) else { return };
+        let last = grid.rows() - 1;
+        self.select_cells(id, (0, column), (last, column));
+    }
+
+    /// Widens the selection to the whole of its rows, or of its columns.
+    pub fn select_lines(&mut self, rows: bool) {
+        let (Some(area), Some(focus)) = (self.cell_area(), self.focus) else {
+            return;
+        };
+        let Some(grid) = self.grid(focus.block) else {
+            return;
+        };
+        let (from, to) = if rows {
+            ((area.top, 0), (area.bottom - 1, grid.columns() - 1))
+        } else {
+            ((0, area.left), (grid.rows() - 1, area.right - 1))
+        };
+        self.select_cells(focus.block, from, to);
+    }
+
+    fn extend(&mut self, id: u64, spot: Spot, side: Side, (caret, length): (usize, usize)) -> bool {
+        // Until cells are selected, the text takes the key up to its own edge.
+        let at_edge = match side {
+            Side::Left => caret == 0,
+            Side::Right => caret == length,
+            Side::Up | Side::Down => true,
+        };
+        if self.reach.is_none() && !at_edge {
+            return false;
+        }
+        let Some(grid) = self.grid(id) else {
+            return false;
+        };
+        let Some(head) = grid.cell(self.reach.unwrap_or(spot)) else {
+            return false;
+        };
+        let next = match side {
+            Side::Up => head.row.checked_sub(1).map(|row| (row, head.column)),
+            Side::Down => Some((head.row + head.rows, head.column)),
+            Side::Left => head.column.checked_sub(1).map(|column| (head.row, column)),
+            Side::Right => Some((head.row, head.column + head.columns)),
+        };
+        match next.and_then(|(row, column)| grid.at(row, column)) {
+            Some(cell) => {
+                let next = cell.spot();
+                self.reach = (next != spot).then_some(next);
+                true
+            }
+            None => self.reach.is_some(),
+        }
+    }
+
     fn move_cell(&mut self, id: u64, spot: Spot, caret: usize) {
         if let Some(old) = self.focus {
             self.settle(old);
@@ -297,6 +411,26 @@ impl NoteEditor {
         }
     }
 
+    pub fn column_shares(&self, id: u64) -> Option<Vec<u32>> {
+        self.grid(id).map(Grid::shares)
+    }
+
+    /// Sizes a table's columns, or makes them equal. No cell need be focused,
+    /// and one that is keeps its input.
+    pub fn set_column_shares(&mut self, id: u64, shares: Option<&[u32]>) {
+        let Some(mut sized) = self.grid(id).cloned() else {
+            return;
+        };
+        sized.set_shares(shares);
+        if self.grid(id) == Some(&sized) {
+            return;
+        }
+        self.record();
+        if let Some(index) = self.index(id) {
+            self.blocks[index].kind = BlockKind::Table(sized);
+        }
+    }
+
     /// The cells selected in the table being typed in.
     pub fn cell_area(&self) -> Option<Area> {
         let focus = self.focus?;
@@ -308,14 +442,21 @@ impl NoteEditor {
     pub fn table_state(&self) -> Option<TableState> {
         let area = self.cell_area()?;
         let grid = self.grid(self.focus?.block)?;
+        let fill = shared(grid.cells_in(area).map(|cell| cell.fill));
+        let height = shared((area.top..area.bottom).map(|row| grid.height(row)));
+        let align = shared((area.left..area.right).map(|column| grid.align(column)));
         Some(TableState {
             area,
+            fill,
+            height,
+            align,
             can_delete_row: area.bottom - area.top < grid.rows(),
             can_delete_column: area.right - area.left < grid.columns(),
             can_merge: grid.cells_in(area).count() > 1,
             can_split: grid
                 .cells_in(area)
                 .any(|cell| cell.rows > 1 || cell.columns > 1),
+            sized: grid.is_sized(),
         })
     }
 
@@ -383,6 +524,10 @@ impl NoteEditor {
             }
             TableAction::Align(align) => {
                 grid.set_align(area, align);
+                None
+            }
+            TableAction::EvenColumns => {
+                grid.set_shares(None);
                 None
             }
             TableAction::Delete => None,
@@ -640,7 +785,9 @@ impl NoteEditor {
                 self.blur();
                 true
             }
-            Press::Backspace | Press::Delete | Press::Undo | Press::Redo => false,
+            Press::Extend(_) | Press::Backspace | Press::Delete | Press::Undo | Press::Redo => {
+                false
+            }
         }
     }
 
@@ -662,6 +809,12 @@ impl NoteEditor {
             grid.neighbour(spot, false),
         );
         match press {
+            Press::Extend(side) => self.extend(id, spot, side, (caret, length)),
+            // The first Escape only drops the selected cells.
+            Press::Escape if self.reach.is_some() => {
+                self.reach = None;
+                true
+            }
             // A cell is one line.
             Press::Enter {
                 shift: true,

@@ -562,3 +562,112 @@ fn backspace_on_an_empty_line_after_a_table_goes_into_it() {
     assert_eq!(cell_of(&editor), (1, 1));
     assert_eq!(editor.markdown(), TABLE);
 }
+
+const GRID: &str = "| a | b | c |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |";
+
+fn selected_area(editor: &NoteEditor) -> (usize, usize, usize, usize) {
+    let area = editor.cell_area().expect("cells");
+    (area.top, area.left, area.bottom, area.right)
+}
+
+/// As the input sends it, with the caret where it is.
+fn extend(editor: &mut NoteEditor, side: Side) -> bool {
+    press(editor, Press::Extend(side))
+}
+
+#[test]
+fn shift_arrows_grow_and_shrink_a_selection_of_cells() {
+    let mut editor = in_cell(GRID, 1, 0);
+    assert!(extend(&mut editor, Side::Right), "from the text's end");
+    assert_eq!(selected_area(&editor), (1, 0, 2, 2));
+    assert!(extend(&mut editor, Side::Down));
+    assert_eq!(selected_area(&editor), (1, 0, 3, 2));
+    assert!(extend(&mut editor, Side::Down), "held at the last row");
+    assert_eq!(selected_area(&editor), (1, 0, 3, 2));
+    assert!(extend(&mut editor, Side::Up));
+    assert!(extend(&mut editor, Side::Left));
+    assert_eq!(selected_area(&editor), (1, 0, 2, 1));
+    assert_eq!(cell_of(&editor), (1, 0), "the caret stays");
+}
+
+#[test]
+fn shift_arrows_inside_a_cells_text_are_left_to_the_input() {
+    let mut editor = in_cell(GRID, 1, 1);
+    let end = editor.focus.unwrap().caret;
+    assert!(!editor.press(Press::Extend(Side::Left), end, end));
+    assert!(!editor.press(Press::Extend(Side::Right), 0, 0));
+    assert_eq!(selected_area(&editor), (1, 1, 2, 2));
+    assert!(editor.press(Press::Extend(Side::Left), 0, 0));
+    assert_eq!(selected_area(&editor), (1, 0, 2, 2));
+}
+
+#[test]
+fn shift_arrows_outside_a_table_are_left_to_the_input() {
+    let mut editor = NoteEditor::load("text");
+    editor.focus_end();
+    assert!(!extend(&mut editor, Side::Down));
+}
+
+#[test]
+fn escape_drops_the_selected_cells_before_leaving_the_table() {
+    let mut editor = in_cell(GRID, 1, 0);
+    extend(&mut editor, Side::Down);
+    assert!(press(&mut editor, Press::Escape));
+    assert_eq!(selected_area(&editor), (1, 0, 2, 1));
+    assert!(press(&mut editor, Press::Escape));
+    assert!(editor.focus.is_none());
+}
+
+#[test]
+fn a_drag_selects_from_the_cell_it_began_on() {
+    let mut editor = in_cell(GRID, 0, 0);
+    let id = table_id(&editor);
+    editor.select_cells(id, (2, 2), (1, 1));
+    assert_eq!(cell_of(&editor), (2, 2));
+    assert_eq!(selected_area(&editor), (1, 1, 3, 3));
+    editor.select_cells(id, (2, 2), (2, 2));
+    assert_eq!(selected_area(&editor), (2, 2, 3, 3));
+}
+
+#[test]
+fn rows_and_columns_are_selected_whole() {
+    let mut editor = in_cell(GRID, 0, 0);
+    let id = table_id(&editor);
+    editor.select_row(id, 2);
+    assert_eq!(selected_area(&editor), (2, 0, 3, 3));
+    editor.select_column(id, 1);
+    assert_eq!(selected_area(&editor), (0, 1, 3, 2));
+    editor.select_cells(id, (1, 0), (2, 1));
+    editor.select_lines(true);
+    assert_eq!(selected_area(&editor), (1, 0, 3, 3));
+    editor.select_lines(false);
+    assert_eq!(selected_area(&editor), (0, 0, 3, 3));
+    assert_eq!(editor.markdown(), GRID, "selecting writes nothing");
+}
+
+#[test]
+fn a_right_click_keeps_a_selection_it_lands_in() {
+    let mut editor = in_cell(GRID, 1, 0);
+    let id = table_id(&editor);
+    editor.focus_cell(id, (2, 1), true);
+    editor.context_cell(id, (2, 0));
+    assert_eq!(selected_area(&editor), (1, 0, 3, 2));
+    editor.context_cell(id, (0, 2));
+    assert_eq!(selected_area(&editor), (0, 2, 1, 3));
+    assert_eq!(cell_of(&editor), (0, 2));
+}
+
+#[test]
+fn the_toolbar_is_told_only_what_the_selected_cells_share() {
+    let mut editor = in_cell(GRID, 1, 0);
+    let id = table_id(&editor);
+    editor.table_action(TableAction::Fill(Some(TableFill::Red)));
+    editor.table_action(TableAction::Height(Some(48)));
+    let state = editor.table_state().unwrap();
+    assert_eq!(state.fill, Some(Some(TableFill::Red)));
+    assert_eq!(state.height, Some(Some(48)));
+    assert_eq!(state.align, Some(None));
+    editor.focus_cell(id, (2, 1), true);
+    let state = editor.table_state().unwrap();
+    assert_eq!((state.fill, state.height), (None, None));
+}

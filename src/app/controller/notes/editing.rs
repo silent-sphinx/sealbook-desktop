@@ -12,11 +12,12 @@ use super::{note_write, word_meta, Dialog};
 use crate::app::controller::{toast, with_controller, Controller, Shared};
 use crate::contacts::attachments;
 use crate::contacts::bridge::decode_photo;
-use crate::notes::bridge::{menu, Photo};
+use crate::notes::bridge::{column_edges, menu, Photo};
 use crate::notes::editor::autosave::Autosave;
 use crate::notes::editor::marks::{self, Mark};
-use crate::notes::editor::ops::{NoteEditor, Press, TableAction};
+use crate::notes::editor::ops::{NoteEditor, Press, Side, TableAction, TableState};
 use crate::notes::editor::rules::Command;
+use crate::notes::editor::table::{fit_columns, move_line, shares_of, ROW_HEIGHTS};
 use crate::notes::model;
 use crate::notes::render;
 use crate::{AppWindow, MenuItem, NoteKey, NoteTableAction, NotesBridge, NotesDialog, Theme};
@@ -142,12 +143,13 @@ fn press_for(key: NoteKey, shift: bool, command: bool) -> Option<Press> {
         NoteKey::Undo => Press::Undo,
         NoteKey::Redo => Press::Redo,
         NoteKey::Escape => Press::Escape,
+        NoteKey::SelectUp => Press::Extend(Side::Up),
+        NoteKey::SelectDown => Press::Extend(Side::Down),
+        NoteKey::SelectLeft => Press::Extend(Side::Left),
+        NoteKey::SelectRight => Press::Extend(Side::Right),
         NoteKey::Link => return None,
     })
 }
-
-/// The row heights the web's toolbar offers, after "Automatic".
-const ROW_HEIGHTS: [u32; 4] = [32, 48, 72, 104];
 
 /// `choice` is the menu row, which for colour, height and alignment starts
 /// with "none".
@@ -177,6 +179,95 @@ fn table_action_for(action: NoteTableAction, choice: usize) -> Option<TableActio
         }
         NoteTableAction::Delete => TableAction::Delete,
     })
+}
+
+/// Saves what a dragged column line left on screen.
+fn resize_columns(editor: &mut NoteEditor, id: u64, line: usize, moved: f32, room: f32) {
+    let Some(shares) = editor.column_shares(id) else {
+        return;
+    };
+    let mut widths = fit_columns(&shares, room);
+    let before = widths.clone();
+    move_line(&mut widths, line, moved);
+    // A click on the line, or a drag the minimum held back, changes nothing.
+    if widths != before {
+        editor.set_column_shares(id, Some(&shares_of(&widths)));
+    }
+}
+
+/// The exact-height box: blank for automatic, otherwise whole pixels.
+fn exact_height(typed: &str) -> Option<Option<u32>> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return Some(None);
+    }
+    typed.parse().ok().filter(|height| *height > 0).map(Some)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuAction {
+    Act(TableAction),
+    SelectRows,
+    SelectColumns,
+}
+
+/// What a cell's or a grip's menu offers for the selected cells. Only what can
+/// be done is listed.
+fn table_menu(state: TableState) -> Vec<(&'static str, MenuAction)> {
+    use MenuAction::{Act, SelectColumns, SelectRows};
+    let several_rows = state.area.bottom - state.area.top > 1;
+    let several_columns = state.area.right - state.area.left > 1;
+    [
+        (true, "Insert row below", Act(TableAction::InsertRow)),
+        (true, "Insert column right", Act(TableAction::InsertColumn)),
+        (state.can_merge, "Merge cells", Act(TableAction::Merge)),
+        (state.can_split, "Split cell", Act(TableAction::Split)),
+        (
+            true,
+            if several_rows {
+                "Select rows"
+            } else {
+                "Select row"
+            },
+            SelectRows,
+        ),
+        (
+            true,
+            if several_columns {
+                "Select columns"
+            } else {
+                "Select column"
+            },
+            SelectColumns,
+        ),
+        (
+            state.can_delete_row,
+            if several_rows {
+                "Delete rows"
+            } else {
+                "Delete row"
+            },
+            Act(TableAction::DeleteRow),
+        ),
+        (
+            state.can_delete_column,
+            if several_columns {
+                "Delete columns"
+            } else {
+                "Delete column"
+            },
+            Act(TableAction::DeleteColumn),
+        ),
+        (
+            state.sized,
+            "Even column widths",
+            Act(TableAction::EvenColumns),
+        ),
+        (true, "Delete table", Act(TableAction::Delete)),
+    ]
+    .into_iter()
+    .filter_map(|(offered, label, action)| offered.then_some((label, action)))
+    .collect()
 }
 
 /// Makes sending `write` a merge from `held`, the stored note its text started
@@ -458,6 +549,63 @@ impl Controller {
         self.click_again(x, y);
     }
 
+    /// The menu for the selected cells, which a right click or a grip has just set.
+    fn selection_menu(&self) -> ModelRc<MenuItem> {
+        let state = self
+            .note_state
+            .draft
+            .as_ref()
+            .and_then(|draft| draft.editor.table_state());
+        menu(
+            state
+                .map(table_menu)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(label, action)| {
+                    let danger = matches!(
+                        action,
+                        MenuAction::Act(
+                            TableAction::DeleteRow
+                                | TableAction::DeleteColumn
+                                | TableAction::Delete
+                        )
+                    );
+                    (label.to_string(), danger)
+                }),
+        )
+    }
+
+    /// A right click keeps a selection it lands in, and otherwise moves to the cell.
+    fn cell_menu(&mut self, id: i32, (row, column): (usize, usize)) -> ModelRc<MenuItem> {
+        self.change_note(|editor| editor.context_cell(id as u64, (row, column)));
+        self.selection_menu()
+    }
+
+    fn grip_menu(&mut self, id: i32, rows: bool, index: usize) -> ModelRc<MenuItem> {
+        self.change_note(|editor| {
+            if rows {
+                editor.select_row(id as u64, index);
+            } else {
+                editor.select_column(id as u64, index);
+            }
+        });
+        self.selection_menu()
+    }
+
+    fn selection_menu_chosen(&mut self, index: usize) {
+        self.change_note(|editor| {
+            let Some(state) = editor.table_state() else {
+                return;
+            };
+            match table_menu(state).get(index) {
+                Some((_, MenuAction::Act(action))) => editor.table_action(*action),
+                Some((_, MenuAction::SelectRows)) => editor.select_lines(true),
+                Some((_, MenuAction::SelectColumns)) => editor.select_lines(false),
+                None => {}
+            }
+        });
+    }
+
     fn click_cell(&mut self, id: i32, (row, column): (usize, usize), extend: bool, at: (f32, f32)) {
         let before = self.draft_mut().map(|draft| draft.editor.generation());
         self.change_note(|editor| editor.focus_cell(id as u64, (row, column), extend));
@@ -607,6 +755,12 @@ impl Controller {
         if dragged > 0 && target > 0 && dragged != target {
             self.change_note(|editor| editor.drag_to(dragged as u64, target as u64));
         }
+    }
+
+    /// The line before column `line` was dragged `moved` pixels, in a table
+    /// drawn `room` pixels wide.
+    fn resize_columns(&mut self, id: i32, line: usize, moved: f32, room: f32) {
+        self.change_note(|editor| resize_columns(editor, id as u64, line, moved, room));
     }
 
     fn resize_photo(&mut self, photo: String, width: i32) {
@@ -794,6 +948,30 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
             c.change_note(|editor| editor.table_action(action));
         }
     });
+    on!(on_drag_cells, |c,
+                        id,
+                        from_row,
+                        from_column,
+                        row,
+                        column| c
+        .change_note(|editor| editor.select_cells(
+            id as u64,
+            (at(from_row), at(from_column)),
+            (at(row), at(column))
+        )));
+    let shared = std::rc::Rc::clone(controller);
+    bridge.on_cell_menu(move |id, row, column| {
+        shared.borrow_mut().cell_menu(id, (at(row), at(column)))
+    });
+    let shared = std::rc::Rc::clone(controller);
+    bridge.on_grip_menu(move |id, rows, index| shared.borrow_mut().grip_menu(id, rows, at(index)));
+    on!(on_table_menu_chosen, |c, index| c
+        .selection_menu_chosen(at(index)));
+    on!(on_table_exact_height, |c, typed| {
+        if let Some(height) = exact_height(&typed) {
+            c.change_note(|editor| editor.table_action(TableAction::Height(height)));
+        }
+    });
     on!(on_focus_end, |c| c.change_note(NoteEditor::focus_end));
     on!(on_title_edited, |c, id, text| c
         .type_title(&id, text.into()));
@@ -816,6 +994,14 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         .block_menu_chosen(id, at(index)));
     on!(on_drop_block, |c| c.drop_block());
     on!(on_insert_photo, |c| c.insert_photo_here());
+    on!(on_resize_columns, |c, id, line, moved, room| c
+        .resize_columns(id, at(line), moved, room));
+    on!(on_even_columns, |c, id| c.change_note(
+        |editor| editor.set_column_shares(id as u64, None)
+    ));
+    bridge.on_column_edges(|shares, room, line, moved| {
+        column_edges(&shares, room, line.max(0) as usize, moved)
+    });
     on!(on_resize_photo, |c, photo, width| c
         .resize_photo(photo.into(), width));
 }

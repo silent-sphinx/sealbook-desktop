@@ -1,11 +1,14 @@
 import { Theme } from "../theme.slint";
 import { NotesBridge } from "../globals/notes.slint";
-import { NoteBlock, NoteBlockKind, NoteCell, NoteKey, NoteTableAction, MenuItem } from "../models.slint";
+import { NoteBlock, NoteBlockKind, NoteCell, NoteKey } from "../models.slint";
 import { Checkbox } from "checkbox.slint";
 import { Icon } from "icon.slint";
 import { ContextMenu } from "context-menu.slint";
 
 component Prose inherits StyledText {
+    // Otherwise the longest word sets the narrowest it can be, and in a narrow
+    // column it runs over the next one instead of breaking.
+    min-width: 0px;
     default-color: Theme.text;
     default-font-size: Theme.text-base;
     link-color: Theme.accent;
@@ -20,6 +23,7 @@ component BlockInput inherits VerticalLayout {
     in property <length> font-size: Theme.text-base;
     in property <string> font-family: Theme.font-family;
     in property <TextHorizontalAlignment> alignment-of-text: TextHorizontalAlignment.left;
+    in property <bool> in-cell;
     // Where the caret is, from the top of the input.
     property <length> caret-y;
     property <length> line: probe.preferred-height;
@@ -93,7 +97,26 @@ component BlockInput inherits VerticalLayout {
         if event.text == Key.Tab || event.text == Key.Backtab {
             return root.send(NoteKey.tab, event.modifiers.shift || event.text == Key.Backtab, false);
         }
+        if root.in-cell && event.modifiers.shift {
+            if event.text == Key.LeftArrow {
+                return root.send(NoteKey.select-left, true, false);
+            }
+            if event.text == Key.RightArrow {
+                return root.send(NoteKey.select-right, true, false);
+            }
+            if event.text == Key.UpArrow && (NotesBridge.cells-selected || root.caret-y < root.line * 0.6) {
+                return root.send(NoteKey.select-up, true, false);
+            }
+            if event.text == Key.DownArrow && (NotesBridge.cells-selected || root.caret-y > input.height - root.line * 1.6) {
+                return root.send(NoteKey.select-down, true, false);
+            }
+        }
         if !event.modifiers.shift {
+            if root.in-cell && NotesBridge.cells-selected && (event.text == Key.LeftArrow || event.text == Key.RightArrow
+                    || event.text == Key.UpArrow || event.text == Key.DownArrow) {
+                // Drops the selection; the arrow then does what it would have.
+                root.send(NoteKey.escape, false, false);
+            }
             // The menu takes the arrows while it is open; otherwise they leave
             // the block only from its first or last line.
             if event.text == Key.UpArrow && (NotesBridge.commands.length > 0 || root.caret-y < root.line * 0.6) {
@@ -157,15 +180,120 @@ component BlockInput inherits VerticalLayout {
     }
 }
 
+// The part of a cell's edge that drags the line between two columns.
+component ColumnLine inherits Rectangle {
+    in property <int> table-id;
+    // The column the line is before.
+    in property <int> line;
+    // The width the table's columns share.
+    in property <length> room;
+    // Where in the window the line was taken hold of.
+    property <length> held-at;
+
+    width: 5px;
+    background: (NotesBridge.resize-block == root.table-id && NotesBridge.resize-line == root.line) || touch.has-hover
+        ? Theme.accent-dim : transparent;
+
+    touch := TouchArea {
+        mouse-cursor: col-resize;
+        // The line moves with the drag, so both ends are measured in the window.
+        moved => {
+            if self.pressed && NotesBridge.resize-block == root.table-id {
+                NotesBridge.resize-moved = self.absolute-position.x + self.mouse-x - root.held-at;
+            }
+        }
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                root.held-at = self.absolute-position.x + self.mouse-x;
+                NotesBridge.resize-line = root.line;
+                NotesBridge.resize-moved = 0px;
+                NotesBridge.resize-block = root.table-id;
+            }
+            if NotesBridge.resize-block == root.table-id
+                    && (event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel) {
+                // Saved before the preview is dropped, so the line does not jump back between.
+                if event.kind == PointerEventKind.up && NotesBridge.resize-moved != 0px {
+                    NotesBridge.resize-columns(root.table-id, root.line, NotesBridge.resize-moved, root.room);
+                }
+                NotesBridge.resize-block = 0;
+            }
+        }
+        double-clicked => {
+            NotesBridge.even-columns(root.table-id);
+        }
+    }
+}
+
 component CellView inherits Rectangle {
     in property <NoteBlock> block;
     in property <NoteCell> cell;
+    // Where the table's columns start and end.
+    in property <[length]> edges;
+    in property <length> room;
+
+    // Whether a drag across this table's cells has the pointer over this one.
+    property <bool> under-drag: NotesBridge.cell-drag == root.block.id
+        && NotesBridge.cell-drag-x >= self.absolute-position.x
+        && NotesBridge.cell-drag-x < self.absolute-position.x + self.width
+        && NotesBridge.cell-drag-y >= self.absolute-position.y
+        && NotesBridge.cell-drag-y < self.absolute-position.y + self.height;
+    changed under-drag => {
+        // Nothing is selected until the pointer leaves the cell it began on.
+        if self.under-drag && (NotesBridge.cells-dragged
+                || root.cell.row != NotesBridge.cell-drag-row || root.cell.column != NotesBridge.cell-drag-column) {
+            NotesBridge.cells-dragged = true;
+            NotesBridge.drag-cells(root.block.id, NotesBridge.cell-drag-row, NotesBridge.cell-drag-column,
+                root.cell.row, root.cell.column);
+        }
+    }
+
+    // The cells at the selection's top and bottom left corners say where it is.
+    property <{ x: length, y: length, width: length, selection: length, height: length, top: bool, bottom: bool }> place: {
+        x: self.absolute-position.x,
+        y: self.absolute-position.y,
+        width: self.width,
+        selection: root.edges[NotesBridge.table-right] - root.edges[NotesBridge.table-left],
+        height: self.height,
+        top: root.block.editing && root.cell.column == NotesBridge.table-left && root.cell.row == NotesBridge.table-top,
+        bottom: root.block.editing && root.cell.column == NotesBridge.table-left
+            && root.cell.row + root.cell.rowspan == NotesBridge.table-bottom,
+    };
+    function report-place() {
+        if root.place.top {
+            NotesBridge.table-cells-x = root.place.x;
+            NotesBridge.table-cells-width = root.place.selection;
+            NotesBridge.table-cells-top = root.place.y;
+        }
+        if root.place.bottom {
+            NotesBridge.table-cells-bottom = root.place.y + root.place.height;
+        }
+    }
+    changed place => {
+        self.report-place();
+    }
+    init => {
+        self.report-place();
+    }
+
+    function open-menu(x: length, y: length) {
+        menu.items = NotesBridge.cell-menu(root.block.id, root.cell.row, root.cell.column);
+        menu.open-at(x, y);
+    }
 
     border-width: root.cell.editing ? 1.5px : 0.5px;
     border-color: root.cell.editing ? Theme.accent : Theme.line-light;
     background: root.cell.selected ? Theme.accent-soft
         : root.cell.filled ? root.cell.fill
         : root.cell.row == 0 ? Theme.section-bg : transparent;
+
+    // Behind the input, which takes the left button and leaves this the right.
+    if root.block.editable: TouchArea {
+        pointer-event(event) => {
+            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                root.open-menu(self.mouse-x, self.mouse-y);
+            }
+        }
+    }
 
     HorizontalLayout {
         // Holds the row to its chosen height. A min-height on the text would
@@ -184,15 +312,16 @@ component CellView inherits Rectangle {
                 default-font-size: Theme.text-sm;
                 horizontal-alignment: root.cell.align == 1 ? center : root.cell.align == 2 ? right : left;
             }
-            if root.cell.editing: BlockInput {
+            for generation in root.cell.input: BlockInput {
                 // The input only needs to know who it speaks for and what to show.
                 block: {
                     id: root.block.id,
-                    generation: root.block.generation,
+                    generation: generation,
                     source: root.cell.source,
                     caret: root.cell.caret,
                     anchor: root.cell.anchor,
                 };
+                in-cell: true;
                 font-size: Theme.text-sm;
                 alignment-of-text: root.cell.align == 1 ? TextHorizontalAlignment.center
                     : root.cell.align == 2 ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
@@ -200,171 +329,125 @@ component CellView inherits Rectangle {
         }
     }
 
-    // StyledText takes every press, so this lies over it.
-    if root.block.editable && !root.cell.editing: TouchArea {
+    // StyledText takes every press, so this lies over it. It is sized away
+    // rather than removed over the input, so a drag that began here keeps going.
+    press := TouchArea {
+        property <bool> active: root.block.editable && (!root.cell.editing || self.pressed);
         property <bool> extend;
+        x: 0;
+        y: 0;
+        width: self.active ? parent.width : 0px;
+        height: self.active ? parent.height : 0px;
         mouse-cursor: text;
+        moved => {
+            if self.pressed && !self.extend {
+                if NotesBridge.cell-drag == 0 {
+                    NotesBridge.cells-dragged = false;
+                    NotesBridge.cell-drag-row = root.cell.row;
+                    NotesBridge.cell-drag-column = root.cell.column;
+                }
+                NotesBridge.cell-drag-x = self.absolute-position.x + self.mouse-x;
+                NotesBridge.cell-drag-y = self.absolute-position.y + self.mouse-y;
+                NotesBridge.cell-drag = root.block.id;
+            }
+        }
         pointer-event(event) => {
+            if event.button == PointerEventButton.right {
+                if event.kind == PointerEventKind.up {
+                    root.open-menu(self.mouse-x, self.mouse-y);
+                }
+                return;
+            }
             if event.kind == PointerEventKind.down {
                 self.extend = event.modifiers.shift;
+                NotesBridge.cells-dragged = false;
+            }
+            if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                NotesBridge.cell-drag = 0;
             }
         }
         clicked => {
-            NotesBridge.focus-cell(root.block.id, root.cell.row, root.cell.column, self.extend,
-                self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            if !NotesBridge.cells-dragged {
+                NotesBridge.focus-cell(root.block.id, root.cell.row, root.cell.column, self.extend,
+                    self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+
+    // Over the press area. Each line is split between the cells either side.
+    if root.block.editable && root.cell.column > 0: ColumnLine {
+        x: 0;
+        y: 0;
+        height: parent.height;
+        table-id: root.block.id;
+        line: root.cell.column;
+        room: root.room;
+    }
+    if root.block.editable && root.cell.column + root.cell.colspan < root.block.columns: ColumnLine {
+        x: parent.width - self.width;
+        y: 0;
+        height: parent.height;
+        table-id: root.block.id;
+        line: root.cell.column + root.cell.colspan;
+        room: root.room;
+    }
+
+    menu := ContextMenu {
+        x: 0;
+        y: 0;
+        chosen(index) => {
+            NotesBridge.table-menu-chosen(index);
         }
     }
 }
 
-component ToolButton inherits Rectangle {
-    in property <string> label;
-    in property <bool> enabled: true;
-    callback clicked(length, length);
+// The bar beside a row or over a column, which selects it and offers what can be
+// done with it.
+component TableGrip inherits Rectangle {
+    in property <NoteBlock> block;
+    in property <bool> rows;
+    in property <int> index;
+    property <bool> selected: root.block.editing
+        && (root.rows
+            ? root.index >= NotesBridge.table-top && root.index < NotesBridge.table-bottom
+            : root.index >= NotesBridge.table-left && root.index < NotesBridge.table-right);
 
-    width: caption.preferred-width + 16px;
-    height: 26px;
-    border-radius: Theme.radius-md;
-    background: root.enabled && touch.has-hover ? Theme.hover : transparent;
     accessible-role: button;
-    accessible-label: root.label;
-    accessible-enabled: root.enabled;
+    accessible-label: (root.rows ? "Row " : "Column ") + (root.index + 1);
     accessible-action-default => {
-        if root.enabled {
-            root.clicked(0px, self.height);
-        }
+        self.open-menu(0px, 0px);
     }
 
-    caption := Text {
-        text: root.label;
-        color: root.enabled ? Theme.text : Theme.faint;
-        font-size: Theme.text-xs;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    function open-menu(x: length, y: length) {
+        menu.items = NotesBridge.grip-menu(root.block.id, root.rows, root.index);
+        menu.open-at(x, y);
     }
+
+    Rectangle {
+        x: root.rows ? 3px : 2px;
+        y: root.rows ? 2px : 3px;
+        width: root.rows ? 6px : parent.width - 4px;
+        height: root.rows ? parent.height - 4px : 6px;
+        border-radius: 3px;
+        background: root.selected ? Theme.accent : touch.has-hover ? Theme.accent-dim : Theme.line-light;
+        opacity: root.selected || touch.has-hover || root.block.editing ? 1 : 0.5;
+    }
+
     touch := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: self.enabled ? pointer : default;
-        clicked => {
-            root.clicked(self.mouse-x, self.mouse-y);
-        }
-    }
-}
-
-// Under the table being typed in, so that showing it never moves a cell from
-// under the pointer.
-component TableToolbar inherits Rectangle {
-    // The menus' rows, in the order the controller reads them back.
-    property <[MenuItem]> colours: [
-        { label: "No colour" }, { label: "Grey" }, { label: "Red" }, { label: "Amber" },
-        { label: "Green" }, { label: "Blue" }, { label: "Purple" },
-    ];
-    property <[MenuItem]> heights: [
-        { label: "Automatic height" }, { label: "Short" }, { label: "Medium" },
-        { label: "Tall" }, { label: "Extra tall" },
-    ];
-    property <[MenuItem]> alignments: [
-        { label: "Default alignment" }, { label: "Left" }, { label: "Centre" }, { label: "Right" },
-    ];
-
-    height: 68px;
-
-    function act(action: NoteTableAction) {
-        NotesBridge.table-action(action, 0);
-    }
-
-    VerticalLayout {
-        padding-top: 6px;
-        spacing: 4px;
-        alignment: start;
-        HorizontalLayout {
-            alignment: start;
-            spacing: 2px;
-            ToolButton {
-                label: "+ Row";
-                clicked => {
-                    root.act(NoteTableAction.insert-row);
-                }
-            }
-            ToolButton {
-                label: "− Row";
-                enabled: NotesBridge.table-can-delete-row;
-                clicked => {
-                    root.act(NoteTableAction.delete-row);
-                }
-            }
-            ToolButton {
-                label: "+ Column";
-                clicked => {
-                    root.act(NoteTableAction.insert-column);
-                }
-            }
-            ToolButton {
-                label: "− Column";
-                enabled: NotesBridge.table-can-delete-column;
-                clicked => {
-                    root.act(NoteTableAction.delete-column);
-                }
-            }
-            ToolButton {
-                label: "Merge";
-                enabled: NotesBridge.table-can-merge;
-                clicked => {
-                    root.act(NoteTableAction.merge);
-                }
-            }
-            ToolButton {
-                label: "Split";
-                enabled: NotesBridge.table-can-split;
-                clicked => {
-                    root.act(NoteTableAction.split);
-                }
+        mouse-cursor: pointer;
+        // Either button.
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.up && self.has-hover {
+                root.open-menu(self.mouse-x, self.mouse-y);
             }
         }
-        HorizontalLayout {
-            alignment: start;
-            spacing: 2px;
-            ToolButton {
-                label: "Colour";
-                clicked(x, y) => {
-                    colour-menu.open-at(x, y);
-                }
-                colour-menu := ContextMenu {
-                    items: root.colours;
-                    chosen(index) => {
-                        NotesBridge.table-action(NoteTableAction.fill, index);
-                    }
-                }
-            }
-            ToolButton {
-                label: "Height";
-                clicked(x, y) => {
-                    height-menu.open-at(x, y);
-                }
-                height-menu := ContextMenu {
-                    items: root.heights;
-                    chosen(index) => {
-                        NotesBridge.table-action(NoteTableAction.height, index);
-                    }
-                }
-            }
-            ToolButton {
-                label: "Align";
-                clicked(x, y) => {
-                    align-menu.open-at(x, y);
-                }
-                align-menu := ContextMenu {
-                    items: root.alignments;
-                    chosen(index) => {
-                        NotesBridge.table-action(NoteTableAction.align, index);
-                    }
-                }
-            }
-            ToolButton {
-                label: "Delete table";
-                clicked => {
-                    root.act(NoteTableAction.delete);
-                }
-            }
+    }
+
+    menu := ContextMenu {
+        x: 0;
+        y: 0;
+        chosen(index) => {
+            NotesBridge.table-menu-chosen(index);
         }
     }
 }
@@ -648,23 +731,54 @@ export component NoteBlockView inherits Rectangle {
                 room: root.room;
             }
 
-            if root.block.kind == NoteBlockKind.table: VerticalLayout {
+            if root.block.kind == NoteBlockKind.table: table := VerticalLayout {
+                property <length> grip: root.block.editable ? 12px : 0px;
+                property <bool> resizing: NotesBridge.resize-block == root.block.id && root.block.editable;
+                property <[length]> edges: NotesBridge.column-edges(root.block.column-shares, root.room - self.grip,
+                    self.resizing ? NotesBridge.resize-line : 0, self.resizing ? NotesBridge.resize-moved : 0px);
                 alignment: start;
                 HorizontalLayout {
                     alignment: start;
+                    // The grips take the first row and column, so the layout keeps
+                    // them level with the cells.
                     GridLayout {
+                        for index in root.block.column-grips: TableGrip {
+                            row: 0;
+                            col: index + 1;
+                            width: table.edges[index + 1] - table.edges[index];
+                            height: 12px;
+                            block: root.block;
+                            index: index;
+                        }
+                        for index in root.block.row-grips: TableGrip {
+                            row: index + 1;
+                            col: 0;
+                            width: 12px;
+                            block: root.block;
+                            rows: true;
+                            index: index;
+                        }
+                        // A note that is only read has no column grips to give a column
+                        // its width where only merged cells cover it.
+                        for index in root.block.editable ? 0 : root.block.columns: Rectangle {
+                            row: 0;
+                            col: index + 1;
+                            width: table.edges[index + 1] - table.edges[index];
+                            height: 0px;
+                        }
                         for cell in root.block.cells: CellView {
-                            row: cell.row;
-                            col: cell.column;
+                            row: cell.row + 1;
+                            col: cell.column + 1;
                             rowspan: cell.rowspan;
                             colspan: cell.colspan;
-                            width: root.room * cell.colspan / max(1, root.block.columns);
+                            width: table.edges[cell.column + cell.colspan] - table.edges[cell.column];
+                            edges: table.edges;
+                            room: root.room - table.grip;
                             block: root.block;
                             cell: cell;
                         }
                     }
                 }
-                if root.block.editing: TableToolbar { }
             }
         }
     }

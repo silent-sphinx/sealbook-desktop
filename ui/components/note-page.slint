@@ -3,6 +3,7 @@ import { Theme } from "../theme.slint";
 import { NotesBridge } from "../globals/notes.slint";
 import { NoteBlockView } from "note-body.slint";
 import { NoteCommandMenu } from "note-command-menu.slint";
+import { TableToolbar } from "table-toolbar.slint";
 import { IconButton } from "icon-button.slint";
 import { Picker } from "picker.slint";
 import { HDivider } from "divider.slint";
@@ -173,6 +174,21 @@ export component NotePage inherits Rectangle {
                         }
                     }
                 }
+            }
+
+            // Out of the way while cells are dragged across, and gone once the
+            // selection has been scrolled out of sight.
+            if NotesBridge.table-active && NotesBridge.cell-drag == 0 && NotesBridge.resize-block == 0
+                    && NotesBridge.table-cells-bottom > body.absolute-position.y
+                    && NotesBridge.table-cells-top < body.absolute-position.y + body.height: TableToolbar {
+                // The first row has the column grips over it, which must stay in reach.
+                property <length> above: NotesBridge.table-cells-top - body.absolute-position.y - self.height
+                    - (NotesBridge.table-top == 0 ? 16px : 4px);
+                property <length> below: NotesBridge.table-cells-bottom - body.absolute-position.y + 4px;
+                under: self.above < 4px;
+                x: max(8px, min(body.width - self.width - 16px,
+                    NotesBridge.table-cells-x - body.absolute-position.x + (NotesBridge.table-cells-width - self.width) / 2));
+                y: self.under ? max(4px, min(body.height - self.height - 4px, self.below)) : self.above;
             }
 
             if NotesBridge.commands.length > 0: NoteCommandMenu {

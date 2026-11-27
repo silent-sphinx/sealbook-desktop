@@ -9,8 +9,82 @@ use sealbook_core::markdown::{Align, Inline, Table, TableCell, TableFill, TableL
 
 use super::doc;
 
+/// The row heights the web's toolbar offers, after "Automatic".
+pub const ROW_HEIGHTS: [u32; 4] = [32, 48, 72, 104];
+
 /// The tallest row core keeps.
 const MAX_HEIGHT: u32 = 2000;
+
+/// The narrowest a column is drawn, where there is room for every one to be.
+const COMFORTABLE_COLUMN: f32 = 64.0;
+
+/// Pixel widths for columns with these shares, 0 standing for none. The web and
+/// Android size columns by the same rule, but they let a table with many columns
+/// scroll sideways, where here the columns go on narrowing to stay in view.
+pub fn fit_columns(shares: &[u32], room: f32) -> Vec<f32> {
+    let count = shares.len().max(1) as f32;
+    let minimum = COMFORTABLE_COLUMN.min(room / count);
+    if count * minimum >= room {
+        return vec![minimum.max(0.0); shares.len()];
+    }
+    let listed: Vec<u32> = shares.iter().copied().filter(|share| *share > 0).collect();
+    let average = match listed.len() {
+        0 => 1.0,
+        some => listed.iter().sum::<u32>() as f32 / some as f32,
+    };
+    let weights: Vec<f32> = shares
+        .iter()
+        .map(|share| if *share > 0 { *share as f32 } else { average })
+        .collect();
+    // Columns too narrow at their share are held at the minimum, and the rest
+    // share what is left.
+    let mut held = vec![false; shares.len()];
+    loop {
+        let spare = room - held.iter().filter(|held| **held).count() as f32 * minimum;
+        let total: f32 = (0..shares.len())
+            .filter(|i| !held[*i])
+            .map(|i| weights[i])
+            .sum();
+        let widths: Vec<f32> = (0..shares.len())
+            .map(|i| match held[i] {
+                true => minimum,
+                false => spare * weights[i] / total,
+            })
+            .collect();
+        let narrow: Vec<usize> = (0..shares.len())
+            .filter(|i| !held[*i] && widths[*i] < minimum)
+            .collect();
+        if narrow.is_empty() {
+            return widths;
+        }
+        for i in narrow {
+            held[i] = true;
+        }
+    }
+}
+
+/// Moves the line before column `line` by `by` pixels, which only its two
+/// neighbours feel. A line at either edge of the table does not move.
+pub fn move_line(widths: &mut [f32], line: usize, by: f32) {
+    if line == 0 || line >= widths.len() {
+        return;
+    }
+    let room: f32 = widths.iter().sum();
+    let minimum = COMFORTABLE_COLUMN.min(room / widths.len() as f32);
+    let pair = widths[line - 1] + widths[line];
+    let left = (widths[line - 1] + by).min(pair - minimum).max(minimum);
+    widths[line - 1] = left;
+    widths[line] = pair - left;
+}
+
+/// Shares in thousandths for columns drawn at these widths.
+pub fn shares_of(widths: &[f32]) -> Vec<u32> {
+    let room: f32 = widths.iter().sum();
+    widths
+        .iter()
+        .map(|width| ((width / room * 1000.0).round() as u32).clamp(1, 1000))
+        .collect()
+}
 
 /// A cell's top left corner, as (row, column). The header is row 0.
 pub type Spot = (usize, usize);
@@ -80,6 +154,8 @@ impl Area {
 pub struct Grid {
     /// One entry per column.
     align: Vec<Option<Align>>,
+    /// One entry per column: its share of the table's width, if it has one.
+    widths: Vec<Option<u32>>,
     /// One entry per row.
     heights: Vec<Option<u32>>,
     /// In reading order.
@@ -95,6 +171,7 @@ impl Grid {
         Self {
             loaded: None,
             align: vec![None; columns],
+            widths: vec![None; columns],
             heights: vec![None; rows],
             cells: (0..rows)
                 .flat_map(|row| (0..columns).map(move |column| Cell::empty(row, column)))
@@ -179,6 +256,9 @@ impl Grid {
             align: (0..columns)
                 .map(|column| table.align.get(column).copied().flatten())
                 .collect(),
+            widths: (0..columns)
+                .map(|column| table.layout.widths.get(&(column as u32)).copied())
+                .collect(),
             heights: (0..rows)
                 .map(|row| table.layout.heights.get(&(row as u32)).copied())
                 .collect(),
@@ -194,7 +274,8 @@ impl Grid {
     pub fn to_table(&self) -> Table {
         if let Some(loaded) = &self.loaded {
             let (table, was) = &**loaded;
-            if (&was.align, &was.heights, &was.cells) == (&self.align, &self.heights, &self.cells) {
+            let before = (&was.align, &was.widths, &was.heights, &was.cells);
+            if before == (&self.align, &self.widths, &self.heights, &self.cells) {
                 return table.clone();
             }
         }
@@ -230,6 +311,11 @@ impl Grid {
         }
 
         let mut layout = TableLayout::default();
+        for (column, width) in self.widths.iter().enumerate() {
+            if let Some(width) = width {
+                layout.widths.insert(column as u32, *width);
+            }
+        }
         for (row, height) in self.heights.iter().enumerate() {
             if let Some(height) = height {
                 layout.heights.insert(row as u32, *height);
@@ -271,6 +357,22 @@ impl Grid {
 
     pub fn height(&self, row: usize) -> Option<u32> {
         self.heights.get(row).copied().flatten()
+    }
+
+    /// Each column's share of the width, 0 for one without.
+    pub fn shares(&self) -> Vec<u32> {
+        self.widths.iter().map(|width| width.unwrap_or(0)).collect()
+    }
+
+    pub fn is_sized(&self) -> bool {
+        self.widths.iter().any(Option::is_some)
+    }
+
+    /// One share per column, or `None` to make them equal.
+    pub fn set_shares(&mut self, shares: Option<&[u32]>) {
+        for (column, width) in self.widths.iter_mut().enumerate() {
+            *width = shares.and_then(|shares| shares.get(column).copied());
+        }
     }
 
     /// The cell covering a position.
@@ -392,6 +494,7 @@ impl Grid {
             }
         }
         self.align.insert(at, None);
+        self.widths.insert(at, None);
         self.fill_gaps();
     }
 
@@ -422,6 +525,7 @@ impl Grid {
             length > 0
         });
         self.align.drain(left..right);
+        self.widths.drain(left..right);
         self.sort();
         true
     }

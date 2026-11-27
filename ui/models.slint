@@ -437,6 +437,9 @@ export struct NoteCell {
     height: length,
     selected: bool,
     editing: bool,
+    // For the cell being typed in, the input's generation alone. A new one
+    // makes the input again.
+    input: [int],
     // The markdown and caret, for the cell being typed in.
     source: string,
     caret: int,
@@ -461,6 +464,12 @@ export struct NoteBlock {
     photo-width: length,
     alt: string,
     columns: int,
+    // Each column's share of the table's width, 0 for one without.
+    column-shares: [int],
+    // The index of each row and column that has a grip, set only where the table
+    // can be edited. Kept models, as a grip made again would lose its open menu.
+    row-grips: [int],
+    column-grips: [int],
     cells: [NoteCell],
     photo-id: string,
 
@@ -483,6 +492,7 @@ export struct NoteBlock {
 export enum NoteKey {
     enter, backspace, delete, up, down, tab, move-up, move-down,
     bold, italic, strike, code, link, undo, redo, escape,
+    select-up, select-down, select-left, select-right,
 }
 
 export struct NoteCommand {

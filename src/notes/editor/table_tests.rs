@@ -265,3 +265,60 @@ fn long_runs_of_edits_keep_a_whole_grid() {
         check(&grid);
     }
 }
+
+const SIZED: &str = "| a | b | c |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n<!-- sealbook:table w=0:600,1:300,2:100 -->";
+
+fn rounded(widths: Vec<f32>) -> Vec<i32> {
+    widths.iter().map(|width| width.round() as i32).collect()
+}
+
+#[test]
+fn each_width_stays_with_its_column() {
+    let mut grid = load(SIZED);
+    assert_eq!(grid.shares(), [600, 300, 100]);
+    grid.insert_column(1);
+    assert_eq!(grid.shares(), [600, 0, 300, 100]);
+    check(&grid);
+    assert!(grid.delete_columns(2, 3));
+    assert!(write(&grid).ends_with("<!-- sealbook:table w=0:600,2:100 -->"));
+    grid.set_shares(None);
+    assert!(!write(&grid).contains("sealbook:table"));
+}
+
+#[test]
+fn columns_are_sized_by_their_shares() {
+    assert_eq!(
+        rounded(fit_columns(&[600, 200, 200], 700.0)),
+        [420, 140, 140]
+    );
+    assert_eq!(rounded(fit_columns(&[0, 0, 0, 0], 600.0)), [150; 4]);
+    assert_eq!(rounded(fit_columns(&[300, 100, 0], 600.0)), [300, 100, 200]);
+}
+
+#[test]
+fn narrow_columns_are_held_at_the_minimum_and_never_overflow() {
+    assert_eq!(rounded(fit_columns(&[900, 50, 50], 330.0)), [202, 64, 64]);
+    assert_eq!(
+        rounded(fit_columns(&[500, 440, 30, 30], 400.0)),
+        [145, 127, 64, 64]
+    );
+    assert_eq!(
+        rounded(fit_columns(&[500, 1, 1, 1, 1, 1, 1, 1, 1, 1], 330.0)),
+        [33; 10]
+    );
+}
+
+#[test]
+fn a_dragged_line_moves_only_its_neighbours() {
+    let moved = |line, by| {
+        let mut widths = vec![200.0; 3];
+        move_line(&mut widths, line, by);
+        rounded(widths)
+    };
+    assert_eq!(moved(1, 50.0), [250, 150, 200]);
+    assert_eq!(moved(2, -500.0), [200, 64, 336]);
+    assert_eq!(moved(1, 500.0), [336, 64, 200]);
+    assert_eq!(moved(0, 50.0), [200; 3]);
+    assert_eq!(moved(3, 50.0), [200; 3]);
+    assert_eq!(shares_of(&[420.0, 140.0, 140.0]), [600, 200, 200]);
+}

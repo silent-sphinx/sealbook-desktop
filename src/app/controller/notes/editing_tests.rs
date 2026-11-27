@@ -175,3 +175,70 @@ fn each_toolbar_menu_row_names_one_action() {
     );
     assert_eq!(action(NoteTableAction::Merge, 0), Some(TableAction::Merge));
 }
+
+#[test]
+fn the_exact_height_box_takes_whole_pixels_or_nothing() {
+    assert_eq!(exact_height(" 60 "), Some(Some(60)));
+    assert_eq!(exact_height(""), Some(None));
+    for refused in ["0", "-4", "4.5", "tall"] {
+        assert_eq!(exact_height(refused), None, "{refused}");
+    }
+}
+
+fn menu_labels(editor: &NoteEditor) -> Vec<&'static str> {
+    table_menu(editor.table_state().unwrap())
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect()
+}
+
+#[test]
+fn the_cell_menu_lists_only_what_the_selection_allows() {
+    let mut editor = NoteEditor::load("| a | b |\n| --- | --- |\n| 1 | 2 |");
+    let id = editor.blocks()[0].id;
+    editor.focus_cell(id, (1, 0), false);
+    assert_eq!(
+        menu_labels(&editor),
+        [
+            "Insert row below",
+            "Insert column right",
+            "Select row",
+            "Select column",
+            "Delete row",
+            "Delete column",
+            "Delete table",
+        ]
+    );
+    editor.select_column(id, 0);
+    assert_eq!(
+        menu_labels(&editor),
+        [
+            "Insert row below",
+            "Insert column right",
+            "Merge cells",
+            "Select rows",
+            "Select column",
+            "Delete column",
+            "Delete table",
+        ]
+    );
+}
+
+#[test]
+fn a_dragged_column_line_is_saved_as_shares() {
+    const TABLE: &str = "| a | b | c |\n| --- | --- | --- |\n| 1 | 2 | 3 |";
+    let mut editor = NoteEditor::load(TABLE);
+    let id = editor.blocks()[0].id;
+    resize_columns(&mut editor, id, 1, 0.0, 600.0);
+    assert_eq!(editor.markdown(), TABLE);
+    resize_columns(&mut editor, id, 1, 100.0, 600.0);
+    assert_eq!(
+        editor.markdown(),
+        format!("{TABLE}\n<!-- sealbook:table w=0:500,1:167,2:333 -->")
+    );
+    editor.focus_cell(id, (1, 0), false);
+    assert!(menu_labels(&editor).contains(&"Even column widths"));
+    editor.table_action(TableAction::EvenColumns);
+    assert_eq!(editor.markdown(), TABLE);
+    assert!(!menu_labels(&editor).contains(&"Even column widths"));
+}
