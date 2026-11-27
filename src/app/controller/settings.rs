@@ -219,7 +219,7 @@ impl Controller {
         }
     }
 
-    fn account_settings(&self) -> CoreAccountSettings {
+    pub(super) fn account_settings(&self) -> CoreAccountSettings {
         match &self.source {
             Source::Live(vault) => vault.settings(),
             Source::Demo(_) => self
@@ -253,7 +253,7 @@ impl Controller {
             bridge.set_show_tasks(on("tasks"));
         });
         let Some(ui) = self.ui.upgrade() else { return };
-        // A screen that was just switched off hands over to the first one still on.
+        // A screen that was just switched off hands over to the Overview.
         let routes = [
             ("contacts", Route::Contacts),
             ("calendar", Route::Calendar),
@@ -267,9 +267,7 @@ impl Controller {
             .iter()
             .any(|(key, route)| *route == current && !on(key))
         {
-            if let Some((_, route)) = routes.iter().find(|(key, _)| on(key)) {
-                shell.set_route(*route);
-            }
+            shell.set_route(Route::Overview);
         }
         let bridge = ui.global::<SettingsBridge>();
         let gone = match bridge.get_page() {

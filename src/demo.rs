@@ -3,13 +3,15 @@
 
 use base64::Engine;
 use sealbook_core::{
-    address_book_parse, address_book_write, calendar_parse, calendar_write, contact_parse,
-    contact_write, default_calendar_id, event_parse, event_write, note_parse, note_write,
-    notebook_parse, notebook_write, CoreAddressBook, CoreAddressBookDraft, CoreCalendar,
-    CoreCalendarDraft, CoreCalendarEvent, CoreCalendarEventDraft, CoreChannelKind, CoreContact,
-    CoreContactChannel, CoreContactDraft, CoreContactProfile, CoreContactWork, CoreNote,
+    address_book_parse, address_book_write, bookmark_parse, bookmark_write, calendar_parse,
+    calendar_write, contact_parse, contact_write, default_bookmark_collection_id,
+    default_calendar_id, default_task_list_id, event_parse, event_write, note_parse, note_write,
+    notebook_parse, notebook_write, task_parse, task_write, CoreAddressBook, CoreAddressBookDraft,
+    CoreBookmark, CoreBookmarkDraft, CoreCalendar, CoreCalendarDraft, CoreCalendarEvent,
+    CoreCalendarEventDraft, CoreChannelKind, CoreContact, CoreContactChannel, CoreContactDate,
+    CoreContactDateKind, CoreContactDraft, CoreContactProfile, CoreContactWork, CoreNote,
     CoreNoteAttachment, CoreNoteDraft, CoreNotebook, CoreProfilePerson, CoreRecurrence,
-    CoreRecurrenceFrequency,
+    CoreRecurrenceFrequency, CoreTask, CoreTaskDraft,
 };
 
 pub struct DemoData {
@@ -19,6 +21,9 @@ pub struct DemoData {
     pub events: Vec<CoreCalendarEvent>,
     pub notes: Vec<CoreNote>,
     pub notebooks: Vec<CoreNotebook>,
+    /// Only the Overview shows these: the demo's Tasks and Bookmarks screens are empty.
+    pub tasks: Vec<CoreTask>,
+    pub bookmarks: Vec<CoreBookmark>,
 }
 
 const FIELD_NOTES: &str = "# Field notes
@@ -192,6 +197,9 @@ struct Card {
     archived: bool,
     trashed: bool,
     modified: bool,
+    /// The year of birth and how many days away the birthday is, so the demo
+    /// always has one coming up.
+    birthday: Option<(i16, i64)>,
 }
 
 fn build(id: &str, name: &str, book: &str, card: Card) -> CoreContact {
@@ -228,6 +236,11 @@ fn build(id: &str, name: &str, book: &str, card: Card) -> CoreContact {
         profile: (!profile.is_empty()).then_some(profile),
         address_book_id: book.into(),
         archived: card.archived,
+        dates: card
+            .birthday
+            .map(|(year, offset)| birthday(year, offset))
+            .into_iter()
+            .collect(),
         created_at: Some(CREATED.into()),
         ..CoreContactDraft::default()
     };
@@ -238,6 +251,19 @@ fn build(id: &str, name: &str, book: &str, card: Card) -> CoreContact {
         contact.trashed_at = Some(MODIFIED.into());
     }
     contact
+}
+
+fn birthday(year: i16, offset: i64) -> CoreContactDate {
+    let today = jiff::Zoned::now().date();
+    let next = today
+        .checked_add(jiff::Span::new().days(offset))
+        .unwrap_or(today);
+    CoreContactDate {
+        kind: CoreContactDateKind::Birthday,
+        label: None,
+        date: format!("{year}-{:02}-{:02}", next.month(), next.day()),
+        extra: None,
+    }
 }
 
 fn book(id: &str, name: &str, colour: &str, archived: bool) -> CoreAddressBook {
@@ -263,6 +289,7 @@ pub fn data() -> DemoData {
             Card {
                 phone: Some("+44 7700 900481"),
                 photo: Some(Photo::Amber),
+                birthday: Some((1996, 0)),
                 ..Card::default()
             },
         ),
@@ -306,6 +333,7 @@ pub fn data() -> DemoData {
                 photo: Some(Photo::Slate),
                 colleagues: &["felix-nwachukwu", "zachary-reed"],
                 modified: true,
+                birthday: Some((1984, 3)),
                 ..Card::default()
             },
         ),
@@ -482,7 +510,55 @@ pub fn data() -> DemoData {
         events,
         notes: demo_notes(),
         notebooks: demo_notebooks(),
+        tasks: demo_tasks(jiff::Zoned::now().date()),
+        bookmarks: demo_bookmarks(),
     }
+}
+
+fn demo_tasks(today: jiff::civil::Date) -> Vec<CoreTask> {
+    [
+        ("marking", "Return second-year marking", -2),
+        ("slides", "Finish lecture slides", 0),
+        ("room", "Book the seminar room", 3),
+    ]
+    .into_iter()
+    .map(|(id, title, offset)| {
+        let due = today
+            .checked_add(jiff::Span::new().days(offset))
+            .unwrap_or(today);
+        let draft = CoreTaskDraft {
+            title: title.into(),
+            due_date: Some(due.to_string()),
+            task_list_id: default_task_list_id(),
+            ..CoreTaskDraft::default()
+        };
+        task_parse(
+            id,
+            &task_write(&draft, CREATED).expect("a demo task is valid"),
+        )
+    })
+    .collect()
+}
+
+fn demo_bookmarks() -> Vec<CoreBookmark> {
+    [
+        ("handbook", "Staff handbook", "https://example.com/handbook"),
+        ("timetable", "Room timetable", "https://example.ac.uk/rooms"),
+    ]
+    .into_iter()
+    .map(|(id, title, url)| {
+        let draft = CoreBookmarkDraft {
+            title: title.into(),
+            url: url.into(),
+            collection_id: default_bookmark_collection_id(),
+            ..CoreBookmarkDraft::default()
+        };
+        bookmark_parse(
+            id,
+            &bookmark_write(&draft, CREATED).expect("a demo bookmark is valid"),
+        )
+    })
+    .collect()
 }
 
 /// Two calendars and a week of events around `today`, written and read back

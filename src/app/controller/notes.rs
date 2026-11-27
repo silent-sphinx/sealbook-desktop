@@ -53,7 +53,7 @@ enum Dialog {
 /// What the Notes screen is looking at, kept on the controller.
 #[derive(Default)]
 pub struct NoteState {
-    view: NotesView,
+    pub(super) view: NotesView,
     query: String,
     sort: NoteSort,
     table: bool,
@@ -439,7 +439,7 @@ impl Controller {
         self.refresh_notes();
     }
 
-    fn open_note(&mut self, id: String) {
+    pub(super) fn open_note(&mut self, id: String) {
         self.save_open_note();
         self.note_state.picked.clear();
         self.note_state.open = Some(id);

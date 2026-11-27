@@ -26,6 +26,7 @@ mod calendar;
 mod calendar_data;
 mod network;
 pub(crate) mod notes;
+mod overview;
 mod reminders;
 pub(crate) mod settings;
 pub(crate) mod tasks;
@@ -47,6 +48,7 @@ use crate::contacts::partial_date;
 use crate::contacts::photo;
 use crate::demo::DemoData;
 use crate::notes::bridge::NotesViewModels;
+use crate::overview::bridge::OverviewView;
 use crate::tasks::bridge::TasksView;
 use crate::tasks::model::TaskView;
 use crate::{
@@ -99,6 +101,9 @@ pub struct Controller {
     bookmark_state: bookmarks::BookmarkState,
     notes: NotesViewModels,
     note_state: notes::NoteState,
+    overview: OverviewView,
+    /// Kept so it goes on ticking; set when the screen is wired.
+    overview_clock: Option<slint::Timer>,
     calendar_view: CalendarView,
     calendar: calendar::CalendarState,
     reminders: reminders::Reminders,
@@ -151,6 +156,8 @@ impl Controller {
             bookmark_state: bookmarks::BookmarkState::default(),
             notes: NotesViewModels::new(ui),
             note_state: notes::NoteState::default(),
+            overview: OverviewView::default(),
+            overview_clock: None,
             calendar_view: CalendarView::new(ui),
             reminders: reminders::Reminders::new(),
             task_view: TaskView::default(),
@@ -371,6 +378,7 @@ impl Controller {
         self.refresh_calendar();
         self.show_username();
         self.show_features();
+        self.refresh_overview();
     }
 
     /// Routes what the vault reports to the views it affects.
@@ -434,6 +442,8 @@ impl Controller {
                 if changes.everything || changes.touches(CorePayloadKind::AddressBook) {
                     self.show_settings_books();
                 }
+                // Nearly every kind of record is on it, and an unchanged summary is not redrawn.
+                self.refresh_overview();
             }
             VaultEvent::Locked => {
                 // Before the model goes: the queue keeps firing without it.
@@ -454,6 +464,8 @@ impl Controller {
                     calendar.set_dialog_open(false);
                     calendar.set_data_open(false);
                     calendar.set_confirm_open(false);
+                    // The next unlock starts where a new session does.
+                    ui.global::<ShellBridge>().set_route(Route::Overview);
                 }
                 self.refresh_all();
                 if let Some(ui) = self.ui.upgrade() {
@@ -1939,6 +1951,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     settings::wire(ui, controller);
     reminders::wire(controller);
     network::wire(ui, controller);
+    overview::wire(ui, controller);
     partial_date::wire(ui);
     let bridge = ui.global::<ContactsBridge>();
 

@@ -503,3 +503,55 @@ export struct NoteCommand {
 export enum NoteTableAction {
     insert-row, delete-row, insert-column, delete-column, merge, split, fill, height, align, delete,
 }
+
+export struct OverviewStat {
+    // The feature the tile opens.
+    key: string,
+    label: string,
+    value: int,
+    detail: string,
+    warn: bool,
+}
+
+export struct OverviewEvent {
+    id: string,
+    day: string,
+    title: string,
+    time: string,
+    has-color: bool,
+    color: color,
+}
+
+export struct OverviewDay {
+    heading: string,
+    rows: [OverviewEvent],
+}
+
+export struct OverviewTask {
+    id: string,
+    title: string,
+    due: string,
+}
+
+export struct OverviewTaskGroup {
+    label: string,
+    overdue: bool,
+    rows: [OverviewTask],
+}
+
+export struct OverviewDate {
+    contact-id: string,
+    name: string,
+    detail: string,
+    when: string,
+    today: bool,
+    avatar: AvatarData,
+}
+
+// A recent note or bookmark.
+export struct OverviewRecent {
+    id: string,
+    title: string,
+    detail: string,
+    date: string,
+}

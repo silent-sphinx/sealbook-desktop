@@ -324,7 +324,7 @@ impl Controller {
         self.refresh_calendar();
     }
 
-    fn select_calendar_day(&mut self, key: &str) {
+    pub(super) fn select_calendar_day(&mut self, key: &str) {
         let Some(day) = parse_day(key) else { return };
         self.calendar_cursor().select(day);
         self.refresh_calendar();
@@ -426,7 +426,7 @@ impl Controller {
 
     /// Opens the stored event behind an occurrence: a repeating event's
     /// occurrences carry `<event>:<day>` ids, and an edit changes the series.
-    fn open_calendar_event(&mut self, id: &str) {
+    pub(super) fn open_calendar_event(&mut self, id: &str) {
         let timezone = self.calendar.prefs.zone();
         let (events, calendars, _) = self.calendar_data();
         let Some(event) = events.iter().find(|e| {

@@ -72,7 +72,7 @@ pub fn decode_photo(uri: &str) -> Option<Image> {
 /// still holds it, not only while a row shows it, so narrowing the list with a
 /// search and widening it again decodes nothing.
 #[derive(Default)]
-struct PhotoCache {
+pub(crate) struct PhotoCache {
     /// Buckets by [`PhotoCache::key`]; a bucket holds every URI sharing that key.
     images: HashMap<u64, Vec<CachedPhoto>>,
     generation: u64,
@@ -138,7 +138,7 @@ impl PhotoCache {
     }
 
     /// Drops every photo not fetched or kept since the last sweep.
-    fn sweep(&mut self) {
+    pub(crate) fn sweep(&mut self) {
         let generation = self.generation;
         self.images.retain(|_, bucket| {
             bucket.retain(|cached| cached.generation == generation);
@@ -148,7 +148,7 @@ impl PhotoCache {
     }
 }
 
-fn avatar(photos: &mut PhotoCache, data: &Avatar, dark: bool) -> AvatarData {
+pub(crate) fn avatar(photos: &mut PhotoCache, data: &Avatar, dark: bool) -> AvatarData {
     let (background, foreground) = avatar_colours(&data.name, dark);
     let photo = data.photo.as_deref().and_then(|uri| photos.get(uri));
     AvatarData {

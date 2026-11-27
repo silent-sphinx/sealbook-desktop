@@ -65,6 +65,9 @@ pub enum Mode {
     /// pointer events. With `SEALBOOK_DRIVE_NOTES_CHECK` set to a note's title
     /// it only prints that note's stored body.
     NotesEdit,
+    /// Signs in, makes one record of each kind, then reads the Overview and
+    /// follows its rows to the screens they belong to.
+    Overview,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -273,7 +276,9 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                     }
                 }
                 Phase::Scripting => {
-                    let finished = if plan.mode == Mode::NotesEdit {
+                    let finished = if plan.mode == Mode::Overview {
+                        overview_step(&ui, &plan.dir, script)
+                    } else if plan.mode == Mode::NotesEdit {
                         notes_edit_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Notes {
                         notes_step(&ui, &plan.dir, script)
@@ -319,6 +324,11 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                         );
                         let _ = save(&ui, &plan.dir, "4-main");
                         let shell = ui.global::<ShellBridge>();
+                        // The app lands on the Overview; the other runs look at their screens
+                        // from Contacts.
+                        if plan.mode != Mode::Overview {
+                            shell.set_route(Route::Contacts);
+                        }
                         if matches!(
                             plan.mode,
                             Mode::Contacts
@@ -335,6 +345,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                                 | Mode::Calendar
                                 | Mode::Notes
                                 | Mode::NotesEdit
+                                | Mode::Overview
                         ) {
                             phase = Phase::Scripting;
                         } else if plan.mode == Mode::Lifecycle && cycle == 0 {
@@ -2964,6 +2975,243 @@ fn calendar_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         // Past the second reminder.
         660 => {
             let _ = save(ui, dir, "c7-locked");
+            return true;
+        }
+        _ => {}
+    }
+    false
+}
+
+fn overview_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    use crate::{NotesBridge, OverviewBridge};
+
+    let overview = ui.global::<OverviewBridge>();
+    let shell = ui.global::<ShellBridge>();
+    let contacts = ui.global::<ContactsBridge>();
+    let calendar = ui.global::<CalendarBridge>();
+    let tasks = ui.global::<TasksBridge>();
+    let notes = ui.global::<NotesBridge>();
+    let today = jiff::Zoned::now().date();
+    let day = |offset: i64| {
+        today
+            .checked_add(jiff::Span::new().days(offset))
+            .unwrap_or(today)
+    };
+    let report = |label: &str| {
+        let stats: Vec<String> = overview
+            .get_stats()
+            .iter()
+            .map(|stat| format!("{} {} ({})", stat.label, stat.value, stat.detail))
+            .collect();
+        let events: Vec<String> = overview
+            .get_days()
+            .iter()
+            .flat_map(|group| {
+                group
+                    .rows
+                    .iter()
+                    .map(move |row| format!("{}: {} {}", group.heading, row.time, row.title))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let due: Vec<String> = overview
+            .get_task_groups()
+            .iter()
+            .flat_map(|group| {
+                group
+                    .rows
+                    .iter()
+                    .map(move |row| format!("{}: {} {}", group.label, row.title, row.due))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let dates: Vec<String> = overview
+            .get_dates()
+            .iter()
+            .map(|date| format!("{} {} {}", date.name, date.detail, date.when))
+            .collect();
+        let recent = |rows: slint::ModelRc<crate::OverviewRecent>| -> Vec<String> {
+            rows.iter()
+                .map(|row| format!("{} [{}]", row.title, row.detail))
+                .collect()
+        };
+        println!(
+            "drive: {label}: {:?} / {:?}\n  stats {stats:?}\n  events {events:?}\n  due {due:?}\n  dates {dates:?}\n  notes {:?}\n  bookmarks {:?}",
+            overview.get_greeting(),
+            overview.get_date_line(),
+            recent(overview.get_notes()),
+            recent(overview.get_bookmarks()),
+        );
+    };
+    let task_id = |title: &str| {
+        tasks
+            .get_rows()
+            .iter()
+            .find(|row| row.title == title)
+            .map(|row| row.id)
+            .unwrap_or_default()
+    };
+    let set_due = |offset: i64| {
+        let mut form = tasks.get_detail();
+        form.due = day(offset).to_string().into();
+        tasks.invoke_save_task(form);
+    };
+    let overview_task = |title: &str| {
+        overview
+            .get_task_groups()
+            .iter()
+            .flat_map(|group| group.rows.iter().collect::<Vec<_>>())
+            .find(|row| row.title == title)
+            .map(|row| row.id)
+            .unwrap_or_default()
+    };
+    let back = || shell.set_route(Route::Overview);
+
+    // Vault writes can take a few ticks to come back, so each step waits four.
+    if !step.is_multiple_of(4) {
+        return false;
+    }
+    match step / 4 {
+        0 => {
+            println!(
+                "drive: landed on the overview: {}",
+                shell.get_route() == Route::Overview
+            );
+            report("empty");
+            let _ = save(ui, dir, "o1-empty");
+            tasks.invoke_add_task("Water the plants".into());
+            tasks.invoke_add_task("File taxes".into());
+            ui.global::<crate::BookmarksBridge>()
+                .invoke_add_bookmark("example.com/start".into());
+            let birthday = day(3);
+            contacts.invoke_new_contact();
+            contacts.invoke_edit_text("name".into(), "Ada Lovelace".into());
+            contacts.invoke_add_entry(
+                "date".into(),
+                "birthday".into(),
+                format!("1815-{:02}-{:02}", birthday.month(), birthday.day()).into(),
+            );
+            contacts.invoke_save_edit();
+            calendar.invoke_new_event(day(1).to_string().into(), 12);
+            calendar.invoke_edit_field("title".into(), "Lunch with Ada".into());
+            calendar.invoke_save_event();
+            notes.invoke_new_note();
+        }
+        1 => {
+            let id = notes.get_open_id();
+            notes.invoke_title_edited(id, "Engine notes".into());
+            notes.invoke_commit_title();
+            shell.set_route(Route::Tasks);
+        }
+        2 => {
+            tasks.invoke_select_task(task_id("Water the plants"));
+            set_due(0);
+        }
+        3 => {
+            tasks.invoke_select_task(task_id("File taxes"));
+            set_due(-2);
+        }
+        4 => {
+            tasks.invoke_close_detail();
+            contacts.invoke_close_detail();
+            back();
+        }
+        5 => {
+            report("filled");
+            let _ = save(ui, dir, "o2-filled");
+            // A real pointer press on the "Open tasks" tile, at the default window width.
+            click_at(ui, 542.0, 131.0);
+        }
+        6 => {
+            println!(
+                "drive: tile click went to Tasks: {}",
+                shell.get_route() == Route::Tasks
+            );
+            back();
+        }
+        7 => overview.invoke_open_task(overview_task("File taxes")),
+        8 => {
+            println!(
+                "drive: task row: on Tasks {} detail {:?}",
+                shell.get_route() == Route::Tasks,
+                tasks.get_detail().title
+            );
+            let _ = save(ui, dir, "o3-task");
+            tasks.invoke_close_detail();
+            back();
+        }
+        9 => {
+            let id = overview.get_dates().row_data(0).map(|date| date.contact_id);
+            overview.invoke_open_contact(id.unwrap_or_default());
+        }
+        10 => {
+            println!(
+                "drive: date row: on Contacts {} detail {:?}",
+                shell.get_route() == Route::Contacts,
+                contacts.get_detail().name
+            );
+            let _ = save(ui, dir, "o4-contact");
+            back();
+        }
+        11 => {
+            let row = overview
+                .get_days()
+                .iter()
+                .flat_map(|group| group.rows.iter().collect::<Vec<_>>())
+                .next();
+            if let Some(row) = row {
+                overview.invoke_open_event(row.id, row.day);
+            }
+        }
+        12 => {
+            println!(
+                "drive: event row: on Calendar {} dialog open {} editing {}",
+                shell.get_route() == Route::Calendar,
+                calendar.get_dialog_open(),
+                calendar.get_dialog_editing()
+            );
+            let _ = save(ui, dir, "o5-event");
+            calendar.invoke_close_dialog();
+            back();
+        }
+        13 => {
+            let id = overview.get_notes().row_data(0).map(|note| note.id);
+            overview.invoke_open_note(id.unwrap_or_default());
+        }
+        14 => {
+            println!(
+                "drive: note row: on Notes {} a note is open {}",
+                shell.get_route() == Route::Notes,
+                !notes.get_open_id().is_empty()
+            );
+            let _ = save(ui, dir, "o6-note");
+            back();
+        }
+        15 => {
+            // The lower cards are below the fold.
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                    position: slint::LogicalPosition::new(700.0, 500.0),
+                    delta_x: 0.0,
+                    delta_y: -900.0,
+                });
+        }
+        16 => {
+            let _ = save(ui, dir, "o7-scrolled");
+            ui.global::<SettingsBridge>()
+                .invoke_set_feature("tasks".into(), false);
+        }
+        18 => {
+            report("tasks off");
+            let _ = save(ui, dir, "o8-tasks-off");
+            shell.set_route(Route::Contacts);
+            shell.invoke_lock();
+        }
+        19 => {
+            println!(
+                "drive: after lock the next screen is the overview: {}",
+                shell.get_route() == Route::Overview
+            );
             return true;
         }
         _ => {}

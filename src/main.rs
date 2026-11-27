@@ -6,6 +6,7 @@ mod contacts;
 mod demo;
 mod display;
 mod notes;
+mod overview;
 mod settings;
 mod tasks;
 
@@ -65,6 +66,7 @@ fn main() -> Result<(), slint::PlatformError> {
             "--auth-shots",
             "--calendar-shots",
             "--notes-shots",
+            "--overview-shots",
         ]
         .iter()
         .any(|name| flag_value(name).is_some());
@@ -155,6 +157,8 @@ fn main() -> Result<(), slint::PlatformError> {
         app::shots::calendar(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--notes-shots") {
         app::shots::notes(&ui, dir, &controller)
+    } else if let Some(dir) = flag_value("--overview-shots") {
+        app::shots::overview(&ui, dir, &controller)
     } else {
         match drive_plan() {
             #[cfg(debug_assertions)]
@@ -196,6 +200,7 @@ fn drive_plan() -> Option<app::drive::Plan> {
             "calendar" => app::drive::Mode::Calendar,
             "notes" => app::drive::Mode::Notes,
             "notes-edit" => app::drive::Mode::NotesEdit,
+            "overview" => app::drive::Mode::Overview,
             _ => app::drive::Mode::SignIn,
         },
         server: server.clone(),

@@ -20,7 +20,7 @@ use crate::{AppWindow, BookmarkForm, BookmarksBridge};
 /// What the Bookmarks screen is looking at, kept on the controller.
 #[derive(Default)]
 pub struct BookmarkState {
-    view: BookmarkView,
+    pub(super) view: BookmarkView,
     query: String,
     tag: Option<String>,
     sort: CoreBookmarkSort,
@@ -110,7 +110,7 @@ impl Controller {
         self.refresh_bookmarks();
     }
 
-    fn select_bookmark(&mut self, id: String) {
+    pub(super) fn select_bookmark(&mut self, id: String) {
         self.bookmark_state.selected = Some(id);
         self.bookmark_state.reload_detail = true;
         self.refresh_bookmarks();
@@ -187,7 +187,7 @@ impl Controller {
 
     /// Opens a saved address in the system browser. Only http and https are
     /// opened, whatever the record holds.
-    fn open_bookmark_link(&self, id: &str) {
+    pub(super) fn open_bookmark_link(&self, id: &str) {
         let Source::Live(vault) = &self.source else {
             return;
         };

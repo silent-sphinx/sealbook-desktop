@@ -12,8 +12,8 @@ export global ShellBridge {
     in property <int> outbox-failed;
     in property <bool> syncing;
 
-    // Which screen the rail has open. Only the window reads it; the controller keeps every view's data current.
-    in-out property <Route> route: Route.contacts;
+    // Which screen the rail has open. The controller keeps every view's data current, except the Overview, which it only draws while shown.
+    in-out property <Route> route: Route.overview;
 
     in-out property <DialogKind> dialog: DialogKind.none;
     in property <bool> dialog-busy;

@@ -18,6 +18,8 @@ import { ConfirmDialog } from "components/confirm-dialog.slint";
 import { BookmarksScreen } from "screens/bookmarks-screen.slint";
 import { TasksScreen } from "screens/tasks-screen.slint";
 import { ComingSoon } from "screens/coming-soon.slint";
+import { OverviewBridge } from "globals/overview.slint";
+import { OverviewScreen } from "screens/overview-screen.slint";
 import { SettingsBridge, SettingsModal } from "globals/settings.slint";
 import { SettingsScreen } from "screens/settings-screen.slint";
 import { SettingsModals } from "components/settings-modals.slint";
@@ -48,7 +50,8 @@ export { TasksBridge } from "globals/tasks.slint";
 export { BookmarksBridge } from "globals/bookmarks.slint";
 export { NotesBridge, NotesDialog } from "globals/notes.slint";
 export { CalendarBridge } from "globals/calendar.slint";
-export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData, TaskRow, TaskListItem, TaskForm, MenuItem, BookmarkRow, BookmarkCollectionItem, BookmarkForm, CalChip, CalTask, CalCell, CalBlock, CalColumn, CalMiniCell, CalMiniMonth, CalendarItem, CalEntry, EventForm, BulkFields, BulkRow, NoteRow, NotebookItem, NoteTrashRow, NoteCrumb, NoteBlockKind, NoteCell, NoteBlock, NoteTableAction } from "models.slint";
+export { OverviewBridge } from "globals/overview.slint";
+export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData, TaskRow, TaskListItem, TaskForm, MenuItem, BookmarkRow, BookmarkCollectionItem, BookmarkForm, CalChip, CalTask, CalCell, CalBlock, CalColumn, CalMiniCell, CalMiniMonth, CalendarItem, CalEntry, EventForm, BulkFields, BulkRow, NoteRow, NotebookItem, NoteTrashRow, NoteCrumb, NoteBlockKind, NoteCell, NoteBlock, NoteTableAction, OverviewStat, OverviewEvent, OverviewDay, OverviewTask, OverviewTaskGroup, OverviewDate, OverviewRecent } from "models.slint";
 
 export component AppWindow inherits Window {
     in property <string> account-initial;
@@ -265,9 +268,8 @@ export component AppWindow inherits Window {
             horizontal-stretch: 1;
         }
 
-        if ShellBridge.route == Route.overview: ComingSoon {
-            title: "Overview";
-            icon: @image-url("../assets/icons/home.svg");
+        if ShellBridge.route == Route.overview: OverviewScreen {
+            horizontal-stretch: 1;
         }
         if ShellBridge.route == Route.calendar: CalendarScreen {
             horizontal-stretch: 1;

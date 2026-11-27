@@ -1,0 +1,26 @@
+import { OverviewStat, OverviewDay, OverviewTaskGroup, OverviewDate, OverviewRecent } from "../models.slint";
+
+// What the Overview shows: what is coming up and what changed lately. Read-only; every row opens its item where it is edited.
+export global OverviewBridge {
+    in property <string> greeting;
+    in property <string> date-line;
+    in property <[OverviewStat]> stats;
+    in property <[OverviewDay]> days;
+    in property <int> more-events;
+    in property <[OverviewTaskGroup]> task-groups;
+    in property <int> more-tasks;
+    in property <[OverviewDate]> dates;
+    in property <int> more-dates;
+    in property <[OverviewRecent]> notes;
+    in property <[OverviewRecent]> bookmarks;
+
+    // The screen has come into view, so the day and the overdue line are brought up to date.
+    callback shown();
+    callback open-feature(string);
+    callback open-event(string, string);
+    callback open-task(string);
+    callback open-contact(string);
+    callback open-note(string);
+    // A web address opens in the browser; anything else opens on the Bookmarks screen.
+    callback open-bookmark(string);
+}
