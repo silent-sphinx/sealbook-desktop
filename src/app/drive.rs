@@ -57,6 +57,14 @@ pub enum Mode {
     /// events), a series edit, hide, archive, delete, import, bulk edit, a wrong
     /// export password, and reminders firing before and after a lock.
     Calendar,
+    /// Signs in, then works the Notes screen: notebooks, new notes, titles typed
+    /// with real key events, moving, the trash, a photo, import and export. With
+    /// `SEALBOOK_DRIVE_NOTES_CHECK` set it only lists what a run left behind.
+    Notes,
+    /// Signs in, then writes a note in the block editor with real key and
+    /// pointer events. With `SEALBOOK_DRIVE_NOTES_CHECK` set it only prints the
+    /// stored body of the note a run left behind.
+    NotesEdit,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -117,6 +125,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
             let limit = match plan.mode {
                 Mode::Calendar => 300,
                 Mode::Settings => 240,
+                Mode::Notes | Mode::NotesEdit => 150,
                 _ => 60,
             };
             if started.elapsed() > Duration::from_secs(limit) {
@@ -264,7 +273,11 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                     }
                 }
                 Phase::Scripting => {
-                    let finished = if plan.mode == Mode::Calendar {
+                    let finished = if plan.mode == Mode::NotesEdit {
+                        notes_edit_step(&ui, &plan.dir, script)
+                    } else if plan.mode == Mode::Notes {
+                        notes_step(&ui, &plan.dir, script)
+                    } else if plan.mode == Mode::Calendar {
                         calendar_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Bookmarks {
                         bookmarks_step(&ui, &plan.dir, script)
@@ -320,6 +333,8 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                                 | Mode::Tasks
                                 | Mode::Bookmarks
                                 | Mode::Calendar
+                                | Mode::Notes
+                                | Mode::NotesEdit
                         ) {
                             phase = Phase::Scripting;
                         } else if plan.mode == Mode::Lifecycle && cycle == 0 {
@@ -1394,6 +1409,540 @@ fn linking_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             let _ = save(ui, dir, "p1-photo");
             return true;
         }
+    }
+    false
+}
+
+fn notes_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    use crate::app::controller::{notes, settings};
+    use crate::NotesBridge;
+    use slint::platform::{PointerEventButton, WindowEvent};
+
+    let bridge = ui.global::<NotesBridge>();
+    let report = |label: &str| {
+        let rows: Vec<String> = bridge
+            .get_rows()
+            .iter()
+            .map(|row| format!("{} [{}]", row.title, row.notebook_name))
+            .collect();
+        let books: Vec<String> = bridge
+            .get_notebooks()
+            .iter()
+            .map(|book| {
+                format!(
+                    "{}{}:{}",
+                    "> ".repeat(book.depth as usize),
+                    book.name,
+                    book.count
+                )
+            })
+            .collect();
+        let archived: Vec<String> = bridge
+            .get_archived_notebooks()
+            .iter()
+            .map(|book| book.name.to_string())
+            .collect();
+        let trash: Vec<String> = bridge
+            .get_trash()
+            .iter()
+            .map(|item| format!("{} ({})", item.title, item.detail))
+            .collect();
+        println!(
+            "drive: {label}: view {:?} total {} rows {rows:?} notebooks {books:?} archived {archived:?} trash {trash:?}",
+            bridge.get_title(),
+            bridge.get_total()
+        );
+    };
+    let book_id = |name: &str| {
+        bridge
+            .get_notebooks()
+            .iter()
+            .chain(bridge.get_archived_notebooks().iter())
+            .find(|book| book.name == name)
+            .map(|book| book.id)
+            .unwrap_or_default()
+    };
+    let row_id = |title: &str| {
+        bridge
+            .get_rows()
+            .iter()
+            .find(|row| row.title == title)
+            .map(|row| row.id)
+            .unwrap_or_default()
+    };
+    let trash_id = |title: &str| {
+        bridge
+            .get_trash()
+            .iter()
+            .find(|item| item.title == title)
+            .map(|item| item.id)
+            .unwrap_or_default()
+    };
+    // A real click in the title field, past the end of any text in it.
+    let click_title = || {
+        let size = ui.window().size().to_logical(ui.window().scale_factor());
+        let position = slint::LogicalPosition::new(size.width * 0.62, 87.0);
+        ui.window().dispatch_event(WindowEvent::PointerPressed {
+            position,
+            button: PointerEventButton::Left,
+        });
+        ui.window().dispatch_event(WindowEvent::PointerReleased {
+            position,
+            button: PointerEventButton::Left,
+        });
+    };
+
+    ui.global::<ShellBridge>().set_route(Route::Notes);
+    if std::env::var_os("SEALBOOK_DRIVE_NOTES_CHECK").is_some() {
+        if step == 4 {
+            bridge.invoke_select_view("overview".into());
+            report("check");
+            return true;
+        }
+        return false;
+    }
+    // Vault writes can take a few ticks to come back, so each step waits three.
+    if !step.is_multiple_of(4) {
+        return false;
+    }
+    match step / 4 {
+        0 => {
+            report("start");
+            bridge.invoke_new_notebook();
+            bridge.invoke_save_dialog("Work".into());
+        }
+        1 => {
+            report("notebook");
+            bridge.invoke_select_view(book_id("Work"));
+            bridge.invoke_new_note();
+        }
+        2 => {
+            println!("drive: new note open: {}", !bridge.get_open_id().is_empty());
+            click_title();
+        }
+        3 => {
+            type_text(ui, "Typed title");
+            type_text(
+                ui,
+                &String::from(slint::SharedString::from(slint::platform::Key::Return)),
+            );
+        }
+        4 => {
+            let _ = save(ui, dir, "n1-typed");
+            bridge.invoke_close_note();
+        }
+        5 => {
+            report("after Enter");
+            bridge.invoke_press_note(row_id("Typed title"), false, false);
+        }
+        6 => click_title(),
+        7 => {
+            type_text(ui, " again");
+            // Leaving without Enter has to keep what was typed.
+            bridge.invoke_close_note();
+        }
+        8 => {
+            report("after leaving");
+            bridge.invoke_new_note();
+        }
+        9 => {
+            bridge.invoke_title_edited(bridge.get_open_id(), "Second".into());
+            // Switching screens alone has to save it.
+            ui.global::<ShellBridge>().set_route(Route::Tasks);
+        }
+        10 => {
+            report("two notes, saved by leaving the screen");
+            bridge.invoke_close_note();
+            bridge.invoke_new_notebook();
+            bridge.invoke_pick_parent(
+                bridge
+                    .get_parent_items()
+                    .iter()
+                    .position(|item| item.label.trim() == "Work")
+                    .map_or(0, |at| at as i32),
+            );
+            bridge.invoke_save_dialog("Nested".into());
+        }
+        11 => {
+            report("nested notebook");
+            bridge.invoke_pick_note(row_id("Second"), false);
+            bridge.invoke_move_selected_new("Moved".into());
+        }
+        12 => {
+            report("moved to a new notebook");
+            bridge.invoke_select_view("overview".into());
+            bridge.invoke_select_all();
+            println!("drive: selected {}", bridge.get_selected_count());
+            bridge.invoke_delete_selected();
+            bridge.invoke_confirm_dialog();
+        }
+        13 => {
+            report("all deleted");
+            bridge.invoke_select_view("trash".into());
+        }
+        14 => {
+            report("trash");
+            bridge.invoke_restore(trash_id("Second"));
+            bridge.invoke_purge(trash_id("Typed title again"));
+            bridge.invoke_confirm_dialog();
+        }
+        15 => {
+            report("restored and purged");
+            bridge.invoke_edit_notebook(book_id("Moved"));
+            bridge.invoke_toggle_notebook_archive();
+        }
+        16 => {
+            bridge.invoke_select_view("overview".into());
+            report("archived");
+            bridge.invoke_edit_notebook(book_id("Moved"));
+            bridge.invoke_toggle_notebook_archive();
+        }
+        17 => {
+            report("unarchived");
+            bridge.invoke_edit_notebook(book_id("Work"));
+            bridge.invoke_delete_notebook();
+            bridge.invoke_confirm_dialog();
+        }
+        18 => {
+            report("notebook trashed");
+            bridge.invoke_select_view("trash".into());
+        }
+        19 => {
+            bridge.invoke_restore(trash_id("Work"));
+        }
+        20 => {
+            bridge.invoke_select_view("overview".into());
+            report("notebook restored");
+            bridge.invoke_select_view(book_id("Work"));
+            settings::drive_note_import("brought.md", "# Brought in\n\nWith **text**.");
+        }
+        21 => {
+            report("imported");
+            for json in [false, true] {
+                match settings::drive_note_export(json) {
+                    Ok(text) => {
+                        println!("drive: export json={json}: {} bytes", text.len());
+                        if json {
+                            settings::drive_note_import("again.json", &text);
+                        }
+                    }
+                    Err(error) => println!("drive: export json={json} failed: {error}"),
+                }
+            }
+        }
+        22 => {
+            report("export imported back");
+            bridge.invoke_select_view("overview".into());
+            // A refused scheme only raises a toast; nothing is opened.
+            bridge.invoke_link_clicked("javascript:alert(1)".into());
+            println!(
+                "drive: toast {:?}",
+                ui.global::<ShellBridge>().get_toast_text()
+            );
+            notes::drive_photo_note();
+        }
+        24 => {
+            bridge.invoke_press_note(row_id("Photo note"), false, false);
+        }
+        26 => {
+            let photo = bridge
+                .get_note_blocks()
+                .iter()
+                .find(|block| block.has_photo)
+                .map(|block| block.photo.size());
+            println!("drive: photo block size {photo:?} (320x200 is the whole picture)");
+            let _ = save(ui, dir, "n2-photo");
+            // A title typed and not committed has to survive the lock.
+            bridge.invoke_title_edited(bridge.get_open_id(), "Kept through lock".into());
+            ui.global::<ShellBridge>().invoke_lock();
+        }
+        28 => {
+            println!(
+                "drive: locked: rows {} open {:?} blocks {}",
+                bridge.get_rows().row_count(),
+                bridge.get_open_id(),
+                bridge.get_note_blocks().row_count()
+            );
+            return true;
+        }
+        _ => {}
+    }
+    false
+}
+
+/// Sends one key, with `held` modifiers down around it.
+fn press_key(ui: &AppWindow, held: &[slint::platform::Key], text: impl Into<slint::SharedString>) {
+    use slint::platform::WindowEvent;
+    let text = text.into();
+    for key in held {
+        ui.window().dispatch_event(WindowEvent::KeyPressed {
+            text: (*key).into(),
+        });
+    }
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    for key in held.iter().rev() {
+        ui.window().dispatch_event(WindowEvent::KeyReleased {
+            text: (*key).into(),
+        });
+    }
+}
+
+/// Types `text` in one go, newlines as Enter, as fast as events can arrive.
+fn type_keys(ui: &AppWindow, text: &str) {
+    for c in text.chars() {
+        if c == '\n' {
+            press_key(ui, &[], slint::platform::Key::Return);
+        } else {
+            press_key(ui, &[], c.to_string().as_str());
+        }
+    }
+}
+
+fn click_at(ui: &AppWindow, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    ui.window()
+        .dispatch_event(WindowEvent::PointerMoved { position });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+}
+
+fn notes_edit_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    use crate::app::controller::notes;
+    use crate::NotesBridge;
+    use slint::platform::Key;
+
+    let bridge = ui.global::<NotesBridge>();
+    let stored = |label: &str| {
+        println!(
+            "drive: {label}: {:?}",
+            notes::drive_note_markdown().unwrap_or_else(|| "(no editor)".into())
+        );
+    };
+    let row_id = |title: &str| {
+        bridge
+            .get_rows()
+            .iter()
+            .find(|row| row.title == title)
+            .map(|row| row.id)
+            .unwrap_or_default()
+    };
+    ui.global::<ShellBridge>().set_route(Route::Notes);
+    if std::env::var_os("SEALBOOK_DRIVE_NOTES_CHECK").is_some() {
+        match step {
+            4 => bridge.invoke_press_note(row_id("Edited"), false, false),
+            6 => {
+                stored("stored body");
+                return true;
+            }
+            _ => {}
+        }
+        return false;
+    }
+    if !step.is_multiple_of(3) {
+        return false;
+    }
+    // Pointer positions are for the layout this script itself builds, in the
+    // default window size.
+    match step / 3 {
+        0 => bridge.invoke_new_note(),
+        1 => {
+            bridge.invoke_title_edited(bridge.get_open_id(), "Edited".into());
+            bridge.invoke_title_accepted();
+        }
+        2 => {
+            type_keys(ui, "# Heading\nSome **bold** text\n- one\ntwo\n\n");
+            stored("typed");
+        }
+        3 => {
+            type_keys(ui, "[ ] task\nnext\n\n```rust\nfn main() {\n}");
+            stored("task and code");
+        }
+        4 => {
+            // Down from the last line of the code block leaves it.
+            press_key(ui, &[], Key::DownArrow);
+        }
+        5 => {
+            type_keys(ui, "/quo\nquoted words");
+            stored("slash quote");
+            type_keys(ui, "\n\n");
+        }
+        6 => {
+            type_keys(ui, "make me bold");
+            press_key(ui, &[Key::Shift], Key::LeftArrow);
+            for _ in 0..3 {
+                press_key(ui, &[Key::Shift], Key::LeftArrow);
+            }
+            press_key(ui, &[Key::Control], "b");
+            stored("bold shortcut");
+        }
+        7 => {
+            press_key(ui, &[Key::Control], "z");
+            stored("undo");
+            press_key(ui, &[Key::Control, Key::Shift], "Z");
+            stored("redo");
+            // Collapses the selection to its end, past the closing markers.
+            press_key(ui, &[], Key::RightArrow);
+            press_key(ui, &[], Key::RightArrow);
+            press_key(ui, &[], Key::RightArrow);
+        }
+        8 => {
+            let _ = save(ui, dir, "e1-focused");
+            type_keys(ui, " /");
+        }
+        9 => {
+            println!(
+                "drive: menu rows {} input at {},{} to {}",
+                bridge.get_commands().row_count(),
+                bridge.get_input_left(),
+                bridge.get_input_top(),
+                bridge.get_input_bottom()
+            );
+            let _ = save(ui, dir, "e2-menu");
+            press_key(ui, &[], Key::Escape);
+            press_key(ui, &[], Key::Backspace);
+            press_key(ui, &[], Key::Backspace);
+            press_key(ui, &[], Key::Escape);
+        }
+        10 => {
+            let _ = save(ui, dir, "e3-rendered");
+            stored("after escape");
+        }
+        11 => {
+            // A real click on the drawn heading, well past the end of its text.
+            click_at(ui, 900.0, 140.0);
+        }
+        13 => {
+            type_keys(ui, " clicked");
+            stored("after click and typing");
+            let _ = save(ui, dir, "e4-clicked");
+        }
+        14 => {
+            // Up and Down cross blocks from their edge lines.
+            press_key(ui, &[], Key::DownArrow);
+            type_keys(ui, "X");
+            stored("down then type");
+        }
+        15 => {
+            press_key(ui, &[Key::Control], "k");
+            println!(
+                "drive: dialog {:?}",
+                bridge.get_dialog() == crate::NotesDialog::Link
+            );
+            bridge.invoke_save_dialog("javascript:alert(1)".into());
+            println!("drive: refused link: {:?}", bridge.get_dialog_error());
+            bridge.invoke_save_dialog("example.com".into());
+        }
+        16 => {
+            type_keys(ui, "!");
+            stored("linked");
+            notes::drive_attach_photo();
+        }
+        17 => {
+            // The first task's tick box, then a drag of the heading's handle
+            // down to the second bullet.
+            click_at(ui, 535.0, 267.0);
+            stored("ticked");
+        }
+        18 => {
+            use slint::platform::{PointerEventButton, WindowEvent};
+            let button = PointerEventButton::Left;
+            let at = |y: f32| slint::LogicalPosition::new(510.0, y);
+            let window = ui.window();
+            window.dispatch_event(WindowEvent::PointerMoved {
+                position: at(126.0),
+            });
+            window.dispatch_event(WindowEvent::PointerPressed {
+                position: at(126.0),
+                button,
+            });
+            for y in [150.0, 175.0, 205.0, 235.0] {
+                window.dispatch_event(WindowEvent::PointerMoved { position: at(y) });
+                slint::platform::update_timers_and_animations();
+            }
+            let _ = save(ui, dir, "e6-dragging");
+            window.dispatch_event(WindowEvent::PointerReleased {
+                position: at(235.0),
+                button,
+            });
+            stored("dragged");
+        }
+        19 => {
+            stored("photo");
+            let _ = save(ui, dir, "e5-photo");
+            // Typed and locked at once: the lock has to write it first.
+            bridge.invoke_focus_end();
+        }
+        20 => {
+            type_keys(ui, &"a long line that has to wrap ".repeat(8));
+            type_keys(ui, "last words");
+            let _ = save(ui, dir, "e7-wrapping");
+        }
+        21 => {
+            let _ = save(ui, dir, "e8-wrapped-focused");
+            // Moving the focus away draws it as text, which must wrap too.
+            bridge.invoke_title_focused();
+        }
+        23 => {
+            let _ = save(ui, dir, "e9-wrapped-drawn");
+            // The photo's corner, dragged 150px to the left.
+            use slint::platform::{PointerEventButton, WindowEvent};
+            let button = PointerEventButton::Left;
+            let at = |x: f32| slint::LogicalPosition::new(x, 645.0);
+            let window = ui.window();
+            window.dispatch_event(WindowEvent::PointerMoved {
+                position: at(834.0),
+            });
+            window.dispatch_event(WindowEvent::PointerPressed {
+                position: at(834.0),
+                button,
+            });
+            for x in [800.0, 750.0, 700.0, 684.0] {
+                window.dispatch_event(WindowEvent::PointerMoved { position: at(x) });
+                slint::platform::update_timers_and_animations();
+            }
+            window.dispatch_event(WindowEvent::PointerReleased {
+                position: at(684.0),
+                button,
+            });
+            let width = bridge
+                .get_note_blocks()
+                .iter()
+                .find(|block| block.has_photo)
+                .map(|block| block.photo_width);
+            println!("drive: photo width after dragging its corner {width:?}");
+        }
+        24 => {
+            let _ = save(ui, dir, "e10-resized");
+            // A click on a handle, without dragging, opens the block's menu.
+            click_at(ui, 510.0, 214.0);
+        }
+        25 => {
+            let _ = save(ui, dir, "e11-handle-menu");
+            press_key(ui, &[], slint::platform::Key::Escape);
+            bridge.invoke_focus_end();
+        }
+        26 => {
+            type_keys(ui, " kept");
+            stored("before lock");
+            ui.global::<ShellBridge>().invoke_lock();
+        }
+        28 => {
+            println!(
+                "drive: locked: open {:?} blocks {} commands {}",
+                bridge.get_open_id(),
+                bridge.get_note_blocks().row_count(),
+                bridge.get_commands().row_count()
+            );
+            return true;
+        }
+        _ => {}
     }
     false
 }

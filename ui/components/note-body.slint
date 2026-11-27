@@ -1,0 +1,486 @@
+import { Theme } from "../theme.slint";
+import { NotesBridge } from "../globals/notes.slint";
+import { NoteBlock, NoteBlockKind, NoteCell, NoteKey } from "../models.slint";
+import { Checkbox } from "checkbox.slint";
+import { Icon } from "icon.slint";
+import { ContextMenu } from "context-menu.slint";
+
+component Prose inherits StyledText {
+    default-color: Theme.text;
+    default-font-size: Theme.text-base;
+    link-color: Theme.accent;
+    link-clicked(url) => {
+        NotesBridge.link-clicked(url);
+    }
+}
+
+component CellView inherits Rectangle {
+    in property <NoteCell> cell;
+    in property <bool> header;
+
+    border-width: 0.5px;
+    border-color: Theme.line-light;
+    background: root.cell.filled ? root.cell.fill : root.header ? Theme.section-bg : transparent;
+
+    VerticalLayout {
+        padding: 8px;
+        Prose {
+            text: root.cell.text;
+            default-font-size: Theme.text-sm;
+            horizontal-alignment: root.cell.align == 1 ? center : root.cell.align == 2 ? right : left;
+        }
+    }
+}
+
+// The one block being typed in, showing its markdown.
+component BlockInput inherits VerticalLayout {
+    in property <NoteBlock> block;
+    in property <length> font-size: Theme.text-base;
+    in property <string> font-family: Theme.font-family;
+    // Where the caret is, from the top of the input.
+    property <length> caret-y;
+    property <length> line: probe.preferred-height;
+    // Called from typing, by when layout has placed the input.
+    function report-place() {
+        NotesBridge.input-left = root.absolute-position.x;
+        NotesBridge.input-top = root.absolute-position.y;
+        NotesBridge.input-bottom = root.absolute-position.y + root.height;
+    }
+
+    function send(key: NoteKey, shift: bool, command: bool) -> bool {
+        return NotesBridge.block-key(
+            root.block.id, root.block.generation, key, shift, command,
+            input.cursor-position-byte-offset, input.anchor-position-byte-offset);
+    }
+
+    // What the editor makes of a key, if anything. The rest is the input's.
+    function pressed(event: KeyEvent) -> bool {
+        // On a Mac this is the Command key.
+        if event.modifiers.control {
+            if event.modifiers.alt {
+                if event.text == Key.UpArrow {
+                    return root.send(NoteKey.move-up, false, true);
+                }
+                if event.text == Key.DownArrow {
+                    return root.send(NoteKey.move-down, false, true);
+                }
+                return false;
+            }
+            if event.text == Key.Return {
+                return root.send(NoteKey.enter, event.modifiers.shift, true);
+            }
+            if event.text == "z" || event.text == "Z" {
+                return root.send(event.modifiers.shift ? NoteKey.redo : NoteKey.undo, false, true);
+            }
+            if event.text == "y" {
+                return root.send(NoteKey.redo, false, true);
+            }
+            if event.text == "b" {
+                return root.send(NoteKey.bold, false, true);
+            }
+            if event.text == "i" {
+                return root.send(NoteKey.italic, false, true);
+            }
+            if event.text == "e" {
+                return root.send(NoteKey.code, false, true);
+            }
+            if event.text == "k" {
+                return root.send(NoteKey.link, false, true);
+            }
+            if event.modifiers.shift && (event.text == "x" || event.text == "X") {
+                return root.send(NoteKey.strike, false, true);
+            }
+            return false;
+        }
+        if event.modifiers.alt {
+            return false;
+        }
+        if event.text == Key.Return {
+            return root.send(NoteKey.enter, event.modifiers.shift, false);
+        }
+        if event.text == Key.Backspace {
+            return root.send(NoteKey.backspace, false, false);
+        }
+        if event.text == Key.Delete {
+            return root.send(NoteKey.delete, false, false);
+        }
+        if event.text == Key.Escape {
+            return root.send(NoteKey.escape, false, false);
+        }
+        if event.text == Key.Tab || event.text == Key.Backtab {
+            return root.send(NoteKey.tab, event.modifiers.shift || event.text == Key.Backtab, false);
+        }
+        if !event.modifiers.shift {
+            // The menu takes the arrows while it is open; otherwise they leave
+            // the block only from its first or last line.
+            if event.text == Key.UpArrow && (NotesBridge.commands.length > 0 || root.caret-y < root.line * 0.6) {
+                return root.send(NoteKey.up, false, false);
+            }
+            if event.text == Key.DownArrow && (NotesBridge.commands.length > 0 || root.caret-y > input.height - root.line * 1.6) {
+                return root.send(NoteKey.down, false, false);
+            }
+        }
+        return false;
+    }
+
+    probe := Text {
+        visible: false;
+        height: 0;
+        text: "Ag";
+        font-size: root.font-size;
+        font-family: root.font-family;
+    }
+
+    input := TextInput {
+        text: root.block.source;
+        color: Theme.text;
+        font-size: root.font-size;
+        font-family: root.font-family;
+        font-weight: root.block.kind == NoteBlockKind.heading ? Theme.weight-semibold : 400;
+        single-line: false;
+        wrap: word-wrap;
+        selection-background-color: Theme.accent-soft;
+        selection-foreground-color: Theme.text;
+        init => {
+            self.focus();
+            self.set-selection-offsets(root.block.anchor, root.block.caret);
+        }
+        key-pressed(event) => {
+            return root.pressed(event) ? accept : reject;
+        }
+        edited => {
+            root.report-place();
+            NotesBridge.block-edited(root.block.id, root.block.generation, self.text, self.cursor-position-byte-offset);
+        }
+        cursor-position-changed(position) => {
+            root.caret-y = position.y;
+            NotesBridge.caret-moved(root.block.id, root.block.generation,
+                self.cursor-position-byte-offset, self.anchor-position-byte-offset);
+        }
+    }
+
+    if root.block.placeholder != "" && input.text == "": Rectangle {
+        height: 0;
+        Text {
+            y: -root.line;
+            height: root.line;
+            width: 100%;
+            text: root.block.placeholder;
+            color: Theme.faint;
+            font-size: root.font-size;
+            overflow: elide;
+        }
+    }
+}
+
+// A photo at its saved width, which dragging the corner changes.
+component PhotoView inherits HorizontalLayout {
+    in property <NoteBlock> block;
+    in property <length> room;
+    // The width while the corner is being dragged, or 0.
+    property <length> dragged;
+    // How wide the photo was when the corner was taken hold of.
+    property <length> held-at;
+
+    alignment: start;
+    if root.block.has-photo: picture := Image {
+        property <length> natural: self.source.width * 1px;
+        width: max(48px, min(root.room, root.dragged > 0px ? root.dragged : root.block.photo-width > 0px ? root.block.photo-width : self.natural));
+        height: self.width * self.source.height / max(1, self.source.width);
+        source: root.block.photo;
+        accessible-role: image;
+        accessible-label: root.block.alt;
+
+        if root.block.editable: Rectangle {
+            x: parent.width - self.width - 4px;
+            y: parent.height - self.height - 4px;
+            width: 14px;
+            height: 14px;
+            border-radius: 4px;
+            background: Theme.accent;
+            opacity: corner.has-hover || corner.pressed ? 1 : 0.55;
+            corner := TouchArea {
+                mouse-cursor: nwse-resize;
+                moved => {
+                    if self.pressed {
+                        // The corner moves with the photo, so this is measured from where it now is.
+                        root.dragged = max(48px, min(root.room, (root.dragged > 0px ? root.dragged : root.held-at) + self.mouse-x - self.pressed-x));
+                    }
+                }
+                pointer-event(event) => {
+                    if event.kind == PointerEventKind.down {
+                        root.held-at = picture.width;
+                    }
+                    if event.kind == PointerEventKind.up && root.dragged > 0px {
+                        NotesBridge.resize-photo(root.block.photo-id, round(root.dragged / 1px));
+                        root.dragged = 0px;
+                    }
+                }
+            }
+        }
+    }
+    if !root.block.has-photo: Rectangle {
+        width: min(root.room, 320px);
+        height: 96px;
+        border-radius: Theme.radius-md;
+        border-width: 1px;
+        border-color: Theme.line;
+        VerticalLayout {
+            alignment: center;
+            spacing: 6px;
+            HorizontalLayout {
+                alignment: center;
+                Icon {
+                    source: @image-url("../../assets/icons/image.svg");
+                    size: 20px;
+                }
+            }
+            Text {
+                text: root.block.photo-failed ? (root.block.alt == "" ? "Photo unavailable" : root.block.alt) : "Loading photo...";
+                color: Theme.mute;
+                font-size: Theme.text-xs;
+                horizontal-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// The grip beside a block: drag to move it, click for what else can be done.
+component BlockHandle inherits Rectangle {
+    in property <NoteBlock> block;
+    in property <bool> shown;
+    property <bool> moved;
+
+    width: 24px;
+    horizontal-stretch: 0;
+
+    if root.block.piece == 0: Rectangle {
+        y: 0;
+        x: 0;
+        width: 18px;
+        height: 22px;
+        border-radius: Theme.radius-md;
+        background: grip.has-hover ? Theme.hover : transparent;
+        opacity: root.shown || grip.has-hover || grip.pressed ? 1 : 0;
+        Icon {
+            source: @image-url("../../assets/icons/grip.svg");
+            size: 14px;
+            tint: Theme.faint;
+        }
+        grip := TouchArea {
+            mouse-cursor: grab;
+            moved => {
+                if self.pressed && (root.moved || abs(self.mouse-y - self.pressed-y) > 4px) {
+                    root.moved = true;
+                    NotesBridge.dragging = root.block.id;
+                    NotesBridge.drag-y = self.absolute-position.y + self.mouse-y;
+                }
+            }
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    root.moved = false;
+                    NotesBridge.drag-target = 0;
+                }
+                if event.kind == PointerEventKind.up {
+                    if root.moved {
+                        NotesBridge.drop-block();
+                    } else if self.has-hover {
+                        menu.items = NotesBridge.block-menu(root.block.id);
+                        menu.open-at(self.mouse-x, self.mouse-y);
+                    }
+                }
+            }
+        }
+        menu := ContextMenu {
+            chosen(index) => {
+                NotesBridge.block-menu-chosen(root.block.id, index);
+            }
+        }
+    }
+}
+
+// One block of a note body.
+export component NoteBlockView inherits Rectangle {
+    in property <NoteBlock> block;
+    // The width the body has, which tables and photos size themselves against.
+    in property <length> body-width;
+
+    property <length> inset: root.block.indent * 24px + root.block.quote * 14px;
+    property <length> room: root.body-width - root.inset;
+    property <[length]> heading-sizes: [26px, 22px, 19px, 17px, 15px, 14px];
+    property <length> text-size: root.block.kind == NoteBlockKind.heading ? root.heading-sizes[root.block.level - 1] : Theme.text-base;
+
+    // Each block watches for the pointer crossing it while another is dragged.
+    property <bool> under-drag: NotesBridge.dragging != 0
+        && NotesBridge.drag-y >= self.absolute-position.y - 5px
+        && NotesBridge.drag-y < self.absolute-position.y + self.height + 5px;
+    changed under-drag => {
+        if self.under-drag {
+            NotesBridge.drag-target = root.block.id;
+        }
+    }
+
+    background: NotesBridge.dragging != 0 && NotesBridge.drag-target == root.block.id && NotesBridge.dragging != root.block.id
+        ? Theme.accent-faint : transparent;
+
+    // For the handle, over the parts of the row nothing else covers.
+    hover := TouchArea {
+        enabled: root.block.editable;
+    }
+
+    HorizontalLayout {
+        if root.block.editable: BlockHandle {
+            block: root.block;
+            shown: hover.has-hover || target.has-hover || root.block.editing;
+        }
+        for bar in root.block.quote: Rectangle {
+            width: 14px;
+            horizontal-stretch: 0;
+            Rectangle {
+                x: 0;
+                width: 3px;
+                background: Theme.accent-line;
+            }
+        }
+        if root.block.indent > 0: Rectangle {
+            width: root.block.indent * 24px;
+            horizontal-stretch: 0;
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding-top: root.block.kind == NoteBlockKind.heading ? (root.block.level <= 2 ? 8px : 4px) : 0px;
+
+            if root.block.kind == NoteBlockKind.text && !root.block.editing: VerticalLayout {
+                Prose {
+                    text: root.block.text;
+                }
+                if root.block.placeholder != "": Rectangle {
+                    height: 0;
+                    Text {
+                        y: -20px;
+                        height: 20px;
+                        width: 100%;
+                        text: root.block.placeholder;
+                        color: Theme.faint;
+                        font-size: Theme.text-base;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            if root.block.kind == NoteBlockKind.heading && !root.block.editing: Prose {
+                text: root.block.text;
+                default-font-size: root.text-size;
+            }
+
+            if (root.block.kind == NoteBlockKind.text || root.block.kind == NoteBlockKind.heading) && root.block.editing: BlockInput {
+                block: root.block;
+                font-size: root.text-size;
+            }
+
+            if root.block.kind == NoteBlockKind.item: HorizontalLayout {
+                spacing: 8px;
+                if root.block.task: VerticalLayout {
+                    alignment: start;
+                    padding-top: 1px;
+                    Checkbox {
+                        checked: root.block.checked;
+                        enabled: root.block.editable;
+                        toggled => {
+                            NotesBridge.toggle-task(root.block.id);
+                        }
+                    }
+                }
+                if !root.block.task: Text {
+                    min-width: 16px;
+                    horizontal-stretch: 0;
+                    text: root.block.marker;
+                    color: Theme.mute;
+                    font-size: Theme.text-base;
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    if !root.block.editing: Prose {
+                        text: root.block.text;
+                    }
+                    if root.block.editing: BlockInput {
+                        block: root.block;
+                    }
+                }
+            }
+
+            if root.block.kind == NoteBlockKind.code: Rectangle {
+                border-radius: Theme.radius-md;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: root.block.editing ? Theme.accent-dim : Theme.line;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 4px;
+                    if root.block.editable && root.block.marker != "": Text {
+                        text: root.block.marker;
+                        color: Theme.faint;
+                        font-size: Theme.text-xs;
+                    }
+                    if !root.block.editing: StyledText {
+                        text: root.block.text;
+                        default-color: Theme.text;
+                        default-font-family: "Menlo";
+                        default-font-size: Theme.text-sm;
+                    }
+                    if root.block.editing: BlockInput {
+                        block: root.block;
+                        font-size: Theme.text-sm;
+                        font-family: "Menlo";
+                    }
+                }
+            }
+
+            if root.block.kind == NoteBlockKind.rule: Rectangle {
+                height: 17px;
+                Rectangle {
+                    y: 8px;
+                    height: 1px;
+                    background: Theme.line-light;
+                }
+            }
+
+            if root.block.kind == NoteBlockKind.photo: PhotoView {
+                block: root.block;
+                room: root.room;
+            }
+
+            if root.block.kind == NoteBlockKind.table: VerticalLayout {
+                alignment: start;
+                for row[index] in root.block.rows: HorizontalLayout {
+                    alignment: start;
+                    for cell in row.cells: CellView {
+                        width: root.room * cell.span / max(1, root.block.columns);
+                        cell: cell;
+                        header: index == 0;
+                    }
+                }
+            }
+        }
+    }
+
+    // StyledText takes every press, so this lies over it. A link in a note
+    // being edited is opened from the block's menu, as a click here means the
+    // caret. Placed by hand: wrapping the content would lose its wrapped height.
+    target := TouchArea {
+        property <bool> active: root.block.typable && !root.block.editing;
+        // Past the handle, the quote bars and a task's tick box, which keep their clicks.
+        x: 24px + root.inset + (root.block.task ? 28px : 0px);
+        y: 0;
+        width: self.active ? parent.width - self.x : 0px;
+        height: self.active ? parent.height : 0px;
+        enabled: self.active;
+        mouse-cursor: text;
+        clicked => {
+            NotesBridge.focus-block(root.block.id,
+                self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+        }
+    }
+}

@@ -8,9 +8,10 @@ use std::rc::Rc;
 use sealbook_core::{
     account_export_filename, account_export_parse, account_export_write, bookmark_export,
     bookmark_export_html, bookmark_import, bookmark_import_plan, default_address_book_id,
-    device_entries, device_label_rename, settings_parse, settings_with_feature,
-    stale_device_labels, CoreAccountImport, CoreAccountSettings, CoreBookmarkImportOptions,
-    CoreDeviceEntry, CoreDeviceLabelObject, CorePayloadKind, DEVICE_LABEL_CONTENT_TYPE,
+    device_entries, device_label_rename, notes_import, notes_write_json, notes_write_markdown,
+    settings_parse, settings_with_feature, stale_device_labels, CoreAccountImport,
+    CoreAccountSettings, CoreBookmarkImportOptions, CoreDeviceEntry, CoreDeviceLabelObject,
+    CoreNoteDraft, CoreNoteFileEntry, CorePayloadKind, DEVICE_LABEL_CONTENT_TYPE,
 };
 use sealbook_vault::edits::new_id;
 use sealbook_vault::{store, trash, DeviceRoster, KeyChange, KeyChanged, VaultError, VaultModel};
@@ -28,6 +29,8 @@ use crate::{
 const MAX_BOOKMARK_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_CONTACT_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_ACCOUNT_BYTES: u64 = 256 * 1024 * 1024;
+/// Core's own limit on a notes file.
+const MAX_NOTES_BYTES: u64 = 128 * 1024 * 1024;
 
 const DEMO: &str = "This is demo data, so there is no account to change.";
 
@@ -272,6 +275,7 @@ impl Controller {
         let gone = match bridge.get_page() {
             SettingsPage::Contacts => !on("contacts"),
             SettingsPage::Calendar => !on("calendar"),
+            SettingsPage::Notes => !on("notes"),
             SettingsPage::Bookmarks => !on("bookmarks"),
             SettingsPage::Tasks => !on("tasks"),
             _ => false,
@@ -1035,6 +1039,120 @@ impl Controller {
         });
     }
 
+    fn pick_notes_import(&mut self) {
+        pick_text(
+            "Notes",
+            &["md", "markdown", "txt", "json"],
+            MAX_NOTES_BYTES,
+            SettingsPage::Notes,
+            |c, name, text| c.import_notes(&name, &text),
+        );
+    }
+
+    fn import_notes(&mut self, name: &str, text: &str) {
+        let page = SettingsPage::Notes;
+        let (target, target_name) = self.note_import_target();
+        let file = match notes_import(name, text, &target) {
+            Ok(file) => file,
+            Err(error) => return self.settings_notice(page, NoticeTone::Error, &error.to_string()),
+        };
+        if file.notes.is_empty() {
+            let message = if file.skipped.is_empty() {
+                "No notes could be read from that file. Expected a Markdown or JSON file."
+            } else {
+                "Every note in that file was too large to store."
+            };
+            return self.settings_notice(page, NoticeTone::Error, message);
+        }
+        let mut done = format!(
+            "Imported {} into \"{target_name}\".",
+            model::count(file.notes.len(), "note")
+        );
+        if !file.skipped.is_empty() {
+            done.push_str(&format!(
+                " {} too large to store and skipped.",
+                file.skipped.len()
+            ));
+        }
+        self.set_settings_busy(true);
+        self.write(
+            "import notes",
+            move |ctx| {
+                file.notes
+                    .into_iter()
+                    .map(|entry| {
+                        // As on the web, everything lands in the one target
+                        // notebook, whatever the file filed it under.
+                        let draft = CoreNoteDraft {
+                            title: entry.title,
+                            body: entry.body,
+                            notebook_id: target.clone(),
+                            created_at: entry.created_at,
+                            pinned: entry.pinned,
+                            ..Default::default()
+                        };
+                        ctx.editor.note(&new_id(), &draft)
+                    })
+                    .collect()
+            },
+            move |error| {
+                with_controller(|c| {
+                    c.settings_finished(page, error.map_or(Ok(done), Err));
+                });
+            },
+        );
+    }
+
+    fn export_notes(&mut self, password: String, json: bool) {
+        self.export_with_password(SettingsPage::Notes, password, move |c| {
+            c.notes_document(json)
+        });
+    }
+
+    fn notes_document(&self, json: bool) -> Result<Document, String> {
+        let Source::Live(vault) = &self.source else {
+            return Err(DEMO.into());
+        };
+        let hidden = trash::hidden(vault);
+        let notes: Vec<CoreNoteFileEntry> = vault
+            .notes()
+            .filter(|note| !hidden.contains(&note.id))
+            .map(|note| CoreNoteFileEntry {
+                title: note.title.clone(),
+                body: note.body.clone(),
+                notebook_id: note.notebook_id.clone(),
+                created_at: note.created_at.clone(),
+                updated_at: note.updated_at.clone(),
+                pinned: note.pinned,
+            })
+            .collect();
+        if notes.is_empty() {
+            return Err("There are no notes to export.".into());
+        }
+        let notebooks: Vec<_> = vault
+            .notebooks()
+            .filter(|book| !hidden.contains(&book.id))
+            .cloned()
+            .collect();
+        let (name, text) = if json {
+            let now = jiff::Timestamp::now().to_string();
+            (
+                format!("sealbook-notes-backup-{}.json", today()),
+                notes_write_json(&notes, &notebooks, &now),
+            )
+        } else {
+            (
+                format!("sealbook-notes-{}.md", today()),
+                notes_write_markdown(&notes, &notebooks),
+            )
+        };
+        Ok(Document {
+            name,
+            text,
+            done: format!("Exported {}", model::count(notes.len(), "note")),
+        })
+    }
+
     fn export_tasks_from_settings(&mut self, password: String) {
         self.export_with_password(SettingsPage::Tasks, password, |c| {
             let (text, written) = c.export_document().ok_or(DEMO)?;
@@ -1069,6 +1187,23 @@ async fn save_document(page: SettingsPage, document: Document) {
         .map(|()| format!("{} as \"{}\".", document.done, file.file_name()))
         .map_err(|error| format!("Export failed: {error}"));
     with_controller(|c| c.settings_finished(page, result));
+}
+
+/// The text a notes export would save, for the debug driver.
+#[cfg(debug_assertions)]
+pub fn drive_note_export(json: bool) -> Result<String, String> {
+    let mut out = Err("There is no controller.".to_string());
+    with_controller(|controller| {
+        out = controller
+            .notes_document(json)
+            .map(|document| document.text);
+    });
+    out
+}
+
+#[cfg(debug_assertions)]
+pub fn drive_note_import(name: &str, text: &str) {
+    with_controller(|controller| controller.import_notes(name, text));
 }
 
 /// For the debug driver, which has no file picker to press.
@@ -1133,6 +1268,9 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_export_contacts, |c, password| c
         .export_contacts(password.into()));
     on!(on_import_bookmarks, |c| c.pick_bookmark_import());
+    on!(on_import_notes, |c| c.pick_notes_import());
+    on!(on_export_notes, |c, password, json| c
+        .export_notes(password.into(), json));
     on!(on_export_bookmarks, |c, password, html| c
         .export_bookmarks(password.into(), html));
     on!(on_export_tasks, |c, password| c

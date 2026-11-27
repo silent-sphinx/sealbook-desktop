@@ -5,6 +5,7 @@ mod calendar;
 mod contacts;
 mod demo;
 mod display;
+mod notes;
 mod settings;
 mod tasks;
 
@@ -59,9 +60,14 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_account_initial(ACCOUNT_INITIAL.into());
 
     let demo = flag("--demo")
-        || ["--shots", "--auth-shots", "--calendar-shots"]
-            .iter()
-            .any(|name| flag_value(name).is_some());
+        || [
+            "--shots",
+            "--auth-shots",
+            "--calendar-shots",
+            "--notes-shots",
+        ]
+        .iter()
+        .any(|name| flag_value(name).is_some());
     let session = if demo {
         None
     } else {
@@ -147,6 +153,8 @@ fn main() -> Result<(), slint::PlatformError> {
         app::shots::auth(&ui, dir)
     } else if let Some(dir) = flag_value("--calendar-shots") {
         app::shots::calendar(&ui, dir, &controller)
+    } else if let Some(dir) = flag_value("--notes-shots") {
+        app::shots::notes(&ui, dir, &controller)
     } else {
         match drive_plan() {
             #[cfg(debug_assertions)]
@@ -155,6 +163,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     };
     if let Some(vault) = vault {
+        controller.borrow_mut().save_open_note();
         vault.shutdown();
     }
     result
@@ -185,6 +194,8 @@ fn drive_plan() -> Option<app::drive::Plan> {
             "parity" => app::drive::Mode::Parity,
             "network" => app::drive::Mode::Network,
             "calendar" => app::drive::Mode::Calendar,
+            "notes" => app::drive::Mode::Notes,
+            "notes-edit" => app::drive::Mode::NotesEdit,
             _ => app::drive::Mode::SignIn,
         },
         server: server.clone(),

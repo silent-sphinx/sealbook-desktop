@@ -4,10 +4,11 @@
 use base64::Engine;
 use sealbook_core::{
     address_book_parse, address_book_write, calendar_parse, calendar_write, contact_parse,
-    contact_write, default_calendar_id, event_parse, event_write, CoreAddressBook,
-    CoreAddressBookDraft, CoreCalendar, CoreCalendarDraft, CoreCalendarEvent,
-    CoreCalendarEventDraft, CoreChannelKind, CoreContact, CoreContactChannel, CoreContactDraft,
-    CoreContactProfile, CoreContactWork, CoreProfilePerson, CoreRecurrence,
+    contact_write, default_calendar_id, event_parse, event_write, note_parse, note_write,
+    notebook_parse, notebook_write, CoreAddressBook, CoreAddressBookDraft, CoreCalendar,
+    CoreCalendarDraft, CoreCalendarEvent, CoreCalendarEventDraft, CoreChannelKind, CoreContact,
+    CoreContactChannel, CoreContactDraft, CoreContactProfile, CoreContactWork, CoreNote,
+    CoreNoteAttachment, CoreNoteDraft, CoreNotebook, CoreProfilePerson, CoreRecurrence,
     CoreRecurrenceFrequency,
 };
 
@@ -16,7 +17,120 @@ pub struct DemoData {
     pub books: Vec<CoreAddressBook>,
     pub calendars: Vec<CoreCalendar>,
     pub events: Vec<CoreCalendarEvent>,
+    pub notes: Vec<CoreNote>,
+    pub notebooks: Vec<CoreNotebook>,
 }
+
+const FIELD_NOTES: &str = "# Field notes
+
+A paragraph with **bold**, *italic*, ~~struck~~ and `inline code`, then a [link](https://example.com/handbook).\\
+This line follows a hard break.
+
+## Before Friday
+
+- [x] Book the seminar room
+- [ ] Send the reading list
+- [ ] Confirm the speakers
+  - The visiting lecturer
+  - The chair
+
+1. Open the session
+2. Take questions
+
+> Keep the first half short.
+>
+> - Leave time for tea
+
+```rust
+fn main() {
+    println!(\"hello\");
+}
+```
+
+---
+
+![The seminar room](attachment:demo-room)
+
+| Room | Seats | Booked |
+| :-- | :-: | --: |
+| North hall | 40 | yes |
+| Library || no |
+| Annex | 12 | yes |
+|  | 14 | no |
+<!-- sealbook:table bg=0.0:blue,1.2:green,3.0:amber rs=3.0:2 -->";
+
+fn demo_notebooks() -> Vec<CoreNotebook> {
+    [
+        ("teaching", "Teaching", None, Some("#7aa2f7")),
+        ("seminars", "Seminars", Some("teaching"), None),
+        ("home", "Home", None, Some("#8fbf73")),
+    ]
+    .into_iter()
+    .map(|(id, name, parent, colour)| {
+        let raw = notebook_write(name, parent, colour, false, false, None, CREATED)
+            .expect("the demo notebook is valid");
+        notebook_parse(id, &raw)
+    })
+    .collect()
+}
+
+fn demo_notes() -> Vec<CoreNote> {
+    let photo = CoreNoteAttachment {
+        id: "demo-room".into(),
+        filename: "room.svg".into(),
+        mime_type: "image/svg+xml".into(),
+        thumbnail: Some(Photo::Teal.uri()),
+        display_width: Some(220),
+        extra: "{}".into(),
+        ..Default::default()
+    };
+    [
+        (DEMO_NOTE, "Seminar plan", "seminars", FIELD_NOTES, MODIFIED),
+        (
+            "reading-list",
+            "Reading list",
+            "teaching",
+            "- The first chapter\n- Two reviews from the journal\n- Anything the library has on it",
+            "2026-10-18T09:00:00Z",
+        ),
+        (
+            "office-hours",
+            "Office hours",
+            "teaching",
+            "Tuesdays and Thursdays, after the lecture.",
+            "2026-10-12T09:00:00Z",
+        ),
+        (
+            "groceries",
+            "Groceries",
+            "home",
+            "- [ ] Oats\n- [x] Coffee\n- [ ] Apples",
+            "2026-10-09T17:30:00Z",
+        ),
+        ("ideas", "Loose ideas", "", "", "2026-09-30T08:00:00Z"),
+    ]
+    .into_iter()
+    .map(|(id, title, notebook, body, updated)| {
+        let draft = CoreNoteDraft {
+            title: title.into(),
+            body: body.into(),
+            notebook_id: notebook.into(),
+            attachments: if id == DEMO_NOTE {
+                vec![photo.clone()]
+            } else {
+                Vec::new()
+            },
+            created_at: Some(CREATED.into()),
+            ..Default::default()
+        };
+        let raw = note_write(&draft, updated).expect("the demo note is valid");
+        note_parse(id, &raw)
+    })
+    .collect()
+}
+
+/// The note with one of every block kind.
+pub const DEMO_NOTE: &str = "seminar-plan";
 
 const START_BOOK: &str = "example-university";
 pub const START_CONTACT: &str = "owen-marsh";
@@ -366,6 +480,8 @@ pub fn data() -> DemoData {
         books,
         calendars,
         events,
+        notes: demo_notes(),
+        notebooks: demo_notebooks(),
     }
 }
 

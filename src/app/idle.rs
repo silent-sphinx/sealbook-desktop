@@ -185,7 +185,7 @@ pub fn install(ui: &AppWindow, controller: &Shared, timeout: Option<Duration>) -
             IdleStatus::Expired => {
                 shell.set_idle_warning("".into());
                 tick_clock.borrow_mut().reset(now, wall);
-                controller.borrow().lock();
+                controller.borrow_mut().lock();
             }
         }
     });

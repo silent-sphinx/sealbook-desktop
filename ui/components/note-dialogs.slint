@@ -1,0 +1,148 @@
+import { Theme } from "../theme.slint";
+import { NotesBridge, NotesDialog } from "../globals/notes.slint";
+import { Modal } from "modal.slint";
+import { TextField } from "text-field.slint";
+import { FormButton } from "form-button.slint";
+import { Checkbox } from "checkbox.slint";
+import { Picker } from "picker.slint";
+
+// Renames a note, links some text, or makes and manages a notebook.
+export component NoteDialog inherits Modal {
+    property <bool> notebook: NotesBridge.dialog == NotesDialog.notebook;
+    property <string> name;
+
+    card-width: 400px;
+    dismiss => {
+        NotesBridge.close-dialog();
+    }
+    init => {
+        root.name = NotesBridge.dialog-name;
+    }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+
+        Text {
+            text: NotesBridge.dialog-title;
+            color: Theme.text;
+            font-size: Theme.text-base;
+            font-weight: Theme.weight-semibold;
+        }
+        TextField {
+            property <bool> link: NotesBridge.dialog == NotesDialog.link;
+            label: self.link ? "Address (leave empty to remove the link)" : root.notebook ? "Name" : "Title";
+            placeholder: self.link ? "https://" : "";
+            init => {
+                self.focus-field();
+            }
+            text <=> root.name;
+            accepted => {
+                NotesBridge.save-dialog(root.name);
+            }
+        }
+
+        if root.notebook: VerticalLayout {
+            spacing: 14px;
+
+            VerticalLayout {
+                spacing: 6px;
+                for shade in NotesBridge.palette: HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    for option in shade: Rectangle {
+                        width: 26px;
+                        height: 26px;
+                        border-radius: 13px;
+                        border-width: 2px;
+                        border-color: option.key == NotesBridge.dialog-color ? Theme.text : transparent;
+                        Rectangle {
+                            width: 18px;
+                            height: 18px;
+                            border-radius: 9px;
+                            background: option.color;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                NotesBridge.dialog-color = option.key;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !NotesBridge.dialog-protected: Picker {
+                text: NotesBridge.parent-label;
+                items: NotesBridge.parent-items;
+                chosen(index) => {
+                    NotesBridge.pick-parent(index);
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                Checkbox {
+                    checked: NotesBridge.dialog-hidden;
+                    toggled => {
+                        NotesBridge.dialog-hidden = !NotesBridge.dialog-hidden;
+                    }
+                }
+                Text {
+                    text: "Hide from the overview";
+                    color: Theme.text;
+                    font-size: Theme.text-sm;
+                    vertical-alignment: center;
+                }
+            }
+
+            if NotesBridge.dialog-id != "" && !NotesBridge.dialog-protected: HorizontalLayout {
+                spacing: 8px;
+                FormButton {
+                    horizontal-stretch: 1;
+                    text: NotesBridge.dialog-archived ? "Unarchive" : "Archive";
+                    secondary: true;
+                    clicked => {
+                        NotesBridge.toggle-notebook-archive();
+                    }
+                }
+                FormButton {
+                    horizontal-stretch: 1;
+                    text: "Move to trash";
+                    secondary: true;
+                    clicked => {
+                        NotesBridge.delete-notebook();
+                    }
+                }
+            }
+        }
+
+        if NotesBridge.dialog-error != "": Text {
+            text: NotesBridge.dialog-error;
+            color: Theme.danger;
+            font-size: Theme.text-sm;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            FormButton {
+                width: 96px;
+                text: "Cancel";
+                secondary: true;
+                clicked => {
+                    NotesBridge.close-dialog();
+                }
+            }
+            FormButton {
+                width: 120px;
+                text: "Save";
+                clicked => {
+                    NotesBridge.save-dialog(root.name);
+                }
+            }
+        }
+    }
+}

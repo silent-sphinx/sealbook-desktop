@@ -1,0 +1,389 @@
+use std::time::Duration;
+
+use super::*;
+
+/// An editor on `body`, with the caret where `|` is in the block that has it.
+fn editing(body: &str) -> NoteEditor {
+    let mut editor = NoteEditor::load(body);
+    let found = editor
+        .blocks
+        .iter()
+        .find_map(|block| Some((block.id, block.text.find('|')?)));
+    if let Some((id, at)) = found {
+        let index = editor.index(id).unwrap();
+        editor.blocks[index].text.remove(at);
+        editor.focus_block(id, Some(at));
+    }
+    editor
+}
+
+/// Types at the caret one character at a time, as a keyboard would.
+fn type_in(editor: &mut NoteEditor, text: &str) {
+    let mut now = Instant::now();
+    for c in text.chars() {
+        if c == '\n' {
+            let focus = editor.focus.unwrap();
+            let press = Press::Enter {
+                shift: false,
+                command: false,
+            };
+            if editor.accept_command(press).is_some() {
+                continue;
+            }
+            if !editor.press(press, focus.caret, focus.anchor) {
+                insert(editor, "\n", now);
+            }
+        } else {
+            insert(editor, &c.to_string(), now);
+        }
+        now += Duration::from_millis(50);
+    }
+}
+
+fn insert(editor: &mut NoteEditor, text: &str, now: Instant) {
+    let focus = editor.focus.expect("a focused block");
+    let index = editor.index(focus.block).unwrap();
+    let mut next = editor.blocks[index].text.clone();
+    let (from, to) = focus.range();
+    next.replace_range(from..to, text);
+    editor.typed(focus.block, &next, from + text.len(), now);
+}
+
+fn press(editor: &mut NoteEditor, press: Press) -> bool {
+    let focus = editor.focus.expect("a focused block");
+    editor.press(press, focus.caret, focus.anchor)
+}
+
+const ENTER: Press = Press::Enter {
+    shift: false,
+    command: false,
+};
+
+fn focused(editor: &NoteEditor) -> (String, usize) {
+    let focus = editor.focus.unwrap();
+    let block = &editor.blocks[editor.index(focus.block).unwrap()];
+    (block.text.clone(), focus.caret)
+}
+
+#[test]
+fn typing_markdown_builds_the_blocks_it_spells() {
+    let mut editor = editing("|");
+    type_in(
+        &mut editor,
+        "# Title\nSome text\n- one\ntwo\n\n1. first\nsecond\n\n[ ] task\nmore\n\n> said\n\n```rust\nlet a = 1;",
+    );
+    assert_eq!(
+        editor.markdown(),
+        "# Title\n\nSome text\n\n- one\n- two\n\n1. first\n2. second\n\n- [ ] task\n- [ ] more\n\n> said\n\n```rust\nlet a = 1;\n```"
+    );
+}
+
+#[test]
+fn a_bullet_followed_by_brackets_becomes_a_task() {
+    let mut editor = editing("|");
+    type_in(&mut editor, "- [x] done");
+    assert_eq!(editor.markdown(), "- [x] done");
+}
+
+#[test]
+fn three_dashes_make_a_divider() {
+    let mut editor = editing("|");
+    type_in(&mut editor, "---after");
+    assert_eq!(editor.markdown(), "---\n\nafter");
+}
+
+#[test]
+fn undo_gives_back_the_characters_a_rule_took() {
+    let mut editor = editing("|");
+    type_in(&mut editor, "# ");
+    assert!(matches!(editor.blocks[0].kind, BlockKind::Heading(1)));
+    press(&mut editor, Press::Undo);
+    assert_eq!(editor.blocks[0].kind, BlockKind::Paragraph);
+    assert_eq!(editor.blocks[0].text, "# ");
+    press(&mut editor, Press::Redo);
+    assert!(matches!(editor.blocks[0].kind, BlockKind::Heading(1)));
+}
+
+#[test]
+fn enter_splits_at_the_caret_and_backspace_joins_again() {
+    let mut editor = editing("Hello |world");
+    press(&mut editor, ENTER);
+    assert_eq!(editor.markdown(), "Hello\n\nworld");
+    assert_eq!(focused(&editor), ("world".into(), 0));
+    press(&mut editor, Press::Backspace);
+    assert_eq!(editor.blocks.len(), 1);
+    // The left half was respelled on being left, dropping its trailing space
+    // only when written.
+    assert_eq!(focused(&editor), ("Hello world".into(), 6));
+}
+
+#[test]
+fn enter_in_a_heading_starts_text_below_or_makes_room_above() {
+    let mut editor = editing("# Title|");
+    press(&mut editor, ENTER);
+    assert_eq!(editor.blocks[1].kind, BlockKind::Paragraph);
+    let mut editor = editing("# |Title");
+    press(&mut editor, ENTER);
+    assert_eq!(editor.blocks.len(), 2);
+    assert!(matches!(editor.blocks[1].kind, BlockKind::Heading(1)));
+    assert_eq!(focused(&editor), ("Title".into(), 0));
+}
+
+#[test]
+fn empty_items_climb_out_of_their_list() {
+    let mut editor = editing("- a\n  - b|");
+    press(&mut editor, ENTER);
+    press(&mut editor, ENTER);
+    assert_eq!(editor.blocks.last().unwrap().depth, 0);
+    press(&mut editor, ENTER);
+    assert_eq!(editor.blocks.last().unwrap().kind, BlockKind::Paragraph);
+}
+
+#[test]
+fn tab_nests_an_item_with_what_is_under_it() {
+    let mut editor = editing("- a\n- |b\n  - c\n- d");
+    assert!(press(&mut editor, Press::Tab { shift: false }));
+    assert_eq!(editor.markdown(), "- a\n  - b\n    - c\n- d");
+    press(&mut editor, Press::Tab { shift: true });
+    assert_eq!(editor.markdown(), "- a\n- b\n  - c\n- d");
+    // The first item has nothing to nest under.
+    let mut editor = editing("- |a");
+    press(&mut editor, Press::Tab { shift: false });
+    assert_eq!(editor.markdown(), "- a");
+}
+
+#[test]
+fn nesting_under_a_numbered_item_keeps_the_nested_list_as_it_is() {
+    let mut editor = editing("1. a\n   - b\n2. |c");
+    press(&mut editor, Press::Tab { shift: false });
+    assert_eq!(editor.markdown(), "1. a\n   - b\n   - c");
+}
+
+#[test]
+fn backspace_takes_a_layer_off_before_it_joins() {
+    let mut editor = editing("text\n\n- |item");
+    press(&mut editor, Press::Backspace);
+    assert_eq!(editor.markdown(), "text\n\nitem");
+    press(&mut editor, Press::Backspace);
+    assert_eq!(editor.markdown(), "textitem");
+}
+
+#[test]
+fn leaving_a_quote_from_its_middle_leaves_two_quotes() {
+    let mut editor = editing("> a|\n>\n> c");
+    // Once for an empty line in the quote, again to leave it.
+    press(&mut editor, ENTER);
+    press(&mut editor, ENTER);
+    type_in(&mut editor, "b");
+    assert_eq!(editor.markdown(), "> a\n\nb\n\n> c");
+}
+
+#[test]
+fn a_stray_backspace_never_removes_a_table() {
+    let mut editor = editing("| a |\n| --- |\n| 1 |\n\n|x");
+    let table = editor.blocks.len();
+    press(&mut editor, Press::Backspace);
+    assert_eq!(editor.blocks.len(), table);
+}
+
+#[test]
+fn backspace_removes_a_divider_above() {
+    let mut editor = editing("a\n\n---\n\n|b");
+    press(&mut editor, Press::Backspace);
+    assert_eq!(editor.markdown(), "a\n\nb");
+}
+
+#[test]
+fn delete_at_the_end_pulls_the_next_block_up() {
+    let mut editor = editing("one|\n\ntwo");
+    press(&mut editor, Press::Delete);
+    assert_eq!(editor.markdown(), "onetwo");
+    assert_eq!(focused(&editor).1, 3);
+}
+
+#[test]
+fn arrows_cross_blocks_and_skip_those_without_text() {
+    let mut editor = editing("one|\n\n---\n\ntwo");
+    assert!(press(&mut editor, Press::Down));
+    assert_eq!(focused(&editor), ("two".into(), 0));
+    assert!(press(&mut editor, Press::Up));
+    assert_eq!(focused(&editor), ("one".into(), 3));
+    assert!(!press(&mut editor, Press::Up));
+}
+
+#[test]
+fn a_code_block_keeps_enter_and_can_still_be_left() {
+    let mut editor = editing("```\n|\n```");
+    let code = editor.blocks[0].id;
+    editor.focus_block(code, Some(0));
+    assert!(!press(&mut editor, ENTER));
+    assert!(press(&mut editor, Press::Down));
+    assert_eq!(editor.blocks[1].kind, BlockKind::Paragraph);
+}
+
+#[test]
+fn blocks_move_with_their_children() {
+    let mut editor = editing("- a\n  - a1\n- |b");
+    press(&mut editor, Press::MoveUp);
+    assert_eq!(editor.markdown(), "- b\n- a\n  - a1");
+    press(&mut editor, Press::MoveDown);
+    assert_eq!(editor.markdown(), "- a\n  - a1\n- b");
+}
+
+#[test]
+fn a_dragged_block_lands_where_it_was_dropped() {
+    let mut editor = editing("one\n\ntwo\n\nthree");
+    let ids: Vec<u64> = editor.blocks.iter().map(|block| block.id).collect();
+    editor.drag_to(ids[0], ids[2]);
+    assert_eq!(editor.markdown(), "two\n\nthree\n\none");
+    editor.drag_to(ids[0], ids[1]);
+    assert_eq!(editor.markdown(), "one\n\ntwo\n\nthree");
+}
+
+#[test]
+fn a_block_moved_out_of_a_quote_stops_being_quoted() {
+    let mut editor = editing("> a\n\nb\n\nc");
+    let ids: Vec<u64> = editor.blocks.iter().map(|block| block.id).collect();
+    editor.drag_to(ids[0], ids[2]);
+    assert_eq!(editor.markdown(), "b\n\nc\n\na");
+}
+
+#[test]
+fn pasted_markdown_becomes_blocks_around_the_caret() {
+    let mut editor = editing("before |after");
+    insert(&mut editor, "one\n\n- two\n- three", Instant::now());
+    assert_eq!(editor.markdown(), "before one\n\n- two\n- threeafter");
+    assert_eq!(focused(&editor).1, "three".len());
+}
+
+#[test]
+fn pasted_wrapped_text_stays_one_paragraph() {
+    let mut editor = editing("|");
+    insert(&mut editor, "a line\nand its wrap", Instant::now());
+    assert_eq!(editor.markdown(), "a line and its wrap");
+}
+
+#[test]
+fn a_soft_enter_is_a_hard_break() {
+    let mut editor = editing("a|b");
+    let shift = Press::Enter {
+        shift: true,
+        command: false,
+    };
+    assert!(!press(&mut editor, shift));
+    insert(&mut editor, "\n", Instant::now());
+    assert_eq!(editor.markdown(), "a\\\nb");
+}
+
+#[test]
+fn pasting_into_code_leaves_it_as_it_is() {
+    let mut editor = editing("```\n|\n```");
+    let code = editor.blocks[0].id;
+    editor.focus_block(code, Some(0));
+    insert(&mut editor, "# a\n- b", Instant::now());
+    assert_eq!(editor.markdown(), "```\n# a\n- b\n```");
+}
+
+#[test]
+fn text_that_looks_like_a_block_is_written_escaped() {
+    let mut editor = editing("x|");
+    press(&mut editor, ENTER);
+    insert(&mut editor, "#hash", Instant::now());
+    press(&mut editor, ENTER);
+    // Pasted in one go, so no typing rule fires.
+    insert(&mut editor, "- not a list", Instant::now());
+    assert_eq!(editor.markdown(), "x\n\n#hash\n\n\\- not a list");
+}
+
+#[test]
+fn the_slash_menu_narrows_moves_and_runs() {
+    let mut editor = editing("|");
+    type_in(&mut editor, "/head");
+    let (entries, chosen) = editor.slash_menu().unwrap();
+    assert_eq!((entries.len(), chosen), (3, 0));
+    assert!(press(&mut editor, Press::Down));
+    type_in(&mut editor, "\nTitle");
+    assert_eq!(editor.markdown(), "## Title");
+}
+
+#[test]
+fn the_slash_menu_closes_on_a_space_or_escape() {
+    let mut editor = editing("|");
+    type_in(&mut editor, "and/or");
+    assert!(editor.slash_menu().is_none(), "a slash inside a word");
+    type_in(&mut editor, " /");
+    assert!(editor.slash_menu().is_some());
+    assert!(press(&mut editor, Press::Escape));
+    assert!(editor.slash_menu().is_none());
+    assert!(editor.focus.is_some(), "escape only closes the menu first");
+    type_in(&mut editor, " /x y");
+    assert!(editor.slash_menu().is_none());
+}
+
+#[test]
+fn a_new_table_survives_being_written_and_read() {
+    let mut editor = editing("|");
+    type_in(&mut editor, "/table\nafter");
+    let written = editor.markdown();
+    let again = NoteEditor::load(&written);
+    assert!(matches!(again.blocks[0].kind, BlockKind::Table(_)));
+    assert_eq!(again.markdown(), written);
+    assert!(written.ends_with("after"));
+}
+
+#[test]
+fn marks_wrap_the_selection_and_keep_it_selected() {
+    let mut editor = editing("a word|");
+    editor.selected(6, 2);
+    press(&mut editor, Press::Mark(Mark::Bold));
+    assert_eq!(editor.markdown(), "a **word**");
+    assert_eq!(editor.focus.unwrap().range(), (4, 8));
+}
+
+#[test]
+fn a_link_goes_on_the_selection_the_box_took_over() {
+    let mut editor = editing("see docs|");
+    editor.selected(8, 4);
+    let focus = editor.focus.unwrap();
+    editor.blur();
+    editor.set_link(focus, "https://e.com/");
+    assert_eq!(editor.markdown(), "see [docs](https://e.com/)");
+}
+
+#[test]
+fn leaving_a_block_respells_it_as_it_will_be_stored() {
+    let mut editor = editing("a|\n\nb");
+    insert(&mut editor, " __x__ [y](javascript:z)", Instant::now());
+    let first = editor.blocks[0].id;
+    let before = editor.markdown();
+    press(&mut editor, Press::Down);
+    let index = editor.index(first).unwrap();
+    assert!(editor.blocks[index].text.starts_with("a **x** \\[y]"));
+    assert_eq!(editor.markdown(), before);
+}
+
+#[test]
+fn opening_and_clicking_through_a_note_changes_nothing() {
+    let body = "# T\n\n- [ ] a\n  - b\n\n> q\n\n```js\nx\n```\n\n| a |\n| --- |\n| 1 |\n\n![p](attachment:1)";
+    let mut editor = NoteEditor::load(body);
+    let written = editor.markdown();
+    for id in editor
+        .blocks
+        .iter()
+        .map(|block| block.id)
+        .collect::<Vec<_>>()
+    {
+        editor.focus_block(id, None);
+        assert_eq!(editor.markdown(), written);
+    }
+    editor.blur();
+    assert_eq!(editor.markdown(), written);
+}
+
+#[test]
+fn removing_every_block_leaves_somewhere_to_type() {
+    let mut editor = NoteEditor::load("---");
+    editor.remove_block(editor.blocks[0].id);
+    assert_eq!(editor.blocks.len(), 1);
+    assert_eq!(editor.markdown(), "");
+}

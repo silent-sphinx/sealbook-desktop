@@ -1,0 +1,363 @@
+//! Puts a notes [`Snapshot`] and the open note on the screen.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+
+use sealbook_core::markdown::{Align, TableFill};
+use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, StyledText, VecModel};
+
+use super::editor::doc::BlockKind;
+use super::editor::highlight;
+use super::editor::ops::NoteEditor;
+use super::model::{NotebookData, Snapshot};
+use super::render::{self, Cell, DisplayBlock, Kind};
+use crate::app::keyed_model::{sync_rows, KeyedModel};
+use crate::{
+    AppWindow, MenuItem, NoteBlock, NoteBlockKind, NoteCell, NoteCommand, NoteCrumb, NoteRow,
+    NoteTableRow, NoteTrashRow, NotebookItem, NotesBridge,
+};
+
+/// A note photo as far as it has loaded.
+#[derive(Clone, Default)]
+pub struct Photo {
+    /// The whole picture, or the small preview the note carries until it arrives.
+    pub image: Option<Image>,
+    pub failed: bool,
+    /// The width it was dragged to on any device.
+    pub width: Option<u32>,
+}
+
+pub struct NotesViewModels {
+    rows: KeyedModel<NoteRow, SharedString>,
+    notebooks: KeyedModel<NotebookItem, SharedString>,
+    archived: KeyedModel<NotebookItem, SharedString>,
+    covers: KeyedModel<NotebookItem, SharedString>,
+    trash: KeyedModel<NoteTrashRow, SharedString>,
+    blocks: KeyedModel<NoteBlock, (i32, i32, i32)>,
+    /// Highlighted code, since every keystroke redraws the rows.
+    painted: RefCell<HashMap<(String, String, bool), String>>,
+    commands: std::rc::Rc<VecModel<NoteCommand>>,
+}
+
+const PLACEHOLDER: &str = "Write something. Press / for blocks, or type markdown.";
+
+/// An editing row is a new row each generation, which gives it a fresh input.
+fn row_key(row: &NoteBlock) -> (i32, i32, i32) {
+    let input = if row.editing { row.generation + 1 } else { 0 };
+    (row.id, row.piece, input)
+}
+
+/// A `#rrggbb` tone as a colour.
+pub fn colour(hex: &str) -> Color {
+    u32::from_str_radix(hex.trim_start_matches('#'), 16)
+        .map(|value| Color::from_argb_encoded(0xff00_0000 | value))
+        .unwrap_or_default()
+}
+
+/// A cell fill, faint enough that the text stays readable in either theme.
+fn fill_colour(fill: TableFill) -> Color {
+    let (r, g, b) = match fill {
+        TableFill::Grey => (0x8f, 0x8f, 0x8f),
+        TableFill::Red => (0xd2, 0x7a, 0x7a),
+        TableFill::Amber => (0xe0, 0xaf, 0x68),
+        TableFill::Green => (0x8f, 0xbf, 0x73),
+        TableFill::Blue => (0x7a, 0xa2, 0xf7),
+        TableFill::Purple => (0xbb, 0x9a, 0xf7),
+    };
+    Color::from_argb_u8(0x38, r, g, b)
+}
+
+fn styled(markup: &str) -> StyledText {
+    StyledText::from_markdown(markup).unwrap_or_else(|error| {
+        // Showing the markup beats showing nothing.
+        eprintln!("note markup: {error}");
+        StyledText::from_plain_text(markup)
+    })
+}
+
+fn cell(cell: &Cell) -> NoteCell {
+    NoteCell {
+        text: styled(&cell.markup),
+        span: cell.span as i32,
+        align: match cell.align {
+            Some(Align::Center) => 1,
+            Some(Align::Right) => 2,
+            _ => 0,
+        },
+        filled: cell.fill.is_some(),
+        fill: cell.fill.map(fill_colour).unwrap_or_default(),
+    }
+}
+
+/// A block with no table gets the default model, which compares equal to
+/// itself, so a sync does not redraw every block.
+fn table_rows(block: &DisplayBlock) -> ModelRc<NoteTableRow> {
+    if block.rows.is_empty() {
+        return ModelRc::default();
+    }
+    let rows: Vec<NoteTableRow> = block
+        .rows
+        .iter()
+        .map(|cells| NoteTableRow {
+            cells: ModelRc::new(VecModel::from(cells.iter().map(cell).collect::<Vec<_>>())),
+        })
+        .collect();
+    ModelRc::new(VecModel::from(rows))
+}
+
+fn block(block: &DisplayBlock, photos: &HashMap<String, Photo>, code: Option<&str>) -> NoteBlock {
+    let photo = photos.get(&block.photo_id);
+    let image = photo.and_then(|photo| photo.image.clone());
+    NoteBlock {
+        kind: match block.kind {
+            Kind::Text => NoteBlockKind::Text,
+            Kind::Heading => NoteBlockKind::Heading,
+            Kind::Item => NoteBlockKind::Item,
+            Kind::Code => NoteBlockKind::Code,
+            Kind::Rule => NoteBlockKind::Rule,
+            Kind::Photo => NoteBlockKind::Photo,
+            Kind::Table => NoteBlockKind::Table,
+        },
+        level: i32::from(block.level),
+        indent: i32::from(block.indent),
+        quote: i32::from(block.quote),
+        marker: block.marker.as_str().into(),
+        task: block.task,
+        checked: block.checked,
+        text: styled(code.unwrap_or(&block.markup)),
+        has_photo: image.is_some(),
+        photo: image.unwrap_or_default(),
+        // A photo the note holds no entry for can never load.
+        photo_failed: photo.is_none_or(|photo| photo.failed),
+        photo_width: photo.and_then(|photo| photo.width).unwrap_or(0) as f32,
+        photo_id: block.photo_id.as_str().into(),
+        alt: block.alt.as_str().into(),
+        columns: block.columns as i32,
+        rows: table_rows(block),
+        ..Default::default()
+    }
+}
+
+fn notebook(data: &NotebookData) -> NotebookItem {
+    NotebookItem {
+        id: data.id.as_str().into(),
+        name: data.name.as_str().into(),
+        count: data.count,
+        depth: data.depth,
+        tone: colour(&data.tone),
+        hidden_from_all: data.hidden,
+    }
+}
+
+pub fn menu(labels: impl IntoIterator<Item = (String, bool)>) -> ModelRc<MenuItem> {
+    let items: Vec<MenuItem> = labels
+        .into_iter()
+        .map(|(label, danger)| MenuItem {
+            label: label.into(),
+            danger,
+        })
+        .collect();
+    ModelRc::new(VecModel::from(items))
+}
+
+impl NotesViewModels {
+    pub fn new(ui: &AppWindow) -> Self {
+        let view = Self {
+            rows: KeyedModel::new(|row| row.id.clone()),
+            notebooks: KeyedModel::new(|book| book.id.clone()),
+            archived: KeyedModel::new(|book| book.id.clone()),
+            covers: KeyedModel::new(|book| book.id.clone()),
+            trash: KeyedModel::new(|item| item.id.clone()),
+            blocks: KeyedModel::new(row_key),
+            painted: Default::default(),
+            commands: Default::default(),
+        };
+        let bridge = ui.global::<NotesBridge>();
+        bridge.set_rows(view.rows.model());
+        bridge.set_notebooks(view.notebooks.model());
+        bridge.set_archived_notebooks(view.archived.model());
+        bridge.set_covers(view.covers.model());
+        bridge.set_trash(view.trash.model());
+        bridge.set_note_blocks(view.blocks.model());
+        bridge.set_commands(ModelRc::from(view.commands.clone()));
+        view
+    }
+
+    pub fn show(
+        &self,
+        ui: &AppWindow,
+        view_key: &str,
+        snapshot: &Snapshot,
+        picked: &HashSet<String>,
+    ) {
+        self.rows.apply(
+            snapshot
+                .rows
+                .iter()
+                .map(|row| NoteRow {
+                    id: row.id.as_str().into(),
+                    title: row.title.as_str().into(),
+                    preview: row.preview.as_str().into(),
+                    notebook_name: row.notebook_name.as_str().into(),
+                    tone: colour(&row.tone),
+                    updated: row.updated.as_str().into(),
+                    created: row.created.as_str().into(),
+                    picked: picked.contains(&row.id),
+                })
+                .collect(),
+        );
+        self.notebooks
+            .apply(snapshot.notebooks.iter().map(notebook).collect());
+        self.archived
+            .apply(snapshot.archived_notebooks.iter().map(notebook).collect());
+        self.covers
+            .apply(snapshot.covers.iter().map(notebook).collect());
+        self.trash.apply(
+            snapshot
+                .trash
+                .iter()
+                .map(|item| NoteTrashRow {
+                    id: item.id.as_str().into(),
+                    title: item.title.as_str().into(),
+                    detail: item.detail.as_str().into(),
+                    is_notebook: item.is_notebook,
+                })
+                .collect(),
+        );
+        let bridge = ui.global::<NotesBridge>();
+        bridge.set_view_key(view_key.into());
+        bridge.set_title(snapshot.title.as_str().into());
+        bridge.set_total(snapshot.total);
+        bridge.set_heading(snapshot.heading.as_str().into());
+        bridge.set_empty_title(snapshot.empty_title.as_str().into());
+        bridge.set_empty_detail(snapshot.empty_detail.as_str().into());
+        bridge.set_trash_count(snapshot.trash_count);
+        bridge.set_notebook_archived(snapshot.notebook_archived);
+        bridge.set_selected_count(picked.len() as i32);
+        let crumbs: Vec<NoteCrumb> = snapshot
+            .crumbs
+            .iter()
+            .map(|(id, name)| NoteCrumb {
+                id: id.as_str().into(),
+                name: name.as_str().into(),
+            })
+            .collect();
+        if !bridge.get_crumbs().iter().eq(crumbs.iter().cloned()) {
+            bridge.set_crumbs(ModelRc::new(VecModel::from(crumbs)));
+        }
+    }
+
+    fn painted(&self, block: &DisplayBlock, dark: bool) -> Option<String> {
+        if block.kind != Kind::Code {
+            return None;
+        }
+        let key = (block.code.clone(), block.language.clone(), dark);
+        let mut painted = self.painted.borrow_mut();
+        Some(
+            painted
+                .entry(key)
+                .or_insert_with(|| {
+                    highlight::highlight(&block.code, &block.language, dark)
+                        .unwrap_or_else(|| highlight::plain(&block.code))
+                })
+                .clone(),
+        )
+    }
+
+    fn drawn(
+        &self,
+        block_: &DisplayBlock,
+        photos: &HashMap<String, Photo>,
+        dark: bool,
+    ) -> NoteBlock {
+        block(block_, photos, self.painted(block_, dark).as_deref())
+    }
+
+    /// A note that can only be read.
+    pub fn show_body(&self, blocks: &[DisplayBlock], photos: &HashMap<String, Photo>, dark: bool) {
+        self.blocks.apply(
+            blocks
+                .iter()
+                .enumerate()
+                .map(|(index, each)| NoteBlock {
+                    id: index as i32,
+                    ..self.drawn(each, photos, dark)
+                })
+                .collect(),
+        );
+        self.commands.set_vec(Vec::new());
+    }
+
+    /// The editor's blocks, the focused one as an input.
+    pub fn show_editor(
+        &self,
+        ui: &AppWindow,
+        editor: &NoteEditor,
+        photos: &HashMap<String, Photo>,
+        dark: bool,
+    ) {
+        let blocks = editor.blocks();
+        let focus = editor.focus();
+        let untouched =
+            matches!(blocks, [only] if only.kind == BlockKind::Paragraph && only.is_empty());
+        let mut rows = Vec::new();
+        for (index, source) in blocks.iter().enumerate() {
+            let id = source.id as i32;
+            let focused = focus.filter(|focus| focus.block == source.id);
+            let pieces = match focused {
+                Some(_) => vec![render::editing_shape(blocks, index)],
+                None => render::editor_pieces(blocks, index),
+            };
+            for (piece, shape) in pieces.iter().enumerate() {
+                let mut row = self.drawn(shape, photos, dark);
+                // An empty block still needs a line's height to be clicked.
+                let blank = matches!(shape.kind, Kind::Text | Kind::Item | Kind::Heading)
+                    && shape.markup.is_empty();
+                if blank {
+                    row.text = styled("&#32;");
+                }
+                row.id = id;
+                row.piece = piece as i32;
+                row.editable = true;
+                row.typable = source.kind.is_text();
+                if shape.kind == Kind::Code {
+                    row.marker = shape.language.as_str().into();
+                }
+                if untouched {
+                    row.placeholder = PLACEHOLDER.into();
+                }
+                if let Some(focus) = focused {
+                    row.editing = true;
+                    row.generation = editor.generation() as i32;
+                    row.source = source.text.as_str().into();
+                    row.caret = focus.caret as i32;
+                    row.anchor = focus.anchor as i32;
+                    if source.kind == BlockKind::Paragraph && source.is_empty() {
+                        row.placeholder = PLACEHOLDER.into();
+                    }
+                }
+                rows.push(row);
+            }
+        }
+        self.blocks.apply(rows);
+
+        let (entries, chosen) = editor.slash_menu().unwrap_or_default();
+        sync_rows(
+            &self.commands,
+            entries
+                .iter()
+                .map(|entry| NoteCommand {
+                    label: entry.label.into(),
+                    hint: entry.hint.into(),
+                })
+                .collect(),
+        );
+        ui.global::<NotesBridge>().set_command_chosen(chosen as i32);
+    }
+
+    pub fn clear_body(&self) {
+        self.blocks.apply(Vec::new());
+        self.commands.set_vec(Vec::new());
+        self.painted.borrow_mut().clear();
+    }
+}

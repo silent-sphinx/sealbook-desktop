@@ -1,6 +1,6 @@
 import { MenuItem } from "../models.slint";
 
-export enum SettingsPage { username, password, devices, recovery, data, signout, delete, features, appearance, lock, contacts, calendar, bookmarks, tasks }
+export enum SettingsPage { username, password, devices, recovery, data, signout, delete, features, appearance, lock, contacts, calendar, notes, bookmarks, tasks }
 export enum SettingsModal { none, phrase, revoke, delete }
 export enum NoticeTone { success, warning, error }
 
@@ -80,4 +80,7 @@ export global SettingsBridge {
     // The flag asks for the browser's HTML format instead of JSON.
     callback export-bookmarks(string, bool);
     callback export-tasks(string);
+    callback import-notes();
+    // The password, and whether to write the JSON backup rather than markdown.
+    callback export-notes(string, bool);
 }

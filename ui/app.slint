@@ -6,6 +6,9 @@ import { AuthBridge, AuthStep } from "globals/auth.slint";
 import { ShellBridge, BannerKind, DialogKind, AccentOption, Route } from "globals/shell.slint";
 import { TasksBridge } from "globals/tasks.slint";
 import { BookmarksBridge } from "globals/bookmarks.slint";
+import { NotesBridge, NotesDialog } from "globals/notes.slint";
+import { NotesScreen } from "screens/notes-screen.slint";
+import { NoteDialog } from "components/note-dialogs.slint";
 import { CalendarBridge } from "globals/calendar.slint";
 import { CalendarScreen } from "screens/calendar-screen.slint";
 import { CalendarEventDialog } from "components/calendar-event-dialog.slint";
@@ -43,8 +46,9 @@ export { ShellBridge, BannerKind, DialogKind, AccentOption, Route } from "global
 export { SettingsBridge, SettingsPage, SettingsModal, NoticeTone, DeviceRow, FeatureRow } from "globals/settings.slint";
 export { TasksBridge } from "globals/tasks.slint";
 export { BookmarksBridge } from "globals/bookmarks.slint";
+export { NotesBridge, NotesDialog } from "globals/notes.slint";
 export { CalendarBridge } from "globals/calendar.slint";
-export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData, TaskRow, TaskListItem, TaskForm, MenuItem, BookmarkRow, BookmarkCollectionItem, BookmarkForm, CalChip, CalTask, CalCell, CalBlock, CalColumn, CalMiniCell, CalMiniMonth, CalendarItem, CalEntry, EventForm, BulkFields, BulkRow } from "models.slint";
+export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData, TaskRow, TaskListItem, TaskForm, MenuItem, BookmarkRow, BookmarkCollectionItem, BookmarkForm, CalChip, CalTask, CalCell, CalBlock, CalColumn, CalMiniCell, CalMiniMonth, CalendarItem, CalEntry, EventForm, BulkFields, BulkRow, NoteRow, NotebookItem, NoteTrashRow, NoteCrumb, NoteBlockKind, NoteCell, NoteTableRow, NoteBlock } from "models.slint";
 
 export component AppWindow inherits Window {
     in property <string> account-initial;
@@ -52,6 +56,7 @@ export component AppWindow inherits Window {
     in-out property <bool> sidebar-open: true;
     in-out property <bool> archived-expanded: true;
     in-out property <bool> calendar-archived-expanded: true;
+    in-out property <bool> notes-archived-expanded: true;
     in-out property <length> list-width: 352px;
 
     title: "Sealbook";
@@ -61,6 +66,13 @@ export component AppWindow inherits Window {
     min-height: 640px;
     background: Theme.bg;
     default-font-family: Theme.font-family;
+
+    // Leaving a screen closes its fields without a focus change, so a note title
+    // being typed is saved from here.
+    property <Route> route: ShellBridge.route;
+    changed route => {
+        NotesBridge.commit-title();
+    }
 
     // Only the drag reads this, so it can follow the window width without feeding back into the layout.
     property <length> max-list-width: max(Theme.list-min-width, root.width - Theme.rail-width - (root.sidebar-open ? Theme.sidebar-width : 0px) - 7px - Theme.detail-min-width);
@@ -268,9 +280,16 @@ export component AppWindow inherits Window {
                 root.calendar-archived-expanded = !root.calendar-archived-expanded;
             }
         }
-        if ShellBridge.route == Route.notes: ComingSoon {
-            title: "Notes";
-            icon: @image-url("../assets/icons/page.svg");
+        if ShellBridge.route == Route.notes: NotesScreen {
+            horizontal-stretch: 1;
+            sidebar-open: root.sidebar-open;
+            archived-expanded: root.notes-archived-expanded;
+            toggle-sidebar => {
+                root.sidebar-open = !root.sidebar-open;
+            }
+            toggle-archived => {
+                root.notes-archived-expanded = !root.notes-archived-expanded;
+            }
         }
         if ShellBridge.route == Route.bookmarks: BookmarksScreen {
             horizontal-stretch: 1;
@@ -314,6 +333,27 @@ export component AppWindow inherits Window {
         }
         dismiss => {
             CalendarBridge.cancel-confirm();
+        }
+    }
+
+    if AuthBridge.step == AuthStep.main && (NotesBridge.dialog == NotesDialog.rename-note || NotesBridge.dialog == NotesDialog.notebook
+        || NotesBridge.dialog == NotesDialog.link): NoteDialog {
+        width: root.width;
+        height: root.height;
+    }
+
+    if AuthBridge.step == AuthStep.main && NotesBridge.dialog == NotesDialog.confirm: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: NotesBridge.dialog-title;
+        body: NotesBridge.dialog-body;
+        confirm-text: NotesBridge.dialog-confirm;
+        danger: true;
+        confirm => {
+            NotesBridge.confirm-dialog();
+        }
+        dismiss => {
+            NotesBridge.close-dialog();
         }
     }
 

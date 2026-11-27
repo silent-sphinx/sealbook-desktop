@@ -22,6 +22,7 @@ serde_json = "1"
 uuid = "1"
 open = "5"
 notify-rust = "4.19"
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 
 [build-dependencies]
 slint-build = "1.19"

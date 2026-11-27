@@ -1,0 +1,187 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { NotesBridge } from "../globals/notes.slint";
+import { NoteBlockView } from "note-body.slint";
+import { NoteCommandMenu } from "note-command-menu.slint";
+import { IconButton } from "icon-button.slint";
+import { Picker } from "picker.slint";
+import { HDivider } from "divider.slint";
+import { Centred } from "centred.slint";
+
+// One note: its title over its body.
+export component NotePage inherits Rectangle {
+    property <int> revision: NotesBridge.note-revision;
+    // The note the title field was last loaded for, so a late edit is never filed on another.
+    property <string> loaded-id;
+
+    function load() {
+        root.loaded-id = NotesBridge.open-id;
+        title.text = NotesBridge.note-title;
+    }
+
+    init => {
+        root.load();
+    }
+    changed revision => {
+        root.load();
+    }
+
+    VerticalLayout {
+        Rectangle {
+            height: Theme.bar-height;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 8px;
+                Centred {
+                    IconButton {
+                        icon: @image-url("../../assets/icons/arrow-left.svg");
+                        clicked => {
+                            NotesBridge.close-note();
+                        }
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: NotesBridge.note-meta;
+                    color: Theme.mute;
+                    font-size: Theme.text-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Centred {
+                    Picker {
+                        width: 190px;
+                        height: 32px;
+                        text: NotesBridge.note-notebook;
+                        items: NotesBridge.move-items;
+                        chosen(index) => {
+                            NotesBridge.move-open-note(index);
+                        }
+                    }
+                }
+                if !NotesBridge.note-read-only: Centred {
+                    IconButton {
+                        icon: @image-url("../../assets/icons/image.svg");
+                        clicked => {
+                            NotesBridge.insert-photo();
+                        }
+                    }
+                }
+                Centred {
+                    IconButton {
+                        icon: @image-url("../../assets/icons/download.svg");
+                        clicked => {
+                            NotesBridge.export-open-note();
+                        }
+                    }
+                }
+                Centred {
+                    IconButton {
+                        icon: @image-url("../../assets/icons/trash.svg");
+                        clicked => {
+                            NotesBridge.delete-open-note();
+                        }
+                    }
+                }
+            }
+            HDivider {
+                y: parent.height - 1px;
+            }
+        }
+
+        if NotesBridge.note-read-only: Rectangle {
+            height: 36px;
+            background: Theme.accent-faint;
+            Text {
+                text: "This note was written by a newer version of Sealbook, so it can't be changed here.";
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        body := Rectangle {
+            vertical-stretch: 1;
+            // The room beside the text that block handles sit in.
+            property <length> gutter: NotesBridge.note-read-only ? 0px : 24px;
+            // A reading column, centred in whatever the pane has.
+            property <length> column: max(200px, min(760px, self.width - 48px - self.gutter));
+
+            ScrollView {
+                // A drag selects text or moves a block; it must not pan the page.
+                mouse-drag-pan-enabled: false;
+                content-width: self.visible-width;
+                HorizontalLayout {
+                    width: body.width - 16px;
+                    alignment: center;
+                    VerticalLayout {
+                        width: body.column + body.gutter;
+                        padding-top: 24px;
+                        spacing: 10px;
+                        alignment: start;
+
+                        HorizontalLayout {
+                            padding-left: body.gutter;
+                            title := TextInput {
+                                height: 34px;
+                                color: Theme.text;
+                                font-size: Theme.text-2xl;
+                                font-weight: Theme.weight-semibold;
+                                single-line: true;
+                                read-only: NotesBridge.note-read-only;
+                                selection-background-color: Theme.accent-soft;
+                                selection-foreground-color: Theme.text;
+                                edited => {
+                                    NotesBridge.title-edited(root.loaded-id, self.text);
+                                }
+                                // Enter or Down carries on into the body.
+                                accepted => {
+                                    NotesBridge.title-accepted();
+                                }
+                                key-pressed(event) => {
+                                    if event.text == Key.DownArrow && !NotesBridge.note-read-only {
+                                        NotesBridge.title-accepted();
+                                        return accept;
+                                    }
+                                    return reject;
+                                }
+                                changed has-focus => {
+                                    if self.has-focus {
+                                        NotesBridge.title-focused();
+                                    } else {
+                                        NotesBridge.commit-title();
+                                    }
+                                }
+                            }
+                        }
+                        for block in NotesBridge.note-blocks: NoteBlockView {
+                            block: block;
+                            body-width: body.column;
+                        }
+                        // A click below the note carries on writing it.
+                        Rectangle {
+                            height: 160px;
+                            TouchArea {
+                                enabled: !NotesBridge.note-read-only;
+                                mouse-cursor: self.enabled ? text : default;
+                                clicked => {
+                                    NotesBridge.focus-end();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if NotesBridge.commands.length > 0: NoteCommandMenu {
+                property <length> below: NotesBridge.input-bottom - body.absolute-position.y + 6px;
+                property <length> above: NotesBridge.input-top - body.absolute-position.y - self.height - 6px;
+                x: max(8px, min(body.width - self.width - 8px, NotesBridge.input-left - body.absolute-position.x));
+                // Above the caret's block where the space below is short.
+                y: self.below + self.height > body.height && self.above > 0px ? self.above : self.below;
+            }
+        }
+    }
+}

@@ -1,0 +1,153 @@
+use sealbook_core::{
+    merge_payload, note_parse, note_write, CoreNoteDraft, LocalObject, MergeOutcome,
+};
+
+use super::*;
+
+fn note(title: &str, body: &str, raw: &str) -> CoreNote {
+    let draft = CoreNoteDraft {
+        title: title.into(),
+        body: body.into(),
+        ..Default::default()
+    };
+    let stored = note_write(&draft, "2026-11-27T10:00:00Z").unwrap();
+    CoreNote {
+        // Standing in for the stored payload, which differs per revision.
+        raw: raw.into(),
+        ..note_parse("n", &stored)
+    }
+}
+
+fn type_into(draft: &mut Draft, text: &str) {
+    let id = draft.editor.blocks()[0].id;
+    draft.editor.focus_block(id, None);
+    draft.editor.typed(id, text, text.len(), Instant::now());
+}
+
+/// What a write would record, without a vault.
+fn written(draft: &mut Draft) {
+    let title = draft.title.trim().to_string();
+    let body = draft.editor.markdown();
+    draft.sent.push((title.clone(), body.clone()));
+    draft.saved_title = title;
+    draft.saved_body = body;
+}
+
+#[test]
+fn opening_a_note_leaves_nothing_to_write() {
+    // Not as core would spell it.
+    let draft = Draft::new(&note("T", "* a\n\n\n\n__b__", "r1"));
+    assert!(!draft.dirty());
+}
+
+#[test]
+fn typing_and_retitling_each_leave_something_to_write() {
+    let mut draft = Draft::new(&note("T", "a", "r1"));
+    type_into(&mut draft, "ab");
+    assert!(draft.dirty());
+    let mut draft = Draft::new(&note("T", "a", "r1"));
+    draft.title = "T ".into();
+    assert!(!draft.dirty(), "only the edge spaces differ");
+    draft.title = "U".into();
+    assert!(draft.dirty());
+}
+
+#[test]
+fn its_own_writes_coming_back_do_not_reload_the_editor() {
+    let mut draft = Draft::new(&note("T", "a", "r1"));
+    type_into(&mut draft, "ab");
+    written(&mut draft);
+    type_into(&mut draft, "abc");
+    written(&mut draft);
+    let generation = draft.editor.generation();
+    // The first write shows up after the second was made.
+    assert!(!draft.follow(&note("T", "ab", "r2")));
+    assert!(!draft.follow(&note("T", "abc", "r3")));
+    assert_eq!(draft.editor.generation(), generation);
+    assert_eq!(draft.editor.markdown(), "abc");
+    assert_eq!(draft.held_raw, "r3");
+}
+
+#[test]
+fn a_change_from_elsewhere_replaces_untouched_text() {
+    let mut draft = Draft::new(&note("T", "a", "r1"));
+    assert!(draft.follow(&note("Renamed", "theirs", "r2")));
+    assert_eq!(draft.editor.markdown(), "theirs");
+    assert_eq!(draft.title, "Renamed");
+    assert!(!draft.dirty());
+}
+
+#[test]
+fn unwritten_text_is_kept_with_what_it_started_from() {
+    let mut draft = Draft::new(&note("T", "a", "r1"));
+    type_into(&mut draft, "mine");
+    draft.follow(&note("T", "theirs", "r2"));
+    assert_eq!(draft.editor.markdown(), "mine");
+    // The write that follows merges from here.
+    assert_eq!(
+        (draft.held_body.as_str(), draft.held_raw.as_str()),
+        ("a", "r1")
+    );
+}
+
+#[test]
+fn a_rename_elsewhere_does_not_undo_one_being_typed() {
+    let mut draft = Draft::new(&note("T", "a", "r1"));
+    draft.title = "Mine".into();
+    assert!(!draft.follow(&note("Theirs", "a", "r2")));
+    assert_eq!(draft.title, "Mine");
+}
+
+#[test]
+fn a_photo_name_cannot_break_out_of_its_markdown() {
+    assert_eq!(alt_for("a](javascript:x)\n.png"), "ajavascript:x.png");
+}
+
+#[test]
+fn a_write_over_a_change_not_yet_seen_keeps_both() {
+    let stored = |body: &str| {
+        let draft = CoreNoteDraft {
+            title: "T".into(),
+            body: body.into(),
+            ..Default::default()
+        };
+        note_write(&draft, "2026-11-27T10:00:00Z").unwrap()
+    };
+    let held = stored("first\n\nsecond");
+    let theirs = stored("first\n\nsecond, theirs");
+    let mine = stored("first, mine\n\nsecond");
+    let content_type = "application/sealbook.note+json";
+    // As the vault builds it: against the server's copy, which is already theirs.
+    let mut write = PendingWrite {
+        id: "n".into(),
+        content_type: content_type.into(),
+        tombstone: false,
+        payload: mine,
+        base: Some(LocalObject {
+            id: "n".into(),
+            content_type: content_type.into(),
+            revision: 7,
+            tombstone: false,
+            payload: theirs.clone(),
+        }),
+        queued_at: String::new(),
+    };
+    merge_from(&mut write, held);
+    let base = write.base.as_ref().unwrap();
+    // Not the server's revision, so the vault merges instead of sending as is.
+    assert_ne!(base.revision, 7);
+    let merged = merge_payload(
+        content_type,
+        Some(&base.payload),
+        &write.payload,
+        &theirs,
+        "2026-11-27",
+    );
+    let MergeOutcome::Merged { payload, .. } = merged else {
+        panic!("{merged:?}");
+    };
+    assert_eq!(
+        note_parse("n", &payload).body,
+        "first, mine\n\nsecond, theirs"
+    );
+}

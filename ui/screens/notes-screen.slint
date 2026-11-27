@@ -1,0 +1,473 @@
+import { ScrollView, ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { NotesBridge } from "../globals/notes.slint";
+import { NoteSidebar } from "../components/note-sidebar.slint";
+import { NoteListRow, NoteCard, NotebookCover } from "../components/note-items.slint";
+import { NotePage } from "../components/note-page.slint";
+import { PaneHeader } from "../components/pane-header.slint";
+import { PrimaryButton } from "../components/primary-button.slint";
+import { SearchField } from "../components/search-field.slint";
+import { SectionLabel } from "../components/section-label.slint";
+import { Segmented } from "../components/segmented.slint";
+import { IconButton } from "../components/icon-button.slint";
+import { Checkbox } from "../components/checkbox.slint";
+import { Picker } from "../components/picker.slint";
+import { QuickAdd } from "../components/quick-add.slint";
+import { FormButton } from "../components/form-button.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { HDivider } from "../components/divider.slint";
+import { Centred } from "../components/centred.slint";
+
+// The strip shown while notes are picked.
+component SelectionBar inherits Rectangle {
+    property <bool> naming;
+
+    height: 44px;
+    background: Theme.accent-faint;
+
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: 12px;
+        spacing: 8px;
+        Centred {
+            Checkbox {
+                checked: NotesBridge.selected-count == NotesBridge.rows.length;
+                mixed: true;
+                toggled => {
+                    NotesBridge.select-all();
+                }
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: NotesBridge.selected-count + " selected";
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+        if root.naming: Centred {
+            QuickAdd {
+                width: 220px;
+                height: 30px;
+                placeholder: "New notebook name";
+                accepted(name) => {
+                    NotesBridge.move-selected-new(name);
+                    root.naming = false;
+                }
+            }
+        }
+        Centred {
+            IconButton {
+                icon: @image-url("../../assets/icons/plus.svg");
+                clicked => {
+                    root.naming = !root.naming;
+                }
+            }
+        }
+        Centred {
+            Picker {
+                width: 160px;
+                height: 30px;
+                text: "Move to...";
+                items: NotesBridge.move-items;
+                chosen(index) => {
+                    NotesBridge.move-selected(index);
+                }
+            }
+        }
+        Centred {
+            IconButton {
+                icon: @image-url("../../assets/icons/trash.svg");
+                tint: Theme.danger;
+                hover-tint: Theme.danger;
+                clicked => {
+                    NotesBridge.delete-selected();
+                }
+            }
+        }
+        Centred {
+            IconButton {
+                icon: @image-url("../../assets/icons/close.svg");
+                clicked => {
+                    NotesBridge.clear-selection();
+                }
+            }
+        }
+    }
+}
+
+// Cards or covers laid left to right, wrapping to the width the host measured.
+component CardGrid inherits Rectangle {
+    in property <int> count;
+    in property <length> room;
+    in property <length> cell-width;
+    in property <length> cell-height;
+
+    out property <int> columns: max(1, floor((root.room + 16px) / (root.cell-width + 16px)));
+    height: root.count == 0 ? 0px : ceil(root.count / root.columns) * (root.cell-height + 16px) - 16px;
+
+    @children
+}
+
+component OverviewPane inherits Rectangle {
+    ScrollView {
+        content-width: self.visible-width;
+        VerticalLayout {
+            width: root.width - 16px;
+            padding: Theme.gutter;
+            spacing: 14px;
+            alignment: start;
+
+            if NotesBridge.covers.length > 0: SectionLabel {
+                text: "NOTEBOOKS";
+            }
+            if NotesBridge.covers.length > 0: covers := CardGrid {
+                count: NotesBridge.covers.length;
+                room: root.width - 2 * Theme.gutter - 16px;
+                cell-width: 140px;
+                cell-height: 172px;
+                for notebook[index] in NotesBridge.covers: NotebookCover {
+                    x: mod(index, covers.columns) * 156px;
+                    y: floor(index / covers.columns) * 188px;
+                    notebook: notebook;
+                }
+            }
+
+            SectionLabel {
+                text: NotesBridge.heading == "Results" ? "RESULTS" : "RECENTLY MODIFIED";
+            }
+            if NotesBridge.rows.length == 0: Rectangle {
+                height: 140px;
+                border-radius: Theme.radius-lg;
+                border-width: 1px;
+                border-color: Theme.line;
+                EmptyState {
+                    icon: @image-url("../../assets/icons/page.svg");
+                    title: NotesBridge.empty-title;
+                    detail: NotesBridge.empty-detail;
+                }
+            }
+            if NotesBridge.rows.length > 0: Rectangle {
+                height: rows.preferred-height;
+                border-radius: Theme.radius-lg;
+                border-width: 1px;
+                border-color: Theme.line;
+                rows := VerticalLayout {
+                    for note in NotesBridge.rows: NoteListRow {
+                        note: note;
+                        show-notebook: true;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component NotebookPane inherits Rectangle {
+    VerticalLayout {
+        if NotesBridge.covers.length > 0: HorizontalLayout {
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: 12px;
+            spacing: 8px;
+            alignment: start;
+            for notebook in NotesBridge.covers: Rectangle {
+                width: child-name.preferred-width + 34px;
+                height: 30px;
+                border-radius: Theme.radius-lg;
+                border-width: 1px;
+                border-color: Theme.line-light;
+                background: touch.has-hover ? Theme.hover : transparent;
+                Rectangle {
+                    x: 10px;
+                    y: 10px;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: notebook.tone;
+                }
+                child-name := Text {
+                    x: 26px;
+                    text: notebook.name;
+                    color: Theme.text;
+                    font-size: Theme.text-xs;
+                    vertical-alignment: center;
+                }
+                touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        NotesBridge.select-view(notebook.id);
+                    }
+                }
+            }
+        }
+
+        if NotesBridge.rows.length == 0: EmptyState {
+            vertical-stretch: 1;
+            icon: @image-url("../../assets/icons/page.svg");
+            title: NotesBridge.empty-title;
+        }
+
+        if NotesBridge.rows.length > 0 && NotesBridge.table-view: VerticalLayout {
+            vertical-stretch: 1;
+            Rectangle {
+                height: 30px;
+                HorizontalLayout {
+                    padding-left: 46px;
+                    padding-right: 30px;
+                    spacing: 12px;
+                    SectionLabel {
+                        horizontal-stretch: 1;
+                        text: "TITLE";
+                    }
+                    SectionLabel {
+                        width: 90px;
+                        text: "CREATED";
+                    }
+                    SectionLabel {
+                        width: 90px;
+                        text: "MODIFIED";
+                    }
+                }
+                HDivider {
+                    y: parent.height - 1px;
+                }
+            }
+            ListView {
+                vertical-stretch: 1;
+                for note in NotesBridge.rows: NoteListRow {
+                    note: note;
+                    table: true;
+                }
+            }
+        }
+
+        if NotesBridge.rows.length > 0 && !NotesBridge.table-view: area := Rectangle {
+            vertical-stretch: 1;
+            ScrollView {
+                content-width: self.visible-width;
+                VerticalLayout {
+                    width: area.width - 16px;
+                    padding: Theme.gutter;
+                    alignment: start;
+                    cards := CardGrid {
+                        count: NotesBridge.rows.length;
+                        room: area.width - 2 * Theme.gutter - 16px;
+                        cell-width: 220px;
+                        cell-height: 140px;
+                        for note[index] in NotesBridge.rows: NoteCard {
+                            x: mod(index, cards.columns) * 236px;
+                            y: floor(index / cards.columns) * 156px;
+                            width: 220px;
+                            height: 140px;
+                            note: note;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component TrashPane inherits Rectangle {
+    if NotesBridge.trash.length == 0: EmptyState {
+        icon: @image-url("../../assets/icons/trash.svg");
+        title: NotesBridge.empty-title;
+    }
+    if NotesBridge.trash.length > 0: ListView {
+        for item in NotesBridge.trash: Rectangle {
+            height: 56px;
+            HorizontalLayout {
+                padding-left: Theme.gutter;
+                padding-right: Theme.gutter;
+                spacing: 10px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 3px;
+                    Text {
+                        text: item.title + (item.is-notebook ? "  (notebook)" : "");
+                        color: Theme.text;
+                        font-size: Theme.text-sm;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: item.detail;
+                        color: Theme.mute;
+                        font-size: Theme.text-xs;
+                        overflow: elide;
+                    }
+                }
+                Centred {
+                    FormButton {
+                        width: 90px;
+                        height: 30px;
+                        text: "Restore";
+                        secondary: true;
+                        clicked => {
+                            NotesBridge.restore(item.id);
+                        }
+                    }
+                }
+                Centred {
+                    FormButton {
+                        width: 130px;
+                        height: 30px;
+                        text: "Delete for good";
+                        secondary: true;
+                        clicked => {
+                            NotesBridge.purge(item.id);
+                        }
+                    }
+                }
+            }
+            HDivider {
+                y: parent.height - 1px;
+            }
+        }
+    }
+}
+
+export component NotesScreen inherits Rectangle {
+    in property <bool> sidebar-open: true;
+    in property <bool> archived-expanded: true;
+    callback toggle-sidebar();
+    callback toggle-archived();
+
+    property <bool> in-notebook: NotesBridge.view-key != "overview" && NotesBridge.view-key != "trash";
+
+    background: Theme.bg;
+
+    HorizontalLayout {
+        if root.sidebar-open: NoteSidebar {
+            archived-expanded: root.archived-expanded;
+            toggle-archived => {
+                root.toggle-archived();
+            }
+            toggle-sidebar => {
+                root.toggle-sidebar();
+            }
+        }
+
+        if NotesBridge.open-id != "": NotePage {
+            horizontal-stretch: 1;
+        }
+
+        if NotesBridge.open-id == "": VerticalLayout {
+            horizontal-stretch: 1;
+
+            PaneHeader {
+                title: NotesBridge.title;
+                count: NotesBridge.total;
+
+                if !root.sidebar-open: Centred {
+                    IconButton {
+                        icon: @image-url("../../assets/icons/sidebar.svg");
+                        clicked => {
+                            root.toggle-sidebar();
+                        }
+                    }
+                }
+                if NotesBridge.view-key != "trash" && !NotesBridge.notebook-archived: Centred {
+                    PrimaryButton {
+                        text: "New note";
+                        icon: @image-url("../../assets/icons/plus.svg");
+                        clicked => {
+                            NotesBridge.new-note();
+                        }
+                    }
+                }
+            }
+
+            if NotesBridge.view-key != "trash": Rectangle {
+                height: 52px;
+                HorizontalLayout {
+                    padding-left: Theme.gutter;
+                    padding-right: Theme.gutter;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 8px;
+
+                    if root.in-notebook: HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: "All notebooks";
+                            color: home.has-hover ? Theme.text : Theme.mute;
+                            font-size: Theme.text-sm;
+                            vertical-alignment: center;
+                            home := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    NotesBridge.select-view("overview");
+                                }
+                            }
+                        }
+                        for crumb in NotesBridge.crumbs: Text {
+                            text: "/  " + crumb.name;
+                            color: up.has-hover ? Theme.text : Theme.mute;
+                            font-size: Theme.text-sm;
+                            vertical-alignment: center;
+                            max-width: 140px;
+                            overflow: elide;
+                            up := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    NotesBridge.select-view(crumb.id);
+                                }
+                            }
+                        }
+                    }
+
+                    SearchField {
+                        horizontal-stretch: 1;
+                        placeholder: "Search notes";
+                        text: NotesBridge.query;
+                        edited(text) => {
+                            NotesBridge.set-search(text);
+                        }
+                    }
+                    if root.in-notebook: Picker {
+                        width: 180px;
+                        height: 32px;
+                        text: NotesBridge.sort-label;
+                        items: NotesBridge.sort-items;
+                        chosen(index) => {
+                            NotesBridge.pick-sort(index);
+                        }
+                    }
+                    if root.in-notebook: Centred {
+                        Segmented {
+                            width: 130px;
+                            labels: ["Grid", "Table"];
+                            current: NotesBridge.table-view ? 1 : 0;
+                            picked(index) => {
+                                NotesBridge.set-table-view(index == 1);
+                            }
+                        }
+                    }
+                    if root.in-notebook: Centred {
+                        IconButton {
+                            icon: @image-url("../../assets/icons/pencil.svg");
+                            clicked => {
+                                NotesBridge.edit-notebook(NotesBridge.view-key);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if NotesBridge.selected-count > 0: SelectionBar { }
+
+            if NotesBridge.view-key == "overview": OverviewPane {
+                vertical-stretch: 1;
+            }
+            if root.in-notebook: NotebookPane {
+                vertical-stretch: 1;
+            }
+            if NotesBridge.view-key == "trash": TrashPane {
+                vertical-stretch: 1;
+            }
+        }
+    }
+}

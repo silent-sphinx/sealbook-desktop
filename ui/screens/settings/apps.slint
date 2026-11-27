@@ -189,6 +189,50 @@ export component CalendarPage inherits VerticalLayout {
     }
 }
 
+export component NotesPage inherits VerticalLayout {
+    spacing: 28px;
+
+    SettingsGroup {
+        title: "Import notes";
+        meta: ".md .txt .json";
+        description: "A Markdown file becomes one note, and a Sealbook export restores its notes with their timestamps. They are added to the notebook open on the Notes screen, or to the default notebook.";
+        ActionRow {
+            SettingsButton {
+                text: "Choose a file...";
+                enabled: !SettingsBridge.busy;
+                clicked => {
+                    SettingsBridge.import-notes();
+                }
+            }
+        }
+    }
+
+    SettingsGroup {
+        title: "Export notes";
+        divided: true;
+        description: "Markdown puts every note in one readable file. JSON is a backup that also keeps your notebooks. Photos are not included, and neither file is encrypted.";
+        secret := PasswordField { }
+        ActionRow {
+            SettingsButton {
+                text: "Export Markdown...";
+                enabled: !SettingsBridge.busy && secret.text != "";
+                clicked => {
+                    SettingsBridge.export-notes(secret.text, false);
+                }
+            }
+            SettingsButton {
+                text: "Export JSON...";
+                enabled: !SettingsBridge.busy && secret.text != "";
+                clicked => {
+                    SettingsBridge.export-notes(secret.text, true);
+                }
+            }
+        }
+    }
+
+    NoticeLine { }
+}
+
 export component BookmarksPage inherits VerticalLayout {
     spacing: 28px;
 

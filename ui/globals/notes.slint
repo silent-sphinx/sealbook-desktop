@@ -1,0 +1,128 @@
+import { AccentOption } from "shell.slint";
+import { NoteRow, NotebookItem, NoteTrashRow, NoteCrumb, NoteBlock, NoteKey, NoteCommand, MenuItem } from "../models.slint";
+
+export enum NotesDialog { none, rename-note, notebook, confirm, link }
+
+// What the Notes screen shows and the actions it can take. The host owns every decision.
+export global NotesBridge {
+    in property <[NoteRow]> rows;
+    in property <[NotebookItem]> notebooks;
+    in property <[NotebookItem]> archived-notebooks;
+    // The overview's top-level notebooks, or the viewed notebook's children.
+    in property <[NotebookItem]> covers;
+    in property <[NoteTrashRow]> trash;
+    in property <[NoteCrumb]> crumbs;
+
+    // "overview", "trash" or a notebook's id.
+    in property <string> view-key: "overview";
+    in property <string> title;
+    in property <int> total;
+    in property <string> heading;
+    in property <string> empty-title;
+    in property <string> empty-detail;
+    in property <int> trash-count;
+    in property <string> query;
+    in property <bool> notebook-archived;
+
+    in property <string> sort-label;
+    in property <[MenuItem]> sort-items;
+    in property <bool> table-view;
+
+    in property <int> selected-count;
+    // The notebooks the selection can move to, by name.
+    in property <[MenuItem]> move-items;
+
+    // The note open on the note page, or "". `note-revision` bumps when the title field should reload.
+    in property <string> open-id;
+    in property <string> note-title;
+    in property <int> note-revision;
+    in property <string> note-notebook;
+    in property <string> note-meta;
+    in property <bool> note-read-only;
+    in property <[NoteBlock]> note-blocks;
+
+    // The slash menu, open while this has rows.
+    in property <[NoteCommand]> commands;
+    in property <int> command-chosen;
+    // Where the focused block sits in the window, for the menu to hang from.
+    in-out property <length> input-left;
+    in-out property <length> input-top;
+    in-out property <length> input-bottom;
+    // The block being dragged by its handle (0 for none), the pointer's height in
+    // the window, and the block it is over.
+    in-out property <int> dragging;
+    in-out property <length> drag-y;
+    in-out property <int> drag-target;
+
+    in-out property <NotesDialog> dialog: NotesDialog.none;
+    in property <string> dialog-title;
+    in property <string> dialog-body;
+    in property <string> dialog-confirm;
+    in property <string> dialog-name;
+    in property <string> dialog-error;
+    // "" while a new notebook is being made.
+    in property <string> dialog-id;
+    in property <bool> dialog-protected;
+    in property <bool> dialog-archived;
+    in-out property <bool> dialog-hidden;
+    in-out property <string> dialog-color;
+    in property <[[AccentOption]]> palette;
+    in property <string> parent-label;
+    in property <[MenuItem]> parent-items;
+
+    callback select-view(string);
+    callback set-search(string);
+    callback pick-sort(int);
+    callback set-table-view(bool);
+
+    callback new-note();
+    // The click's Ctrl/Cmd and Shift keys decide between opening and selecting.
+    callback press-note(string, bool, bool);
+    callback pick-note(string, bool);
+    callback select-all();
+    callback clear-selection();
+    callback move-selected(int);
+    callback move-selected-new(string);
+    callback delete-selected();
+    callback note-menu(string) -> [MenuItem];
+    callback note-menu-chosen(string, int);
+    callback notebook-menu(string) -> [MenuItem];
+    callback notebook-menu-chosen(string, int);
+
+    callback close-note();
+    callback title-edited(string, string);
+    callback commit-title();
+    callback move-open-note(int);
+    callback delete-open-note();
+    callback export-open-note();
+    callback link-clicked(string);
+
+    // Typing. `generation` says which input is speaking, so one already replaced is ignored.
+    callback block-key(int, int, NoteKey, bool, bool, int, int) -> bool;
+    callback block-edited(int, int, string, int);
+    callback caret-moved(int, int, int, int);
+    // A block clicked, with where in the window, so the caret can follow.
+    callback focus-block(int, length, length);
+    callback focus-end();
+    callback title-accepted();
+    callback title-focused();
+    callback toggle-task(int);
+    callback pick-command(int);
+    callback block-menu(int) -> [MenuItem];
+    callback block-menu-chosen(int, int);
+    callback drop-block();
+    callback insert-photo();
+    callback resize-photo(string, int);
+
+    callback new-notebook();
+    callback edit-notebook(string);
+    callback pick-parent(int);
+    callback save-dialog(string);
+    callback toggle-notebook-archive();
+    callback delete-notebook();
+    callback confirm-dialog();
+    callback close-dialog();
+
+    callback restore(string);
+    callback purge(string);
+}

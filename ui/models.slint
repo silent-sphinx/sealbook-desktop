@@ -387,3 +387,97 @@ export struct BulkRow {
     detail: string,
     color: color,
 }
+
+export struct NoteRow {
+    id: string,
+    title: string,
+    preview: string,
+    notebook-name: string,
+    tone: color,
+    updated: string,
+    created: string,
+    picked: bool,
+}
+
+export struct NotebookItem {
+    id: string,
+    name: string,
+    count: int,
+    depth: int,
+    tone: color,
+    hidden-from-all: bool,
+}
+
+export struct NoteTrashRow {
+    id: string,
+    title: string,
+    detail: string,
+    is-notebook: bool,
+}
+
+export struct NoteCrumb {
+    id: string,
+    name: string,
+}
+
+export enum NoteBlockKind { text, heading, item, code, rule, photo, table }
+
+export struct NoteCell {
+    text: styled-text,
+    span: int,
+    // 0 left, 1 centre, 2 right.
+    align: int,
+    filled: bool,
+    fill: color,
+}
+
+export struct NoteTableRow {
+    cells: [NoteCell],
+}
+
+// One block of a note body, as the note page draws it.
+export struct NoteBlock {
+    kind: NoteBlockKind,
+    level: int,
+    indent: int,
+    quote: int,
+    marker: string,
+    task: bool,
+    checked: bool,
+    text: styled-text,
+    code: string,
+    photo: image,
+    has-photo: bool,
+    photo-failed: bool,
+    // The width the photo was dragged to, or 0 for its own.
+    photo-width: length,
+    alt: string,
+    columns: int,
+    rows: [NoteTableRow],
+    photo-id: string,
+
+    // The rest is the editor's; a note that is only read leaves it unset.
+    // The editor's block, which a paragraph with photos splits into several of these.
+    id: int,
+    piece: int,
+    editable: bool,
+    // Takes text, so a click puts the caret in it.
+    typable: bool,
+    editing: bool,
+    // Changes whenever the input has to be made again with new text or caret.
+    generation: int,
+    source: string,
+    caret: int,
+    anchor: int,
+    placeholder: string,
+}
+
+export enum NoteKey {
+    enter, backspace, delete, up, down, tab, move-up, move-down,
+    bold, italic, strike, code, link, undo, redo, escape,
+}
+
+export struct NoteCommand {
+    label: string,
+    hint: string,
+}

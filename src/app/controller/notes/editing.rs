@@ -1,0 +1,771 @@
+//! The open note's editor: what it is told, what it draws, and when it writes.
+
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use sealbook_core::markdown::attachment_ids_in;
+use sealbook_core::{CoreNote, CoreNoteAttachment, PendingWrite};
+use slint::platform::{PointerEventButton, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, ModelRc, TimerMode};
+
+use super::{note_write, word_meta, Dialog};
+use crate::app::controller::{toast, with_controller, Controller, Shared};
+use crate::contacts::attachments;
+use crate::contacts::bridge::decode_photo;
+use crate::notes::bridge::{menu, Photo};
+use crate::notes::editor::autosave::Autosave;
+use crate::notes::editor::marks::{self, Mark};
+use crate::notes::editor::ops::{NoteEditor, Press};
+use crate::notes::editor::rules::Command;
+use crate::notes::model;
+use crate::notes::render;
+use crate::{AppWindow, MenuItem, NoteKey, NotesBridge, NotesDialog, Theme};
+
+/// The open note while it can be changed.
+pub(super) struct Draft {
+    pub id: String,
+    pub editor: NoteEditor,
+    /// The title field's text.
+    pub title: String,
+    /// The title and markdown as last written, or as first read. An edit is
+    /// whatever differs from these, so opening a note writes nothing.
+    saved_title: String,
+    saved_body: String,
+    /// The stored note the editor's text descends from. A write goes against
+    /// this, so a change made elsewhere meanwhile is merged and not overwritten.
+    held_title: String,
+    held_body: String,
+    held_raw: String,
+    /// Titles and bodies written that the vault has not shown back yet.
+    sent: Vec<(String, String)>,
+    /// Photos uploaded and widths dragged since the last write.
+    added: Vec<CoreNoteAttachment>,
+    widths: HashMap<String, u32>,
+    /// The last write was refused, so the note differs from what is stored.
+    unwritten: bool,
+    pub autosave: Autosave,
+}
+
+/// The title as the field shows it: an untitled note's is empty.
+pub(super) fn field_title(note: &CoreNote) -> String {
+    if note.title == sealbook_core::UNTITLED_NOTE_TITLE {
+        String::new()
+    } else {
+        note.title.clone()
+    }
+}
+
+impl Draft {
+    pub fn new(note: &CoreNote) -> Self {
+        let editor = NoteEditor::load(&note.body);
+        let title = field_title(note);
+        Self {
+            id: note.id.clone(),
+            saved_body: editor.markdown(),
+            editor,
+            saved_title: title.clone(),
+            held_title: title.clone(),
+            held_body: note.body.clone(),
+            held_raw: note.raw.clone(),
+            title,
+            sent: Vec::new(),
+            added: Vec::new(),
+            widths: HashMap::new(),
+            unwritten: false,
+            autosave: Autosave::default(),
+        }
+    }
+
+    fn dirty(&self) -> bool {
+        self.unwritten
+            || !self.added.is_empty()
+            || !self.widths.is_empty()
+            || self.title.trim() != self.saved_title
+            || self.editor.markdown() != self.saved_body
+    }
+
+    /// Takes in the stored note as it now is. Returns whether the title field
+    /// has to be loaded again.
+    pub fn follow(&mut self, note: &CoreNote) -> bool {
+        if note.raw == self.held_raw {
+            return false;
+        }
+        let title = field_title(note);
+        if let Some(at) = self
+            .sent
+            .iter()
+            .position(|(sent_title, body)| *sent_title == title && *body == note.body)
+        {
+            self.sent.drain(..=at);
+            self.held_title = title;
+            self.held_body = note.body.clone();
+            self.held_raw = note.raw.clone();
+            return false;
+        }
+
+        if note.body == self.held_body {
+            self.held_raw = note.raw.clone();
+        } else if self.editor.markdown() == self.saved_body {
+            self.editor.reload(&note.body);
+            self.saved_body = self.editor.markdown();
+            self.held_body = note.body.clone();
+            self.held_raw = note.raw.clone();
+        }
+        // Otherwise both sides changed the text. What is held stays, so the
+        // next write is merged against it.
+
+        let renamed = title != self.held_title;
+        self.held_title = title.clone();
+        let reload = renamed && self.title.trim() == self.saved_title && title != self.saved_title;
+        if reload {
+            self.title = title.clone();
+            self.saved_title = title;
+        }
+        reload
+    }
+}
+
+fn press_for(key: NoteKey, shift: bool, command: bool) -> Option<Press> {
+    Some(match key {
+        NoteKey::Enter => Press::Enter { shift, command },
+        NoteKey::Backspace => Press::Backspace,
+        NoteKey::Delete => Press::Delete,
+        NoteKey::Up => Press::Up,
+        NoteKey::Down => Press::Down,
+        NoteKey::Tab => Press::Tab { shift },
+        NoteKey::MoveUp => Press::MoveUp,
+        NoteKey::MoveDown => Press::MoveDown,
+        NoteKey::Bold => Press::Mark(Mark::Bold),
+        NoteKey::Italic => Press::Mark(Mark::Italic),
+        NoteKey::Strike => Press::Mark(Mark::Strike),
+        NoteKey::Code => Press::Mark(Mark::Code),
+        NoteKey::Undo => Press::Undo,
+        NoteKey::Redo => Press::Redo,
+        NoteKey::Escape => Press::Escape,
+        NoteKey::Link => return None,
+    })
+}
+
+/// Makes sending `write` a merge from `held`, the stored note its text started
+/// from. The vault merges a write whose base is not the server's revision, so
+/// the base is given an older one. A note the server never had has no base.
+fn merge_from(write: &mut PendingWrite, held: String) {
+    if let Some(base) = &mut write.base {
+        base.revision = base.revision.saturating_sub(1);
+        base.payload = held;
+    }
+}
+
+/// A photo's name as its alt text, without what would end the markdown early.
+fn alt_for(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, '[' | ']' | '(' | ')') && !c.is_control())
+        .collect()
+}
+
+impl Controller {
+    fn draft_mut(&mut self) -> Option<&mut Draft> {
+        self.note_state.draft.as_mut()
+    }
+
+    /// The editor, if `id` and `generation` still name the input on screen.
+    fn speaking(&mut self, id: i32, generation: i32) -> Option<&mut NoteEditor> {
+        let editor = &mut self.draft_mut()?.editor;
+        let current = editor.generation() as i32 == generation
+            && editor.focus().is_some_and(|f| f.block as i32 == id);
+        current.then_some(editor)
+    }
+
+    /// Draws the open note: the editor, or the stored text if it is read-only.
+    pub(super) fn show_open_note(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let Some(note) = self
+            .note_state
+            .open
+            .as_deref()
+            .and_then(|id| self.source.note(id))
+            .cloned()
+        else {
+            return;
+        };
+        let dark = ui.global::<Theme>().get_dark();
+        let draft = self.note_state.draft.as_ref();
+        let body = draft.map_or_else(|| note.body.clone(), |draft| draft.editor.markdown());
+
+        let shown = attachment_ids_in(&body);
+        let wanted: Vec<(CoreNoteAttachment, Option<u32>)> = note
+            .attachments
+            .iter()
+            .chain(draft.iter().flat_map(|draft| &draft.added))
+            .filter(|entry| shown.contains(&entry.id))
+            .map(|entry| {
+                // A width just dragged is ahead of the stored one.
+                let dragged = draft.and_then(|draft| draft.widths.get(&entry.id).copied());
+                (entry.clone(), dragged.or(entry.display_width))
+            })
+            .collect();
+        for (entry, width) in wanted {
+            self.note_state
+                .photos
+                .entry(entry.id.clone())
+                .or_insert_with(|| Photo {
+                    image: entry.thumbnail.as_deref().and_then(decode_photo),
+                    ..Default::default()
+                })
+                .width = width;
+            self.fetch_photo(entry);
+        }
+
+        let bridge = ui.global::<NotesBridge>();
+        bridge.set_note_meta(word_meta(&body, note.updated_at.as_deref()).into());
+        match &self.note_state.draft {
+            Some(draft) => {
+                self.notes
+                    .show_editor(&ui, &draft.editor, &self.note_state.photos, dark)
+            }
+            None => {
+                self.notes
+                    .show_body(&render::blocks(&note.body), &self.note_state.photos, dark)
+            }
+        }
+    }
+
+    /// After anything that may have changed the note: redraws it and arranges
+    /// for the change to be written.
+    fn edited(&mut self) {
+        self.show_open_note();
+        if self.draft_mut().is_some_and(|draft| draft.dirty()) {
+            self.touch_note();
+        }
+    }
+
+    fn touch_note(&mut self) {
+        let now = Instant::now();
+        let Some(draft) = self.note_state.draft.as_mut() else {
+            return;
+        };
+        draft.autosave.touch(now);
+        if let Some(wait) = draft.autosave.due_in(now) {
+            self.arm_autosave(wait);
+        }
+    }
+
+    fn arm_autosave(&self, wait: Duration) {
+        self.note_state
+            .timer
+            .start(TimerMode::SingleShot, wait, || {
+                with_controller(|controller| controller.autosave_due());
+            });
+    }
+
+    fn autosave_due(&mut self) {
+        let Some(draft) = self.note_state.draft.as_ref() else {
+            return;
+        };
+        match draft.autosave.due_in(Instant::now()) {
+            Some(wait) if wait.is_zero() => self.save_open_note(),
+            Some(wait) => self.arm_autosave(wait),
+            None => {}
+        }
+    }
+
+    /// Writes whatever of the open note is waiting. Called wherever the page can
+    /// be left, before anything else writes the note, and before a lock. The
+    /// vault takes writes in order, so one queued here lands first.
+    pub(crate) fn save_open_note(&mut self) {
+        let live = self.vault.is_some();
+        let Some(draft) = self.note_state.draft.as_mut() else {
+            return;
+        };
+        draft.autosave.clear();
+        // Demo data is edited on screen only.
+        if !live || !draft.dirty() {
+            return;
+        }
+        let title = draft.title.trim().to_string();
+        let body = draft.editor.markdown();
+        let title_changed = draft.unwritten || title != draft.saved_title;
+        let body_changed = draft.unwritten || body != draft.saved_body;
+        let added = std::mem::take(&mut draft.added);
+        let widths = std::mem::take(&mut draft.widths);
+        let held_body = draft.held_body.clone();
+        let held_raw = draft.held_raw.clone();
+        let earlier: Vec<String> = draft.sent.iter().map(|(_, body)| body.clone()).collect();
+        draft.sent.push((
+            if title_changed {
+                title.clone()
+            } else {
+                draft.held_title.clone()
+            },
+            if body_changed {
+                body.clone()
+            } else {
+                held_body.clone()
+            },
+        ));
+        draft.saved_title = title.clone();
+        draft.saved_body = body.clone();
+        draft.unwritten = false;
+
+        let id = draft.id.clone();
+        let written_id = id.clone();
+        let retry = (added.clone(), widths.clone());
+        self.write(
+            "save note",
+            move |ctx| {
+                let Some(note) = ctx.model.notes().find(|note| note.id == written_id) else {
+                    return Ok(Vec::new());
+                };
+                if !note.readable {
+                    return Ok(Vec::new());
+                }
+                let mut next = model::draft_of(note);
+                if title_changed {
+                    next.title = title;
+                }
+                // The text moved on without the editor seeing it.
+                let diverged = body_changed
+                    && note.body != held_body
+                    && note.body != body
+                    && !earlier.contains(&note.body);
+                if body_changed {
+                    next.body = body;
+                }
+                for entry in added {
+                    if !next.attachments.iter().any(|each| each.id == entry.id) {
+                        next.attachments.push(entry);
+                    }
+                }
+                for entry in &mut next.attachments {
+                    if let Some(width) = widths.get(&entry.id) {
+                        entry.display_width = Some(*width);
+                    }
+                }
+                let mut write = note_write(ctx, &written_id, &next)?;
+                if diverged {
+                    merge_from(&mut write, held_raw);
+                }
+                Ok(vec![write])
+            },
+            move |error| {
+                let Some(error) = error else { return };
+                with_controller(|controller| {
+                    toast(
+                        &controller.ui,
+                        &format!("Could not save the note: {error}"),
+                        true,
+                    );
+                    // Kept, to go with the next edit or when the page is left.
+                    if let Some(draft) = controller.draft_mut().filter(|draft| draft.id == id) {
+                        draft.unwritten = true;
+                        draft.added.extend(retry.0);
+                        draft.widths.extend(retry.1);
+                    }
+                });
+            },
+        );
+    }
+
+    fn block_key(
+        &mut self,
+        id: i32,
+        generation: i32,
+        key: NoteKey,
+        (shift, command): (bool, bool),
+        (caret, anchor): (usize, usize),
+    ) -> bool {
+        let Some(editor) = self.speaking(id, generation) else {
+            // From an input already replaced, which must not act on the text.
+            return true;
+        };
+        editor.selected(caret, anchor);
+        let Some(press) = press_for(key, shift, command) else {
+            self.open_link_box();
+            return true;
+        };
+        let after = editor.focus().map(|focus| focus.block);
+        if let Some(chosen) = editor.accept_command(press) {
+            self.edited();
+            if chosen == Command::Photo {
+                self.pick_photo(after);
+            }
+            return true;
+        }
+        let handled = editor.press(press, caret, anchor);
+        if handled {
+            self.edited();
+        }
+        handled
+    }
+
+    fn block_edited(&mut self, id: i32, generation: i32, text: &str, caret: usize) {
+        if let Some(editor) = self.speaking(id, generation) {
+            let block = editor.focus().map_or(0, |focus| focus.block);
+            editor.typed(block, text, caret, Instant::now());
+            self.edited();
+        }
+    }
+
+    fn caret_moved(&mut self, id: i32, generation: i32, caret: usize, anchor: usize) {
+        if let Some(editor) = self.speaking(id, generation) {
+            editor.selected(caret, anchor);
+        }
+    }
+
+    fn change_note(&mut self, change: impl FnOnce(&mut NoteEditor)) {
+        if let Some(draft) = self.draft_mut() {
+            change(&mut draft.editor);
+            self.edited();
+        }
+    }
+
+    /// A click on a block's drawn text. The input that replaces it is then
+    /// clicked in the same place, which puts the caret about where it was aimed.
+    fn click_block(&mut self, id: i32, x: f32, y: f32) {
+        self.change_note(|editor| editor.focus_block(id as u64, None));
+        let ui = self.ui.clone();
+        slint::Timer::single_shot(Duration::from_millis(20), move || {
+            let Some(ui) = ui.upgrade() else { return };
+            let position = LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            for event in [
+                WindowEvent::PointerPressed { position, button },
+                WindowEvent::PointerReleased { position, button },
+            ] {
+                ui.window().dispatch_event(event);
+            }
+        });
+    }
+
+    fn type_title(&mut self, id: &str, text: String) {
+        if let Some(draft) = self.draft_mut().filter(|draft| draft.id == id) {
+            draft.title = text;
+            self.touch_note();
+        }
+    }
+
+    fn leave_body(&mut self) {
+        if let Some(draft) = self.draft_mut() {
+            if draft.editor.focus().is_some() {
+                draft.editor.blur();
+                self.show_open_note();
+            }
+        }
+    }
+
+    fn open_link_box(&mut self) {
+        let Some(draft) = self.note_state.draft.as_ref() else {
+            return;
+        };
+        let Some(focus) = draft.editor.focus() else {
+            return;
+        };
+        let current = draft.editor.link_here();
+        self.note_state.dialog = Dialog::Link(focus);
+        self.with_notes(|bridge| {
+            bridge.set_dialog_title("Link".into());
+            bridge.set_dialog_name(current.into());
+            bridge.set_dialog_error("".into());
+            bridge.set_dialog(NotesDialog::Link);
+        });
+    }
+
+    pub(super) fn save_link(&mut self, typed: &str) {
+        let Dialog::Link(focus) = self.note_state.dialog else {
+            return;
+        };
+        let href = if typed.trim().is_empty() {
+            String::new()
+        } else {
+            match marks::address(typed) {
+                Some(href) => href,
+                None => {
+                    self.with_notes(|bridge| {
+                        bridge.set_dialog_error("Only web and mail addresses can be linked.".into())
+                    });
+                    return;
+                }
+            }
+        };
+        // Not through `close_note_dialog`, which would put the caret back first.
+        self.note_state.dialog = Dialog::None;
+        self.with_notes(|bridge| bridge.set_dialog(NotesDialog::None));
+        self.change_note(|editor| editor.set_link(focus, &href));
+    }
+
+    fn pick_command(&mut self, index: usize) {
+        let Some(draft) = self.draft_mut() else {
+            return;
+        };
+        let Some(command) = draft
+            .editor
+            .slash_menu()
+            .and_then(|(entries, _)| entries.get(index).map(|entry| entry.command))
+        else {
+            return;
+        };
+        let after = draft.editor.focus().map(|focus| focus.block);
+        self.change_note(|editor| editor.run_command(command));
+        if command == Command::Photo {
+            self.pick_photo(after);
+        }
+    }
+
+    fn block_links(&self, id: i32) -> Vec<String> {
+        self.note_state
+            .draft
+            .iter()
+            .flat_map(|draft| draft.editor.blocks())
+            .find(|block| block.id as i32 == id)
+            .map(|block| block.links())
+            .unwrap_or_default()
+    }
+
+    fn block_menu(&self, id: i32) -> ModelRc<MenuItem> {
+        let links = self.block_links(id).into_iter().map(|href| {
+            let short = href.trim_start_matches("https://").trim_end_matches('/');
+            (format!("Open {short}"), false)
+        });
+        menu(
+            [
+                ("Move up".to_string(), false),
+                ("Move down".to_string(), false),
+                ("Delete block".to_string(), true),
+            ]
+            .into_iter()
+            .chain(links),
+        )
+    }
+
+    fn block_menu_chosen(&mut self, id: i32, index: usize) {
+        if let Some(link) = index.checked_sub(3) {
+            if let Some(href) = self.block_links(id).get(link) {
+                self.open_note_link(href);
+            }
+            return;
+        }
+        self.change_note(|editor| match index {
+            0 => editor.move_up(id as u64),
+            1 => editor.move_down(id as u64),
+            _ => editor.remove_block(id as u64),
+        });
+    }
+
+    fn drop_block(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let bridge = ui.global::<NotesBridge>();
+        let (dragged, target) = (bridge.get_dragging(), bridge.get_drag_target());
+        bridge.set_dragging(0);
+        bridge.set_drag_target(0);
+        if dragged > 0 && target > 0 && dragged != target {
+            self.change_note(|editor| editor.drag_to(dragged as u64, target as u64));
+        }
+    }
+
+    fn resize_photo(&mut self, photo: String, width: i32) {
+        let Ok(width) = u32::try_from(width) else {
+            return;
+        };
+        if let Some(draft) = self.draft_mut() {
+            draft.widths.insert(photo, width.max(1));
+            self.edited();
+        }
+    }
+
+    /// Asks for a picture and puts it after the block `after`, or at the end.
+    fn pick_photo(&mut self, after: Option<u64>) {
+        let Some(note) = self.draft_mut().map(|draft| draft.id.clone()) else {
+            return;
+        };
+        if self.vault.is_none() {
+            toast(
+                &self.ui,
+                "This is demo data, so photos can't be added.",
+                true,
+            );
+            return;
+        }
+        let ui = self.ui.clone();
+        let _ = slint::spawn_local(async move {
+            let Some(file) = rfd::AsyncFileDialog::new()
+                .set_title("Add a photo")
+                .add_filter("Pictures", &["png", "jpg", "jpeg", "gif", "webp"])
+                .pick_file()
+                .await
+            else {
+                return;
+            };
+            let name = file.file_name();
+            // Checked before reading, so a huge file is never taken into memory.
+            let size = std::fs::metadata(file.path()).map(|metadata| metadata.len());
+            match size {
+                Ok(size) if size <= attachments::max_size() => {}
+                Ok(_) => {
+                    let message = attachments::oversized_message(&[name]).unwrap_or_default();
+                    toast(&ui, &message, true);
+                    return;
+                }
+                Err(error) => {
+                    toast(&ui, &format!("Could not read \"{name}\": {error}"), true);
+                    return;
+                }
+            }
+            let bytes = file.read().await;
+            with_controller(|controller| controller.attach_photo(note, after, name, bytes));
+        });
+    }
+
+    /// Uploads a picture and shows it in the note, if that is still open.
+    fn attach_photo(&mut self, note: String, after: Option<u64>, name: String, bytes: Vec<u8>) {
+        let Some(vault) = self.vault.clone() else {
+            return;
+        };
+        let Some(preview) = attachments::preview(&bytes) else {
+            toast(
+                &self.ui,
+                &format!("\"{name}\" is not a picture this app can read."),
+                true,
+            );
+            return;
+        };
+        let mime = attachments::mime_for(std::path::Path::new(&name));
+        toast(&self.ui, &format!("Uploading \"{name}\"..."), false);
+        let reply = vault.upload_attachment(bytes);
+        let ui = self.ui.clone();
+        let _ = slint::spawn_local(async move {
+            let uploaded = match reply.await {
+                Ok(Ok(uploaded)) => uploaded,
+                Ok(Err(error)) => {
+                    toast(&ui, &format!("Could not upload \"{name}\": {error}"), true);
+                    return;
+                }
+                Err(_) => return,
+            };
+            let entry = attachments::entry(&name, mime, &uploaded, Some(preview));
+            with_controller(|controller| {
+                let Some(draft) = controller.draft_mut().filter(|draft| draft.id == note) else {
+                    toast(
+                        &controller.ui,
+                        "The note was closed before its photo arrived.",
+                        true,
+                    );
+                    return;
+                };
+                let photo = entry.id.clone();
+                draft.added.push(entry);
+                draft.editor.insert_image(after, photo, alt_for(&name));
+                controller.edited();
+            });
+        });
+    }
+
+    fn insert_photo_here(&mut self) {
+        let after = self
+            .draft_mut()
+            .and_then(|draft| draft.editor.focus())
+            .map(|focus| focus.block);
+        self.pick_photo(after);
+    }
+}
+
+/// For the debug driver: adds a picture to the open note by the route a picked
+/// file takes.
+#[cfg(debug_assertions)]
+pub fn drive_attach_photo() {
+    with_controller(|controller| {
+        let Some(note) = controller.draft_mut().map(|draft| draft.id.clone()) else {
+            println!("drive: no open note to attach to");
+            return;
+        };
+        let mut png = std::io::Cursor::new(Vec::new());
+        let picture = image::RgbImage::from_fn(320, 200, |x, y| {
+            image::Rgb([(x % 256) as u8, (y % 256) as u8, 160])
+        });
+        if let Err(error) = picture.write_to(&mut png, image::ImageFormat::Png) {
+            eprintln!("drive photo: {error}");
+            return;
+        }
+        controller.attach_photo(note, None, "drive.png".into(), png.into_inner());
+    });
+}
+
+/// For the debug driver: the open note's markdown, as it would be written.
+#[cfg(debug_assertions)]
+pub fn drive_note_markdown() -> Option<String> {
+    let mut body = None;
+    with_controller(|controller| {
+        body = controller.draft_mut().map(|draft| draft.editor.markdown());
+    });
+    body
+}
+
+pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
+    let bridge = ui.global::<NotesBridge>();
+    macro_rules! on {
+        ($register:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
+            let shared = std::rc::Rc::clone(controller);
+            bridge.$register(move |$($arg),*| {
+                #[allow(unused_mut)]
+                let mut $c = shared.borrow_mut();
+                $body
+            });
+        }};
+    }
+    // These can fire while the controller is busy, as an input is made or loses
+    // focus, and are safe to miss then.
+    macro_rules! when_free {
+        ($register:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
+            let shared = std::rc::Rc::clone(controller);
+            bridge.$register(move |$($arg),*| {
+                if let Ok(mut $c) = shared.try_borrow_mut() {
+                    $body
+                }
+            });
+        }};
+    }
+    let at = |value: i32| usize::try_from(value).unwrap_or(0);
+
+    let shared = std::rc::Rc::clone(controller);
+    bridge.on_block_key(move |id, generation, key, shift, command, caret, anchor| {
+        shared.borrow_mut().block_key(
+            id,
+            generation,
+            key,
+            (shift, command),
+            (at(caret), at(anchor)),
+        )
+    });
+    on!(on_block_edited, |c, id, generation, text, caret| c
+        .block_edited(id, generation, &text, at(caret)));
+    when_free!(on_caret_moved, |c, id, generation, caret, anchor| c
+        .caret_moved(id, generation, at(caret), at(anchor)));
+    on!(on_focus_block, |c, id, x, y| c.click_block(id, x, y));
+    on!(on_focus_end, |c| c.change_note(NoteEditor::focus_end));
+    on!(on_title_edited, |c, id, text| c
+        .type_title(&id, text.into()));
+    on!(on_title_accepted, |c| {
+        c.save_open_note();
+        c.change_note(NoteEditor::focus_start)
+    });
+    when_free!(on_title_focused, |c| c.leave_body());
+    // Also called when the screen changes, after which a redraw picks up a
+    // theme changed in Settings.
+    when_free!(on_commit_title, |c| {
+        c.save_open_note();
+        c.show_open_note()
+    });
+    on!(on_toggle_task, |c, id| c
+        .change_note(|editor| editor.toggle_task(id as u64)));
+    on!(on_pick_command, |c, index| c.pick_command(at(index)));
+    on!(on_block_menu, |c, id| c.block_menu(id));
+    on!(on_block_menu_chosen, |c, id, index| c
+        .block_menu_chosen(id, at(index)));
+    on!(on_drop_block, |c| c.drop_block());
+    on!(on_insert_photo, |c| c.insert_photo_here());
+    on!(on_resize_photo, |c, photo, width| c
+        .resize_photo(photo.into(), width));
+}
+
+#[cfg(test)]
+#[path = "editing_tests.rs"]
+mod tests;

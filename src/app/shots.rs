@@ -257,3 +257,102 @@ pub fn calendar(
     );
     ui.run()
 }
+
+/// `sealbook-desktop --notes-shots <dir>` writes each notes view and dialog on
+/// the demo data, in dark and light.
+pub fn notes(
+    ui: &AppWindow,
+    dir: PathBuf,
+    controller: &Shared,
+) -> Result<(), slint::PlatformError> {
+    use crate::{NotesBridge, Route, ShellBridge};
+
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
+    const VIEWS: [&str; 10] = [
+        "overview",
+        "search",
+        "grid",
+        "table",
+        "selection",
+        "note",
+        "rename",
+        "notebook",
+        "trash",
+        "settings",
+    ];
+    let steps: Vec<(bool, &'static str)> = [true, false]
+        .into_iter()
+        .flat_map(|dark| VIEWS.into_iter().map(move |view| (dark, view)))
+        .collect();
+    let weak = ui.as_weak();
+    let controller = controller.clone();
+    let mut steps = steps.into_iter();
+    let mut pending: Option<String> = None;
+    let mut settled = false;
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(300),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            // One beat between a change and its shot, so a new view has laid out.
+            if pending.is_some() && !settled {
+                slint::platform::update_timers_and_animations();
+                let _ = ui.window().take_snapshot();
+                settled = true;
+                return;
+            }
+            settled = false;
+            if let Some(name) = pending.take() {
+                slint::platform::update_timers_and_animations();
+                if let Err(error) = save(&ui, &dir, &name) {
+                    eprintln!("{error}");
+                }
+            }
+            let Some((dark, view)) = steps.next() else {
+                let _ = slint::quit_event_loop();
+                return;
+            };
+            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+            controller.borrow_mut().set_dark(dark);
+            ui.global::<ShellBridge>().set_route(Route::Notes);
+            let notes = ui.global::<NotesBridge>();
+            notes.invoke_close_dialog();
+            notes.invoke_select_view("overview".into());
+            match view {
+                "search" => notes.invoke_set_search("seminar".into()),
+                "grid" => notes.invoke_select_view("teaching".into()),
+                "table" | "selection" => {
+                    notes.invoke_select_view("teaching".into());
+                    notes.invoke_set_table_view(true);
+                    if view == "selection" {
+                        notes.invoke_pick_note("reading-list".into(), false);
+                    } else {
+                        notes.invoke_clear_selection();
+                    }
+                }
+                "note" => {
+                    notes.invoke_press_note(crate::demo::DEMO_NOTE.into(), false, false);
+                }
+                // The second row of a note's menu is Rename.
+                "rename" => notes.invoke_note_menu_chosen("reading-list".into(), 1),
+                "notebook" => notes.invoke_edit_notebook("seminars".into()),
+                "settings" => {
+                    ui.global::<ShellBridge>().set_route(Route::Settings);
+                    ui.global::<crate::SettingsBridge>()
+                        .invoke_open_page(crate::SettingsPage::Notes);
+                }
+                "trash" => notes.invoke_select_view("trash".into()),
+                _ => {}
+            }
+            if view == "grid" {
+                notes.invoke_set_table_view(false);
+            }
+            // Conditional views are built on the first render.
+            let _ = ui.window().take_snapshot();
+            pending = Some(format!("{}-{view}", if dark { "dark" } else { "light" }));
+        },
+    );
+    ui.run()
+}

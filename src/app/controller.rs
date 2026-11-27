@@ -25,6 +25,7 @@ mod bookmarks;
 mod calendar;
 mod calendar_data;
 mod network;
+pub(crate) mod notes;
 mod reminders;
 pub(crate) mod settings;
 pub(crate) mod tasks;
@@ -45,6 +46,7 @@ use crate::contacts::model::{self, View, ViewState};
 use crate::contacts::partial_date;
 use crate::contacts::photo;
 use crate::demo::DemoData;
+use crate::notes::bridge::NotesViewModels;
 use crate::tasks::bridge::TasksView;
 use crate::tasks::model::TaskView;
 use crate::{
@@ -95,6 +97,8 @@ pub struct Controller {
     tasks: TasksView,
     bookmarks: BookmarksView,
     bookmark_state: bookmarks::BookmarkState,
+    notes: NotesViewModels,
+    note_state: notes::NoteState,
     calendar_view: CalendarView,
     calendar: calendar::CalendarState,
     reminders: reminders::Reminders,
@@ -145,6 +149,8 @@ impl Controller {
             tasks: TasksView::new(ui),
             bookmarks: BookmarksView::new(ui),
             bookmark_state: bookmarks::BookmarkState::default(),
+            notes: NotesViewModels::new(ui),
+            note_state: notes::NoteState::default(),
             calendar_view: CalendarView::new(ui),
             reminders: reminders::Reminders::new(),
             task_view: TaskView::default(),
@@ -361,6 +367,7 @@ impl Controller {
         self.refresh();
         self.refresh_tasks();
         self.refresh_bookmarks();
+        self.refresh_notes();
         self.refresh_calendar();
         self.show_username();
         self.show_features();
@@ -406,6 +413,11 @@ impl Controller {
                 {
                     self.refresh_bookmarks();
                 }
+                if changes.touches(CorePayloadKind::Note)
+                    || changes.touches(CorePayloadKind::Notebook)
+                {
+                    self.refresh_notes();
+                }
                 if changes.touches(CorePayloadKind::Calendar)
                     || changes.touches(CorePayloadKind::CalendarEvent)
                     || changes.touches(CorePayloadKind::Task)
@@ -434,6 +446,7 @@ impl Controller {
                 self.state = ViewState::default();
                 self.task_view = TaskView::default();
                 self.bookmark_state = bookmarks::BookmarkState::default();
+                self.lock_notes();
                 self.calendar.locked();
                 self.calendar_view.reset();
                 if let Some(ui) = self.ui.upgrade() {
@@ -523,7 +536,9 @@ impl Controller {
         });
     }
 
-    pub(super) fn lock(&self) {
+    pub(super) fn lock(&mut self) {
+        // Queued ahead of the lock, so the vault still takes it.
+        self.save_open_note();
         if let Some(vault) = &self.vault {
             drop(vault.lock());
         }
@@ -1873,7 +1888,7 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
         shared.borrow_mut().choose_contact_mode(detailed);
     });
     let shared = Rc::clone(controller);
-    shell.on_lock(move || shared.borrow().lock());
+    shell.on_lock(move || shared.borrow_mut().lock());
     let shared = Rc::clone(controller);
     shell.on_open_dialog(move |kind| shared.borrow().open_dialog(kind));
     let shared = Rc::clone(controller);
@@ -1918,6 +1933,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     wire_shell(ui, controller);
     tasks::wire(ui, controller);
     bookmarks::wire(ui, controller);
+    notes::wire(ui, controller);
     calendar::wire(ui, controller);
     calendar_data::wire(ui, controller);
     settings::wire(ui, controller);
