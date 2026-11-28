@@ -12,6 +12,7 @@ import { HDivider, VDivider } from "../components/divider.slint";
 import { Centred } from "../components/centred.slint";
 import { FormButton } from "../components/form-button.slint";
 import { QuickAdd } from "../components/quick-add.slint";
+import { TrashPane } from "../components/trash-pane.slint";
 import { TaskDetail } from "../components/task-detail.slint";
 
 component TaskListRow inherits Rectangle {
@@ -98,6 +99,7 @@ component TaskListRow inherits Rectangle {
 export component TasksScreen inherits Rectangle {
     property <bool> adding-list;
     property <bool> renaming;
+    property <bool> in-trash: TasksBridge.view-key == "trash";
 
     background: Theme.bg;
 
@@ -217,6 +219,22 @@ export component TasksScreen inherits Rectangle {
                         }
                     }
                 }
+
+                HDivider { }
+
+                VerticalLayout {
+                    padding: 8px;
+
+                    SidebarRow {
+                        icon: @image-url("../../assets/icons/trash.svg");
+                        label: "Trash";
+                        count: TasksBridge.trash-count;
+                        active: root.in-trash;
+                        clicked => {
+                            TasksBridge.select-view(root.in-trash ? "open" : "trash");
+                        }
+                    }
+                }
             }
 
             VDivider {
@@ -242,7 +260,18 @@ export component TasksScreen inherits Rectangle {
                         root.renaming = false;
                     }
                 }
-                if !root.renaming: Centred {
+                if root.in-trash && TasksBridge.trash.length > 0: Centred {
+                    FormButton {
+                        width: 120px;
+                        height: 32px;
+                        text: "Empty trash";
+                        secondary: true;
+                        clicked => {
+                            TasksBridge.ask-empty-trash();
+                        }
+                    }
+                }
+                if !root.renaming && !root.in-trash: Centred {
                     FormButton {
                         width: 70px;
                         height: 28px;
@@ -253,7 +282,7 @@ export component TasksScreen inherits Rectangle {
                         }
                     }
                 }
-                if !root.renaming: Centred {
+                if !root.renaming && !root.in-trash: Centred {
                     FormButton {
                         width: 70px;
                         height: 28px;
@@ -293,7 +322,7 @@ export component TasksScreen inherits Rectangle {
                 }
             }
 
-            if TasksBridge.view-key != "completed" && TasksBridge.view-key != "upnext" && !TasksBridge.list-archived: Rectangle {
+            if TasksBridge.view-key != "completed" && TasksBridge.view-key != "upnext" && !root.in-trash && !TasksBridge.list-archived: Rectangle {
                 height: 60px;
                 VerticalLayout {
                     padding: Theme.gutter;
@@ -326,7 +355,18 @@ export component TasksScreen inherits Rectangle {
                 }
             }
 
-            if TasksBridge.rows.length == 0: EmptyState {
+            if root.in-trash: TrashPane {
+                vertical-stretch: 1;
+                rows: TasksBridge.trash;
+                restore(id) => {
+                    TasksBridge.restore(id);
+                }
+                purge(id) => {
+                    TasksBridge.ask-purge(id);
+                }
+            }
+
+            if TasksBridge.rows.length == 0 && !root.in-trash: EmptyState {
                 vertical-stretch: 1;
                 icon: @image-url("../../assets/icons/tasks.svg");
                 title: TasksBridge.empty-text;

@@ -5,12 +5,13 @@ use slint::{ComponentHandle, SharedString};
 
 use super::model::{DetailData, Snapshot};
 use crate::app::keyed_model::KeyedModel;
-use crate::{AppWindow, MenuItem, TaskForm, TaskListItem, TaskRow, TasksBridge};
+use crate::{AppWindow, MenuItem, TaskForm, TaskListItem, TaskRow, TasksBridge, TrashRow};
 
 pub struct TasksView {
     rows: KeyedModel<TaskRow, SharedString>,
     lists: KeyedModel<TaskListItem, SharedString>,
     archived: KeyedModel<TaskListItem, SharedString>,
+    trash: KeyedModel<TrashRow, SharedString>,
 }
 
 impl TasksView {
@@ -19,11 +20,13 @@ impl TasksView {
             rows: KeyedModel::new(|row| row.id.clone()),
             lists: KeyedModel::new(|list| list.id.clone()),
             archived: KeyedModel::new(|list| list.id.clone()),
+            trash: KeyedModel::new(|row| row.id.clone()),
         };
         let bridge = ui.global::<TasksBridge>();
         bridge.set_rows(view.rows.model());
         bridge.set_lists(view.lists.model());
         bridge.set_archived_lists(view.archived.model());
+        bridge.set_trash(view.trash.model());
         view
     }
 
@@ -68,7 +71,10 @@ impl TasksView {
                 })
                 .collect(),
         );
+        self.trash
+            .apply(snapshot.trash.iter().map(Into::into).collect());
         let bridge = ui.global::<TasksBridge>();
+        bridge.set_trash_count(snapshot.trash.len() as i32);
         bridge.set_shown_count(snapshot.shown_count);
         bridge.set_list_archived(snapshot.list_archived);
         bridge.set_view_key(view_key.into());

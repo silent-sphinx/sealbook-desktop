@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sealbook_core::{
     contact_parse, contact_write, default_address_book_id, CoreContact, CoreError, CorePayloadKind,
@@ -16,7 +16,7 @@ use sealbook_core::{
 use sealbook_vault::edits::new_id;
 use sealbook_vault::{trash, EditContext};
 use sealbook_vault::{
-    AccountEntry, EventSink, KeyChange, SyncStatus, VaultEvent, VaultHandle, VaultModel,
+    AccountEntry, EventSink, KeyChange, SyncStatus, VaultError, VaultEvent, VaultHandle, VaultModel,
 };
 use slint::ComponentHandle;
 use slint::{ModelRc, SharedString, VecModel};
@@ -36,6 +36,7 @@ use super::idle::{self, Idle};
 use super::prefs::DevicePrefs;
 use super::status::Status;
 use super::theme::{self, ThemeMode};
+use super::trash_sweep::SweepSchedule;
 use crate::bookmarks::bridge::BookmarksView;
 use crate::calendar::bridge::CalendarView;
 use crate::contacts::attachments;
@@ -109,6 +110,9 @@ pub struct Controller {
     reminders: reminders::Reminders,
     task_view: TaskView,
     selected_task: Option<String>,
+    trash_sweep: SweepSchedule,
+    /// What the open task trash confirmation would delete.
+    task_purge: Vec<String>,
     reload_task_detail: bool,
     parent_choices: Vec<String>,
     state: ViewState,
@@ -162,6 +166,8 @@ impl Controller {
             reminders: reminders::Reminders::new(),
             task_view: TaskView::default(),
             selected_task: None,
+            trash_sweep: SweepSchedule::default(),
+            task_purge: Vec::new(),
             reload_task_detail: false,
             parent_choices: Vec::new(),
             state,
@@ -455,6 +461,8 @@ impl Controller {
                 self.source = Source::Live(Arc::default());
                 self.state = ViewState::default();
                 self.task_view = TaskView::default();
+                self.task_purge.clear();
+                self.trash_sweep = SweepSchedule::default();
                 self.bookmark_state = bookmarks::BookmarkState::default();
                 self.lock_notes();
                 self.calendar.locked();
@@ -464,6 +472,7 @@ impl Controller {
                     calendar.set_dialog_open(false);
                     calendar.set_data_open(false);
                     calendar.set_confirm_open(false);
+                    ui.global::<crate::TasksBridge>().set_confirm_open(false);
                     // The next unlock starts where a new session does.
                     ui.global::<ShellBridge>().set_route(Route::Overview);
                 }
@@ -480,6 +489,7 @@ impl Controller {
             }
             VaultEvent::Notice(message) => toast(&self.ui, &message, false),
             VaultEvent::Sync(SyncStatus::Synced) => {
+                self.sweep_trash_if_due();
                 if !self.calendar.synced {
                     self.calendar.synced = true;
                     let on_calendar = self.ui.upgrade().is_some_and(|ui| {
@@ -492,6 +502,37 @@ impl Controller {
             }
             VaultEvent::Sync(_) | VaultEvent::SignInNeeded | VaultEvent::RotationOwed { .. } => {}
         }
+    }
+
+    /// Asks the vault to delete what has outstayed the trash. Only called after
+    /// a finished sync, and the vault reads everything again before deleting.
+    fn sweep_trash_if_due(&mut self) {
+        let now = Instant::now();
+        if !self.trash_sweep.due(now) {
+            return;
+        }
+        let (Some(vault), Source::Live(model)) = (&self.vault, &self.source) else {
+            return;
+        };
+        // Looked for here first, so a full read is only made when it may matter.
+        if trash::expired(model, jiff::Timestamp::now().as_second()).is_empty() {
+            self.trash_sweep.nothing_expired(now);
+            return;
+        }
+        self.trash_sweep.started(now);
+        let reply = vault.sweep_trash();
+        let _ = slint::spawn_local(async move {
+            let Ok(result) = reply.await else { return };
+            match &result {
+                Ok(count) => eprintln!("trash sweep: {count} deleted"),
+                // The session ended, and the next one has its own schedule.
+                Err(VaultError::NotUnlocked | VaultError::Gone) => return,
+                Err(error) => eprintln!("trash sweep: {error}"),
+            }
+            with_controller(|controller| {
+                controller.trash_sweep.finished(&result, Instant::now());
+            });
+        });
     }
 
     fn show_status(&self) {

@@ -134,6 +134,22 @@ export component CalendarSidebar inherits Rectangle {
                 }
             }
         }
+
+        HDivider { }
+
+        VerticalLayout {
+            padding: 8px;
+
+            SidebarRow {
+                icon: @image-url("../../assets/icons/trash.svg");
+                label: "Trash";
+                count: CalendarBridge.trash-count;
+                active: CalendarBridge.trash-open;
+                clicked => {
+                    CalendarBridge.toggle-trash();
+                }
+            }
+        }
     }
 
     VDivider {

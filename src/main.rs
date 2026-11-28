@@ -204,6 +204,7 @@ fn drive_plan() -> Option<app::drive::Plan> {
             "write" => app::drive::Mode::Write,
             "shots" => app::drive::Mode::Shots,
             "tasks" => app::drive::Mode::Tasks,
+            "trash" => app::drive::Mode::Trash,
             "bookmarks" => app::drive::Mode::Bookmarks,
             "parity" => app::drive::Mode::Parity,
             "network" => app::drive::Mode::Network,

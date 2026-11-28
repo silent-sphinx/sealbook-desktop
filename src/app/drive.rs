@@ -42,6 +42,8 @@ pub enum Mode {
     Shots,
     /// Signs in, opens Tasks, adds a list and tasks, then completes and trashes some.
     Tasks,
+    /// Signs in, then restores, deletes forever and empties the Tasks and Calendar trash.
+    Trash,
     /// Signs in, creates a card, then edits it in place: text, entries, kinds, removals.
     Inline,
     /// Signs in, opens Bookmarks, adds collections and bookmarks, then edits, filters, hides, archives and trashes.
@@ -286,6 +288,8 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                         calendar_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Bookmarks {
                         bookmarks_step(&ui, &plan.dir, script)
+                    } else if plan.mode == Mode::Trash {
+                        trash_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Tasks {
                         tasks_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Shots {
@@ -341,6 +345,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                                 | Mode::Write
                                 | Mode::Shots
                                 | Mode::Tasks
+                                | Mode::Trash
                                 | Mode::Bookmarks
                                 | Mode::Calendar
                                 | Mode::Notes
@@ -717,6 +722,203 @@ fn script_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             report_books(ui);
             return true;
         }
+    }
+    false
+}
+
+fn trash_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    let tasks = ui.global::<TasksBridge>();
+    let calendar = ui.global::<CalendarBridge>();
+    let shell = ui.global::<ShellBridge>();
+    let named = |rows: slint::ModelRc<crate::TrashRow>| -> Vec<String> {
+        rows.iter()
+            .map(|row| format!("{} [{}]", row.title, row.detail))
+            .collect()
+    };
+    let in_trash = |rows: slint::ModelRc<crate::TrashRow>, title: &str| {
+        rows.iter()
+            .find(|row| row.title.starts_with(title))
+            .map(|row| row.id)
+            .unwrap_or_default()
+    };
+    let report = |label: &str| {
+        let live: Vec<String> = tasks
+            .get_rows()
+            .iter()
+            .map(|row| row.title.to_string())
+            .collect();
+        println!(
+            "drive: {label}: tasks view {:?} rows {live:?} trash {} {:?}",
+            tasks.get_view_key(),
+            tasks.get_trash_count(),
+            named(tasks.get_trash())
+        );
+    };
+    let report_calendar = |label: &str| {
+        println!(
+            "drive: {label}: calendar trash open {} count {} {:?}",
+            calendar.get_trash_open(),
+            calendar.get_trash_count(),
+            named(calendar.get_trash())
+        );
+    };
+    let task_row = |title: &str| {
+        tasks
+            .get_rows()
+            .iter()
+            .find(|row| row.title == title)
+            .map(|row| row.id)
+            .unwrap_or_default()
+    };
+    let list_id = |name: &str| {
+        tasks
+            .get_lists()
+            .iter()
+            .find(|list| list.name == name)
+            .map(|list| list.id)
+            .unwrap_or_default()
+    };
+    let search_event = |title: &str| {
+        calendar.invoke_search(title.into());
+        let found = calendar.get_search_results().row_data(0);
+        calendar.invoke_search("".into());
+        found.map(|entry| entry.source_id).unwrap_or_default()
+    };
+    match step {
+        0 => {
+            shell.set_route(Route::Tasks);
+            tasks.invoke_add_list("Work".into());
+            tasks.invoke_add_task("Buy milk".into());
+            tasks.invoke_add_task("Call Sam".into());
+        }
+        2 => tasks.invoke_select_view(list_id("Work")),
+        3 => tasks.invoke_add_task("Write report".into()),
+        5 => {
+            tasks.invoke_trash_list();
+            tasks.invoke_trash_task(task_row("Buy milk"));
+        }
+        7 => {
+            tasks.invoke_trash_task(task_row("Call Sam"));
+        }
+        9 => tasks.invoke_select_view("trash".into()),
+        10 => {
+            report("trashed");
+            let _ = save(ui, dir, "x1-tasks-trash");
+            tasks.invoke_restore(in_trash(tasks.get_trash(), "Buy milk"));
+        }
+        12 => {
+            report("milk restored");
+            tasks.invoke_ask_purge(in_trash(tasks.get_trash(), "Work"));
+            println!(
+                "drive: asks {} {:?}",
+                tasks.get_confirm_open(),
+                tasks.get_confirm_title()
+            );
+        }
+        13 => {
+            let _ = save(ui, dir, "x2-tasks-confirm");
+            tasks.invoke_cancel_confirm();
+        }
+        15 => {
+            report("cancelled");
+            tasks.invoke_ask_purge(in_trash(tasks.get_trash(), "Work"));
+            tasks.invoke_confirm();
+        }
+        17 => {
+            report("list purged");
+            tasks.invoke_ask_empty_trash();
+            println!("drive: asks {:?}", tasks.get_confirm_title());
+            tasks.invoke_confirm();
+        }
+        19 => {
+            report("emptied");
+            tasks.invoke_select_view("open".into());
+        }
+        20 => {
+            report("all tasks");
+            shell.set_route(Route::Calendar);
+            calendar.invoke_opened();
+            calendar.invoke_save_calendar("".into(), "Side".into(), "#7aa2f7".into(), false);
+        }
+        22 => {
+            calendar.invoke_new_event("".into(), -1);
+            calendar.invoke_edit_field("title".into(), "Lunch".into());
+            calendar.invoke_save_event();
+        }
+        26 => {
+            calendar.invoke_open_event(search_event("Lunch"));
+            calendar.invoke_delete_event();
+        }
+        28 => {
+            let side = calendar
+                .get_calendars()
+                .iter()
+                .find(|item| item.name == "Side")
+                .map(|item| item.id)
+                .unwrap_or_default();
+            calendar.invoke_delete_calendar(side);
+            calendar.invoke_confirm_action();
+        }
+        30 => calendar.invoke_toggle_trash(),
+        31 => {
+            report_calendar("trashed");
+            let _ = save(ui, dir, "x3-calendar-trash");
+            calendar.invoke_restore(in_trash(calendar.get_trash(), "Lunch"));
+        }
+        33 => {
+            report_calendar("event restored");
+            calendar.invoke_ask_purge(in_trash(calendar.get_trash(), "Side"));
+            println!(
+                "drive: asks {} {:?}",
+                calendar.get_confirm_open(),
+                calendar.get_confirm_title()
+            );
+        }
+        34 => {
+            let _ = save(ui, dir, "x4-calendar-confirm");
+            calendar.invoke_confirm_action();
+        }
+        36 => {
+            report_calendar("calendar purged");
+            calendar.invoke_toggle_trash();
+        }
+        37 => {
+            println!(
+                "drive: lunch is back: {}",
+                !search_event("Lunch").is_empty()
+            );
+            let _ = save(ui, dir, "x5-calendar-back");
+            calendar.invoke_open_event(search_event("Lunch"));
+            calendar.invoke_delete_event();
+        }
+        39 => {
+            calendar.invoke_toggle_trash();
+            report_calendar("deleted again");
+            calendar.invoke_ask_empty_trash();
+            println!("drive: asks {:?}", calendar.get_confirm_title());
+            calendar.invoke_confirm_action();
+        }
+        41 => {
+            report_calendar("emptied");
+            let _ = save(ui, dir, "x6-calendar-empty");
+            shell.set_route(Route::Tasks);
+            tasks.invoke_add_task("Last one".into());
+        }
+        43 => tasks.invoke_trash_task(task_row("Last one")),
+        45 => {
+            tasks.invoke_select_view("trash".into());
+            tasks.invoke_ask_empty_trash();
+            shell.invoke_lock();
+        }
+        47 => {
+            println!(
+                "drive: after lock: confirm open {} trash rows {}",
+                tasks.get_confirm_open(),
+                tasks.get_trash().row_count()
+            );
+            return true;
+        }
+        _ => {}
     }
     false
 }

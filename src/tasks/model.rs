@@ -5,10 +5,12 @@ use std::collections::{HashMap, HashSet};
 
 use sealbook_core::{
     default_task_list_id, normalize_due_date, normalize_tags, order_tasks, resolve_task_list_id,
-    task_agenda, task_can_move, CoreRecurrence, CoreRecurrenceFrequency, CoreTask,
-    CoreTaskAgendaItem, CoreTaskDraft, CoreTaskImport, CoreTaskList, CoreTaskOrderItem,
+    task_agenda, task_can_move, CorePayloadKind, CoreRecurrence, CoreRecurrenceFrequency, CoreTask,
+    CoreTaskAgendaItem, CoreTaskDraft, CoreTaskImport, CoreTaskList, CoreTaskOrderItem, TrashRoot,
     DEFAULT_TASK_LIST_NAME as DEFAULT_LIST_NAME,
 };
+
+use crate::app::trash_list::{self, TrashRowData};
 
 /// What the parent menu offers, so it stays a menu rather than a scroll.
 const MAX_PARENT_CHOICES: usize = 12;
@@ -26,6 +28,7 @@ pub enum TaskView {
     /// Open tasks grouped by when they are due.
     UpNext,
     Completed,
+    Trash,
     List(String),
 }
 
@@ -35,6 +38,7 @@ impl TaskView {
             Self::Open => "open".into(),
             Self::UpNext => "upnext".into(),
             Self::Completed => "completed".into(),
+            Self::Trash => "trash".into(),
             Self::List(id) => id.clone(),
         }
     }
@@ -44,6 +48,7 @@ impl TaskView {
             "open" => Self::Open,
             "upnext" => Self::UpNext,
             "completed" => Self::Completed,
+            "trash" => Self::Trash,
             id => Self::List(id.to_string()),
         }
     }
@@ -85,6 +90,26 @@ pub struct Snapshot {
     /// The viewed list can be renamed, archived or trashed.
     pub list_editable: bool,
     pub list_name: String,
+    pub trash: Vec<TrashRowData>,
+}
+
+/// The deleted tasks and lists among `roots`.
+pub fn trash_rows(
+    roots: &[TrashRoot],
+    tasks: &[&CoreTask],
+    lists: &[&CoreTaskList],
+) -> Vec<TrashRowData> {
+    trash_list::rows(roots, |root| match root.kind {
+        CorePayloadKind::Task => tasks
+            .iter()
+            .find(|task| task.id == root.id)
+            .map(|task| task.title.clone()),
+        CorePayloadKind::TaskList => lists
+            .iter()
+            .find(|list| list.id == root.id)
+            .map(|list| format!("{}  (list)", list.name)),
+        _ => None,
+    })
 }
 
 /// `YYYY-MM-DD` of a stored due value, which may carry a time.
@@ -301,6 +326,7 @@ pub fn build(
         .filter(|task| match view {
             TaskView::Open | TaskView::UpNext => !task.done && in_all(task),
             TaskView::Completed => task.done,
+            TaskView::Trash => false,
             TaskView::List(id) => task.task_list_id == *id,
         })
         .collect();
@@ -421,6 +447,7 @@ pub fn build(
         TaskView::Open => ("All tasks".to_string(), "Nothing to do".to_string()),
         TaskView::UpNext => ("Up next".to_string(), "All clear".to_string()),
         TaskView::Completed => ("Completed".to_string(), "Nothing completed yet".to_string()),
+        TaskView::Trash => ("Trash".to_string(), "The trash is empty".to_string()),
         TaskView::List(id) => (name_of(id), "No tasks in this list".to_string()),
     };
     let list_name = match view {
@@ -433,6 +460,7 @@ pub fn build(
         shown_count: rows.iter().filter(|row| !row.header).count() as i32,
         archived_lists: archived_rows(lists, hidden, &open_counts),
         list_name,
+        trash: Vec::new(),
         title,
         rows,
         lists: list_rows(lists, hidden, &open_counts),
@@ -777,6 +805,26 @@ mod tests {
         assert_eq!(snapshot.rows[0].due, "Tomorrow");
         // 1 Dec is six days out, so it is named by weekday like the web does.
         assert_eq!(snapshot.rows[1].due, "Tue");
+    }
+
+    #[test]
+    fn the_trash_lists_only_tasks_and_lists() {
+        let root = |id: &str, kind| TrashRoot {
+            id: id.into(),
+            kind,
+            trashed_at: "2026-11-24T10:00:00Z".into(),
+            days_left: None,
+            contained: 0,
+        };
+        let roots = [
+            root("w", CorePayloadKind::TaskList),
+            root("a", CorePayloadKind::Task),
+            root("a", CorePayloadKind::Note),
+        ];
+        let (milk, work) = (task("a", "Milk"), list("w", "Work"));
+        let rows = trash_rows(&roots, &[&milk], &[&work]);
+        let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, ["Work  (list)", "Milk"]);
     }
 
     #[test]
@@ -1186,6 +1234,7 @@ mod tests {
             TaskView::Open,
             TaskView::UpNext,
             TaskView::Completed,
+            TaskView::Trash,
             TaskView::List("x".into()),
         ] {
             assert_eq!(TaskView::from_key(&view.key()), view);

@@ -12,9 +12,10 @@ use sealbook_core::{
 use sealbook_vault::edits::new_id;
 use sealbook_vault::trash;
 
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 
 use super::{report, toast, with_controller, Controller, Shared, Source};
+use crate::app::trash_list;
 use crate::tasks::model::{self, TaskView};
 use crate::{AppWindow, TaskForm, TasksBridge};
 
@@ -47,7 +48,14 @@ impl Controller {
                         .find(|task| task.id == *id && !hidden.contains(&task.id))
                         .map(|task| model::detail(task, &tasks, &lists));
                 }
-                model::build(&tasks, &lists, &hidden, &self.task_view, &now_local())
+                let mut snapshot =
+                    model::build(&tasks, &lists, &hidden, &self.task_view, &now_local());
+                let roots = trash::roots(vault, jiff::Timestamp::now().as_second());
+                snapshot.trash = model::trash_rows(&roots, &tasks, &lists);
+                if self.task_view == TaskView::Trash {
+                    snapshot.shown_count = snapshot.trash.len() as i32;
+                }
+                snapshot
             }
         };
         // A task trashed or purged elsewhere closes its pane.
@@ -69,6 +77,10 @@ impl Controller {
     }
 
     pub(super) fn select_task(&mut self, id: String) {
+        // Overview and Calendar open tasks from outside, whatever view was left.
+        if self.task_view == TaskView::Trash {
+            self.task_view = TaskView::Open;
+        }
         self.selected_task = Some(id);
         self.reload_task_detail = true;
         self.refresh_tasks();
@@ -265,6 +277,9 @@ impl Controller {
 
     fn select_task_view(&mut self, key: &str) {
         self.task_view = TaskView::from_key(key);
+        if self.task_view == TaskView::Trash {
+            self.selected_task = None;
+        }
         self.refresh_tasks();
     }
 
@@ -328,6 +343,61 @@ impl Controller {
                     .collect())
             },
             report(&self.ui, "delete the task"),
+        );
+    }
+
+    fn restore_task(&self, id: String) {
+        self.write(
+            "restore task",
+            move |ctx| trash_list::restore_writes(ctx, &id),
+            report(&self.ui, "restore it"),
+        );
+    }
+
+    fn ask_purge_tasks(&mut self, ids: Vec<String>, everything: bool) {
+        if ids.is_empty() {
+            return;
+        }
+        self.task_purge = ids;
+        let Some(ui) = self.ui.upgrade() else { return };
+        let bridge = ui.global::<TasksBridge>();
+        let (title, body, confirm) = trash_list::forever_prompt(everything);
+        bridge.set_confirm_title(title.into());
+        bridge.set_confirm_body(body.into());
+        bridge.set_confirm_text(confirm.into());
+        bridge.set_confirm_open(true);
+    }
+
+    /// Everything the trash view lists now, so nothing trashed after the
+    /// question was asked is deleted with it.
+    fn ask_empty_task_trash(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let ids = ui
+            .global::<TasksBridge>()
+            .get_trash()
+            .iter()
+            .map(|row| row.id.into())
+            .collect();
+        self.ask_purge_tasks(ids, true);
+    }
+
+    fn cancel_task_confirm(&mut self) {
+        self.task_purge.clear();
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<TasksBridge>().set_confirm_open(false);
+        }
+    }
+
+    fn confirm_task_purge(&mut self) {
+        let ids = std::mem::take(&mut self.task_purge);
+        self.cancel_task_confirm();
+        if ids.is_empty() {
+            return;
+        }
+        self.write(
+            "purge tasks",
+            move |ctx| Ok(trash_list::purge_writes(ctx, &ids)),
+            report(&self.ui, "delete it"),
         );
     }
 
@@ -502,6 +572,16 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     bridge.on_archive_list(move || shared.borrow_mut().archive_task_list());
     let shared = Rc::clone(controller);
     bridge.on_trash_list(move || shared.borrow_mut().trash_task_list());
+    let shared = Rc::clone(controller);
+    bridge.on_restore(move |id| shared.borrow().restore_task(id.into()));
+    let shared = Rc::clone(controller);
+    bridge.on_ask_purge(move |id| shared.borrow_mut().ask_purge_tasks(vec![id.into()], false));
+    let shared = Rc::clone(controller);
+    bridge.on_ask_empty_trash(move || shared.borrow_mut().ask_empty_task_trash());
+    let shared = Rc::clone(controller);
+    bridge.on_confirm(move || shared.borrow_mut().confirm_task_purge());
+    let shared = Rc::clone(controller);
+    bridge.on_cancel_confirm(move || shared.borrow_mut().cancel_task_confirm());
     let shared = Rc::clone(controller);
     bridge.on_add_list(move |name| shared.borrow().add_task_list(name.into()));
 }

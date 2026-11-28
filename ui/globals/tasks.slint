@@ -1,11 +1,11 @@
-import { TaskRow, TaskListItem, TaskForm, MenuItem } from "../models.slint";
+import { TaskRow, TaskListItem, TaskForm, TrashRow, MenuItem } from "../models.slint";
 
 // What the Tasks screen shows and the actions it can take. The host owns every decision.
 export global TasksBridge {
     in property <[TaskRow]> rows;
     in property <[TaskListItem]> lists;
     in property <string> title;
-    // "open", "completed" or a list's id.
+    // "open", "upnext", "completed", "trash" or a list's id.
     in property <string> view-key: "open";
     in property <[TaskListItem]> archived-lists;
     in property <int> shown-count;
@@ -31,6 +31,20 @@ export global TasksBridge {
     // "No parent" first, then the tasks this one could go under.
     in property <[MenuItem]> parent-choices;
 
+    // The deleted tasks and lists, and how many there are.
+    in property <[TrashRow]> trash;
+    in property <int> trash-count;
+    // The confirmation asked for before anything is deleted forever.
+    in property <bool> confirm-open;
+    in property <string> confirm-title;
+    in property <string> confirm-body;
+    in property <string> confirm-text;
+
+    callback restore(string);
+    callback ask-purge(string);
+    callback ask-empty-trash();
+    callback confirm();
+    callback cancel-confirm();
     callback select-view(string);
     callback select-task(string);
     callback close-detail();

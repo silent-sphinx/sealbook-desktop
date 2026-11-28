@@ -9,3 +9,5 @@ pub mod prefs;
 pub mod shots;
 pub mod status;
 pub mod theme;
+pub mod trash_list;
+pub mod trash_sweep;

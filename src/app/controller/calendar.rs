@@ -20,6 +20,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::calendar_data::DataState;
 use super::{report, toast, Controller, Shared, Source};
+use crate::app::trash_list::{self, TrashRowData};
 use crate::calendar::bridge::{entries, hex_color, menu_items, strings};
 use crate::calendar::layout::{day_key, parse_day};
 use crate::calendar::model::{
@@ -39,12 +40,15 @@ pub(super) enum Confirm {
     Purge(String),
     Delete(String),
     BulkDelete(Vec<String>),
+    /// Delete these from the trash for good.
+    Forever(Vec<String>),
 }
 
 /// What the Calendar screen is looking at, kept on the controller.
 pub struct CalendarState {
     pub(super) prefs: CalendarPrefs,
     cursor: Option<Cursor>,
+    trash_open: bool,
     editing: Option<Editing>,
     saving: bool,
     hover: Option<Date>,
@@ -65,6 +69,7 @@ impl CalendarState {
         Self {
             prefs: data_root.map(CalendarPrefs::load).unwrap_or_default(),
             cursor: None,
+            trash_open: false,
             editing: None,
             saving: false,
             hover: None,
@@ -142,6 +147,16 @@ impl Controller {
         }
     }
 
+    fn calendar_trash(&self) -> Vec<TrashRowData> {
+        let Source::Live(vault) = &self.source else {
+            return Vec::new();
+        };
+        let events: Vec<&CoreCalendarEvent> = vault.events().collect();
+        let calendars: Vec<&CoreCalendar> = vault.calendars().collect();
+        let roots = trash::roots(vault, jiff::Timestamp::now().as_second());
+        model::trash_rows(&roots, &events, &calendars)
+    }
+
     fn tasks_enabled(&self) -> bool {
         match &self.source {
             Source::Demo(_) => false,
@@ -206,6 +221,10 @@ impl Controller {
             .is_some_and(|source| !events.iter().any(|event| event.id == source.id));
         let editable = self.vault.is_some();
         drop((events, calendars, tasks));
+        let trash = self.calendar_trash();
+        self.calendar_view.show_trash(&ui, &trash);
+        ui.global::<CalendarBridge>()
+            .set_trash_open(self.calendar.trash_open);
 
         self.calendar_view
             .show(&ui, cursor.mode.index(), &snapshot, self.dark);
@@ -314,8 +333,49 @@ impl Controller {
         self.refresh_calendar();
     }
 
+    fn toggle_calendar_trash(&mut self) {
+        self.calendar.trash_open = !self.calendar.trash_open;
+        // The search results hang over the grid the trash replaces.
+        self.calendar.query.clear();
+        self.calendar.hover = None;
+        self.with_calendar(|bridge| bridge.set_search_query("".into()));
+        self.refresh_calendar();
+    }
+
+    fn restore_from_calendar_trash(&self, id: String) {
+        self.write(
+            "restore from the calendar trash",
+            move |ctx| trash_list::restore_writes(ctx, &id),
+            report(&self.ui, "restore it"),
+        );
+    }
+
+    fn ask_calendar_purge(&mut self, ids: Vec<String>, everything: bool) {
+        if ids.is_empty() {
+            return;
+        }
+        self.calendar.confirm = Some(Confirm::Forever(ids));
+        let (title, body, action) = trash_list::forever_prompt(everything);
+        self.with_calendar(|bridge| {
+            bridge.set_confirm_title(title.into());
+            bridge.set_confirm_body(body.into());
+            bridge.set_confirm_text(action.into());
+            bridge.set_confirm_open(true);
+        });
+    }
+
+    fn ask_empty_calendar_trash(&mut self) {
+        let ids = self
+            .calendar_trash()
+            .into_iter()
+            .map(|row| row.id)
+            .collect();
+        self.ask_calendar_purge(ids, true);
+    }
+
     /// The sidebar title: this month from today, with the search cleared.
     fn calendar_home(&mut self) {
+        self.calendar.trash_open = false;
         let (today, _) = clock(&self.calendar.prefs.zone());
         self.calendar.cursor = Some(Cursor::at(today));
         self.calendar.query.clear();
@@ -326,6 +386,7 @@ impl Controller {
 
     pub(super) fn select_calendar_day(&mut self, key: &str) {
         let Some(day) = parse_day(key) else { return };
+        self.calendar.trash_open = false;
         self.calendar_cursor().select(day);
         self.refresh_calendar();
     }
@@ -439,6 +500,10 @@ impl Controller {
         };
         let fallback = model::first_active(&calendars).unwrap_or_else(default_calendar_id);
         let editing = model::open_event(event, &timezone, &fallback);
+        // Reminders open events from outside, whatever the screen was left on.
+        if std::mem::take(&mut self.calendar.trash_open) {
+            self.with_calendar(|bridge| bridge.set_trash_open(false));
+        }
         self.calendar.editing = Some(editing);
         self.show_event_dialog(true);
     }
@@ -1117,7 +1182,7 @@ impl Controller {
                 "Delete calendar",
             ),
             // The data dialog words its own prompt.
-            Confirm::BulkDelete(_) => return,
+            Confirm::BulkDelete(_) | Confirm::Forever(_) => return,
         };
         self.calendar.confirm = Some(confirm);
         self.with_calendar(|bridge| {
@@ -1140,6 +1205,11 @@ impl Controller {
         self.with_calendar(|bridge| bridge.set_confirm_open(false));
         match confirm {
             Confirm::BulkDelete(ids) => self.bulk_delete_confirmed(ids),
+            Confirm::Forever(ids) => self.write(
+                "delete from the calendar trash",
+                move |ctx| Ok(trash_list::purge_writes(ctx, &ids)),
+                report(&self.ui, "delete it"),
+            ),
             Confirm::Purge(id) => {
                 let ids: Vec<String> = {
                     let (events, _, _) = self.calendar_data();
@@ -1224,6 +1294,14 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
             });
         }};
     }
+    on!(on_toggle_trash, || |c: &mut Controller| c
+        .toggle_calendar_trash());
+    on!(on_restore, |id| |c: &mut Controller| c
+        .restore_from_calendar_trash(id.into()));
+    on!(on_ask_purge, |id| |c: &mut Controller| c
+        .ask_calendar_purge(vec![id.into()], false));
+    on!(on_ask_empty_trash, || |c: &mut Controller| c
+        .ask_empty_calendar_trash());
     on!(on_opened, || |c: &mut Controller| c.calendar_opened());
     on!(on_select_mode, |index| |c: &mut Controller| c
         .select_calendar_mode(index));

@@ -10,6 +10,8 @@ import { FormButton } from "../components/form-button.slint";
 import { PrimaryButton } from "../components/primary-button.slint";
 import { SearchField } from "../components/search-field.slint";
 import { HDivider } from "../components/divider.slint";
+import { PaneHeader } from "../components/pane-header.slint";
+import { TrashPane } from "../components/trash-pane.slint";
 import { Centred } from "../components/centred.slint";
 
 export component CalendarScreen inherits Rectangle {
@@ -38,7 +40,54 @@ export component CalendarScreen inherits Rectangle {
         main := VerticalLayout {
             horizontal-stretch: 1;
 
-            HorizontalLayout {
+            if CalendarBridge.trash-open: PaneHeader {
+                title: "Trash";
+                count: CalendarBridge.trash-count;
+
+                if !root.sidebar-open: Centred {
+                    IconButton {
+                        icon: @image-url("../../assets/icons/sidebar.svg");
+                        clicked => {
+                            root.toggle-sidebar();
+                        }
+                    }
+                }
+                // With the sidebar hidden, its Trash row is not there to leave by.
+                if !root.sidebar-open: Centred {
+                    FormButton {
+                        width: 130px;
+                        height: 32px;
+                        text: "Back to calendar";
+                        secondary: true;
+                        clicked => {
+                            CalendarBridge.toggle-trash();
+                        }
+                    }
+                }
+                if CalendarBridge.trash.length > 0: Centred {
+                    FormButton {
+                        width: 120px;
+                        height: 32px;
+                        text: "Empty trash";
+                        secondary: true;
+                        clicked => {
+                            CalendarBridge.ask-empty-trash();
+                        }
+                    }
+                }
+            }
+            if CalendarBridge.trash-open: TrashPane {
+                vertical-stretch: 1;
+                rows: CalendarBridge.trash;
+                restore(id) => {
+                    CalendarBridge.restore(id);
+                }
+                purge(id) => {
+                    CalendarBridge.ask-purge(id);
+                }
+            }
+
+            if !CalendarBridge.trash-open: HorizontalLayout {
                 height: Theme.bar-height;
                 padding-left: root.sidebar-open ? 16px : 8px;
                 padding-right: 12px;
@@ -117,15 +166,15 @@ export component CalendarScreen inherits Rectangle {
                     }
                 }
             }
-            HDivider { }
+            if !CalendarBridge.trash-open: HDivider { }
 
-            if CalendarBridge.mode == 2: CalendarMonth {
+            if !CalendarBridge.trash-open && CalendarBridge.mode == 2: CalendarMonth {
                 vertical-stretch: 1;
             }
-            if CalendarBridge.mode == 0 || CalendarBridge.mode == 1: CalendarTimeline {
+            if !CalendarBridge.trash-open && (CalendarBridge.mode == 0 || CalendarBridge.mode == 1): CalendarTimeline {
                 vertical-stretch: 1;
             }
-            if CalendarBridge.mode == 3: CalendarYear {
+            if !CalendarBridge.trash-open && CalendarBridge.mode == 3: CalendarYear {
                 vertical-stretch: 1;
             }
         }

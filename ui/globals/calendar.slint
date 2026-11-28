@@ -1,5 +1,5 @@
 import { AccentOption } from "shell.slint";
-import { BulkFields, BulkRow, CalCell, CalColumn, CalMiniMonth, CalendarItem, CalEntry, EventForm, MenuItem } from "../models.slint";
+import { BulkFields, BulkRow, CalCell, CalColumn, CalMiniMonth, CalendarItem, CalEntry, EventForm, TrashRow, MenuItem } from "../models.slint";
 
 // What the Calendar screen shows and the actions it can take. The host owns every decision.
 export global CalendarBridge {
@@ -68,6 +68,15 @@ export global CalendarBridge {
     in property <string> confirm-body;
     in property <string> confirm-text;
 
+    // The deleted events and calendars, shown in place of the grid while open.
+    in property <bool> trash-open;
+    in property <[TrashRow]> trash;
+    in property <int> trash-count;
+
+    callback toggle-trash();
+    callback restore(string);
+    callback ask-purge(string);
+    callback ask-empty-trash();
     callback opened();
     callback confirm-action();
     callback cancel-confirm();

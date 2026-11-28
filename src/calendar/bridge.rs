@@ -6,10 +6,11 @@ use super::model::{
     Block, CalendarRow, Chip, DayColumn, DayEntry, MiniMonth, MonthCell, Snapshot, TaskChip,
 };
 use crate::app::keyed_model::KeyedModel;
+use crate::app::trash_list::TrashRowData;
 use crate::display::{contrast, tone_on_surface, Rgb};
 use crate::{
     AppWindow, CalBlock, CalCell, CalChip, CalColumn, CalEntry, CalMiniCell, CalMiniMonth, CalTask,
-    CalendarBridge, CalendarItem, MenuItem,
+    CalendarBridge, CalendarItem, MenuItem, TrashRow,
 };
 
 const DARK_BACKGROUND: Rgb = Rgb(0x16, 0x16, 0x16);
@@ -205,6 +206,7 @@ pub struct CalendarView {
     favourites: KeyedModel<CalendarItem, SharedString>,
     calendars: KeyedModel<CalendarItem, SharedString>,
     archived: KeyedModel<CalendarItem, SharedString>,
+    trash: KeyedModel<TrashRow, SharedString>,
     last: Option<(Snapshot, bool)>,
 }
 
@@ -214,12 +216,14 @@ impl CalendarView {
             favourites: KeyedModel::new(|row| row.id.clone()),
             calendars: KeyedModel::new(|row| row.id.clone()),
             archived: KeyedModel::new(|row| row.id.clone()),
+            trash: KeyedModel::new(|row| row.id.clone()),
             last: None,
         };
         let bridge = ui.global::<CalendarBridge>();
         bridge.set_favourites(view.favourites.model());
         bridge.set_calendars(view.calendars.model());
         bridge.set_archived(view.archived.model());
+        bridge.set_trash(view.trash.model());
         view
     }
 
@@ -277,6 +281,12 @@ impl CalendarView {
             bridge.set_scroll_revision(bridge.get_scroll_revision() + 1);
         }
         self.last = Some((snapshot.clone(), dark));
+    }
+
+    pub fn show_trash(&mut self, ui: &AppWindow, rows: &[TrashRowData]) {
+        self.trash.apply(rows.iter().map(Into::into).collect());
+        ui.global::<CalendarBridge>()
+            .set_trash_count(rows.len() as i32);
     }
 
     /// Forgets the last snapshot, so the next show redraws everything.

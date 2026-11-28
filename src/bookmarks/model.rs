@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::app::trash_list;
 use sealbook_core::{
     ancestor_ids, bookmark_collection_tone, default_bookmark_collection_id,
     flagged_with_descendants, is_web_url, may_reparent, normalize_tags, normalize_url,
@@ -399,27 +400,12 @@ fn tag_counts<'a>(bookmarks: impl Iterator<Item = &'a CoreBookmark>) -> Vec<(Str
     tags
 }
 
-fn trash_detail(days_left: Option<i64>, contained: u32) -> String {
-    let mut parts = Vec::new();
-    match days_left {
-        Some(1) => parts.push("Deleted for good in 1 day".to_string()),
-        Some(days) => parts.push(format!("Deleted for good in {days} days")),
-        None => {}
-    }
-    match contained {
-        0 => {}
-        1 => parts.push("1 item inside".to_string()),
-        count => parts.push(format!("{count} items inside")),
-    }
-    parts.join("  \u{b7}  ")
-}
-
 fn trash_rows(inputs: &Inputs) -> Vec<TrashData> {
     inputs
         .trash
         .iter()
         .filter_map(|item| {
-            let detail = trash_detail(item.days_left, item.contained);
+            let detail = trash_list::detail(item.days_left, item.contained);
             if let Some(bookmark) = inputs.bookmarks.iter().find(|entry| entry.id == item.id) {
                 return Some(TrashData {
                     id: item.id.clone(),

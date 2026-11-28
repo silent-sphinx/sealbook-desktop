@@ -9,7 +9,8 @@ use jiff::civil::Date;
 use sealbook_core::{
     alert_retimed, default_calendar_id, order_containers, CoreCalendar, CoreCalendarDraft,
     CoreCalendarEvent, CoreCalendarEventDraft, CoreEventAlert, CoreNthWeekday, CoreOrderItem,
-    CoreRecurrence, CoreRecurrenceFrequency, DEFAULT_CALENDAR_COLOR, MAX_EVENT_ALERTS,
+    CorePayloadKind, CoreRecurrence, CoreRecurrenceFrequency, TrashRoot, DEFAULT_CALENDAR_COLOR,
+    MAX_EVENT_ALERTS,
 };
 use sealbook_vault::calendar::{event_draft, local_input_to_utc, utc_to_local_input, TaskMark};
 
@@ -17,6 +18,7 @@ use super::layout::{
     day_key, day_slots, month_days, occurrences_in, parse_day, shift_days, timed_events_for_day,
     week_days, weekday_index, weekday_labels, Placed, WeekStart,
 };
+use crate::app::trash_list::{self, TrashRowData};
 use crate::contacts::books::PALETTE;
 
 /// Event rows a month cell shows before it folds the rest into "+N more".
@@ -1215,6 +1217,25 @@ pub fn default_calendar_draft() -> CoreCalendarDraft {
     }
 }
 
+/// The deleted events and calendars among `roots`.
+pub fn trash_rows(
+    roots: &[TrashRoot],
+    events: &[&CoreCalendarEvent],
+    calendars: &[&CoreCalendar],
+) -> Vec<TrashRowData> {
+    trash_list::rows(roots, |root| match root.kind {
+        CorePayloadKind::CalendarEvent => events
+            .iter()
+            .find(|event| event.id == root.id)
+            .map(|event| event.title.clone()),
+        CorePayloadKind::Calendar => calendars
+            .iter()
+            .find(|calendar| calendar.id == root.id)
+            .map(|calendar| format!("{}  (calendar)", calendar.name)),
+        _ => None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1231,6 +1252,27 @@ mod tests {
         let mut body = json;
         body["version"] = "1.0.0".into();
         calendar_parse(id, &body.to_string())
+    }
+
+    #[test]
+    fn the_trash_lists_only_events_and_calendars() {
+        let root = |id: &str, kind| TrashRoot {
+            id: id.into(),
+            kind,
+            trashed_at: "2026-11-24T10:00:00Z".into(),
+            days_left: None,
+            contained: 0,
+        };
+        let roots = [
+            root("c", CorePayloadKind::Calendar),
+            root("e", CorePayloadKind::CalendarEvent),
+            root("e", CorePayloadKind::Task),
+        ];
+        let lunch = event("e", serde_json::json!({ "title": "Lunch" }));
+        let work = calendar("c", serde_json::json!({ "name": "Work" }));
+        let rows = trash_rows(&roots, &[&lunch], &[&work]);
+        let titles: Vec<&str> = rows.iter().map(|row| row.title.as_str()).collect();
+        assert_eq!(titles, ["Work  (calendar)", "Lunch"]);
     }
 
     /// Core files an event with no calendar under the default one.

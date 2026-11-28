@@ -1,0 +1,74 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { TrashRow } from "../models.slint";
+import { EmptyState } from "empty-state.slint";
+import { FormButton } from "form-button.slint";
+import { HDivider } from "divider.slint";
+import { Centred } from "centred.slint";
+
+// The deleted items of one screen, each with restore and delete forever.
+export component TrashPane inherits Rectangle {
+    in property <[TrashRow]> rows;
+    callback restore(string);
+    callback purge(string);
+
+    if root.rows.length == 0: EmptyState {
+        icon: @image-url("../../assets/icons/trash.svg");
+        title: "The trash is empty";
+    }
+    if root.rows.length > 0: ScrollView {
+        VerticalLayout {
+            alignment: start;
+            for item in root.rows: Rectangle {
+                height: 56px;
+                HorizontalLayout {
+                    padding-left: Theme.gutter;
+                    padding-right: Theme.gutter;
+                    spacing: 10px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 3px;
+                        Text {
+                            text: item.title;
+                            color: Theme.text;
+                            font-size: Theme.text-sm;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: item.detail;
+                            color: Theme.mute;
+                            font-size: Theme.text-xs;
+                            overflow: elide;
+                        }
+                    }
+                    Centred {
+                        FormButton {
+                            width: 90px;
+                            height: 30px;
+                            text: "Restore";
+                            secondary: true;
+                            clicked => {
+                                root.restore(item.id);
+                            }
+                        }
+                    }
+                    Centred {
+                        FormButton {
+                            width: 130px;
+                            height: 30px;
+                            text: "Delete forever";
+                            secondary: true;
+                            clicked => {
+                                root.purge(item.id);
+                            }
+                        }
+                    }
+                }
+                HDivider {
+                    y: parent.height - 1px;
+                }
+            }
+        }
+    }
+}

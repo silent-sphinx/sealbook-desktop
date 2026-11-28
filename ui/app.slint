@@ -53,7 +53,7 @@ export { ChoiceFilter } from "components/choice-menu.slint";
 export { NotesBridge, NotesDialog } from "globals/notes.slint";
 export { CalendarBridge } from "globals/calendar.slint";
 export { OverviewBridge } from "globals/overview.slint";
-export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData, TaskRow, TaskListItem, TaskForm, MenuItem, BookmarkRow, BookmarkCollectionItem, BookmarkForm, CalChip, CalTask, CalCell, CalBlock, CalColumn, CalMiniCell, CalMiniMonth, CalendarItem, CalEntry, EventForm, BulkFields, BulkRow, NoteRow, NotebookItem, NoteTrashRow, NoteCrumb, NoteBlockKind, NoteCell, NoteBlock, NoteTableAction, OverviewStat, OverviewEvent, OverviewDay, OverviewTask, OverviewTaskGroup, OverviewDate, OverviewRecent } from "models.slint";
+export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData, TaskRow, TaskListItem, TaskForm, MenuItem, BookmarkRow, BookmarkCollectionItem, BookmarkForm, CalChip, CalTask, CalCell, CalBlock, CalColumn, CalMiniCell, CalMiniMonth, CalendarItem, CalEntry, EventForm, BulkFields, BulkRow, NoteRow, NotebookItem, NoteTrashRow, TrashRow, NoteCrumb, NoteBlockKind, NoteCell, NoteBlock, NoteTableAction, OverviewStat, OverviewEvent, OverviewDay, OverviewTask, OverviewTaskGroup, OverviewDate, OverviewRecent } from "models.slint";
 
 export component AppWindow inherits Window {
     in property <string> account-initial;
@@ -340,6 +340,21 @@ export component AppWindow inherits Window {
         }
         dismiss => {
             BookmarksBridge.cancel-confirm();
+        }
+    }
+
+    if AuthBridge.step == AuthStep.main && TasksBridge.confirm-open: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: TasksBridge.confirm-title;
+        body: TasksBridge.confirm-body;
+        confirm-text: TasksBridge.confirm-text;
+        danger: true;
+        confirm => {
+            TasksBridge.confirm();
+        }
+        dismiss => {
+            TasksBridge.cancel-confirm();
         }
     }
 
