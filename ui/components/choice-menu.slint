@@ -1,0 +1,357 @@
+import { Theme } from "../theme.slint";
+import { Choice } from "../models.slint";
+import { Icon } from "icon.slint";
+
+// Searching is text work Slint cannot do, so the host narrows the list.
+export global ChoiceFilter {
+    pure callback filter([Choice], string) -> [Choice];
+    // Whether some choice is already called this.
+    pure callback has([Choice], string) -> bool;
+}
+
+// A name typed into the menu: the search above the list, or the field below it.
+component MenuInput inherits Rectangle {
+    in property <string> placeholder;
+    in property <image> icon;
+    out property <bool> focused: input.has-focus;
+    in-out property <string> text <=> input.text;
+    callback edited();
+    callback accepted();
+    // True when the key was used to move through the list.
+    callback navigate(string) -> bool;
+
+    public function focus-input() {
+        input.focus();
+    }
+
+    height: 32px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent-dim : Theme.line;
+    background: Theme.bg;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+        Icon {
+            source: root.icon;
+            size: 14px;
+        }
+        Rectangle {
+            Text {
+                width: 100%;
+                height: 100%;
+                visible: input.text == "";
+                text: root.placeholder;
+                color: Theme.faint;
+                font-size: Theme.text-sm;
+                vertical-alignment: center;
+            }
+            FocusScope {
+                capture-key-pressed(event) => {
+                    return root.navigate(event.text) ? EventResult.accept : EventResult.reject;
+                }
+                input := TextInput {
+                    width: 100%;
+                    height: 100%;
+                    color: Theme.text;
+                    font-size: Theme.text-sm;
+                    vertical-alignment: center;
+                    single-line: true;
+                    selection-background-color: Theme.accent-soft;
+                    selection-foreground-color: Theme.text;
+                    edited => {
+                        root.edited();
+                    }
+                    accepted => {
+                        root.accepted();
+                    }
+                }
+            }
+        }
+    }
+}
+
+component MenuBody inherits Rectangle {
+    in property <string> heading;
+    in property <[Choice]> items;
+    // The footer field for making a new entry, or "" for none.
+    in property <string> create-label;
+    in property <string> create-verb: "Create";
+    in property <string> clear-label;
+    // The search box shows for a long list, or always when asked.
+    in property <bool> always-search;
+    // False leaves the footer field out, where the search box already takes a new name.
+    in property <bool> footer-field: true;
+    callback chosen(string);
+    callback create(string);
+    callback cleared();
+    callback dismiss();
+
+    property <bool> searchable: root.always-search || root.items.length > 8;
+    property <string> typed;
+    property <[Choice]> shown: ChoiceFilter.filter(root.items, root.typed);
+    property <bool> offers-create: root.create-label != "" && root.typed != "" && !ChoiceFilter.has(root.items, root.typed);
+    property <int> highlight: -1;
+    property <length> row-height: 30px;
+
+    function make(name: string) {
+        root.create(name);
+        root.dismiss();
+    }
+    function take(index: int) {
+        if index >= 0 && index < root.shown.length {
+            root.chosen(root.shown[index].key);
+            root.dismiss();
+        }
+    }
+    function accept-search() {
+        if root.highlight >= 0 {
+            root.take(root.highlight);
+        } else if root.shown.length > 0 && root.typed != "" {
+            root.take(0);
+        } else if root.offers-create {
+            root.make(root.typed);
+        }
+    }
+    function step(key: string) -> bool {
+        if key == Key.DownArrow {
+            root.highlight = min(root.highlight + 1, root.shown.length - 1);
+        } else if key == Key.UpArrow {
+            root.highlight = max(root.highlight - 1, 0);
+        } else if key == Key.Home {
+            root.highlight = 0;
+        } else if key == Key.End {
+            root.highlight = root.shown.length - 1;
+        } else if key == Key.Escape {
+            root.dismiss();
+        } else {
+            return false;
+        }
+        list.content-y = clamp(list.content-y, -root.highlight * root.row-height, list.height - (root.highlight + 1) * root.row-height);
+        return true;
+    }
+
+    init => {
+        if root.searchable {
+            search.focus-input();
+        }
+    }
+
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.line-light;
+    background: Theme.elevated;
+
+    VerticalLayout {
+        padding: 4px;
+        spacing: 2px;
+
+        if root.heading != "": HorizontalLayout {
+            padding-left: 8px;
+            Text {
+                text: root.heading;
+                color: Theme.mute;
+                font-size: Theme.text-2xs;
+                font-weight: Theme.weight-medium;
+                height: 26px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        search := MenuInput {
+            visible: root.searchable;
+            height: root.searchable ? 32px : 0px;
+            placeholder: root.footer-field || root.create-label == "" ? "Search" : root.create-label;
+            icon: @image-url("../../assets/icons/search.svg");
+            edited => {
+                root.typed = self.text;
+                root.highlight = -1;
+                list.content-y = 0px;
+            }
+            accepted => {
+                root.accept-search();
+            }
+            navigate(key) => {
+                return root.step(key);
+            }
+        }
+
+        list := Flickable {
+            height: min(root.shown.length, 8) * root.row-height;
+            content-height: root.shown.length * root.row-height;
+
+            for choice[index] in root.shown: Rectangle {
+                y: index * root.row-height;
+                width: list.width;
+                height: root.row-height;
+                border-radius: Theme.radius-md;
+                background: row-touch.has-hover || index == root.highlight ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: choice.label;
+                accessible-action-default => {
+                    root.take(index);
+                }
+                HorizontalLayout {
+                    padding-left: 8px + (root.typed == "" ? choice.depth * 14px : 0px);
+                    padding-right: 8px;
+                    spacing: 10px;
+                    if choice.has-tone: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 10px;
+                            height: 10px;
+                            border-radius: 5px;
+                            background: choice.tone;
+                        }
+                    }
+                    Text {
+                        text: choice.label;
+                        horizontal-stretch: 1;
+                        color: Theme.text;
+                        font-size: Theme.text-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if choice.detail != "": Text {
+                        text: choice.detail;
+                        color: Theme.faint;
+                        font-size: Theme.text-2xs;
+                        vertical-alignment: center;
+                    }
+                    if choice.current: VerticalLayout {
+                        alignment: center;
+                        Icon {
+                            source: @image-url("../../assets/icons/check.svg");
+                            size: 14px;
+                            tint: Theme.accent;
+                        }
+                    }
+                }
+                row-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.take(index);
+                    }
+                }
+            }
+        }
+
+        if root.shown.length == 0 && !root.offers-create && root.typed != "": Text {
+            height: root.row-height;
+            text: "No matches";
+            color: Theme.faint;
+            font-size: Theme.text-sm;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        if root.offers-create: Rectangle {
+            height: root.row-height;
+            border-radius: Theme.radius-md;
+            background: offer-touch.has-hover ? Theme.hover : transparent;
+            Text {
+                x: 8px;
+                width: parent.width - 16px;
+                text: root.create-verb + " \"" + root.typed + "\"";
+                color: Theme.accent;
+                font-size: Theme.text-sm;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            offer-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.make(root.typed);
+                }
+            }
+        }
+
+        if root.footer-field && root.create-label != "" && !root.offers-create: MenuInput {
+            placeholder: root.create-label;
+            icon: @image-url("../../assets/icons/plus.svg");
+            accepted => {
+                if self.text != "" {
+                    root.make(self.text);
+                }
+            }
+            navigate(key) => {
+                if key == Key.Escape {
+                    root.dismiss();
+                    return true;
+                }
+                return false;
+            }
+        }
+        if root.clear-label != "": Rectangle {
+            height: root.row-height;
+            border-radius: Theme.radius-md;
+            background: clear-touch.has-hover ? Theme.hover : transparent;
+            Text {
+                x: 8px;
+                text: root.clear-label;
+                color: Theme.mute;
+                font-size: Theme.text-sm;
+                vertical-alignment: center;
+            }
+            clear-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.cleared();
+                    root.dismiss();
+                }
+            }
+        }
+    }
+}
+
+// A searchable popup list opened by `open()` just below this element, which a click outside closes.
+// It stays open while something is typed in it.
+export component ChoiceMenu inherits Rectangle {
+    in property <string> heading;
+    in property <[Choice]> items;
+    in property <string> create-label;
+    in property <string> create-verb: "Create";
+    in property <string> clear-label;
+    in property <bool> always-search;
+    in property <bool> footer-field: true;
+    // Lines the menu up with this element's right edge, for a button near the window's edge.
+    in property <bool> align-right;
+    in property <length> menu-width: 240px;
+    callback chosen(string);
+    callback create(string);
+    callback cleared();
+
+    public function open() {
+        popup.show();
+    }
+
+    popup := PopupWindow {
+        x: root.align-right ? root.width - root.menu-width : 0px;
+        y: root.height + 4px;
+        width: root.menu-width;
+        close-policy: close-on-click-outside;
+
+        MenuBody {
+            heading: root.heading;
+            items: root.items;
+            create-label: root.create-label;
+            create-verb: root.create-verb;
+            clear-label: root.clear-label;
+            always-search: root.always-search;
+            footer-field: root.footer-field;
+            chosen(key) => {
+                root.chosen(key);
+            }
+            create(name) => {
+                root.create(name);
+            }
+            cleared => {
+                root.cleared();
+            }
+            dismiss => {
+                popup.close();
+            }
+        }
+    }
+}

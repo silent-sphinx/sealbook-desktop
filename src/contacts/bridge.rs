@@ -22,9 +22,9 @@ use super::network::{self, Frame, Graph};
 use crate::app::keyed_model::{sync_rows, KeyedModel};
 use crate::display::{avatar_colours, tone_on_surface, Rgb};
 use crate::{
-    AddressBookItem, AddressRow, AppWindow, AttachmentRow, AvatarData, ChannelRow, ContactDetail,
-    ContactRow, ContactsBridge, CustomRow, DateRow, EventRow, LinkedPerson, MenuItem,
-    NetworkLegend, NetworkNode, NetworkPath, PetRow, RelationshipRow, SocialRow, WorkRow,
+    AddressBookItem, AddressRow, AppWindow, AttachmentRow, AvatarData, ChannelRow, Choice,
+    ContactDetail, ContactRow, ContactsBridge, CustomRow, DateRow, EventRow, LinkedPerson,
+    MenuItem, NetworkLegend, NetworkNode, NetworkPath, PetRow, RelationshipRow, SocialRow, WorkRow,
 };
 
 /// `#rrggbb`, which is how a tone is stored. Anything else is a neutral grey, so
@@ -442,6 +442,22 @@ impl ContactsView {
                 .map(|row| MenuItem {
                     label: row.name.as_str().into(),
                     danger: false,
+                })
+                .collect::<Vec<_>>(),
+        )));
+        bridge.set_move_choices(ModelRc::new(VecModel::from(
+            snapshot
+                .books
+                .iter()
+                .map(|row| {
+                    let item = book(row, dark);
+                    Choice {
+                        key: item.id,
+                        label: item.name,
+                        tone: item.tone,
+                        has_tone: true,
+                        ..Default::default()
+                    }
                 })
                 .collect::<Vec<_>>(),
         )));

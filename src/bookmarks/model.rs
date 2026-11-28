@@ -4,36 +4,61 @@
 use std::collections::{HashMap, HashSet};
 
 use sealbook_core::{
-    bookmark_collection_name_by_id, default_bookmark_collection_id, is_web_url, normalize_tags,
-    normalize_url, order_bookmarks, order_containers, resolve_collection_id, CoreBookmark,
-    CoreBookmarkCollection, CoreBookmarkDraft, CoreBookmarkOrderItem, CoreBookmarkSort,
-    CoreOrderItem, BOOKMARK_URL_SCHEME, DEFAULT_BOOKMARK_COLLECTION_NAME,
+    ancestor_ids, bookmark_collection_tone, default_bookmark_collection_id,
+    flagged_with_descendants, is_web_url, may_reparent, normalize_tags, normalize_url,
+    order_bookmarks, order_containers, resolve_collection_id, resolved_parents, subtree_ids,
+    CoreBookmark, CoreBookmarkCollection, CoreBookmarkDraft, CoreBookmarkOrderItem,
+    CoreBookmarkSort, CoreOrderItem, BOOKMARK_URL_SCHEME, DEFAULT_BOOKMARK_COLLECTION_NAME,
 };
 
-/// The sorts the menu offers, in menu order.
-pub const SORTS: [(CoreBookmarkSort, &str); 6] = [
-    (CoreBookmarkSort::Updated, "Recently edited"),
-    (CoreBookmarkSort::AddedNewest, "Newest added"),
-    (CoreBookmarkSort::AddedOldest, "Oldest added"),
-    (CoreBookmarkSort::TitleAsc, "Title A to Z"),
-    (CoreBookmarkSort::TitleDesc, "Title Z to A"),
-    (CoreBookmarkSort::Site, "Site"),
+/// The sorts the menu offers, in menu order, with the key each is saved under.
+pub const SORTS: [(CoreBookmarkSort, &str, &str); 6] = [
+    (CoreBookmarkSort::Updated, "updated", "Recently updated"),
+    (
+        CoreBookmarkSort::AddedNewest,
+        "added-newest",
+        "Newest added",
+    ),
+    (
+        CoreBookmarkSort::AddedOldest,
+        "added-oldest",
+        "Oldest added",
+    ),
+    (CoreBookmarkSort::TitleAsc, "title-asc", "Title A to Z"),
+    (CoreBookmarkSort::TitleDesc, "title-desc", "Title Z to A"),
+    (CoreBookmarkSort::Site, "site", "Site A to Z"),
 ];
 
-/// Most tags the tag menu lists, so it stays a menu rather than a scroll.
-const MAX_TAG_CHOICES: usize = 12;
+pub fn sort_key(sort: CoreBookmarkSort) -> &'static str {
+    SORTS
+        .iter()
+        .find(|(each, _, _)| *each == sort)
+        .map_or("updated", |(_, key, _)| key)
+}
+
+pub fn sort_from_key(key: &str) -> CoreBookmarkSort {
+    SORTS
+        .iter()
+        .find(|(_, each, _)| *each == key)
+        .map_or(CoreBookmarkSort::Updated, |(sort, _, _)| *sort)
+}
+
+/// Most suggestions the tag field offers at once.
+const MAX_TAG_SUGGESTIONS: usize = 6;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum BookmarkView {
     #[default]
     All,
     Collection(String),
+    Trash,
 }
 
 impl BookmarkView {
     pub fn key(&self) -> String {
         match self {
             Self::All => "all".into(),
+            Self::Trash => "trash".into(),
             Self::Collection(id) => id.clone(),
         }
     }
@@ -41,18 +66,31 @@ impl BookmarkView {
     pub fn from_key(key: &str) -> Self {
         match key {
             "all" => Self::All,
+            "trash" => Self::Trash,
             id => Self::Collection(id.to_string()),
         }
     }
+}
+
+/// Where a search looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum SearchScope {
+    /// The viewed collection, or what "All bookmarks" lists.
+    #[default]
+    Collection,
+    /// Everything not archived or kept out of "All bookmarks".
+    All,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RowData {
     pub id: String,
     pub title: String,
-    pub host: String,
-    pub tags: String,
-    pub collection_name: String,
+    /// The host, then the tags.
+    pub detail: String,
+    pub collection_id: String,
+    pub tone: String,
+    pub openable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,7 +99,28 @@ pub struct CollectionData {
     pub name: String,
     pub count: i32,
     pub depth: i32,
-    pub hidden_from_all: bool,
+    pub tone: String,
+    /// Marked "Hide from overview" itself.
+    pub hidden: bool,
+    /// Hidden itself, or under a collection that is.
+    pub dimmed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrashData {
+    pub id: String,
+    pub title: String,
+    pub detail: String,
+    pub is_collection: bool,
+}
+
+/// A thing in the trash, as the vault reports it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrashItem {
+    pub id: String,
+    pub days_left: Option<i64>,
+    /// How many items went into the trash with it, itself not counted.
+    pub contained: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -70,15 +129,78 @@ pub struct Snapshot {
     pub rows: Vec<RowData>,
     pub collections: Vec<CollectionData>,
     pub archived_collections: Vec<CollectionData>,
+    /// The top-level collections, shown above the list on an unsearched "All bookmarks".
+    pub cards: Vec<CollectionData>,
     pub all_count: i32,
-    /// Tags the tag menu offers, most used first.
-    pub tags: Vec<String>,
+    /// Every tag on a bookmark that is not archived, with how many carry it.
+    pub tags: Vec<(String, i32)>,
+    pub trash: Vec<TrashData>,
+    pub trash_count: i32,
     pub empty_text: String,
-    /// The viewed collection can be renamed, archived, hidden or trashed.
-    pub editable: bool,
-    pub collection_name: String,
     pub collection_archived: bool,
-    pub collection_hidden: bool,
+}
+
+pub struct Inputs<'a> {
+    pub bookmarks: &'a [&'a CoreBookmark],
+    pub collections: &'a [&'a CoreBookmarkCollection],
+    /// Ids the trash hides, whether trashed themselves or inside something trashed.
+    pub hidden: &'a HashSet<String>,
+    pub trash: &'a [TrashItem],
+    pub view: &'a BookmarkView,
+    pub query: &'a str,
+    pub scope: SearchScope,
+    pub tag: Option<&'a str>,
+    pub sort: CoreBookmarkSort,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CollectionAction {
+    AddSub,
+    Rename,
+    Colour,
+    ToggleHidden,
+    Archive,
+    Restore,
+    Delete,
+}
+
+/// A collection's right-click menu. The default collection can be neither
+/// archived nor deleted, only a top-level one carries a colour, and an archived
+/// one can only come back or go.
+pub fn collection_actions(
+    collection: Option<&CoreBookmarkCollection>,
+    id: &str,
+    archived: bool,
+) -> Vec<(CollectionAction, &'static str)> {
+    use CollectionAction as Action;
+    if archived {
+        return vec![
+            (Action::Restore, "Restore collection"),
+            (Action::Delete, "Delete collection"),
+        ];
+    }
+    let default = id == default_bookmark_collection_id();
+    let mut actions = vec![
+        (Action::AddSub, "Add subcollection"),
+        (Action::Rename, "Rename collection"),
+    ];
+    if collection.is_none_or(|entry| entry.parent_id.is_none()) {
+        actions.push((Action::Colour, "Change colour"));
+    }
+    let hidden = collection.is_some_and(|entry| entry.hide_from_all);
+    actions.push((
+        Action::ToggleHidden,
+        if hidden {
+            "Show in overview"
+        } else {
+            "Hide from overview"
+        },
+    ));
+    if !default {
+        actions.push((Action::Archive, "Archive collection"));
+        actions.push((Action::Delete, "Delete collection"));
+    }
+    actions
 }
 
 /// The host of an address, without `www.`, for a row's second line.
@@ -113,215 +235,312 @@ pub fn matches(bookmark: &CoreBookmark, query: &str) -> bool {
         || bookmark.notes.to_lowercase().contains(&needle)
 }
 
-/// Collections that are archived, or sit under one that is.
-fn away_ids(collections: &[&CoreBookmarkCollection]) -> HashSet<String> {
-    let by_id: HashMap<&str, &CoreBookmarkCollection> = collections
+fn pairs(collections: &[&CoreBookmarkCollection]) -> Vec<(String, Option<String>)> {
+    collections
         .iter()
-        .map(|entry| (entry.id.as_str(), *entry))
-        .collect();
-    let mut away = HashSet::new();
-    for collection in collections {
-        let mut cursor = Some(*collection);
-        let mut steps = 0;
-        while let Some(current) = cursor {
-            if current.archived {
-                away.insert(collection.id.clone());
-                break;
-            }
-            steps += 1;
-            if steps > collections.len() {
-                break;
-            }
-            cursor = current
-                .parent_id
-                .as_deref()
-                .and_then(|parent| by_id.get(parent).copied());
-        }
-    }
-    away
+        .map(|entry| (entry.id.clone(), entry.parent_id.clone()))
+        .collect()
 }
 
-/// Collections kept out of "All bookmarks": marked, or under one that is.
-fn kept_out_of_all(collections: &[&CoreBookmarkCollection]) -> HashSet<String> {
-    let by_id: HashMap<&str, &CoreBookmarkCollection> = collections
-        .iter()
-        .map(|entry| (entry.id.as_str(), *entry))
-        .collect();
-    let mut hidden = HashSet::new();
-    for collection in collections {
-        let mut cursor = Some(*collection);
-        let mut steps = 0;
-        while let Some(current) = cursor {
-            if current.hide_from_all {
-                hidden.insert(collection.id.clone());
-                break;
-            }
-            steps += 1;
-            if steps > collections.len() {
-                break;
-            }
-            cursor = current
-                .parent_id
-                .as_deref()
-                .and_then(|parent| by_id.get(parent).copied());
-        }
-    }
-    hidden
-}
-
-struct Stored<'a> {
-    collection: &'a CoreBookmarkCollection,
-}
-
-/// The sidebar's collections, default first then by name, children after their parent.
-fn collection_rows(
+/// The collections flagged by `flag`, and everything nested under one.
+fn flagged(
     collections: &[&CoreBookmarkCollection],
-    away: &HashSet<String>,
-    hidden_from_all: &HashSet<String>,
-    counts: &HashMap<String, i32>,
-) -> Vec<CollectionData> {
-    let default_id = default_bookmark_collection_id();
-    let shown: Vec<Stored> = collections
+    flag: impl Fn(&CoreBookmarkCollection) -> bool,
+) -> HashSet<String> {
+    let items: Vec<_> = collections
         .iter()
-        .filter(|entry| !away.contains(&entry.id))
-        .map(|collection| Stored { collection })
+        .map(|entry| (entry.id.clone(), entry.parent_id.clone(), flag(entry)))
         .collect();
-    let order = order_containers(
-        &default_id,
-        &shown
-            .iter()
-            .map(|entry| CoreOrderItem {
-                id: entry.collection.id.clone(),
-                name: entry.collection.name.clone(),
-                pinned: false,
-                stamp: String::new(),
-            })
-            .collect::<Vec<_>>(),
-    );
-    let by_id: HashMap<&str, &Stored> = shown
+    flagged_with_descendants(&items)
+}
+
+/// Every collection in tree order, the default first then by name, as (id, depth).
+pub fn tree_order(collections: &[&CoreBookmarkCollection]) -> Vec<(String, i32)> {
+    let items: Vec<CoreOrderItem> = collections
         .iter()
-        .map(|entry| (entry.collection.id.as_str(), entry))
+        .map(|entry| CoreOrderItem {
+            id: entry.id.clone(),
+            name: entry.name.clone(),
+            pinned: false,
+            stamp: String::new(),
+        })
         .collect();
-    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
-    let mut roots: Vec<&str> = Vec::new();
-    for id in &order {
-        let entry = by_id[id.as_str()];
-        match entry
-            .collection
-            .parent_id
-            .as_deref()
-            .filter(|parent| by_id.contains_key(parent) && *parent != id.as_str())
-        {
-            Some(parent) => children.entry(parent).or_default().push(id),
-            None => roots.push(id),
+    let parents = resolved_parents(&pairs(collections));
+    let mut children: HashMap<Option<&str>, Vec<String>> = HashMap::new();
+    for id in order_containers(&default_bookmark_collection_id(), &items) {
+        if let Some((id, parent)) = parents.get_key_value(&id) {
+            children
+                .entry(parent.as_deref())
+                .or_default()
+                .push(id.clone());
         }
     }
-    let mut rows = Vec::new();
-    let mut seen = HashSet::new();
-    let mut stack: Vec<(&str, i32)> = roots.iter().rev().map(|id| (*id, 0)).collect();
+    let mut out = Vec::new();
+    let mut stack: Vec<(String, i32)> = children
+        .get(&None)
+        .into_iter()
+        .flatten()
+        .rev()
+        .map(|id| (id.clone(), 0))
+        .collect();
     while let Some((id, depth)) = stack.pop() {
-        if !seen.insert(id) {
-            continue;
+        for child in children.get(&Some(id.as_str())).into_iter().flatten().rev() {
+            stack.push((child.clone(), depth + 1));
         }
-        let entry = by_id[id];
-        rows.push(CollectionData {
-            id: id.to_string(),
-            name: entry.collection.name.clone(),
-            count: counts.get(id).copied().unwrap_or(0),
-            depth,
-            hidden_from_all: hidden_from_all.contains(id),
-        });
-        for child in children.get(id).into_iter().flatten().rev() {
-            stack.push((child, depth + 1));
-        }
+        out.push((id, depth));
     }
-    rows
+    out
 }
 
-pub fn build(
-    bookmarks: &[&CoreBookmark],
+fn name_in(collections: &[&CoreBookmarkCollection], id: &str) -> String {
+    collections.iter().find(|entry| entry.id == id).map_or_else(
+        || DEFAULT_BOOKMARK_COLLECTION_NAME.to_string(),
+        |entry| entry.name.clone(),
+    )
+}
+
+/// A place a bookmark can be filed: a collection that is not archived.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Target {
+    pub id: String,
+    pub name: String,
+    pub depth: i32,
+    pub tone: String,
+}
+
+/// The live collections in tree order, with the default one, which every account has.
+pub fn targets(collections: &[&CoreBookmarkCollection], hidden: &HashSet<String>) -> Vec<Target> {
+    let live: Vec<&CoreBookmarkCollection> = collections
+        .iter()
+        .copied()
+        .filter(|entry| !hidden.contains(&entry.id))
+        .collect();
+    let owned = owned(&live);
+    let away = flagged(&live, |entry| entry.archived);
+    let mut out: Vec<Target> = tree_order(&live)
+        .into_iter()
+        .filter(|(id, _)| !away.contains(id))
+        .map(|(id, depth)| Target {
+            name: name_in(&live, &id),
+            tone: bookmark_collection_tone(&owned, &id),
+            id,
+            depth,
+        })
+        .collect();
+    let default = default_bookmark_collection_id();
+    if !live.iter().any(|entry| entry.id == default) {
+        out.insert(
+            0,
+            Target {
+                name: DEFAULT_BOOKMARK_COLLECTION_NAME.to_string(),
+                tone: bookmark_collection_tone(&owned, &default),
+                id: default,
+                depth: 0,
+            },
+        );
+    }
+    out
+}
+
+fn owned(collections: &[&CoreBookmarkCollection]) -> Vec<CoreBookmarkCollection> {
+    collections.iter().map(|entry| (*entry).clone()).collect()
+}
+
+/// Whether a collection may be moved under another, `None` being the top level.
+/// The default collection stays at the top level: it is where a bookmark with no
+/// collection is filed, and burying it would hide that.
+pub fn can_move_collection(
     collections: &[&CoreBookmarkCollection],
-    trashed: &HashSet<String>,
+    id: &str,
+    parent: Option<&str>,
+) -> bool {
+    if id == default_bookmark_collection_id() {
+        return parent.is_none();
+    }
+    may_reparent(&pairs(collections), id, parent)
+}
+
+/// Where the view goes when collection `id` leaves: to its parent, or to "All".
+pub fn view_after_leaving(
+    collections: &[&CoreBookmarkCollection],
     view: &BookmarkView,
-    query: &str,
-    tag: Option<&str>,
-    sort: CoreBookmarkSort,
-) -> Snapshot {
-    let default_id = default_bookmark_collection_id();
-    let live_collections: Vec<&CoreBookmarkCollection> = collections
+    id: &str,
+) -> BookmarkView {
+    let BookmarkView::Collection(viewed) = view else {
+        return view.clone();
+    };
+    if !subtree_ids(&pairs(collections), id).contains(viewed) {
+        return view.clone();
+    }
+    ancestor_ids(&pairs(collections), id)
+        .first()
+        .map_or(BookmarkView::All, |parent| {
+            BookmarkView::Collection(parent.clone())
+        })
+}
+
+/// Every tag in use with its count, most used first. The first spelling seen is
+/// the one kept.
+fn tag_counts<'a>(bookmarks: impl Iterator<Item = &'a CoreBookmark>) -> Vec<(String, i32)> {
+    let mut counts: HashMap<String, (String, i32)> = HashMap::new();
+    for bookmark in bookmarks {
+        for tag in &bookmark.tags {
+            counts
+                .entry(tag.to_lowercase())
+                .or_insert_with(|| (tag.clone(), 0))
+                .1 += 1;
+        }
+    }
+    let mut tags: Vec<(String, i32)> = counts.into_values().collect();
+    tags.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+    });
+    tags
+}
+
+fn trash_detail(days_left: Option<i64>, contained: u32) -> String {
+    let mut parts = Vec::new();
+    match days_left {
+        Some(1) => parts.push("Deleted for good in 1 day".to_string()),
+        Some(days) => parts.push(format!("Deleted for good in {days} days")),
+        None => {}
+    }
+    match contained {
+        0 => {}
+        1 => parts.push("1 item inside".to_string()),
+        count => parts.push(format!("{count} items inside")),
+    }
+    parts.join("  \u{b7}  ")
+}
+
+fn trash_rows(inputs: &Inputs) -> Vec<TrashData> {
+    inputs
+        .trash
+        .iter()
+        .filter_map(|item| {
+            let detail = trash_detail(item.days_left, item.contained);
+            if let Some(bookmark) = inputs.bookmarks.iter().find(|entry| entry.id == item.id) {
+                return Some(TrashData {
+                    id: item.id.clone(),
+                    title: bookmark.title.clone(),
+                    detail,
+                    is_collection: false,
+                });
+            }
+            let collection = inputs
+                .collections
+                .iter()
+                .find(|entry| entry.id == item.id)?;
+            Some(TrashData {
+                id: item.id.clone(),
+                title: collection.name.clone(),
+                detail,
+                is_collection: true,
+            })
+        })
+        .collect()
+}
+
+pub fn build(inputs: &Inputs) -> Snapshot {
+    let default = default_bookmark_collection_id();
+    let collections: Vec<&CoreBookmarkCollection> = inputs
+        .collections
         .iter()
         .copied()
-        .filter(|collection| !trashed.contains(&collection.id))
+        .filter(|entry| !inputs.hidden.contains(&entry.id))
         .collect();
-    let live: Vec<&CoreBookmark> = bookmarks
+    let live: Vec<&CoreBookmark> = inputs
+        .bookmarks
         .iter()
         .copied()
-        .filter(|bookmark| !trashed.contains(&bookmark.id))
+        .filter(|entry| !inputs.hidden.contains(&entry.id))
         .collect();
-    let away = away_ids(&live_collections);
-    let hidden_from_all = kept_out_of_all(&live_collections);
+    let owned = owned(&collections);
+    let away = flagged(&collections, |entry| entry.archived);
+    let left_out = flagged(&collections, |entry| entry.hide_from_all);
     let home =
         |bookmark: &CoreBookmark| resolve_collection_id(Some(bookmark.collection_id.clone()));
+    let in_all = |id: &str| !away.contains(id) && !left_out.contains(id);
 
     let mut counts: HashMap<String, i32> = HashMap::new();
-    let mut all_count = 0;
     for bookmark in &live {
-        let id = home(bookmark);
-        *counts.entry(id.clone()).or_default() += 1;
-        if !away.contains(&id) && !hidden_from_all.contains(&id) {
-            all_count += 1;
-        }
+        *counts.entry(home(bookmark)).or_default() += 1;
     }
+    let data = |id: &str, depth: i32| {
+        let hidden = collections
+            .iter()
+            .any(|entry| entry.id == id && entry.hide_from_all);
+        CollectionData {
+            id: id.to_string(),
+            name: name_in(&collections, id),
+            count: counts.get(id).copied().unwrap_or(0),
+            depth,
+            tone: bookmark_collection_tone(&owned, id),
+            hidden,
+            dimmed: left_out.contains(id),
+        }
+    };
 
-    let searching = !query.trim().is_empty();
-    let scoped: Vec<&CoreBookmark> = live
+    let ordered = tree_order(&collections);
+    let parents = resolved_parents(&pairs(&collections));
+    // The viewed collection and its ancestors, whose children the sidebar lists.
+    let open: HashSet<String> = match inputs.view {
+        BookmarkView::Collection(id) => ancestor_ids(&pairs(&collections), id)
+            .into_iter()
+            .chain([id.clone()])
+            .collect(),
+        BookmarkView::All | BookmarkView::Trash => HashSet::new(),
+    };
+    let mut sidebar: Vec<CollectionData> = ordered
+        .iter()
+        .filter(|(id, depth)| {
+            let revealed = *depth == 0
+                || matches!(parents.get(id), Some(Some(parent)) if open.contains(parent));
+            revealed && !away.contains(id)
+        })
+        .map(|(id, depth)| data(id, *depth))
+        .collect();
+    // The default collection exists for every account, written or not.
+    if !collections.iter().any(|entry| entry.id == default) {
+        sidebar.insert(0, data(&default, 0));
+    }
+    // Only the topmost archived collections are listed.
+    let archived_rows: Vec<CollectionData> = ordered
+        .iter()
+        .filter(|(id, _)| {
+            collections
+                .iter()
+                .any(|entry| entry.id == *id && entry.archived)
+                && !matches!(parents.get(id), Some(Some(parent)) if away.contains(parent))
+        })
+        .map(|(id, _)| data(id, 0))
+        .collect();
+
+    let searching = !inputs.query.trim().is_empty();
+    let everywhere = searching && inputs.scope == SearchScope::All;
+    let wanted_tag = inputs.tag.map(str::to_lowercase);
+    let shown: Vec<&CoreBookmark> = live
         .iter()
         .copied()
         .filter(|bookmark| {
             let id = home(bookmark);
-            match view {
-                BookmarkView::All => !away.contains(&id) && !hidden_from_all.contains(&id),
+            match inputs.view {
+                BookmarkView::Trash => false,
+                _ if everywhere => in_all(&id),
+                BookmarkView::All => in_all(&id),
                 BookmarkView::Collection(scope) => {
                     id == *scope && !(searching && away.contains(&id))
                 }
             }
         })
-        .collect();
-
-    // A tag found only on archived bookmarks would filter to nothing.
-    let mut tag_counts: HashMap<String, (String, i32)> = HashMap::new();
-    for bookmark in live
-        .iter()
-        .filter(|bookmark| !away.contains(&home(bookmark)))
-    {
-        for entry in &bookmark.tags {
-            let slot = tag_counts
-                .entry(entry.to_lowercase())
-                .or_insert_with(|| (entry.clone(), 0));
-            slot.1 += 1;
-        }
-    }
-    let mut tags: Vec<(String, i32)> = tag_counts.into_values().collect();
-    tags.sort_by(|a, b| {
-        b.1.cmp(&a.1)
-            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
-    });
-    let tags: Vec<String> = tags
-        .into_iter()
-        .take(MAX_TAG_CHOICES)
-        .map(|(name, _)| name)
-        .collect();
-
-    let wanted_tag = tag.map(str::to_lowercase);
-    let shown: Vec<&CoreBookmark> = scoped
-        .into_iter()
-        .filter(|bookmark| matches(bookmark, query))
+        .filter(|bookmark| matches(bookmark, inputs.query))
         .filter(|bookmark| {
             wanted_tag.as_ref().is_none_or(|wanted| {
                 bookmark
                     .tags
                     .iter()
-                    .any(|entry| entry.to_lowercase() == *wanted)
+                    .any(|tag| tag.to_lowercase() == *wanted)
             })
         })
         .collect();
@@ -337,126 +556,199 @@ pub fn build(
                 updated_at: bookmark.updated_at.clone(),
             })
             .collect::<Vec<_>>(),
-        sort,
+        inputs.sort,
     );
-    let owned: Vec<CoreBookmarkCollection> = live_collections
-        .iter()
-        .map(|entry| (*entry).clone())
-        .collect();
     let rows: Vec<RowData> = order
         .iter()
         .filter_map(|position| position.parse::<usize>().ok())
         .map(|position| {
             let bookmark = shown[position];
+            let id = home(bookmark);
+            // A bookmark naming a collection that is gone wears the default one's tone.
+            let filed = if collections.iter().any(|entry| entry.id == id) {
+                id
+            } else {
+                default.clone()
+            };
+            let mut detail = host(&bookmark.url);
+            if !bookmark.tags.is_empty() {
+                detail.push_str(&format!("  \u{b7}  {}", bookmark.tags.join(", ")));
+            }
             RowData {
                 id: bookmark.id.clone(),
                 title: bookmark.title.clone(),
-                host: host(&bookmark.url),
-                tags: bookmark.tags.join(", "),
-                collection_name: bookmark_collection_name_by_id(
-                    &owned,
-                    Some(bookmark.collection_id.clone()),
-                ),
+                detail,
+                tone: bookmark_collection_tone(&owned, &filed),
+                collection_id: filed,
+                openable: is_web_url(&bookmark.url),
             }
         })
         .collect();
 
-    let name_of = |id: &str| {
-        live_collections
+    let cards = if *inputs.view == BookmarkView::All && !searching && inputs.tag.is_none() {
+        sidebar
             .iter()
-            .find(|collection| collection.id == id)
-            .map(|collection| collection.name.clone())
-            .unwrap_or_else(|| {
-                if id == default_id {
-                    DEFAULT_BOOKMARK_COLLECTION_NAME.to_string()
-                } else {
-                    String::new()
-                }
-            })
-    };
-    let (title, collection_name, editable, archived, hidden) = match view {
-        BookmarkView::All => (
-            "All bookmarks".to_string(),
-            String::new(),
-            false,
-            false,
-            false,
-        ),
-        BookmarkView::Collection(id) => {
-            let stored = live_collections
-                .iter()
-                .find(|collection| collection.id == *id);
-            (
-                name_of(id),
-                name_of(id),
-                *id != default_id && stored.is_some(),
-                stored.is_some_and(|collection| collection.archived),
-                stored.is_some_and(|collection| collection.hide_from_all),
-            )
-        }
-    };
-    let empty_text = if searching || tag.is_some() {
-        "No bookmarks match".to_string()
+            .filter(|entry| entry.depth == 0)
+            .cloned()
+            .collect()
     } else {
-        "No bookmarks here yet".to_string()
+        Vec::new()
     };
-
-    let mut sidebar = collection_rows(&live_collections, &away, &hidden_from_all, &counts);
-    if !sidebar.iter().any(|entry| entry.id == default_id) && !away.contains(&default_id) {
-        sidebar.insert(
-            0,
-            CollectionData {
-                id: default_id.clone(),
-                name: DEFAULT_BOOKMARK_COLLECTION_NAME.to_string(),
-                count: counts.get(&default_id).copied().unwrap_or(0),
-                depth: 0,
-                hidden_from_all: false,
-            },
-        );
+    let (title, collection_archived) = match inputs.view {
+        BookmarkView::All => ("All bookmarks".to_string(), false),
+        BookmarkView::Trash => ("Trash".to_string(), false),
+        BookmarkView::Collection(id) => (name_in(&collections, id), away.contains(id)),
+    };
+    let empty_text = match inputs.view {
+        BookmarkView::Trash => "The trash is empty",
+        _ if searching || inputs.tag.is_some() => "No bookmarks match that search.",
+        _ => "No bookmarks here yet",
     }
-    let mut archived_collections: Vec<CollectionData> = live_collections
-        .iter()
-        .filter(|collection| collection.archived)
-        .map(|collection| CollectionData {
-            id: collection.id.clone(),
-            name: collection.name.clone(),
-            count: counts.get(&collection.id).copied().unwrap_or(0),
-            depth: 0,
-            hidden_from_all: false,
-        })
-        .collect();
-    archived_collections.sort_by(|a, b| {
-        a.name
-            .to_lowercase()
-            .cmp(&b.name.to_lowercase())
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    .to_string();
+    let trash = trash_rows(inputs);
 
     Snapshot {
         title,
+        all_count: live.iter().filter(|entry| in_all(&home(entry))).count() as i32,
+        // A tag found only on archived bookmarks would filter to nothing.
+        tags: tag_counts(
+            live.iter()
+                .copied()
+                .filter(|entry| !away.contains(&home(entry))),
+        ),
+        trash_count: trash.len() as i32,
+        trash: if *inputs.view == BookmarkView::Trash {
+            trash
+        } else {
+            Vec::new()
+        },
         rows,
         collections: sidebar,
-        archived_collections,
-        all_count,
-        tags,
+        archived_collections: archived_rows,
+        cards,
         empty_text,
-        editable,
-        collection_name,
-        collection_archived: archived,
-        collection_hidden: hidden,
+        collection_archived,
     }
+}
+
+/// `tags` with what was typed added, commas separating several. A tag already
+/// there in any case keeps its first spelling, and one the history knows takes
+/// the history's.
+pub fn add_tags(tags: &[String], typed: &str, history: &[String]) -> Vec<String> {
+    let mut all = tags.to_vec();
+    for part in typed.split(',') {
+        let part = part.trim();
+        let spelled = history
+            .iter()
+            .find(|known| known.to_lowercase() == part.to_lowercase())
+            .map_or(part, String::as_str);
+        all.push(spelled.to_string());
+    }
+    normalize_tags(&all)
+}
+
+/// Known tags matching what is being typed and not already added.
+pub fn suggest_tags(tags: &[String], typed: &str, history: &[String]) -> Vec<String> {
+    let needle = typed.trim().to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let have: HashSet<String> = tags.iter().map(|tag| tag.to_lowercase()).collect();
+    history
+        .iter()
+        .filter(|known| {
+            let known = known.to_lowercase();
+            known.contains(&needle) && !have.contains(&known)
+        })
+        .take(MAX_TAG_SUGGESTIONS)
+        .cloned()
+        .collect()
+}
+
+/// The draft a bulk "add tag" writes, or `None` when it would change nothing.
+pub fn with_tag_added(bookmark: &CoreBookmark, tag: &str) -> Option<CoreBookmarkDraft> {
+    let current = normalize_tags(&bookmark.tags);
+    let mut next = current.clone();
+    next.push(tag.to_string());
+    let next = normalize_tags(&next);
+    (next.len() != current.len()).then(|| CoreBookmarkDraft {
+        tags: next,
+        ..bookmark.draft()
+    })
+}
+
+/// As [`with_tag_added`], for taking a tag off, matched regardless of case.
+pub fn with_tag_removed(bookmark: &CoreBookmark, tag: &str) -> Option<CoreBookmarkDraft> {
+    let key = tag.trim().to_lowercase();
+    let next: Vec<String> = bookmark
+        .tags
+        .iter()
+        .filter(|entry| entry.to_lowercase() != key)
+        .cloned()
+        .collect();
+    (next.len() != bookmark.tags.len()).then(|| CoreBookmarkDraft {
+        tags: next,
+        ..bookmark.draft()
+    })
+}
+
+/// The draft that files a bookmark in `target`, or `None` when it is already there.
+pub fn moved_to(bookmark: &CoreBookmark, target: &str) -> Option<CoreBookmarkDraft> {
+    (resolve_collection_id(Some(bookmark.collection_id.clone())) != target).then(|| {
+        CoreBookmarkDraft {
+            collection_id: target.to_string(),
+            ..bookmark.draft()
+        }
+    })
+}
+
+/// A change made to every picked bookmark.
+#[derive(Clone, Debug, PartialEq)]
+pub enum BulkEdit {
+    AddTag(String),
+    RemoveTag(String),
+    MoveTo(String),
+}
+
+/// The drafts to write for `picked`, and how many were skipped because a newer
+/// version of Sealbook saved them.
+pub fn plan_bulk<'a>(
+    picked: impl Iterator<Item = &'a CoreBookmark>,
+    edit: &BulkEdit,
+) -> (Vec<(String, CoreBookmarkDraft)>, usize) {
+    let mut drafts = Vec::new();
+    let mut skipped = 0;
+    for bookmark in picked {
+        let draft = match edit {
+            BulkEdit::AddTag(tag) => with_tag_added(bookmark, tag),
+            BulkEdit::RemoveTag(tag) => with_tag_removed(bookmark, tag),
+            BulkEdit::MoveTo(target) => moved_to(bookmark, target),
+        };
+        match draft {
+            Some(_) if !bookmark.readable => skipped += 1,
+            Some(draft) => drafts.push((bookmark.id.clone(), draft)),
+            None => {}
+        }
+    }
+    (drafts, skipped)
+}
+
+/// The tags on any of `picked`, most used first.
+pub fn tags_on<'a>(picked: impl Iterator<Item = &'a CoreBookmark>) -> Vec<(String, i32)> {
+    tag_counts(picked)
 }
 
 /// What the detail pane shows for the selected bookmark.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DetailData {
     pub id: String,
+    /// The listed title, for the pane's heading.
+    pub heading: String,
     pub title: String,
     pub url: String,
     pub notes: String,
-    pub tags: String,
+    pub tags: Vec<String>,
     pub collection_id: String,
-    pub collection_name: String,
     /// Whether the address may be opened in the browser.
     pub openable: bool,
 }
@@ -467,28 +759,19 @@ pub struct Form {
     pub title: String,
     pub url: String,
     pub notes: String,
-    pub tags: String,
+    pub tags: Vec<String>,
     pub collection_id: String,
 }
 
-pub fn detail(bookmark: &CoreBookmark, collections: &[&CoreBookmarkCollection]) -> DetailData {
-    let owned: Vec<CoreBookmarkCollection> =
-        collections.iter().map(|entry| (*entry).clone()).collect();
+pub fn detail(bookmark: &CoreBookmark) -> DetailData {
     DetailData {
         id: bookmark.id.clone(),
-        title: if bookmark.derived_title {
-            String::new()
-        } else {
-            bookmark.title.clone()
-        },
+        heading: bookmark.title.clone(),
+        title: bookmark.draft().title,
         url: bookmark.url.clone(),
         notes: bookmark.notes.clone(),
-        tags: bookmark.tags.join(", "),
+        tags: bookmark.tags.clone(),
         collection_id: resolve_collection_id(Some(bookmark.collection_id.clone())),
-        collection_name: bookmark_collection_name_by_id(
-            &owned,
-            Some(bookmark.collection_id.clone()),
-        ),
         openable: is_web_url(&bookmark.url),
     }
 }
@@ -508,318 +791,32 @@ pub fn checked_url(url: &str) -> Result<String, String> {
 /// The bookmark as the form would save it, or the sentence to show when a field
 /// is not valid. An address left as it was is not rewritten.
 pub fn apply_form(bookmark: &CoreBookmark, form: &Form) -> Result<CoreBookmarkDraft, String> {
-    let url = if form.url.trim() == bookmark.url.trim() {
-        checked_url(&bookmark.url)?
-    } else {
-        checked_url(&form.url)?
-    };
-    let tags: Vec<String> = form.tags.split(',').map(str::to_string).collect();
+    let unchanged = form.url.trim() == bookmark.url.trim();
+    let url = checked_url(if unchanged { &bookmark.url } else { &form.url })?;
     Ok(CoreBookmarkDraft {
         url,
-        title: form.title.trim().to_string(),
-        notes: form.notes.trim_end().to_string(),
-        tags: normalize_tags(&tags),
-        collection_id: resolve_collection_id(Some(form.collection_id.clone())),
-        ..bookmark.draft()
+        ..form_draft(form, bookmark.draft())
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use sealbook_core::{bookmark_collection_parse, bookmark_parse};
+/// A bookmark about to be made from the form.
+pub fn new_draft(form: &Form) -> Result<CoreBookmarkDraft, String> {
+    Ok(CoreBookmarkDraft {
+        url: checked_url(&form.url)?,
+        ..form_draft(form, CoreBookmarkDraft::default())
+    })
+}
 
-    use super::*;
-
-    fn at(id: &str, json: serde_json::Value) -> CoreBookmark {
-        bookmark_parse(id, &json.to_string())
-    }
-
-    fn bookmark(id: &str, title: &str, url: &str) -> CoreBookmark {
-        at(id, serde_json::json!({"title": title, "url": url}))
-    }
-
-    fn collection(id: &str, name: &str) -> CoreBookmarkCollection {
-        bookmark_collection_parse(id, &serde_json::json!({"name": name}).to_string())
-    }
-
-    fn view_of(
-        bookmarks: &[CoreBookmark],
-        collections: &[CoreBookmarkCollection],
-        view: &BookmarkView,
-        query: &str,
-        tag: Option<&str>,
-    ) -> Snapshot {
-        let bookmarks: Vec<&CoreBookmark> = bookmarks.iter().collect();
-        let collections: Vec<&CoreBookmarkCollection> = collections.iter().collect();
-        build(
-            &bookmarks,
-            &collections,
-            &HashSet::new(),
-            view,
-            query,
-            tag,
-            CoreBookmarkSort::TitleAsc,
-        )
-    }
-
-    fn titles(snapshot: &Snapshot) -> Vec<&str> {
-        snapshot.rows.iter().map(|row| row.title.as_str()).collect()
-    }
-
-    #[test]
-    fn host_drops_www_port_credentials_and_path() {
-        assert_eq!(host("https://www.example.com/a?b=1"), "example.com");
-        assert_eq!(host("http://user:pw@Example.org:8080/x"), "Example.org");
-        assert_eq!(host("example.net/page"), "example.net");
-    }
-
-    #[test]
-    fn a_search_matches_title_address_tags_and_notes() {
-        let item = at(
-            "b",
-            serde_json::json!({
-                "title": "Plants", "url": "https://garden.example", "tags": ["leaf"], "notes": "Use rainwater",
-            }),
-        );
-        for hit in ["plant", "GARDEN", "lea", "rain", "  "] {
-            assert!(matches(&item, hit), "{hit}");
-        }
-        assert!(!matches(&item, "zebra"));
-    }
-
-    #[test]
-    fn all_leaves_out_hidden_and_archived_collections_and_what_is_under_them() {
-        let mut quiet = collection("q", "Quiet");
-        quiet.hide_from_all = true;
-        let mut under_quiet = collection("u", "Under");
-        under_quiet.parent_id = Some("q".into());
-        let mut shelved = collection("s", "Shelved");
-        shelved.archived = true;
-        let b = |id: &str, home: &str| {
-            at(
-                id,
-                serde_json::json!({"title": id, "url": "https://x.example", "collectionId": home}),
-            )
-        };
-        let items = [b("shown", ""), b("a", "q"), b("b", "u"), b("c", "s")];
-        let snapshot = view_of(
-            &items,
-            &[quiet, under_quiet, shelved],
-            &BookmarkView::All,
-            "",
-            None,
-        );
-        assert_eq!(titles(&snapshot), ["shown"]);
-        assert_eq!(snapshot.all_count, 1);
-        let quiet_row = snapshot
-            .collections
-            .iter()
-            .find(|entry| entry.id == "q")
-            .unwrap();
-        assert!(quiet_row.hidden_from_all);
-        assert!(snapshot
-            .collections
-            .iter()
-            .any(|entry| entry.id == "u" && entry.hidden_from_all));
-        assert!(snapshot.collections.iter().all(|entry| entry.id != "s"));
-        assert_eq!(snapshot.archived_collections.len(), 1);
-    }
-
-    #[test]
-    fn a_collection_shows_only_its_own_bookmarks_even_when_hidden() {
-        let mut quiet = collection("q", "Quiet");
-        quiet.hide_from_all = true;
-        let items = [
-            at(
-                "a",
-                serde_json::json!({"title": "In", "url": "https://x.example", "collectionId": "q"}),
-            ),
-            bookmark("b", "Out", "https://y.example"),
-        ];
-        let snapshot = view_of(
-            &items,
-            &[quiet],
-            &BookmarkView::Collection("q".into()),
-            "",
-            None,
-        );
-        assert_eq!(titles(&snapshot), ["In"]);
-        assert!(snapshot.editable);
-        assert!(snapshot.collection_hidden);
-    }
-
-    #[test]
-    fn a_search_never_reaches_an_archived_collection() {
-        let mut shelved = collection("s", "Shelved");
-        shelved.archived = true;
-        let items = [at(
-            "a",
-            serde_json::json!({"title": "Needle", "url": "https://x.example", "collectionId": "s"}),
-        )];
-        let view = BookmarkView::Collection("s".into());
-        assert_eq!(
-            titles(&view_of(&items, &[shelved.clone()], &view, "", None)),
-            ["Needle"]
-        );
-        assert!(view_of(&items, &[shelved], &view, "needle", None)
-            .rows
-            .is_empty());
-    }
-
-    #[test]
-    fn tags_filter_and_the_menu_skips_archived_bookmarks() {
-        let mut shelved = collection("s", "Shelved");
-        shelved.archived = true;
-        let items = [
-            at(
-                "a",
-                serde_json::json!({"title": "A", "url": "https://a.example", "tags": ["Rust", "web"]}),
-            ),
-            at(
-                "b",
-                serde_json::json!({"title": "B", "url": "https://b.example", "tags": ["rust"]}),
-            ),
-            at(
-                "c",
-                serde_json::json!({"title": "C", "url": "https://c.example", "tags": ["old"], "collectionId": "s"}),
-            ),
-        ];
-        let all = view_of(&items, &[shelved.clone()], &BookmarkView::All, "", None);
-        assert_eq!(all.tags, ["Rust", "web"]);
-        let filtered = view_of(&items, &[shelved], &BookmarkView::All, "", Some("RUST"));
-        assert_eq!(titles(&filtered), ["A", "B"]);
-    }
-
-    #[test]
-    fn sorting_follows_the_chosen_order() {
-        let items = [
-            bookmark("1", "Beta", "https://zed.example"),
-            bookmark("2", "Alpha", "https://www.mid.example"),
-            bookmark("3", "Gamma", "https://aaa.example"),
-        ];
-        let sorted = |sort| {
-            let bookmarks: Vec<&CoreBookmark> = items.iter().collect();
-            let snapshot = build(
-                &bookmarks,
-                &[],
-                &HashSet::new(),
-                &BookmarkView::All,
-                "",
-                None,
-                sort,
-            );
-            snapshot
-                .rows
-                .into_iter()
-                .map(|row| row.title)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            sorted(CoreBookmarkSort::TitleAsc),
-            ["Alpha", "Beta", "Gamma"]
-        );
-        assert_eq!(
-            sorted(CoreBookmarkSort::TitleDesc),
-            ["Gamma", "Beta", "Alpha"]
-        );
-        assert_eq!(sorted(CoreBookmarkSort::Site), ["Gamma", "Alpha", "Beta"]);
-    }
-
-    #[test]
-    fn the_sidebar_always_has_the_default_collection_and_nests_children() {
-        let work = collection("w", "Work");
-        let mut sub = collection("s", "Sub");
-        sub.parent_id = Some("w".into());
-        let snapshot = view_of(&[], &[sub, work], &BookmarkView::All, "", None);
-        let names: Vec<(&str, i32)> = snapshot
-            .collections
-            .iter()
-            .map(|entry| (entry.name.as_str(), entry.depth))
-            .collect();
-        assert_eq!(
-            names,
-            [
-                (DEFAULT_BOOKMARK_COLLECTION_NAME, 0),
-                ("Work", 0),
-                ("Sub", 1)
-            ]
-        );
-    }
-
-    #[test]
-    fn trashed_bookmarks_and_collections_are_left_out() {
-        let items = [
-            bookmark("a", "Kept", "https://a.example"),
-            bookmark("b", "Gone", "https://b.example"),
-        ];
-        let bookmarks: Vec<&CoreBookmark> = items.iter().collect();
-        let trashed: HashSet<String> = ["b".to_string()].into();
-        let snapshot = build(
-            &bookmarks,
-            &[],
-            &trashed,
-            &BookmarkView::All,
-            "",
-            None,
-            CoreBookmarkSort::TitleAsc,
-        );
-        assert_eq!(titles(&snapshot), ["Kept"]);
-    }
-
-    #[test]
-    fn only_web_addresses_can_be_saved() {
-        assert_eq!(
-            checked_url(" example.com/a ").unwrap(),
-            "https://example.com/a"
-        );
-        assert!(checked_url("javascript:alert(1)").is_err());
-        assert!(checked_url("file:///etc/passwd").is_err());
-        assert!(checked_url("  ").is_err());
-    }
-
-    #[test]
-    fn the_form_edits_the_fields_it_owns_and_keeps_the_rest() {
-        let stored = at(
-            "b",
-            serde_json::json!({
-                "title": "Old", "url": "https://old.example", "tags": ["x"],
-                "createdAt": "2026-01-01T00:00:00Z",
-            }),
-        );
-        let data = detail(&stored, &[]);
-        let untouched = Form {
-            title: data.title.clone(),
-            url: data.url.clone(),
-            notes: data.notes.clone(),
-            tags: data.tags.clone(),
-            collection_id: data.collection_id.clone(),
-        };
-        assert_eq!(apply_form(&stored, &untouched).unwrap(), stored.draft());
-        let edited = Form {
-            title: " New ".into(),
-            url: "new.example".into(),
-            notes: "Body\n".into(),
-            tags: "a, b, A".into(),
-            collection_id: "c".into(),
-        };
-        let draft = apply_form(&stored, &edited).unwrap();
-        assert_eq!(draft.title, "New");
-        assert_eq!(draft.url, "https://new.example");
-        assert_eq!(draft.notes, "Body");
-        assert_eq!(draft.tags, ["a", "b"]);
-        assert_eq!(draft.collection_id, "c");
-        assert_eq!(draft.created_at.as_deref(), Some("2026-01-01T00:00:00Z"));
-        let bad = Form {
-            url: "ftp://x".into(),
-            ..edited
-        };
-        assert!(apply_form(&stored, &bad).is_err());
-    }
-
-    #[test]
-    fn view_keys_round_trip() {
-        for view in [BookmarkView::All, BookmarkView::Collection("x".into())] {
-            assert_eq!(BookmarkView::from_key(&view.key()), view);
-        }
+fn form_draft(form: &Form, base: CoreBookmarkDraft) -> CoreBookmarkDraft {
+    CoreBookmarkDraft {
+        title: form.title.trim().to_string(),
+        notes: form.notes.trim_end().to_string(),
+        tags: normalize_tags(&form.tags),
+        collection_id: resolve_collection_id(Some(form.collection_id.clone())),
+        ..base
     }
 }
+
+#[cfg(test)]
+#[path = "model_tests.rs"]
+mod tests;

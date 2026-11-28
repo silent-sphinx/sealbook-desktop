@@ -1,9 +1,11 @@
 import { AccentOption } from "shell.slint";
-import { MenuItem, AttachmentRow, NetworkNode, NetworkPath, NetworkLegend, AddressBookItem, ContactRow, ContactDetail, ChannelRow, WorkRow, AddressRow, DateRow, SocialRow, PetRow, RelationshipRow, EventRow, CustomRow } from "../models.slint";
+import { MenuItem, AttachmentRow, NetworkNode, NetworkPath, NetworkLegend, AddressBookItem, Choice, ContactRow, ContactDetail, ChannelRow, WorkRow, AddressRow, DateRow, SocialRow, PetRow, RelationshipRow, EventRow, CustomRow } from "../models.slint";
 
 // Everything the Contacts screen shows and asks for. The host fills it in and answers the callbacks.
 export global ContactsBridge {
     in property <[AddressBookItem]> books;
+    // The same books as the bulk bar's "Move to" menu lists them.
+    in property <[Choice]> move-choices;
     // The books a card can be filed in, as the form's dropdown lists them, and their ids in the same order.
     in property <[MenuItem]> book-choices;
     in property <[string]> book-choice-ids;

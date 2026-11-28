@@ -1,0 +1,40 @@
+import { Theme } from "../theme.slint";
+import { AccentOption } from "../globals/shell.slint";
+
+// The colours a collection or notebook can be given, one row per shade.
+export component SwatchGrid inherits VerticalLayout {
+    in property <[[AccentOption]]> palette;
+    in property <string> chosen;
+    callback picked(string);
+
+    spacing: 6px;
+
+    for shade in root.palette: HorizontalLayout {
+        spacing: 6px;
+        alignment: start;
+        for option in shade: Rectangle {
+            width: 26px;
+            height: 26px;
+            border-radius: 13px;
+            border-width: 2px;
+            border-color: option.key == root.chosen ? Theme.text : transparent;
+            accessible-role: button;
+            accessible-label: "Colour " + option.key;
+            accessible-action-default => {
+                root.picked(option.key);
+            }
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 9px;
+                background: option.color;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.picked(option.key);
+                }
+            }
+        }
+    }
+}

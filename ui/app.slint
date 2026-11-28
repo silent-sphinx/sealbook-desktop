@@ -9,6 +9,7 @@ import { BookmarksBridge } from "globals/bookmarks.slint";
 import { NotesBridge, NotesDialog } from "globals/notes.slint";
 import { NotesScreen } from "screens/notes-screen.slint";
 import { NoteDialog } from "components/note-dialogs.slint";
+import { BookmarkColourDialog } from "components/bookmark-colour.slint";
 import { CalendarBridge } from "globals/calendar.slint";
 import { CalendarScreen } from "screens/calendar-screen.slint";
 import { CalendarEventDialog } from "components/calendar-event-dialog.slint";
@@ -48,6 +49,7 @@ export { ShellBridge, BannerKind, DialogKind, AccentOption, Route } from "global
 export { SettingsBridge, SettingsPage, SettingsModal, NoticeTone, DeviceRow, FeatureRow } from "globals/settings.slint";
 export { TasksBridge } from "globals/tasks.slint";
 export { BookmarksBridge } from "globals/bookmarks.slint";
+export { ChoiceFilter } from "components/choice-menu.slint";
 export { NotesBridge, NotesDialog } from "globals/notes.slint";
 export { CalendarBridge } from "globals/calendar.slint";
 export { OverviewBridge } from "globals/overview.slint";
@@ -60,6 +62,7 @@ export component AppWindow inherits Window {
     in-out property <bool> archived-expanded: true;
     in-out property <bool> calendar-archived-expanded: true;
     in-out property <bool> notes-archived-expanded: true;
+    in-out property <bool> bookmarks-archived-expanded;
     in-out property <length> list-width: 352px;
 
     title: "Sealbook";
@@ -155,15 +158,19 @@ export component AppWindow inherits Window {
                 if ContactsBridge.checked-count > 0: BulkBar {
                     count: ContactsBridge.checked-count;
                     total: ContactsBridge.contacts.length;
-                    restores: ContactsBridge.bulk-restores;
-                    books: ContactsBridge.books;
+                    can-move: !ContactsBridge.bulk-restores;
+                    move-heading: "Move selected contacts to";
+                    move-choices: ContactsBridge.move-choices;
+                    create-label: "New address book";
+                    property <string> noun: self.count == 1 ? "1 contact" : self.count + " contacts";
+                    more-items: [{ label: ContactsBridge.bulk-restores ? "Restore " + self.noun + " from archive" : "Archive " + self.noun }];
                     clear => {
                         ContactsBridge.clear-checked();
                     }
                     toggle-all => {
                         ContactsBridge.check-all();
                     }
-                    archive => {
+                    more-chosen => {
                         ContactsBridge.bulk-archive();
                     }
                     move-to(id) => {
@@ -295,6 +302,14 @@ export component AppWindow inherits Window {
         }
         if ShellBridge.route == Route.bookmarks: BookmarksScreen {
             horizontal-stretch: 1;
+            sidebar-open: root.sidebar-open;
+            archived-expanded: root.bookmarks-archived-expanded;
+            toggle-sidebar => {
+                root.sidebar-open = !root.sidebar-open;
+            }
+            toggle-archived => {
+                root.bookmarks-archived-expanded = !root.bookmarks-archived-expanded;
+            }
         }
         if ShellBridge.route == Route.search: ComingSoon {
             title: "Search";
@@ -306,6 +321,26 @@ export component AppWindow inherits Window {
     if AuthBridge.step == AuthStep.main && SettingsBridge.modal != SettingsModal.none: SettingsModals {
         width: root.width;
         height: root.height;
+    }
+
+    if AuthBridge.step == AuthStep.main && BookmarksBridge.colour-open: BookmarkColourDialog {
+        width: root.width;
+        height: root.height;
+    }
+
+    if AuthBridge.step == AuthStep.main && BookmarksBridge.confirm-open: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: BookmarksBridge.confirm-title;
+        body: BookmarksBridge.confirm-body;
+        confirm-text: BookmarksBridge.confirm-text;
+        danger: true;
+        confirm => {
+            BookmarksBridge.confirm();
+        }
+        dismiss => {
+            BookmarksBridge.cancel-confirm();
+        }
     }
 
     if AuthBridge.step == AuthStep.main && CalendarBridge.dialog-open: CalendarEventDialog {

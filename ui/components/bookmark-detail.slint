@@ -1,9 +1,12 @@
 import { Theme } from "../theme.slint";
 import { BookmarksBridge } from "../globals/bookmarks.slint";
+import { Choice } from "../models.slint";
+import { Icon } from "icon.slint";
 import { TextField } from "text-field.slint";
 import { FormButton } from "form-button.slint";
 import { IconButton } from "icon-button.slint";
-import { Picker } from "picker.slint";
+import { ChoiceMenu } from "choice-menu.slint";
+import { TagsInput } from "tags-input.slint";
 import { PaneHeader } from "pane-header.slint";
 import { VDivider } from "divider.slint";
 
@@ -13,15 +16,17 @@ component Label inherits Text {
     font-weight: Theme.weight-medium;
 }
 
-// The pane on the right of the bookmark list. It copies the bridge's fields when a bookmark opens, so typing never reaches the vault until Save.
+// The pane on the right of the bookmark list, for a stored bookmark or a new one. It copies the bridge's fields
+// when it opens, so typing never reaches the vault until Save.
 export component BookmarkDetail inherits Rectangle {
     property <string> title;
     property <string> url;
     property <string> notes;
-    property <string> tags;
     property <string> collection-id;
-    property <string> collection-label;
     property <int> revision: BookmarksBridge.detail-revision;
+
+    // The picked collection's row, found among the targets.
+    property <[Choice]> chosen-rows: BookmarksBridge.only(BookmarksBridge.targets, root.collection-id);
 
     background: Theme.bg;
 
@@ -29,18 +34,22 @@ export component BookmarkDetail inherits Rectangle {
         root.title = BookmarksBridge.detail.title;
         root.url = BookmarksBridge.detail.url;
         root.notes = BookmarksBridge.detail.notes;
-        root.tags = BookmarksBridge.detail.tags;
+        tags.tags = BookmarksBridge.detail.tags;
+        tags.reset();
         root.collection-id = BookmarksBridge.detail.collection-id;
-        root.collection-label = BookmarksBridge.detail-collection-name;
+        if BookmarksBridge.creating {
+            address.focus-field();
+        }
     }
 
     function save() {
         BookmarksBridge.save-bookmark({
-            id: BookmarksBridge.selected-id,
+            id: BookmarksBridge.detail.id,
             title: root.title,
             url: root.url,
             notes: root.notes,
-            tags: root.tags,
+            // A tag still being typed is saved with the rest.
+            tags: BookmarksBridge.add-tags(tags.tags, tags.typed),
             collection-id: root.collection-id,
         });
     }
@@ -55,7 +64,7 @@ export component BookmarkDetail inherits Rectangle {
 
     VerticalLayout {
         PaneHeader {
-            title: "Bookmark";
+            title: BookmarksBridge.creating ? "New bookmark" : BookmarksBridge.detail-heading;
             IconButton {
                 icon: @image-url("../../assets/icons/close.svg");
                 clicked => {
@@ -66,26 +75,103 @@ export component BookmarkDetail inherits Rectangle {
 
         Flickable {
             vertical-stretch: 1;
-            VerticalLayout {
+            content-height: fields.preferred-height;
+
+            fields := VerticalLayout {
+                width: parent.width;
                 padding: Theme.gutter;
                 padding-top: 16px;
                 spacing: 14px;
                 alignment: start;
 
-                TextField {
-                    label: "Title";
-                    placeholder: "Shown instead of the address";
-                    text <=> root.title;
+                address := TextField {
+                    label: "Web address";
+                    placeholder: "https://example.com";
+                    text <=> root.url;
                     accepted => {
                         root.save();
                     }
                 }
                 TextField {
-                    label: "Address";
-                    placeholder: "https://example.com";
-                    text <=> root.url;
+                    label: "Title (optional)";
+                    placeholder: "Defaults to the address";
+                    text <=> root.title;
                     accepted => {
                         root.save();
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Label {
+                        text: "Collection";
+                    }
+                    Rectangle {
+                        height: 36px;
+                        border-radius: Theme.radius-lg;
+                        border-width: 1px;
+                        border-color: Theme.line-light;
+                        background: collection-touch.has-hover ? Theme.hover : Theme.bg;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            for row in root.chosen-rows: HorizontalLayout {
+                                spacing: 8px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 10px;
+                                        height: 10px;
+                                        border-radius: 5px;
+                                        background: row.tone;
+                                    }
+                                }
+                                Text {
+                                    text: row.label;
+                                    color: Theme.text;
+                                    font-size: Theme.text-sm;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                            }
+                            Icon {
+                                source: @image-url("../../assets/icons/chevron.svg");
+                                size: 12px;
+                                rotation: 90deg;
+                            }
+                        }
+                        collection-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                collection-menu.open();
+                            }
+                        }
+                        collection-menu := ChoiceMenu {
+                            x: 0;
+                            width: parent.width;
+                            height: parent.height;
+                            menu-width: self.width;
+                            items: BookmarksBridge.ticked(BookmarksBridge.targets, root.collection-id);
+                            chosen(key) => {
+                                root.collection-id = key;
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 6px;
+                    Label {
+                        text: "Tags";
+                    }
+                    tags := TagsInput {
+                        submitted => {
+                            root.save();
+                        }
                     }
                 }
 
@@ -115,30 +201,6 @@ export component BookmarkDetail inherits Rectangle {
                         }
                     }
                 }
-
-                TextField {
-                    label: "Tags";
-                    placeholder: "reading, reference";
-                    text <=> root.tags;
-                    accepted => {
-                        root.save();
-                    }
-                }
-
-                VerticalLayout {
-                    spacing: 6px;
-                    Label {
-                        text: "Collection";
-                    }
-                    Picker {
-                        text: root.collection-label;
-                        items: BookmarksBridge.collection-choices;
-                        chosen(index) => {
-                            root.collection-id = BookmarksBridge.collections[index].id;
-                            root.collection-label = BookmarksBridge.collections[index].name;
-                        }
-                    }
-                }
             }
         }
 
@@ -154,27 +216,37 @@ export component BookmarkDetail inherits Rectangle {
             }
             HorizontalLayout {
                 spacing: 8px;
-                alignment: end;
-                FormButton {
-                    width: 84px;
+                if !BookmarksBridge.creating: FormButton {
+                    width: 76px;
+                    text: "Delete";
+                    secondary: true;
+                    clicked => {
+                        BookmarksBridge.trash-bookmark(BookmarksBridge.open-id);
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                if !BookmarksBridge.creating: FormButton {
+                    width: 70px;
                     text: "Open";
                     secondary: true;
                     enabled: BookmarksBridge.detail-openable;
                     clicked => {
-                        BookmarksBridge.open-link(BookmarksBridge.selected-id);
+                        BookmarksBridge.open-link(BookmarksBridge.open-id);
                     }
                 }
                 FormButton {
-                    width: 84px;
-                    text: "Close";
+                    width: 76px;
+                    text: "Cancel";
                     secondary: true;
                     clicked => {
                         BookmarksBridge.close-detail();
                     }
                 }
                 FormButton {
-                    width: 110px;
-                    text: "Save";
+                    width: 80px;
+                    text: BookmarksBridge.creating ? "Add" : "Save";
                     clicked => {
                         root.save();
                     }

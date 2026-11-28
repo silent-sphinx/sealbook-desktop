@@ -6,6 +6,7 @@ export component SearchField inherits Rectangle {
     in property <string> placeholder;
     in-out property <string> text;
     callback edited(string);
+    out property <bool> focused: input.has-focus;
 
     height: 32px;
     border-radius: Theme.radius-lg;
@@ -45,6 +46,27 @@ export component SearchField inherits Rectangle {
                 selection-foreground-color: Theme.text;
                 edited => {
                     root.edited(self.text);
+                }
+            }
+        }
+        if root.text != "": Rectangle {
+            width: 16px;
+            accessible-role: button;
+            accessible-label: "Clear the search";
+            accessible-action-default => {
+                root.text = "";
+                root.edited("");
+            }
+            Icon {
+                source: @image-url("../../assets/icons/close.svg");
+                size: 14px;
+                tint: cross.has-hover ? Theme.text : Theme.mute;
+            }
+            cross := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.text = "";
+                    root.edited("");
                 }
             }
         }

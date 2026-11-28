@@ -6,10 +6,12 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use sealbook_core::CoreBookmarkSort;
 use serde_json::{json, Value};
 
 use super::idle::{CHOICES_MINUTES, DEFAULT_MINUTES};
 use super::theme::ThemeMode;
+use crate::bookmarks::model::{sort_from_key, sort_key};
 
 const FILE_NAME: &str = "device-prefs.json";
 
@@ -18,6 +20,7 @@ pub struct DevicePrefs {
     pub theme: ThemeMode,
     /// Minutes of no input before locking; `None` never locks.
     pub auto_lock_minutes: Option<u64>,
+    pub bookmark_sort: CoreBookmarkSort,
 }
 
 impl Default for DevicePrefs {
@@ -25,6 +28,7 @@ impl Default for DevicePrefs {
         Self {
             theme: ThemeMode::default(),
             auto_lock_minutes: Some(DEFAULT_MINUTES),
+            bookmark_sort: CoreBookmarkSort::default(),
         }
     }
 }
@@ -54,9 +58,14 @@ impl DevicePrefs {
                 .unwrap_or(defaults.auto_lock_minutes),
             None => defaults.auto_lock_minutes,
         };
+        let bookmark_sort = object
+            .get("bookmarkSort")
+            .and_then(Value::as_str)
+            .map_or(defaults.bookmark_sort, sort_from_key);
         Self {
             theme,
             auto_lock_minutes,
+            bookmark_sort,
         }
     }
 
@@ -70,6 +79,7 @@ impl DevicePrefs {
         json!({
             "theme": self.theme.as_str(),
             "autoLockMinutes": self.auto_lock_minutes,
+            "bookmarkSort": sort_key(self.bookmark_sort),
         })
         .to_string()
     }
@@ -95,6 +105,7 @@ mod tests {
                 let prefs = DevicePrefs {
                     theme,
                     auto_lock_minutes,
+                    bookmark_sort: CoreBookmarkSort::Site,
                 };
                 assert_eq!(DevicePrefs::parse(&prefs.to_json()), prefs);
             }
@@ -133,6 +144,7 @@ mod tests {
         let prefs = DevicePrefs {
             theme: ThemeMode::Light,
             auto_lock_minutes: None,
+            bookmark_sort: CoreBookmarkSort::TitleAsc,
         };
         prefs.save(&dir).unwrap();
         assert_eq!(DevicePrefs::load(&dir), prefs);

@@ -326,6 +326,102 @@ pub fn calendar(
     ui.run()
 }
 
+/// `sealbook-desktop --bookmarks-shots <dir>` writes each bookmarks view and
+/// dialog on the demo account, in both themes.
+pub fn bookmarks(
+    ui: &AppWindow,
+    dir: PathBuf,
+    controller: &Shared,
+) -> Result<(), slint::PlatformError> {
+    use crate::{BookmarksBridge, Route, ShellBridge};
+
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
+    const VIEWS: [&str; 12] = [
+        "all",
+        "collection",
+        "nested",
+        "search",
+        "tag",
+        "selection",
+        "pane",
+        "new",
+        "rename",
+        "colour",
+        "confirm",
+        "trash",
+    ];
+    let steps: Vec<(bool, &'static str)> = [true, false]
+        .into_iter()
+        .flat_map(|dark| VIEWS.into_iter().map(move |view| (dark, view)))
+        .collect();
+    let weak = ui.as_weak();
+    let controller = controller.clone();
+    let mut steps = steps.into_iter();
+    let mut pending: Option<String> = None;
+    let mut settled = false;
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(300),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            // One beat between a change and its shot, so a new view has laid out.
+            if pending.is_some() && !settled {
+                slint::platform::update_timers_and_animations();
+                let _ = ui.window().take_snapshot();
+                settled = true;
+                return;
+            }
+            settled = false;
+            if let Some(name) = pending.take() {
+                slint::platform::update_timers_and_animations();
+                if let Err(error) = save(&ui, &dir, &name) {
+                    eprintln!("{error}");
+                }
+            }
+            let Some((dark, view)) = steps.next() else {
+                let _ = slint::quit_event_loop();
+                return;
+            };
+            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+            controller.borrow_mut().set_dark(dark);
+            ui.global::<ShellBridge>().set_route(Route::Bookmarks);
+            let bridge = ui.global::<BookmarksBridge>();
+            bridge.invoke_cancel_confirm();
+            bridge.invoke_close_colour();
+            bridge.invoke_cancel_naming();
+            bridge.invoke_close_detail();
+            bridge.invoke_go_home();
+            match view {
+                "collection" => bridge.invoke_select_view("teaching".into()),
+                "nested" => bridge.invoke_select_view("assessment".into()),
+                "search" => {
+                    bridge.invoke_set_search("work".into());
+                    bridge.invoke_set_search_scope(true);
+                }
+                "tag" => bridge.invoke_pick_tag("reference".into()),
+                "selection" => {
+                    bridge.invoke_pick_row("handbook".into(), false);
+                    bridge.invoke_pick_row("garden".into(), false);
+                }
+                "pane" => bridge.invoke_open_detail("handbook".into()),
+                "new" => bridge.invoke_new_bookmark(),
+                "rename" => bridge.invoke_start_rename("teaching".into()),
+                // The third row of a top-level collection's menu is Change colour.
+                "colour" => bridge.invoke_collection_menu_chosen("teaching".into(), 2),
+                "confirm" => bridge.invoke_trash_bookmark("handbook".into()),
+                "trash" => bridge.invoke_select_view("trash".into()),
+                _ => {}
+            }
+            // Conditional views are built on the first render.
+            let _ = ui.window().take_snapshot();
+            pending = Some(format!("{}-{view}", if dark { "dark" } else { "light" }));
+        },
+    );
+    ui.run()
+}
+
 /// `sealbook-desktop --notes-shots <dir>` writes each notes view and dialog on
 /// the demo data, in dark and light.
 pub fn notes(

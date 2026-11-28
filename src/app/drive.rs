@@ -2099,23 +2099,36 @@ fn bookmarks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         let rows: Vec<String> = bridge
             .get_rows()
             .iter()
-            .map(|row| format!("{} <{}> [{}]", row.title, row.host, row.tags))
+            .map(|row| format!("{} <{}>", row.title, row.detail))
             .collect();
         let collections: Vec<String> = bridge
             .get_collections()
             .iter()
-            .map(|entry| format!("{} ({})", entry.name, entry.count))
+            .map(|entry| {
+                let hidden = if entry.hidden { " hidden" } else { "" };
+                let indent = "> ".repeat(entry.depth as usize);
+                format!("{indent}{} ({}){hidden}", entry.name, entry.count)
+            })
             .collect();
         let archived: Vec<String> = bridge
             .get_archived_collections()
             .iter()
             .map(|entry| entry.name.to_string())
             .collect();
+        let trash: Vec<String> = bridge
+            .get_trash()
+            .iter()
+            .map(|entry| entry.title.to_string())
+            .collect();
         println!(
-            "drive: {label}: view {:?} title {:?} all {} rows {rows:?} collections {collections:?} archived {archived:?}",
+            "drive: {label}: view {:?} title {:?} all {} cards {} picked {} trash {} {trash:?} rows {rows:?} collections {collections:?} archived {archived:?} notice {:?}",
             bridge.get_view_key(),
             bridge.get_title(),
-            bridge.get_all_count()
+            bridge.get_all_count(),
+            bridge.get_cards().row_count(),
+            bridge.get_selected_count(),
+            bridge.get_trash_count(),
+            bridge.get_notice()
         );
     };
     let collection_id = |name: &str| {
@@ -2134,26 +2147,61 @@ fn bookmarks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             .map(|row| row.id)
             .unwrap_or_default()
     };
+    let add_collection = |under: &str, name: &str| {
+        bridge.invoke_start_add(under.into());
+        bridge.invoke_commit_add(name.into());
+    };
+    let add_bookmark = |url: &str| {
+        bridge.invoke_new_bookmark();
+        let blank = bridge.get_detail();
+        bridge.invoke_save_bookmark(crate::BookmarkForm {
+            url: url.into(),
+            ..blank
+        });
+    };
+    // Chooses a collection's menu entry by its label.
+    let choose = |name: &str, label: &str| {
+        let id = collection_id(name);
+        let labels: Vec<String> = bridge
+            .invoke_collection_menu(id.clone())
+            .iter()
+            .map(|item| item.label.to_string())
+            .collect();
+        println!("drive: {name} menu {labels:?}");
+        if let Some(index) = labels.iter().position(|each| each == label) {
+            bridge.invoke_collection_menu_chosen(id, index as i32);
+        }
+    };
+    let words = |tags: &[&str]| {
+        slint::ModelRc::new(slint::VecModel::from(
+            tags.iter()
+                .map(|tag| slint::SharedString::from(*tag))
+                .collect::<Vec<_>>(),
+        ))
+    };
     match step {
         0 => {
             ui.global::<ShellBridge>().set_route(Route::Bookmarks);
             report("start");
-            bridge.invoke_add_collection("Reading".into());
-            bridge.invoke_add_bookmark("example.com/start".into());
+            add_collection("top", "Reading");
+            add_bookmark("example.com/start");
         }
         2 => {
             report("added");
+            add_collection(&collection_id("Reading"), "Papers");
             bridge.invoke_select_view(collection_id("Reading"));
-            bridge.invoke_add_bookmark("https://www.rust-lang.org/learn".into());
-            bridge.invoke_add_bookmark("javascript:alert(1)".into());
+            add_bookmark("https://www.rust-lang.org/learn");
         }
         4 => {
             report("reading");
-            bridge.invoke_add_bookmark("https://docs.rs/serde".into());
+            add_bookmark("javascript:alert(1)");
+            println!("drive: bad address error {:?}", bridge.get_detail_error());
+            bridge.invoke_close_detail();
+            add_bookmark("https://docs.rs/serde");
         }
         6 => {
-            report("three");
-            bridge.invoke_select_bookmark(row_id("rust-lang"));
+            report("two");
+            bridge.invoke_open_detail(row_id("rust-lang"));
         }
         7 => {
             let form = bridge.get_detail();
@@ -2166,102 +2214,131 @@ fn bookmarks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             bridge.invoke_save_bookmark(crate::BookmarkForm {
                 title: "The Rust book".into(),
                 notes: "Start here".into(),
-                tags: "rust, learning".into(),
+                tags: words(&["rust", "learning"]),
                 ..form
             });
         }
         9 => {
             report("saved");
             let _ = save(ui, dir, "b1-detail");
-            let mut bad = bridge.get_detail();
-            bad.url = "ftp://nope".into();
-            bridge.invoke_save_bookmark(bad);
+            bridge.invoke_close_detail();
+            bridge.invoke_pick_tag("rust".into());
         }
         10 => {
-            println!("drive: bad address error {:?}", bridge.get_detail_error());
-            bridge.invoke_close_detail();
-            bridge.invoke_select_view("all".into());
-        }
-        11 => {
-            report("all");
-            let tags: Vec<String> = bridge
-                .get_tag_items()
-                .iter()
-                .map(|item| item.label.to_string())
-                .collect();
-            println!(
-                "drive: tag menu {tags:?} sort {:?}",
-                bridge.get_sort_label()
-            );
-            bridge.invoke_pick_tag(tags.iter().position(|tag| tag == "rust").unwrap_or(0) as i32);
-        }
-        12 => {
             report("tag rust");
-            bridge.invoke_pick_tag(0);
+            bridge.invoke_pick_tag("rust".into());
+            bridge.invoke_select_view("all".into());
+            bridge.invoke_set_search_scope(true);
             bridge.invoke_set_search("serde".into());
         }
-        13 => {
-            report("search serde");
+        11 => {
+            report("search serde everywhere");
             bridge.invoke_set_search("".into());
             bridge.invoke_pick_sort(3);
         }
-        14 => {
+        12 => {
             report("title a-z");
-            let _ = save(ui, dir, "b2-list");
-            bridge.invoke_select_view(collection_id("Reading"));
+            bridge.invoke_pick_row(row_id("Rust"), false);
+            bridge.invoke_pick_row(row_id("serde"), true);
+            bridge.invoke_bulk_add_tag("later".into());
         }
-        15 => {
-            bridge.invoke_hide_collection();
+        14 => {
+            report("tagged later");
+            let _ = save(ui, dir, "b2-bulk");
+            bridge.invoke_bulk_remove_tag("LATER".into());
         }
-        17 => {
-            report("hidden");
-            println!(
-                "drive: collection hidden {} editable {}",
-                bridge.get_collection_hidden(),
-                bridge.get_editable()
-            );
-            bridge.invoke_select_view("all".into());
+        16 => {
+            report("untagged");
+            bridge.invoke_bulk_move_new("Shelf".into());
         }
         18 => {
-            report("all without hidden");
+            report("moved to a new collection");
+            choose("Reading", "Change colour");
+            bridge.invoke_pick_colour("#f7768e".into());
+        }
+        20 => {
+            let tone = bridge
+                .get_collections()
+                .iter()
+                .find(|entry| entry.name == "Reading")
+                .map(|entry| entry.tone);
+            println!("drive: Reading tone {tone:?}");
+            choose("Shelf", "Hide from overview");
+        }
+        22 => {
+            report("shelf hidden");
+            choose("Shelf", "Show in overview");
             bridge.invoke_select_view(collection_id("Reading"));
         }
-        19 => {
-            bridge.invoke_hide_collection();
+        24 => {
+            report("reading open");
+            bridge.invoke_drag_started(collection_id("Papers"), true);
+            println!(
+                "drive: Papers can drop top {} on itself {}",
+                bridge.invoke_can_drop("top".into()),
+                bridge.invoke_can_drop(collection_id("Papers"))
+            );
+            bridge.invoke_dropped("top".into());
         }
-        21 => {
-            report("unhidden");
-            bridge.invoke_archive_collection();
+        26 => {
+            report("papers at the top");
+            bridge.invoke_select_view("all".into());
+            bridge.invoke_drag_started(row_id("example.com"), false);
+            bridge.invoke_dropped(collection_id("Papers"));
         }
-        23 => {
+        28 => {
+            report("dropped on papers");
+            let _ = save(ui, dir, "b3-all");
+            bridge.invoke_select_view(collection_id("Reading"));
+            choose("Reading", "Archive collection");
+        }
+        30 => {
             report("archived");
             let id = bridge
                 .get_archived_collections()
-                .iter()
-                .next()
+                .row_data(0)
                 .map(|entry| entry.id)
                 .unwrap_or_default();
-            bridge.invoke_select_view(id);
-        }
-        24 => {
+            bridge.invoke_select_view(id.clone());
             println!(
-                "drive: viewing archived: archived {} rows {}",
-                bridge.get_collection_archived(),
-                bridge.get_rows().row_count()
+                "drive: viewing archived: {}",
+                bridge.get_collection_archived()
             );
-            let _ = save(ui, dir, "b3-archived");
-            bridge.invoke_archive_collection();
+            bridge.invoke_restore_collection(id);
         }
-        26 => {
+        32 => {
             report("restored");
+            bridge.invoke_select_view("all".into());
             bridge.invoke_trash_bookmark(row_id("serde"));
+            println!("drive: asks {:?}", bridge.get_confirm_title());
+            bridge.invoke_confirm();
         }
-        28 => {
+        34 => {
             report("serde trashed");
-            bridge.invoke_trash_collection();
+            bridge.invoke_select_view("trash".into());
         }
-        30 => {
+        35 => {
+            report("in the trash");
+            let _ = save(ui, dir, "b4-trash");
+            if let Some(item) = bridge.get_trash().row_data(0) {
+                bridge.invoke_restore(item.id);
+            }
+        }
+        37 => {
+            report("restored from the trash");
+            bridge.invoke_select_view("all".into());
+            choose("Papers", "Delete collection");
+            println!("drive: asks {:?}", bridge.get_confirm_title());
+            bridge.invoke_confirm();
+        }
+        39 => {
             report("collection trashed");
+            bridge.invoke_select_view("trash".into());
+            bridge.invoke_ask_empty_trash();
+            bridge.invoke_confirm();
+        }
+        41 => {
+            report("trash emptied");
             return true;
         }
         _ => {}
@@ -3081,8 +3158,12 @@ fn overview_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             let _ = save(ui, dir, "o1-empty");
             tasks.invoke_add_task("Water the plants".into());
             tasks.invoke_add_task("File taxes".into());
-            ui.global::<crate::BookmarksBridge>()
-                .invoke_add_bookmark("example.com/start".into());
+            let bookmarks = ui.global::<crate::BookmarksBridge>();
+            bookmarks.invoke_new_bookmark();
+            bookmarks.invoke_save_bookmark(crate::BookmarkForm {
+                url: "example.com/start".into(),
+                ..bookmarks.get_detail()
+            });
             let birthday = day(3);
             contacts.invoke_new_contact();
             contacts.invoke_edit_text("name".into(), "Ada Lovelace".into());

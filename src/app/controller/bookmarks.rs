@@ -1,92 +1,345 @@
 //! The Bookmarks screen's half of the controller: what it shows and the writes
 //! its actions make.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
 use sealbook_core::{
-    default_bookmark_collection_id, is_web_url, normalize_url, CoreBookmark,
-    CoreBookmarkCollection, CoreBookmarkCollectionDraft, CoreBookmarkDraft, CoreBookmarkSort,
+    bookmark_collection_tone, default_bookmark_collection_id, is_web_url, normalize_url,
+    CoreBookmark, CoreBookmarkCollection, CoreBookmarkCollectionDraft, CoreBookmarkDraft,
+    CoreError, CorePayloadKind, PendingWrite, DEFAULT_BOOKMARK_COLLECTION_NAME,
 };
 use sealbook_vault::edits::new_id;
-use sealbook_vault::trash;
-
-use slint::ComponentHandle;
+use sealbook_vault::{trash, EditContext};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::{report, toast, Controller, Shared, Source};
-use crate::bookmarks::model::{self, BookmarkView, SORTS};
-use crate::{AppWindow, BookmarkForm, BookmarksBridge};
+use crate::bookmarks::bridge::{menu, model as list, tag_choices, target_choice};
+use crate::bookmarks::model::{
+    self, BookmarkView, BulkEdit, CollectionAction, DetailData, SearchScope, TrashItem, SORTS,
+};
+use crate::contacts::books;
+use crate::notes::bridge::colour;
+use crate::notes::model::payload_fits;
+use crate::{AccentOption, AppWindow, BookmarkForm, BookmarksBridge, Choice, MenuItem};
+
+/// What the pane on the right is open on.
+#[derive(Clone, Debug, Default, PartialEq)]
+enum Pane {
+    #[default]
+    Closed,
+    /// A bookmark not made yet, and the collection it starts in.
+    New(String),
+    Open(String),
+}
+
+/// What a confirmation is about to do.
+#[derive(Clone, Debug)]
+enum Pending {
+    TrashBookmarks(Vec<String>),
+    TrashCollection(String),
+    Purge(Vec<String>),
+}
+
+#[derive(Clone, Debug)]
+struct Drag {
+    collection: bool,
+    ids: Vec<String>,
+}
 
 /// What the Bookmarks screen is looking at, kept on the controller.
 #[derive(Default)]
 pub struct BookmarkState {
     pub(super) view: BookmarkView,
     query: String,
+    scope: SearchScope,
     tag: Option<String>,
-    sort: CoreBookmarkSort,
-    selected: Option<String>,
+    picked: HashSet<String>,
+    /// Where a Shift-click selects from.
+    anchor: Option<String>,
+    /// The ids listed, in order.
+    listed: Vec<String>,
+    pane: Pane,
     reload_detail: bool,
-    tag_choices: Vec<String>,
+    renaming: String,
+    adding_under: String,
+    colouring: Option<String>,
+    pending: Option<Pending>,
+    notice: String,
+    drag: Option<Drag>,
+    /// Every tag in use, which the tag field suggests from. Shared with the
+    /// field's callbacks, which must not borrow the controller.
+    history: Rc<RefCell<Vec<String>>>,
 }
 
+/// The vault's bookmarks, wherever the data on screen comes from.
+struct BookmarkData<'a> {
+    bookmarks: Vec<&'a CoreBookmark>,
+    collections: Vec<&'a CoreBookmarkCollection>,
+    hidden: HashSet<String>,
+    trash: Vec<TrashItem>,
+}
+
+impl<'a> BookmarkData<'a> {
+    fn bookmark(&self, id: &str) -> Option<&'a CoreBookmark> {
+        self.bookmarks
+            .iter()
+            .copied()
+            .find(|entry| entry.id == id && !self.hidden.contains(id))
+    }
+
+    fn collection(&self, id: &str) -> Option<&'a CoreBookmarkCollection> {
+        self.collections
+            .iter()
+            .copied()
+            .find(|entry| entry.id == id && !self.hidden.contains(id))
+    }
+
+    fn live_collections(&self) -> Vec<&'a CoreBookmarkCollection> {
+        self.collections
+            .iter()
+            .copied()
+            .filter(|entry| !self.hidden.contains(&entry.id))
+            .collect()
+    }
+
+    fn collection_name(&self, id: &str) -> String {
+        self.collection(id).map_or_else(
+            || DEFAULT_BOOKMARK_COLLECTION_NAME.to_string(),
+            |entry| entry.name.clone(),
+        )
+    }
+}
+
+impl Source {
+    fn bookmark_data(&self) -> BookmarkData<'_> {
+        match self {
+            Source::Demo(data) => BookmarkData {
+                bookmarks: data.bookmarks.iter().collect(),
+                collections: data.bookmark_collections.iter().collect(),
+                hidden: HashSet::new(),
+                trash: Vec::new(),
+            },
+            Source::Live(vault) => BookmarkData {
+                bookmarks: vault.bookmarks().collect(),
+                collections: vault.bookmark_collections().collect(),
+                hidden: trash::hidden(vault),
+                trash: trash::roots(vault, jiff::Timestamp::now().as_second())
+                    .into_iter()
+                    .filter(|root| {
+                        matches!(
+                            root.kind,
+                            CorePayloadKind::Bookmark | CorePayloadKind::BookmarkCollection
+                        )
+                    })
+                    .map(|root| TrashItem {
+                        id: root.id,
+                        days_left: root.days_left,
+                        contained: root.contained,
+                    })
+                    .collect(),
+            },
+        }
+    }
+}
+
+/// A bookmark's write, refused if it would not fit a vault object.
+fn bookmark_write(
+    ctx: &EditContext<'_>,
+    id: &str,
+    draft: &CoreBookmarkDraft,
+) -> Result<PendingWrite, CoreError> {
+    let write = ctx.editor.bookmark(id, draft)?;
+    if !payload_fits(&write.payload) {
+        return Err(CoreError::malformed(
+            "This bookmark is too large to store (the limit is 8 MB).",
+        ));
+    }
+    Ok(write)
+}
+
+/// The writes that make `edit` to every one of `ids` it changes.
+fn bulk_writes(
+    ctx: &EditContext<'_>,
+    ids: &[String],
+    edit: &BulkEdit,
+) -> Result<Vec<PendingWrite>, CoreError> {
+    let picked = ctx
+        .model
+        .bookmarks()
+        .filter(|entry| ids.contains(&entry.id));
+    model::plan_bulk(picked, edit)
+        .0
+        .iter()
+        .map(|(id, draft)| bookmark_write(ctx, id, draft))
+        .collect()
+}
+
+/// Collection `id` written back with `change` made. The default collection
+/// exists for every account, so it is written if it never has been.
+fn collection_write(
+    ctx: &EditContext<'_>,
+    id: &str,
+    change: impl FnOnce(&mut CoreBookmarkCollectionDraft),
+) -> Result<Vec<PendingWrite>, CoreError> {
+    let stored = ctx
+        .model
+        .bookmark_collections()
+        .find(|entry| entry.id == id);
+    let mut draft = match stored {
+        Some(collection) => collection.draft(),
+        None if id == default_bookmark_collection_id() => CoreBookmarkCollectionDraft {
+            name: DEFAULT_BOOKMARK_COLLECTION_NAME.to_string(),
+            ..Default::default()
+        },
+        None => return Ok(Vec::new()),
+    };
+    change(&mut draft);
+    Ok(vec![ctx.editor.bookmark_collection(id, &draft)?])
+}
+
+fn new_collection(
+    ctx: &EditContext<'_>,
+    id: &str,
+    name: &str,
+    parent: Option<String>,
+) -> Result<PendingWrite, CoreError> {
+    let draft = CoreBookmarkCollectionDraft {
+        name: name.to_string(),
+        parent_id: parent,
+        ..Default::default()
+    };
+    ctx.editor.bookmark_collection(id, &draft)
+}
+
+fn counted(count: usize) -> String {
+    match count {
+        1 => "1 bookmark".into(),
+        count => format!("{count} bookmarks"),
+    }
+}
+
+const RESTORABLE: &str = "It can be restored from the trash for 30 days.";
+
 impl Controller {
+    fn with_bookmarks(&self, apply: impl FnOnce(&BookmarksBridge<'_>)) {
+        if let Some(ui) = self.ui.upgrade() {
+            apply(&ui.global::<BookmarksBridge>());
+        }
+    }
+
     pub(super) fn refresh_bookmarks(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let mut detail = None;
-        let snapshot = match &self.source {
-            Source::Demo(_) => model::Snapshot::default(),
-            Source::Live(vault) => {
-                let bookmarks: Vec<&CoreBookmark> = vault.bookmarks().collect();
-                let collections: Vec<&CoreBookmarkCollection> =
-                    vault.bookmark_collections().collect();
-                let hidden: HashSet<String> = trash::hidden(vault);
-                // The collection being viewed may have been trashed on another device.
-                if let BookmarkView::Collection(id) = &self.bookmark_state.view {
-                    if hidden.contains(id) {
-                        self.bookmark_state.view = BookmarkView::All;
-                    }
-                }
-                if let Some(id) = &self.bookmark_state.selected {
-                    detail = bookmarks
-                        .iter()
-                        .find(|bookmark| bookmark.id == *id && !hidden.contains(&bookmark.id))
-                        .map(|bookmark| model::detail(bookmark, &collections));
-                }
-                model::build(
-                    &bookmarks,
-                    &collections,
-                    &hidden,
-                    &self.bookmark_state.view,
-                    &self.bookmark_state.query,
-                    self.bookmark_state.tag.as_deref(),
-                    self.bookmark_state.sort,
-                )
-            }
-        };
+        let dark = self.dark;
+        let sort = self.prefs.bookmark_sort;
+        let data = self.source.bookmark_data();
         let state = &mut self.bookmark_state;
+
+        // The collection being viewed may have been trashed on another device.
+        if let BookmarkView::Collection(id) = &state.view {
+            if data.hidden.contains(id) {
+                state.view = BookmarkView::All;
+            }
+        }
+        let build = |state: &BookmarkState| {
+            model::build(&model::Inputs {
+                bookmarks: &data.bookmarks,
+                collections: &data.collections,
+                hidden: &data.hidden,
+                trash: &data.trash,
+                view: &state.view,
+                query: &state.query,
+                scope: state.scope,
+                tag: state.tag.as_deref(),
+                sort,
+            })
+        };
+        let mut snapshot = build(state);
+        // A filter whose last bookmark lost its tag would show nothing forever.
+        let gone = state.tag.as_ref().is_some_and(|tag| {
+            !snapshot
+                .tags
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case(tag))
+        });
+        if gone {
+            state.tag = None;
+            snapshot = build(state);
+        }
+        state.listed = snapshot.rows.iter().map(|row| row.id.clone()).collect();
+        let listed: HashSet<&String> = state.listed.iter().collect();
+        state.picked.retain(|id| listed.contains(id));
+        *state.history.borrow_mut() = snapshot.tags.iter().map(|(name, _)| name.clone()).collect();
+
+        let detail = match &state.pane {
+            Pane::Closed => None,
+            Pane::New(collection_id) => Some(DetailData {
+                collection_id: collection_id.clone(),
+                ..Default::default()
+            }),
+            Pane::Open(id) => data.bookmark(id).map(model::detail),
+        };
         // A bookmark trashed or purged elsewhere closes its pane.
         if detail.is_none() {
-            state.selected = None;
+            state.pane = Pane::Closed;
         }
-        state.tag_choices = snapshot.tags.clone();
         let reload = std::mem::take(&mut state.reload_detail);
-        let labels: Vec<String> = SORTS
+
+        let targets: Vec<Choice> = model::targets(&data.collections, &data.hidden)
             .iter()
-            .map(|(_, label)| (*label).to_string())
+            .map(|target| target_choice(target, None, dark))
             .collect();
-        let current = SORTS
+        let add_tags: Vec<Choice> = snapshot
+            .tags
             .iter()
-            .position(|(sort, _)| *sort == state.sort)
-            .unwrap_or(0);
-        self.bookmarks.show(&ui, &state.view.key(), &snapshot);
+            .map(|(name, _)| Choice {
+                key: name.as_str().into(),
+                label: name.as_str().into(),
+                ..Default::default()
+            })
+            .collect();
+        let on_picked = model::tags_on(
+            data.bookmarks
+                .iter()
+                .copied()
+                .filter(|entry| state.picked.contains(&entry.id)),
+        );
+
         self.bookmarks
-            .show_filters(&ui, &labels, current, &snapshot.tags, state.tag.as_deref());
+            .show(&ui, &state.view.key(), &snapshot, &state.picked, dark);
+        self.bookmarks.show_sorts(&ui, sort);
+        let bridge = ui.global::<BookmarksBridge>();
+        bridge.set_targets(list(targets));
+        bridge.set_tag(state.tag.as_deref().unwrap_or_default().into());
+        bridge.set_tag_choices(list(tag_choices(&snapshot.tags, state.tag.as_deref())));
+        bridge.set_add_tag_choices(list(add_tags));
+        bridge.set_remove_tag_choices(list(tag_choices(&on_picked, None)));
+        bridge.set_query(state.query.as_str().into());
+        bridge.set_search_everywhere(state.scope == SearchScope::All);
+        bridge.set_notice(state.notice.as_str().into());
+        bridge.set_renaming_id(state.renaming.as_str().into());
+        bridge.set_adding_under(state.adding_under.as_str().into());
         self.bookmarks.show_detail(&ui, detail.as_ref(), reload);
     }
 
     fn select_bookmark_view(&mut self, key: &str) {
-        self.bookmark_state.view = BookmarkView::from_key(key);
+        let state = &mut self.bookmark_state;
+        state.view = BookmarkView::from_key(key);
+        state.picked.clear();
+        state.anchor = None;
+        if state.view == BookmarkView::Trash {
+            state.pane = Pane::Closed;
+        }
         self.refresh_bookmarks();
+    }
+
+    fn bookmarks_home(&mut self) {
+        let state = &mut self.bookmark_state;
+        state.query.clear();
+        state.scope = SearchScope::default();
+        state.tag = None;
+        self.select_bookmark_view("all");
     }
 
     fn set_bookmark_search(&mut self, query: String) {
@@ -94,82 +347,130 @@ impl Controller {
         self.refresh_bookmarks();
     }
 
+    fn set_bookmark_search_scope(&mut self, everywhere: bool) {
+        self.bookmark_state.scope = if everywhere {
+            SearchScope::All
+        } else {
+            SearchScope::Collection
+        };
+        self.refresh_bookmarks();
+    }
+
     fn pick_bookmark_sort(&mut self, index: usize) {
-        if let Some((sort, _)) = SORTS.get(index) {
-            self.bookmark_state.sort = *sort;
+        if let Some((sort, _, _)) = SORTS.get(index) {
+            self.prefs.bookmark_sort = *sort;
+            self.save_prefs();
             self.refresh_bookmarks();
         }
     }
 
-    /// Index 0 is "Any tag"; the rest follow the menu's list.
-    fn pick_bookmark_tag(&mut self, index: usize) {
-        self.bookmark_state.tag = index
-            .checked_sub(1)
-            .and_then(|slot| self.bookmark_state.tag_choices.get(slot))
-            .cloned();
+    fn pick_bookmark_tag(&mut self, tag: String) {
+        let current = self.bookmark_state.tag.as_deref();
+        let clears = tag.is_empty() || current.is_some_and(|now| now.eq_ignore_ascii_case(&tag));
+        self.bookmark_state.tag = (!clears).then_some(tag);
+        self.refresh_bookmarks();
+    }
+
+    fn new_bookmark(&mut self) {
+        let collection = match &self.bookmark_state.view {
+            BookmarkView::Collection(id) => id.clone(),
+            BookmarkView::All | BookmarkView::Trash => default_bookmark_collection_id(),
+        };
+        self.bookmark_state.pane = Pane::New(collection);
+        self.bookmark_state.reload_detail = true;
         self.refresh_bookmarks();
     }
 
     pub(super) fn select_bookmark(&mut self, id: String) {
-        self.bookmark_state.selected = Some(id);
+        self.bookmark_state.pane = Pane::Open(id);
         self.bookmark_state.reload_detail = true;
         self.refresh_bookmarks();
     }
 
     fn close_bookmark_detail(&mut self) {
-        self.bookmark_state.selected = None;
+        self.bookmark_state.pane = Pane::Closed;
         self.refresh_bookmarks();
     }
 
-    fn set_bookmark_error(&self, text: &str) {
-        if let Some(ui) = self.ui.upgrade() {
-            ui.global::<BookmarksBridge>().set_detail_error(text.into());
+    fn press_bookmark(&mut self, id: String, command: bool, shift: bool) {
+        if shift || command || !self.bookmark_state.picked.is_empty() {
+            self.pick_bookmark(id, shift);
+        } else {
+            self.select_bookmark(id);
         }
     }
 
-    fn add_bookmark(&self, url: String) {
-        let url = match model::checked_url(&url) {
-            Ok(url) => url,
-            Err(sentence) => {
-                toast(&self.ui, &sentence, true);
-                return;
+    fn pick_bookmark(&mut self, id: String, shift: bool) {
+        let state = &mut self.bookmark_state;
+        let at = |wanted: &str| state.listed.iter().position(|each| each == wanted);
+        let range = state
+            .anchor
+            .as_deref()
+            .filter(|_| shift)
+            .and_then(|anchor| Some((at(anchor)?, at(&id)?)));
+        match range {
+            Some((from, to)) => {
+                let span = from.min(to)..=from.max(to);
+                state.picked.extend(state.listed[span].iter().cloned());
             }
-        };
-        let collection_id = match &self.bookmark_state.view {
-            BookmarkView::Collection(id) => id.clone(),
-            BookmarkView::All => default_bookmark_collection_id(),
-        };
-        self.write(
-            "add bookmark",
-            move |ctx| {
-                let draft = CoreBookmarkDraft {
-                    url,
-                    collection_id,
-                    ..Default::default()
-                };
-                Ok(vec![ctx.editor.bookmark(&new_id(), &draft)?])
-            },
-            report(&self.ui, "add the bookmark"),
-        );
+            None => {
+                if !state.picked.remove(&id) {
+                    state.picked.insert(id.clone());
+                }
+                state.anchor = Some(id);
+            }
+        }
+        self.refresh_bookmarks();
     }
 
-    fn save_bookmark(&self, form: BookmarkForm) {
-        let Source::Live(vault) = &self.source else {
-            return;
+    fn select_all_bookmarks(&mut self) {
+        let state = &mut self.bookmark_state;
+        if state.picked.len() == state.listed.len() {
+            state.picked.clear();
+        } else {
+            state.picked = state.listed.iter().cloned().collect();
+        }
+        self.refresh_bookmarks();
+    }
+
+    fn clear_bookmark_selection(&mut self) {
+        self.bookmark_state.picked.clear();
+        self.refresh_bookmarks();
+    }
+
+    /// The picked ids in the order they are listed.
+    fn picked_bookmarks(&self) -> Vec<String> {
+        self.bookmark_state
+            .listed
+            .iter()
+            .filter(|id| self.bookmark_state.picked.contains(*id))
+            .cloned()
+            .collect()
+    }
+
+    fn set_bookmark_error(&self, text: &str) {
+        self.with_bookmarks(|bridge| bridge.set_detail_error(text.into()));
+    }
+
+    fn save_bookmark(&mut self, form: BookmarkForm) {
+        let id = form.id.to_string();
+        let fields = model::Form {
+            title: form.title.into(),
+            url: form.url.into(),
+            notes: form.notes.into(),
+            tags: form.tags.iter().map(String::from).collect(),
+            collection_id: form.collection_id.into(),
         };
-        let Some(bookmark) = vault.bookmarks().find(|bookmark| form.id == bookmark.id) else {
-            return;
+        let draft = if id.is_empty() {
+            model::new_draft(&fields)
+        } else {
+            let data = self.source.bookmark_data();
+            let Some(bookmark) = data.bookmark(&id) else {
+                return;
+            };
+            model::apply_form(bookmark, &fields)
         };
-        let draft = match model::apply_form(
-            bookmark,
-            &model::Form {
-                title: form.title.into(),
-                url: form.url.into(),
-                notes: form.notes.into(),
-                tags: form.tags.into(),
-                collection_id: form.collection_id.into(),
-            },
-        ) {
+        let draft = match draft {
             Ok(draft) => draft,
             Err(sentence) => {
                 self.set_bookmark_error(&sentence);
@@ -177,21 +478,23 @@ impl Controller {
             }
         };
         self.set_bookmark_error("");
-        let id = form.id.to_string();
+        let creating = id.is_empty();
+        let id = if creating { new_id() } else { id };
         self.write(
             "save bookmark",
-            move |ctx| Ok(vec![ctx.editor.bookmark(&id, &draft)?]),
+            move |ctx| Ok(vec![bookmark_write(ctx, &id, &draft)?]),
             report(&self.ui, "save the bookmark"),
         );
+        if creating {
+            self.close_bookmark_detail();
+        }
     }
 
     /// Opens a saved address in the system browser. Only http and https are
     /// opened, whatever the record holds.
     pub(super) fn open_bookmark_link(&self, id: &str) {
-        let Source::Live(vault) = &self.source else {
-            return;
-        };
-        let Some(bookmark) = vault.bookmarks().find(|bookmark| bookmark.id == id) else {
+        let data = self.source.bookmark_data();
+        let Some(bookmark) = data.bookmark(id) else {
             return;
         };
         if !is_web_url(&bookmark.url) {
@@ -211,194 +514,648 @@ impl Controller {
         }
     }
 
-    fn trash_bookmark(&self, id: String) {
+    /// Applies `edit` to `ids` in one vault edit, saying how many were left
+    /// alone because a newer version saved them.
+    fn edit_bookmarks(&mut self, ids: Vec<String>, edit: BulkEdit, failure: &'static str) {
+        let data = self.source.bookmark_data();
+        let (_, skipped) = model::plan_bulk(ids.iter().filter_map(|id| data.bookmark(id)), &edit);
+        drop(data);
+        self.bookmark_state.notice = match skipped {
+            0 => String::new(),
+            count => format!("{count} skipped: saved by a newer version of Sealbook"),
+        };
         self.write(
-            "trash bookmark",
+            "edit bookmarks",
+            move |ctx| bulk_writes(ctx, &ids, &edit),
+            report(&self.ui, failure),
+        );
+        self.refresh_bookmarks();
+    }
+
+    /// Makes a collection called `name` and files `ids` in it, in one edit.
+    fn move_to_new_collection(&mut self, ids: Vec<String>, name: String) {
+        let name = name.trim().to_string();
+        if name.is_empty() || ids.is_empty() {
+            return;
+        }
+        let collection = new_id();
+        self.write(
+            "move to a new collection",
             move |ctx| {
-                Ok(trash::trash(&ctx.editor, ctx.model, &id, ctx.now)?
+                let mut writes = vec![new_collection(ctx, &collection, &name, None)?];
+                writes.extend(bulk_writes(
+                    ctx,
+                    &ids,
+                    &BulkEdit::MoveTo(collection.clone()),
+                )?);
+                Ok(writes)
+            },
+            report(&self.ui, "move to the new collection"),
+        );
+    }
+
+    fn move_picked(&mut self, target: String) {
+        let ids = self.picked_bookmarks();
+        self.bookmark_state.picked.clear();
+        self.edit_bookmarks(ids, BulkEdit::MoveTo(target), "move the bookmarks");
+    }
+
+    fn move_picked_to_new(&mut self, name: String) {
+        let ids = self.picked_bookmarks();
+        self.bookmark_state.picked.clear();
+        self.move_to_new_collection(ids, name);
+        self.refresh_bookmarks();
+    }
+
+    fn bulk_tag(&mut self, tag: String, adding: bool) {
+        let tag = tag.trim().to_string();
+        if tag.is_empty() {
+            return;
+        }
+        let ids = self.picked_bookmarks();
+        let edit = if adding {
+            BulkEdit::AddTag(tag)
+        } else {
+            BulkEdit::RemoveTag(tag)
+        };
+        self.edit_bookmarks(ids, edit, "change the tags");
+    }
+
+    fn bookmark_row_menu(&self, id: &str) -> Vec<(String, bool)> {
+        let picked = &self.bookmark_state.picked;
+        if picked.len() > 1 && picked.contains(id) {
+            let noun = counted(picked.len());
+            vec![
+                (format!("Add tag to {noun}"), false),
+                (format!("Remove tag from {noun}"), false),
+                (format!("Delete {noun}"), true),
+            ]
+        } else {
+            vec![
+                ("Edit bookmark".into(), false),
+                ("Delete bookmark".into(), true),
+            ]
+        }
+    }
+
+    fn bookmark_row_menu_chosen(&mut self, id: String, index: usize) {
+        let picked = &self.bookmark_state.picked;
+        if picked.len() > 1 && picked.contains(&id) {
+            match index {
+                0 => self.with_bookmarks(|bridge| {
+                    bridge.set_add_tag_request(bridge.get_add_tag_request() + 1);
+                }),
+                1 => self.with_bookmarks(|bridge| {
+                    bridge.set_remove_tag_request(bridge.get_remove_tag_request() + 1);
+                }),
+                _ => self.ask_trash_bookmarks(self.picked_bookmarks()),
+            }
+        } else if index == 0 {
+            self.select_bookmark(id);
+        } else {
+            self.ask_trash_bookmarks(vec![id]);
+        }
+    }
+
+    fn confirm_bookmarks(&mut self, pending: Pending, title: &str, body: &str, confirm: &str) {
+        self.bookmark_state.pending = Some(pending);
+        self.with_bookmarks(|bridge| {
+            bridge.set_confirm_title(title.into());
+            bridge.set_confirm_body(body.into());
+            bridge.set_confirm_text(confirm.into());
+            bridge.set_confirm_open(true);
+        });
+    }
+
+    fn ask_trash_bookmarks(&mut self, ids: Vec<String>) {
+        let title = match ids.as_slice() {
+            [] => return,
+            [id] => {
+                let data = self.source.bookmark_data();
+                let Some(bookmark) = data.bookmark(id) else {
+                    return;
+                };
+                format!("Move \u{201c}{}\u{201d} to the trash?", bookmark.title)
+            }
+            several => format!("Move {} to the trash?", counted(several.len())),
+        };
+        self.confirm_bookmarks(
+            Pending::TrashBookmarks(ids),
+            &title,
+            RESTORABLE,
+            "Move to trash",
+        );
+    }
+
+    fn ask_trash_collection(&mut self, id: String) {
+        if id == default_bookmark_collection_id() {
+            return;
+        }
+        let name = self.source.bookmark_data().collection_name(&id);
+        self.confirm_bookmarks(
+            Pending::TrashCollection(id),
+            &format!("Move \u{201c}{name}\u{201d} to the trash?"),
+            "The collection and everything inside it can be restored from the trash for 30 days.",
+            "Move to trash",
+        );
+    }
+
+    fn ask_purge_bookmark(&mut self, id: String) {
+        self.confirm_bookmarks(
+            Pending::Purge(vec![id]),
+            "Delete forever?",
+            "This cannot be undone. Anything inside it is deleted too.",
+            "Delete forever",
+        );
+    }
+
+    fn ask_empty_bookmark_trash(&mut self) {
+        let ids: Vec<String> = self
+            .source
+            .bookmark_data()
+            .trash
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
+        self.confirm_bookmarks(
+            Pending::Purge(ids),
+            "Empty the trash?",
+            "Every bookmark and collection in it is deleted forever. This cannot be undone.",
+            "Empty trash",
+        );
+    }
+
+    fn cancel_bookmark_confirm(&mut self) {
+        self.bookmark_state.pending = None;
+        self.with_bookmarks(|bridge| bridge.set_confirm_open(false));
+    }
+
+    fn confirm_bookmark_dialog(&mut self) {
+        let pending = self.bookmark_state.pending.take();
+        self.cancel_bookmark_confirm();
+        match pending {
+            Some(Pending::TrashBookmarks(ids)) => {
+                self.bookmark_state.picked.retain(|id| !ids.contains(id));
+                self.write(
+                    "trash bookmarks",
+                    move |ctx| {
+                        let mut writes = Vec::new();
+                        for id in &ids {
+                            writes.extend(trash::trash(&ctx.editor, ctx.model, id, ctx.now)?);
+                        }
+                        Ok(writes)
+                    },
+                    report(&self.ui, "delete the bookmark"),
+                );
+            }
+            Some(Pending::TrashCollection(id)) => {
+                let live = self.source.bookmark_data().live_collections();
+                self.bookmark_state.view =
+                    model::view_after_leaving(&live, &self.bookmark_state.view, &id);
+                self.write(
+                    "trash collection",
+                    move |ctx| {
+                        Ok(trash::trash(&ctx.editor, ctx.model, &id, ctx.now)?
+                            .into_iter()
+                            .collect())
+                    },
+                    report(&self.ui, "delete the collection"),
+                );
+            }
+            Some(Pending::Purge(ids)) => self.write(
+                "purge bookmarks",
+                move |ctx| Ok(trash::purge(&ctx.editor, ctx.model, &ids)),
+                report(&self.ui, "delete it"),
+            ),
+            None => {}
+        }
+        self.refresh_bookmarks();
+    }
+
+    fn restore_bookmark(&self, id: String) {
+        self.write(
+            "restore bookmark",
+            move |ctx| {
+                Ok(trash::restore(&ctx.editor, ctx.model, &id)?
                     .into_iter()
                     .collect())
             },
-            report(&self.ui, "delete the bookmark"),
+            report(&self.ui, "restore it"),
         );
     }
 
-    fn add_collection(&self, name: String) {
-        let name = name.trim().to_string();
-        if name.is_empty() {
-            return;
-        }
-        self.write(
-            "add collection",
-            move |ctx| {
-                let draft = CoreBookmarkCollectionDraft {
-                    name,
-                    ..Default::default()
-                };
-                Ok(vec![ctx.editor.bookmark_collection(&new_id(), &draft)?])
-            },
-            report(&self.ui, "add the collection"),
-        );
-    }
-
-    /// The viewed collection, unless it is the default one, which keeps its name.
-    fn viewed_collection(&self) -> Option<String> {
-        match &self.bookmark_state.view {
-            BookmarkView::Collection(id) if *id != default_bookmark_collection_id() => {
-                Some(id.clone())
-            }
-            _ => None,
-        }
-    }
-
-    /// Writes collection `id` back with one field changed.
     fn edit_collection(
         &self,
         id: String,
-        what: &'static str,
         failure: &'static str,
         change: impl FnOnce(&mut CoreBookmarkCollectionDraft) + Send + 'static,
     ) {
         self.write(
-            what,
-            move |ctx| {
-                let Some(collection) = ctx
-                    .model
-                    .bookmark_collections()
-                    .find(|entry| entry.id == id)
-                else {
-                    return Ok(Vec::new());
-                };
-                let mut draft = collection.draft();
-                change(&mut draft);
-                Ok(vec![ctx.editor.bookmark_collection(&id, &draft)?])
-            },
+            "edit collection",
+            move |ctx| collection_write(ctx, &id, change),
             report(&self.ui, failure),
         );
     }
 
-    fn rename_collection(&self, name: String) {
-        let name = name.trim().to_string();
-        if name.is_empty() {
+    fn set_collection_archived(&mut self, id: String, archived: bool) {
+        if id == default_bookmark_collection_id() {
             return;
         }
-        let Some(id) = self.viewed_collection() else {
-            return;
-        };
-        self.edit_collection(
-            id,
-            "rename collection",
-            "rename the collection",
-            move |draft| {
-                draft.name = name;
-            },
-        );
-    }
-
-    /// Archives the viewed collection, or brings an archived one back.
-    fn archive_collection(&mut self) {
-        let Some(id) = self.viewed_collection() else {
-            return;
-        };
-        let restoring = match &self.source {
-            Source::Live(vault) => vault
-                .bookmark_collections()
-                .find(|collection| collection.id == id)
-                .is_some_and(|collection| collection.archived),
-            Source::Demo(_) => false,
-        };
-        if !restoring {
-            self.bookmark_state.view = BookmarkView::All;
+        // Archiving what is on screen would leave the view on a hidden list.
+        if archived {
+            let live = self.source.bookmark_data().live_collections();
+            if model::view_after_leaving(&live, &self.bookmark_state.view, &id)
+                != self.bookmark_state.view
+            {
+                self.bookmark_state.view = BookmarkView::All;
+            }
         }
-        self.edit_collection(
-            id,
-            "archive collection",
-            if restoring {
-                "restore the collection"
-            } else {
-                "archive the collection"
-            },
-            move |draft| draft.archived = !restoring,
-        );
+        let failure = if archived {
+            "archive the collection"
+        } else {
+            "restore the collection"
+        };
+        self.edit_collection(id, failure, move |draft| draft.archived = archived);
         self.refresh_bookmarks();
     }
 
-    fn hide_collection(&self) {
-        let Some(id) = self.viewed_collection() else {
-            return;
-        };
-        let hidden = match &self.source {
-            Source::Live(vault) => vault
-                .bookmark_collections()
-                .any(|collection| collection.id == id && collection.hide_from_all),
-            Source::Demo(_) => false,
-        };
-        self.edit_collection(
-            id,
-            "hide collection",
-            "change the collection",
-            move |draft| {
-                draft.hide_from_all = !hidden;
-            },
-        );
+    fn start_adding_collection(&mut self, under: String) {
+        if under != "top" {
+            // A subcollection's field sits under its parent, which must be open.
+            self.bookmark_state.view = BookmarkView::Collection(under.clone());
+        }
+        self.bookmark_state.renaming.clear();
+        self.bookmark_state.adding_under = under;
+        self.refresh_bookmarks();
     }
 
-    fn trash_collection(&mut self) {
-        let Some(id) = self.viewed_collection() else {
+    fn commit_new_collection(&mut self, name: String) {
+        let under = std::mem::take(&mut self.bookmark_state.adding_under);
+        let name = name.trim().to_string();
+        if !under.is_empty() && !name.is_empty() {
+            let parent = (under != "top").then_some(under);
+            let id = new_id();
+            self.write(
+                "add collection",
+                move |ctx| Ok(vec![new_collection(ctx, &id, &name, parent)?]),
+                report(&self.ui, "add the collection"),
+            );
+        }
+        self.refresh_bookmarks();
+    }
+
+    fn start_renaming_collection(&mut self, id: String) {
+        // The field is in the sidebar, which may be folded away.
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_sidebar_open(true);
+        }
+        self.bookmark_state.adding_under.clear();
+        self.bookmark_state.renaming = id;
+        self.refresh_bookmarks();
+    }
+
+    fn commit_collection_name(&mut self, id: String, name: String) {
+        if self.bookmark_state.renaming != id {
+            return;
+        }
+        self.bookmark_state.renaming.clear();
+        let name = name.trim().to_string();
+        if !name.is_empty() && name != self.source.bookmark_data().collection_name(&id) {
+            self.edit_collection(id, "rename the collection", move |draft| draft.name = name);
+        }
+        self.refresh_bookmarks();
+    }
+
+    fn cancel_collection_naming(&mut self) {
+        self.bookmark_state.renaming.clear();
+        self.bookmark_state.adding_under.clear();
+        self.refresh_bookmarks();
+    }
+
+    /// The menu of a sidebar row, or with `card` the shorter one of a card.
+    fn collection_menu(&self, id: &str, card: bool) -> Vec<(CollectionAction, &'static str)> {
+        let data = self.source.bookmark_data();
+        let collection = data.collection(id);
+        let archived = collection.is_some_and(|entry| entry.archived);
+        model::collection_actions(collection, id, archived)
+            .into_iter()
+            .filter(|(action, _)| {
+                !card
+                    || matches!(
+                        action,
+                        CollectionAction::Rename
+                            | CollectionAction::ToggleHidden
+                            | CollectionAction::Delete
+                    )
+            })
+            .collect()
+    }
+
+    fn collection_menu_chosen(&mut self, id: String, index: usize, card: bool) {
+        let Some((action, _)) = self.collection_menu(&id, card).get(index).copied() else {
             return;
         };
-        self.bookmark_state.view = BookmarkView::All;
-        self.write(
-            "trash collection",
-            move |ctx| {
-                Ok(trash::trash(&ctx.editor, ctx.model, &id, ctx.now)?
-                    .into_iter()
-                    .collect())
-            },
-            report(&self.ui, "delete the collection"),
-        );
+        match action {
+            CollectionAction::AddSub => self.start_adding_collection(id),
+            CollectionAction::Rename => self.start_renaming_collection(id),
+            CollectionAction::Colour => self.open_collection_colour(id),
+            CollectionAction::ToggleHidden => {
+                self.edit_collection(id, "change the collection", |draft| {
+                    draft.hide_from_all = !draft.hide_from_all;
+                });
+            }
+            CollectionAction::Archive => self.set_collection_archived(id, true),
+            CollectionAction::Restore => self.set_collection_archived(id, false),
+            CollectionAction::Delete => self.ask_trash_collection(id),
+        }
+    }
+
+    fn open_collection_colour(&mut self, id: String) {
+        let data = self.source.bookmark_data();
+        let owned: Vec<CoreBookmarkCollection> =
+            data.live_collections().into_iter().cloned().collect();
+        let current = bookmark_collection_tone(&owned, &id).to_lowercase();
+        drop(data);
+        let palette: Vec<ModelRc<AccentOption>> = books::PALETTE
+            .iter()
+            .map(|shade| {
+                ModelRc::new(VecModel::from(
+                    shade
+                        .iter()
+                        .map(|hex| AccentOption {
+                            key: (*hex).into(),
+                            label: "".into(),
+                            color: colour(hex),
+                        })
+                        .collect::<Vec<_>>(),
+                ))
+            })
+            .collect();
+        self.bookmark_state.colouring = Some(id);
+        self.with_bookmarks(|bridge| {
+            bridge.set_palette(list(palette));
+            bridge.set_colour_current(current.into());
+            bridge.set_colour_open(true);
+        });
+    }
+
+    fn close_collection_colour(&mut self) {
+        self.bookmark_state.colouring = None;
+        self.with_bookmarks(|bridge| bridge.set_colour_open(false));
+    }
+
+    fn pick_collection_colour(&mut self, picked: String) {
+        let Some(id) = self.bookmark_state.colouring.clone() else {
+            return;
+        };
+        let shown = self.ui.upgrade().map(|ui| {
+            ui.global::<BookmarksBridge>()
+                .get_colour_current()
+                .to_string()
+        });
+        self.close_collection_colour();
+        // Picking the swatch already shown writes nothing, so a derived tone is not pinned.
+        if shown.is_some_and(|shown| shown.eq_ignore_ascii_case(&picked)) {
+            return;
+        }
+        self.edit_collection(id, "change the colour", move |draft| {
+            draft.color = Some(picked);
+        });
+    }
+
+    fn start_bookmark_drag(&mut self, id: String, collection: bool) -> String {
+        let data = self.source.bookmark_data();
+        let (ids, label) = if collection {
+            (vec![id.clone()], data.collection_name(&id))
+        } else if self.bookmark_state.picked.contains(&id) && self.bookmark_state.picked.len() > 1 {
+            let ids = self.picked_bookmarks();
+            let label = counted(ids.len());
+            (ids, label)
+        } else {
+            let title = data
+                .bookmark(&id)
+                .map(|entry| entry.title.clone())
+                .unwrap_or_default();
+            (vec![id], title)
+        };
+        drop(data);
+        self.bookmark_state.drag = Some(Drag { collection, ids });
+        label
+    }
+
+    /// Whether what is being dragged would change if dropped on `key`.
+    fn can_drop_bookmarks(&self, key: &str) -> bool {
+        let Some(drag) = &self.bookmark_state.drag else {
+            return false;
+        };
+        let data = self.source.bookmark_data();
+        if !drag.collection {
+            return key != "top"
+                && drag
+                    .ids
+                    .iter()
+                    .filter_map(|id| data.bookmark(id))
+                    .any(|entry| model::moved_to(entry, key).is_some());
+        }
+        let Some(id) = drag.ids.first() else {
+            return false;
+        };
+        let parent = (key != "top").then_some(key);
+        let current = data
+            .collection(id)
+            .and_then(|entry| entry.parent_id.as_deref());
+        current != parent && model::can_move_collection(&data.live_collections(), id, parent)
+    }
+
+    fn drop_bookmarks(&mut self, key: String) {
+        if !self.can_drop_bookmarks(&key) {
+            return;
+        }
+        let Some(drag) = self.bookmark_state.drag.take() else {
+            return;
+        };
+        if !drag.collection {
+            self.bookmark_state.picked.clear();
+            self.edit_bookmarks(drag.ids, BulkEdit::MoveTo(key), "move the bookmarks");
+        } else if let Some(id) = drag.ids.into_iter().next() {
+            let parent = (key != "top").then_some(key);
+            self.edit_collection(id, "move the collection", move |draft| {
+                draft.parent_id = parent;
+            });
+        }
+    }
+
+    fn dismiss_bookmark_notice(&mut self) {
+        self.bookmark_state.notice.clear();
         self.refresh_bookmarks();
     }
 }
 
-pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
+/// The tag field and menu helpers, which only work on what they are given.
+fn wire_helpers(ui: &AppWindow, history: Rc<RefCell<Vec<String>>>) {
     let bridge = ui.global::<BookmarksBridge>();
-    let shared = Rc::clone(controller);
-    bridge.on_select_view(move |key| shared.borrow_mut().select_bookmark_view(&key));
-    let shared = Rc::clone(controller);
-    bridge.on_set_search(move |query| shared.borrow_mut().set_bookmark_search(query.into()));
-    let shared = Rc::clone(controller);
-    bridge.on_pick_sort(move |index| {
-        shared
-            .borrow_mut()
-            .pick_bookmark_sort(usize::try_from(index).unwrap_or(0));
+    let strings =
+        |tags: &ModelRc<SharedString>| -> Vec<String> { tags.iter().map(String::from).collect() };
+    let shared =
+        |tags: Vec<String>| list(tags.into_iter().map(SharedString::from).collect::<Vec<_>>());
+    let known = Rc::clone(&history);
+    bridge.on_add_tags(move |tags, typed| {
+        shared(model::add_tags(&strings(&tags), &typed, &known.borrow()))
     });
-    let shared = Rc::clone(controller);
-    bridge.on_pick_tag(move |index| {
-        shared
-            .borrow_mut()
-            .pick_bookmark_tag(usize::try_from(index).unwrap_or(0));
+    bridge.on_remove_tag(move |tags, index| {
+        let mut tags = strings(&tags);
+        if let Ok(index) = usize::try_from(index) {
+            if index < tags.len() {
+                tags.remove(index);
+            }
+        }
+        shared(tags)
     });
+    bridge.on_suggest_tags(move |tags, typed| {
+        shared(model::suggest_tags(
+            &strings(&tags),
+            &typed,
+            &history.borrow(),
+        ))
+    });
+    bridge.on_only(|choices, key| {
+        list(
+            choices
+                .iter()
+                .filter(|choice| choice.key == key)
+                .collect::<Vec<_>>(),
+        )
+    });
+    bridge.on_ticked(|choices, key| {
+        list(
+            choices
+                .iter()
+                .map(|mut choice| {
+                    choice.current = choice.key == key;
+                    choice
+                })
+                .collect::<Vec<_>>(),
+        )
+    });
+}
+
+pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
+    wire_helpers(ui, Rc::clone(&controller.borrow().bookmark_state.history));
+    let bridge = ui.global::<BookmarksBridge>();
+    macro_rules! on {
+        ($setter:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
+            let shared = Rc::clone(controller);
+            bridge.$setter(move |$($arg),*| {
+                #[allow(unused_mut)]
+                let mut $c = shared.borrow_mut();
+                $body
+            });
+        }};
+    }
+    let index = |value: i32| usize::try_from(value).unwrap_or(0);
+
+    on!(on_select_view, |c, key| c.select_bookmark_view(&key));
+    on!(on_go_home, |c| c.bookmarks_home());
+    on!(on_set_search, |c, query| c
+        .set_bookmark_search(query.into()));
+    on!(on_set_search_scope, |c, everywhere| c
+        .set_bookmark_search_scope(everywhere));
+    on!(on_pick_sort, |c, row| c.pick_bookmark_sort(index(row)));
+    on!(on_pick_tag, |c, tag| c.pick_bookmark_tag(tag.into()));
+    on!(on_new_bookmark, |c| c.new_bookmark());
+    on!(on_press_row, |c, id, command, shift| c.press_bookmark(
+        id.into(),
+        command,
+        shift
+    ));
+    on!(on_pick_row, |c, id, shift| c
+        .pick_bookmark(id.into(), shift));
+    on!(on_select_all, |c| c.select_all_bookmarks());
+    on!(on_clear_selection, |c| c.clear_bookmark_selection());
+    on!(on_open_detail, |c, id| c.select_bookmark(id.into()));
+    on!(on_close_detail, |c| c.close_bookmark_detail());
+    on!(on_save_bookmark, |c, form| c.save_bookmark(form));
+    on!(on_open_link, |c, id| c.open_bookmark_link(&id));
+    on!(on_trash_bookmark, |c, id| c
+        .ask_trash_bookmarks(vec![id.into()]));
+    on!(on_move_bookmark, |c, id, target| c.edit_bookmarks(
+        vec![id.into()],
+        BulkEdit::MoveTo(target.into()),
+        "move the bookmark"
+    ));
+    on!(on_move_bookmark_new, |c, id, name| c
+        .move_to_new_collection(vec![id.into()], name.into()));
+    on!(on_row_menu_chosen, |c, id, row| c
+        .bookmark_row_menu_chosen(id.into(), index(row)));
+    on!(on_bulk_move, |c, target| c.move_picked(target.into()));
+    on!(on_bulk_move_new, |c, name| c
+        .move_picked_to_new(name.into()));
+    on!(on_bulk_add_tag, |c, tag| c.bulk_tag(tag.into(), true));
+    on!(on_bulk_remove_tag, |c, tag| c.bulk_tag(tag.into(), false));
+    on!(on_bulk_trash, |c| {
+        let ids = c.picked_bookmarks();
+        c.ask_trash_bookmarks(ids)
+    });
+    on!(on_dismiss_notice, |c| c.dismiss_bookmark_notice());
+    on!(on_start_add, |c, under| c
+        .start_adding_collection(under.into()));
+    on!(on_commit_add, |c, name| c
+        .commit_new_collection(name.into()));
+    on!(on_start_rename, |c, id| c
+        .start_renaming_collection(id.into()));
+    on!(on_commit_rename, |c, id, name| c
+        .commit_collection_name(id.into(), name.into()));
+    on!(on_cancel_naming, |c| c.cancel_collection_naming());
+    on!(on_collection_menu_chosen, |c, id, row| c
+        .collection_menu_chosen(id.into(), index(row), false));
+    on!(on_card_menu_chosen, |c, id, row| c.collection_menu_chosen(
+        id.into(),
+        index(row),
+        true
+    ));
+    on!(on_restore_collection, |c, id| c
+        .set_collection_archived(id.into(), false));
+    on!(on_pick_colour, |c, key| c
+        .pick_collection_colour(key.into()));
+    on!(on_close_colour, |c| c.close_collection_colour());
+    on!(on_restore, |c, id| c.restore_bookmark(id.into()));
+    on!(on_ask_purge, |c, id| c.ask_purge_bookmark(id.into()));
+    on!(on_ask_empty_trash, |c| c.ask_empty_bookmark_trash());
+    on!(on_confirm, |c| c.confirm_bookmark_dialog());
+    on!(on_cancel_confirm, |c| c.cancel_bookmark_confirm());
+    on!(on_drag_started, |c, id, collection| SharedString::from(
+        c.start_bookmark_drag(id.into(), collection)
+    ));
+    on!(on_dropped, |c, key| c.drop_bookmarks(key.into()));
+
+    // These answer questions while a press is being handled, and only read.
+    let rows = |items: Vec<(String, bool)>| -> ModelRc<MenuItem> { menu(items) };
     let shared = Rc::clone(controller);
-    bridge.on_add_bookmark(move |url| shared.borrow().add_bookmark(url.into()));
+    bridge.on_row_menu(move |id| rows(shared.borrow().bookmark_row_menu(&id)));
+    for card in [false, true] {
+        let shared = Rc::clone(controller);
+        let answer =
+            move |id: SharedString| {
+                menu(
+                    shared.borrow().collection_menu(&id, card).into_iter().map(
+                        |(action, label)| (label.to_string(), action == CollectionAction::Delete),
+                    ),
+                )
+            };
+        if card {
+            bridge.on_card_menu(answer);
+        } else {
+            bridge.on_collection_menu(answer);
+        }
+    }
+    // Asked as the pointer moves, which can be while a write is being applied.
     let shared = Rc::clone(controller);
-    bridge.on_select_bookmark(move |id| shared.borrow_mut().select_bookmark(id.into()));
-    let shared = Rc::clone(controller);
-    bridge.on_close_detail(move || shared.borrow_mut().close_bookmark_detail());
-    let shared = Rc::clone(controller);
-    bridge.on_save_bookmark(move |form| shared.borrow().save_bookmark(form));
-    let shared = Rc::clone(controller);
-    bridge.on_open_link(move |id| shared.borrow().open_bookmark_link(&id));
-    let shared = Rc::clone(controller);
-    bridge.on_trash_bookmark(move |id| shared.borrow().trash_bookmark(id.into()));
-    let shared = Rc::clone(controller);
-    bridge.on_add_collection(move |name| shared.borrow().add_collection(name.into()));
-    let shared = Rc::clone(controller);
-    bridge.on_rename_collection(move |name| shared.borrow().rename_collection(name.into()));
-    let shared = Rc::clone(controller);
-    bridge.on_archive_collection(move || shared.borrow_mut().archive_collection());
-    let shared = Rc::clone(controller);
-    bridge.on_hide_collection(move || shared.borrow().hide_collection());
-    let shared = Rc::clone(controller);
-    bridge.on_trash_collection(move || shared.borrow_mut().trash_collection());
+    bridge.on_can_drop(move |key| {
+        shared
+            .try_borrow()
+            .is_ok_and(|controller| controller.can_drop_bookmarks(&key))
+    });
 }

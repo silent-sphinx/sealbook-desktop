@@ -222,12 +222,26 @@ export struct TaskForm {
     until: string,
 }
 
+// One row of a searchable menu: a place to move to, a tag, and so on.
+export struct Choice {
+    key: string,
+    label: string,
+    // Shown faintly at the end of the row, such as a count.
+    detail: string,
+    tone: color,
+    has-tone: bool,
+    depth: int,
+    current: bool,
+}
+
 export struct BookmarkRow {
     id: string,
     title: string,
-    host: string,
-    tags: string,
-    collection-name: string,
+    detail: string,
+    collection-id: string,
+    tone: color,
+    openable: bool,
+    picked: bool,
 }
 
 export struct BookmarkCollectionItem {
@@ -235,16 +249,25 @@ export struct BookmarkCollectionItem {
     name: string,
     count: int,
     depth: int,
-    hidden-from-all: bool,
+    tone: color,
+    hidden: bool,
+    dimmed: bool,
 }
 
-// The bookmark detail pane's editable fields, copied from the bridge when a bookmark opens and sent back on Save.
+export struct BookmarkTrashRow {
+    id: string,
+    title: string,
+    detail: string,
+    is-collection: bool,
+}
+
+// The bookmark pane's editable fields, copied from the bridge when it opens and sent back on Save. An empty `id` is a bookmark not made yet.
 export struct BookmarkForm {
     id: string,
     title: string,
     url: string,
     notes: string,
-    tags: string,
+    tags: [string],
     collection-id: string,
 }
 

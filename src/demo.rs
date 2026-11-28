@@ -3,14 +3,15 @@
 
 use base64::Engine;
 use sealbook_core::{
-    address_book_parse, address_book_write, bookmark_parse, bookmark_write, calendar_parse,
-    calendar_write, contact_parse, contact_write, default_bookmark_collection_id,
-    default_calendar_id, default_task_list_id, event_parse, event_write, note_parse, note_write,
-    notebook_parse, notebook_write, task_parse, task_write, CoreAddressBook, CoreAddressBookDraft,
-    CoreBookmark, CoreBookmarkDraft, CoreCalendar, CoreCalendarDraft, CoreCalendarEvent,
-    CoreCalendarEventDraft, CoreChannelKind, CoreContact, CoreContactChannel, CoreContactDate,
-    CoreContactDateKind, CoreContactDraft, CoreContactProfile, CoreContactWork, CoreNote,
-    CoreNoteAttachment, CoreNoteDraft, CoreNotebook, CoreProfilePerson, CoreRecurrence,
+    address_book_parse, address_book_write, bookmark_collection_parse, bookmark_collection_write,
+    bookmark_parse, bookmark_write, calendar_parse, calendar_write, contact_parse, contact_write,
+    default_bookmark_collection_id, default_calendar_id, default_task_list_id, event_parse,
+    event_write, note_parse, note_write, notebook_parse, notebook_write, task_parse, task_write,
+    CoreAddressBook, CoreAddressBookDraft, CoreBookmark, CoreBookmarkCollection,
+    CoreBookmarkCollectionDraft, CoreBookmarkDraft, CoreCalendar, CoreCalendarDraft,
+    CoreCalendarEvent, CoreCalendarEventDraft, CoreChannelKind, CoreContact, CoreContactChannel,
+    CoreContactDate, CoreContactDateKind, CoreContactDraft, CoreContactProfile, CoreContactWork,
+    CoreNote, CoreNoteAttachment, CoreNoteDraft, CoreNotebook, CoreProfilePerson, CoreRecurrence,
     CoreRecurrenceFrequency, CoreTask, CoreTaskDraft,
 };
 
@@ -24,6 +25,7 @@ pub struct DemoData {
     /// Only the Overview shows these: the demo's Tasks and Bookmarks screens are empty.
     pub tasks: Vec<CoreTask>,
     pub bookmarks: Vec<CoreBookmark>,
+    pub bookmark_collections: Vec<CoreBookmarkCollection>,
 }
 
 const FIELD_NOTES: &str = "# Field notes
@@ -512,6 +514,7 @@ pub fn data() -> DemoData {
         notebooks: demo_notebooks(),
         tasks: demo_tasks(jiff::Zoned::now().date()),
         bookmarks: demo_bookmarks(),
+        bookmark_collections: demo_bookmark_collections(),
     }
 }
 
@@ -541,21 +544,88 @@ fn demo_tasks(today: jiff::civil::Date) -> Vec<CoreTask> {
 }
 
 fn demo_bookmarks() -> Vec<CoreBookmark> {
+    let default = default_bookmark_collection_id();
     [
-        ("handbook", "Staff handbook", "https://example.com/handbook"),
-        ("timetable", "Room timetable", "https://example.ac.uk/rooms"),
+        (
+            "handbook",
+            "Staff handbook",
+            "https://example.com/handbook",
+            default.as_str(),
+            &["work", "reference"][..],
+        ),
+        (
+            "timetable",
+            "Room timetable",
+            "https://example.ac.uk/rooms",
+            "teaching",
+            &["work"][..],
+        ),
+        (
+            "marking",
+            "Marking criteria",
+            "https://example.ac.uk/marking",
+            "assessment",
+            &["work", "teaching"][..],
+        ),
+        (
+            "bread",
+            "A slow sourdough",
+            "https://www.example.org/bread",
+            "recipes",
+            &["cooking"][..],
+        ),
+        (
+            "garden",
+            "When to prune",
+            "https://garden.example/pruning",
+            default.as_str(),
+            &["garden", "reference"][..],
+        ),
     ]
     .into_iter()
-    .map(|(id, title, url)| {
+    .map(|(id, title, url, home, tags)| {
         let draft = CoreBookmarkDraft {
             title: title.into(),
             url: url.into(),
-            collection_id: default_bookmark_collection_id(),
+            collection_id: home.into(),
+            tags: tags.iter().map(|tag| (*tag).to_string()).collect(),
             ..CoreBookmarkDraft::default()
         };
         bookmark_parse(
             id,
             &bookmark_write(&draft, CREATED).expect("a demo bookmark is valid"),
+        )
+    })
+    .collect()
+}
+
+fn demo_bookmark_collections() -> Vec<CoreBookmarkCollection> {
+    [
+        ("teaching", "Teaching", None, Some("#9ece6a"), false, false),
+        (
+            "assessment",
+            "Assessment",
+            Some("teaching"),
+            None,
+            false,
+            false,
+        ),
+        ("recipes", "Recipes", None, Some("#ff9e64"), true, false),
+        ("old", "Old course", None, None, false, true),
+    ]
+    .into_iter()
+    .map(|(id, name, parent, color, hide_from_all, archived)| {
+        let draft = CoreBookmarkCollectionDraft {
+            name: name.into(),
+            parent_id: parent.map(str::to_string),
+            color: color.map(str::to_string),
+            hide_from_all,
+            archived,
+            raw: None,
+        };
+        bookmark_collection_parse(
+            id,
+            &bookmark_collection_write(&draft, CREATED).expect("a demo collection is valid"),
         )
     })
     .collect()

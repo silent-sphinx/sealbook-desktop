@@ -1,50 +1,131 @@
-import { BookmarkRow, BookmarkCollectionItem, BookmarkForm, MenuItem } from "../models.slint";
+import { BookmarkRow, BookmarkCollectionItem, BookmarkTrashRow, BookmarkForm, Choice, MenuItem } from "../models.slint";
+import { AccentOption } from "shell.slint";
 
 // What the Bookmarks screen shows and the actions it can take. The host owns every decision.
 export global BookmarksBridge {
     in property <[BookmarkRow]> rows;
     in property <[BookmarkCollectionItem]> collections;
     in property <[BookmarkCollectionItem]> archived-collections;
+    in property <[BookmarkCollectionItem]> cards;
+    in property <[BookmarkTrashRow]> trash;
     in property <string> title;
-    // "all" or a collection's id.
+    // "all", "trash" or a collection's id.
     in property <string> view-key: "all";
     in property <int> all-count;
+    in property <int> trash-count;
     in property <string> empty-text;
-    in property <string> query;
-
-    // True when the viewed collection can be renamed, archived, hidden or trashed (not the default one).
-    in property <bool> editable;
-    in property <string> collection-name;
+    in-out property <string> query;
+    // A search looks in every collection shown in "All bookmarks", not only the viewed one.
+    in property <bool> search-everywhere;
     in property <bool> collection-archived;
-    in property <bool> collection-hidden;
 
-    in property <string> sort-label;
     in property <[MenuItem]> sort-items;
-    in property <string> tag-label;
-    in property <[MenuItem]> tag-items;
+    // "" while no tag is picked.
+    in property <string> tag;
+    in property <[Choice]> tag-choices;
 
-    // The bookmark open in the detail pane, or "". `detail-revision` bumps when the pane should reload its fields.
-    in property <string> selected-id;
+    // The collections a bookmark can be filed in.
+    in property <[Choice]> targets;
+    // The choice with this key alone, to show the one picked in a field, and all of them with it ticked.
+    pure callback only([Choice], string) -> [Choice];
+    pure callback ticked([Choice], string) -> [Choice];
+
+    in property <int> selected-count;
+    in property <[Choice]> add-tag-choices;
+    in property <[Choice]> remove-tag-choices;
+    // Why some bookmarks were left alone, until dismissed.
+    in property <string> notice;
+    // Bumped when a row's menu asks for one of the bulk bar's tag menus.
+    in property <int> add-tag-request;
+    in property <int> remove-tag-request;
+
+    // The pane on the right, open on `open-id` or on a bookmark not made yet. `detail-revision` bumps when it should reload its fields.
+    in property <bool> pane-open;
+    in property <bool> creating;
+    in property <string> open-id;
     in property <BookmarkForm> detail;
     in property <int> detail-revision;
-    in property <string> detail-collection-name;
+    in property <string> detail-heading;
     in property <bool> detail-openable;
     in property <string> detail-error;
-    in property <[MenuItem]> collection-choices;
+
+    // The collection being renamed in the sidebar, and where a new one is being named: "" nowhere, "top", or a parent's id.
+    in property <string> renaming-id;
+    in property <string> adding-under;
+
+    in property <bool> confirm-open;
+    in property <string> confirm-title;
+    in property <string> confirm-body;
+    in property <string> confirm-text;
+
+    in property <bool> colour-open;
+    in property <string> colour-current;
+    in property <[[AccentOption]]> palette;
 
     callback select-view(string);
+    callback go-home();
     callback set-search(string);
+    callback set-search-scope(bool);
     callback pick-sort(int);
-    callback pick-tag(int);
-    callback add-bookmark(string);
-    callback select-bookmark(string);
+    // An empty tag, or the one already picked, clears the filter.
+    callback pick-tag(string);
+
+    callback new-bookmark();
+    callback press-row(string, bool, bool);
+    callback pick-row(string, bool);
+    callback select-all();
+    callback clear-selection();
+    callback open-detail(string);
     callback close-detail();
     callback save-bookmark(BookmarkForm);
     callback open-link(string);
     callback trash-bookmark(string);
-    callback add-collection(string);
-    callback rename-collection(string);
-    callback archive-collection();
-    callback hide-collection();
-    callback trash-collection();
+    callback move-bookmark(string, string);
+    callback move-bookmark-new(string, string);
+    callback row-menu(string) -> [MenuItem];
+    callback row-menu-chosen(string, int);
+
+    callback bulk-move(string);
+    callback bulk-move-new(string);
+    callback bulk-add-tag(string);
+    callback bulk-remove-tag(string);
+    callback bulk-trash();
+    callback dismiss-notice();
+
+    callback start-add(string);
+    callback commit-add(string);
+    callback start-rename(string);
+    callback commit-rename(string, string);
+    callback cancel-naming();
+    callback collection-menu(string) -> [MenuItem];
+    callback collection-menu-chosen(string, int);
+    callback card-menu(string) -> [MenuItem];
+    callback card-menu-chosen(string, int);
+    callback restore-collection(string);
+    callback pick-colour(string);
+    callback close-colour();
+
+    callback restore(string);
+    callback ask-purge(string);
+    callback ask-empty-trash();
+    callback confirm();
+    callback cancel-confirm();
+
+    // The tag field's rules.
+    pure callback add-tags([string], string) -> [string];
+    pure callback remove-tag([string], int) -> [string];
+    pure callback suggest-tags([string], string) -> [string];
+
+    // A bookmark or collection being dragged ("" for none), where the pointer is in the window, and what it is over.
+    in-out property <string> drag-id;
+    in-out property <bool> drag-is-collection;
+    in-out property <string> drag-label;
+    in-out property <length> drag-x;
+    in-out property <length> drag-y;
+    // A collection's id, "top" for the top-level zone, or "".
+    in-out property <string> drop-target;
+    in-out property <bool> drop-on-card;
+    callback drag-started(string, bool) -> string;
+    callback can-drop(string) -> bool;
+    callback dropped(string);
 }

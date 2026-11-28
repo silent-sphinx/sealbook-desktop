@@ -1,0 +1,150 @@
+import { Theme } from "../theme.slint";
+import { BookmarksBridge } from "../globals/bookmarks.slint";
+import { Icon } from "icon.slint";
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    callback removed();
+
+    height: 24px;
+    border-radius: Theme.radius-md;
+    background: Theme.elevated;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 4px;
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+            max-width: 220px;
+            overflow: elide;
+        }
+        Rectangle {
+            width: 16px;
+            accessible-role: button;
+            accessible-label: "Remove tag " + root.text;
+            accessible-action-default => {
+                root.removed();
+            }
+            Icon {
+                source: @image-url("../../assets/icons/close.svg");
+                size: 12px;
+                tint: cross.has-hover ? Theme.danger : Theme.mute;
+            }
+            cross := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.removed();
+                }
+            }
+        }
+    }
+}
+
+// Tags as chips with a field to type more. Enter or a comma adds what is typed, Tab takes the first suggestion,
+// and Backspace in an empty field takes the last chip off.
+export component TagsInput inherits VerticalLayout {
+    in-out property <[string]> tags;
+    out property <string> typed <=> input.text;
+    callback submitted();
+
+    property <[string]> suggestions: BookmarksBridge.suggest-tags(root.tags, input.text);
+
+    function commit(text: string) {
+        root.tags = BookmarksBridge.add-tags(root.tags, text);
+        input.text = "";
+    }
+    public function reset() {
+        input.text = "";
+    }
+
+    spacing: 6px;
+
+    if root.tags.length > 0: FlexboxLayout {
+        spacing: 6px;
+        for tag[index] in root.tags: Chip {
+            text: tag;
+            removed => {
+                root.tags = BookmarksBridge.remove-tag(root.tags, index);
+            }
+        }
+    }
+
+    Rectangle {
+        height: 36px;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.accent-dim : Theme.line-light;
+        background: Theme.bg;
+
+        Text {
+            x: 12px;
+            width: parent.width - 24px;
+            visible: input.text == "";
+            text: "Add a tag";
+            color: Theme.faint;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+        }
+        FocusScope {
+            capture-key-pressed(event) => {
+                if event.text == "," {
+                    root.commit(input.text);
+                    return accept;
+                }
+                if event.text == Key.Tab && root.suggestions.length > 0 {
+                    root.commit(root.suggestions[0]);
+                    return accept;
+                }
+                if event.text == Key.Backspace && input.text == "" && root.tags.length > 0 {
+                    root.tags = BookmarksBridge.remove-tag(root.tags, root.tags.length - 1);
+                    return accept;
+                }
+                return reject;
+            }
+            input := TextInput {
+                x: 12px;
+                width: parent.width - 24px;
+                height: parent.height;
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                vertical-alignment: center;
+                single-line: true;
+                selection-background-color: Theme.accent-soft;
+                selection-foreground-color: Theme.text;
+                accepted => {
+                    if self.text == "" {
+                        root.submitted();
+                    } else {
+                        root.commit(self.text);
+                    }
+                }
+            }
+        }
+    }
+
+    if root.suggestions.length > 0: FlexboxLayout {
+        spacing: 6px;
+        for suggestion in root.suggestions: Rectangle {
+            height: 22px;
+            width: label.preferred-width + 16px;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: pick.has-hover ? Theme.accent-dim : Theme.line-light;
+            label := Text {
+                text: "+ " + suggestion;
+                color: pick.has-hover ? Theme.text : Theme.mute;
+                font-size: Theme.text-xs;
+            }
+            pick := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.commit(suggestion);
+                }
+            }
+        }
+    }
+}

@@ -67,6 +67,7 @@ fn main() -> Result<(), slint::PlatformError> {
             "--calendar-shots",
             "--notes-shots",
             "--overview-shots",
+            "--bookmarks-shots",
         ]
         .iter()
         .any(|name| flag_value(name).is_some());
@@ -127,7 +128,14 @@ fn main() -> Result<(), slint::PlatformError> {
             detailed: true,
             ..ViewState::default()
         };
-        Controller::new(&ui, Source::Demo(demo::data()), None, None, state, dark)
+        Controller::new(
+            &ui,
+            Source::Demo(Box::new(demo::data())),
+            None,
+            None,
+            state,
+            dark,
+        )
     } else {
         let source = Source::Live(Arc::<VaultModel>::default());
         let root = session.map(|(_, root)| root);
@@ -157,6 +165,8 @@ fn main() -> Result<(), slint::PlatformError> {
         app::shots::calendar(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--notes-shots") {
         app::shots::notes(&ui, dir, &controller)
+    } else if let Some(dir) = flag_value("--bookmarks-shots") {
+        app::shots::bookmarks(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--overview-shots") {
         app::shots::overview(&ui, dir, &controller)
     } else {

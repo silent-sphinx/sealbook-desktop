@@ -1,0 +1,600 @@
+use sealbook_core::{bookmark_collection_parse, bookmark_parse};
+
+use super::*;
+
+fn at(id: &str, json: serde_json::Value) -> CoreBookmark {
+    bookmark_parse(id, &json.to_string())
+}
+
+fn bookmark(id: &str, title: &str, url: &str) -> CoreBookmark {
+    at(id, serde_json::json!({"title": title, "url": url}))
+}
+
+fn filed(id: &str, home: &str) -> CoreBookmark {
+    at(
+        id,
+        serde_json::json!({"title": id, "url": "https://x.example", "collectionId": home}),
+    )
+}
+
+fn tagged(id: &str, tags: &[&str]) -> CoreBookmark {
+    at(
+        id,
+        serde_json::json!({"title": id, "url": "https://x.example", "tags": tags}),
+    )
+}
+
+fn collection(id: &str, name: &str) -> CoreBookmarkCollection {
+    bookmark_collection_parse(id, &serde_json::json!({"name": name}).to_string())
+}
+
+fn under(id: &str, name: &str, parent: &str) -> CoreBookmarkCollection {
+    let mut child = collection(id, name);
+    child.parent_id = Some(parent.into());
+    child
+}
+
+fn archived(id: &str, name: &str) -> CoreBookmarkCollection {
+    let mut shelved = collection(id, name);
+    shelved.archived = true;
+    shelved
+}
+
+fn hidden_from_overview(id: &str, name: &str) -> CoreBookmarkCollection {
+    let mut quiet = collection(id, name);
+    quiet.hide_from_all = true;
+    quiet
+}
+
+#[derive(Default)]
+struct Look<'a> {
+    query: &'a str,
+    scope: SearchScope,
+    tag: Option<&'a str>,
+    trashed: &'a [&'a str],
+    sort: CoreBookmarkSort,
+}
+
+fn look(
+    bookmarks: &[CoreBookmark],
+    collections: &[CoreBookmarkCollection],
+    view: &BookmarkView,
+    look: Look,
+) -> Snapshot {
+    let bookmarks: Vec<&CoreBookmark> = bookmarks.iter().collect();
+    let collections: Vec<&CoreBookmarkCollection> = collections.iter().collect();
+    let hidden = look.trashed.iter().map(|id| id.to_string()).collect();
+    build(&Inputs {
+        bookmarks: &bookmarks,
+        collections: &collections,
+        hidden: &hidden,
+        trash: &[],
+        view,
+        query: look.query,
+        scope: look.scope,
+        tag: look.tag,
+        sort: look.sort,
+    })
+}
+
+fn by_title() -> Look<'static> {
+    Look {
+        sort: CoreBookmarkSort::TitleAsc,
+        ..Look::default()
+    }
+}
+
+fn titles(snapshot: &Snapshot) -> Vec<&str> {
+    snapshot.rows.iter().map(|row| row.title.as_str()).collect()
+}
+
+fn names(rows: &[CollectionData]) -> Vec<(&str, i32)> {
+    rows.iter()
+        .map(|entry| (entry.name.as_str(), entry.depth))
+        .collect()
+}
+
+fn viewing(id: &str) -> BookmarkView {
+    BookmarkView::Collection(id.into())
+}
+
+#[test]
+fn host_drops_www_port_credentials_and_path() {
+    assert_eq!(host("https://www.example.com/a?b=1"), "example.com");
+    assert_eq!(host("http://user:pw@Example.org:8080/x"), "Example.org");
+    assert_eq!(host("example.net/page"), "example.net");
+}
+
+#[test]
+fn a_search_matches_title_address_tags_and_notes() {
+    let item = at(
+        "b",
+        serde_json::json!({
+            "title": "Plants", "url": "https://garden.example", "tags": ["leaf"], "notes": "Use rainwater",
+        }),
+    );
+    for hit in ["plant", "GARDEN", "lea", "rain", "  "] {
+        assert!(matches(&item, hit), "{hit}");
+    }
+    assert!(!matches(&item, "zebra"));
+}
+
+#[test]
+fn all_leaves_out_hidden_and_archived_collections_and_what_is_under_them() {
+    let collections = [
+        hidden_from_overview("q", "Quiet"),
+        under("u", "Under", "q"),
+        archived("s", "Shelved"),
+    ];
+    let items = [
+        filed("shown", ""),
+        filed("a", "q"),
+        filed("b", "u"),
+        filed("c", "s"),
+    ];
+    let snapshot = look(&items, &collections, &BookmarkView::All, by_title());
+    assert_eq!(titles(&snapshot), ["shown"]);
+    assert_eq!(snapshot.all_count, 1);
+    let quiet = snapshot.collections.iter().find(|e| e.id == "q").unwrap();
+    assert!(quiet.hidden && quiet.dimmed);
+    assert!(snapshot.collections.iter().all(|e| e.id != "s"));
+    assert_eq!(snapshot.archived_collections.len(), 1);
+
+    let opened = look(&items, &collections, &viewing("q"), by_title());
+    assert_eq!(titles(&opened), ["a"]);
+    let child = opened.collections.iter().find(|e| e.id == "u").unwrap();
+    assert!(
+        !child.hidden && child.dimmed,
+        "dimmed but not marked itself"
+    );
+}
+
+#[test]
+fn a_search_looks_in_the_collection_or_everywhere_shown_in_all() {
+    let collections = [
+        collection("w", "Work"),
+        hidden_from_overview("q", "Quiet"),
+        archived("s", "Shelved"),
+    ];
+    let items = [
+        filed("needle-work", "w"),
+        filed("needle-home", ""),
+        filed("needle-quiet", "q"),
+        filed("needle-shelved", "s"),
+    ];
+    let here = look(
+        &items,
+        &collections,
+        &viewing("w"),
+        Look {
+            query: "needle",
+            ..by_title()
+        },
+    );
+    assert_eq!(titles(&here), ["needle-work"]);
+    let everywhere = look(
+        &items,
+        &collections,
+        &viewing("w"),
+        Look {
+            query: "needle",
+            scope: SearchScope::All,
+            ..by_title()
+        },
+    );
+    assert_eq!(titles(&everywhere), ["needle-home", "needle-work"]);
+}
+
+#[test]
+fn a_search_never_reaches_an_archived_collection() {
+    let collections = [archived("s", "Shelved")];
+    let items = [filed("Needle", "s")];
+    let open = look(&items, &collections, &viewing("s"), by_title());
+    assert_eq!(titles(&open), ["Needle"]);
+    assert!(open.collection_archived);
+    let searched = look(
+        &items,
+        &collections,
+        &viewing("s"),
+        Look {
+            query: "needle",
+            ..by_title()
+        },
+    );
+    assert!(searched.rows.is_empty());
+    assert_eq!(searched.empty_text, "No bookmarks match that search.");
+}
+
+#[test]
+fn tags_filter_and_the_menu_counts_them_skipping_archived_bookmarks() {
+    let collections = [archived("s", "Shelved")];
+    let items = [
+        tagged("A", &["Rust", "web"]),
+        tagged("B", &["rust"]),
+        at(
+            "c",
+            serde_json::json!({"title": "C", "url": "https://c.example", "tags": ["old"], "collectionId": "s"}),
+        ),
+    ];
+    let all = look(&items, &collections, &BookmarkView::All, by_title());
+    assert_eq!(all.tags, [("Rust".to_string(), 2), ("web".to_string(), 1)]);
+    let filtered = look(
+        &items,
+        &collections,
+        &BookmarkView::All,
+        Look {
+            tag: Some("RUST"),
+            ..by_title()
+        },
+    );
+    assert_eq!(titles(&filtered), ["A", "B"]);
+}
+
+#[test]
+fn sorting_follows_the_chosen_order() {
+    let items = [
+        bookmark("1", "Beta", "https://zed.example"),
+        bookmark("2", "Alpha", "https://www.mid.example"),
+        bookmark("3", "Gamma", "https://aaa.example"),
+    ];
+    let sorted = |sort| {
+        let snapshot = look(
+            &items,
+            &[],
+            &BookmarkView::All,
+            Look {
+                sort,
+                ..Look::default()
+            },
+        );
+        snapshot
+            .rows
+            .into_iter()
+            .map(|row| row.title)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        sorted(CoreBookmarkSort::TitleAsc),
+        ["Alpha", "Beta", "Gamma"]
+    );
+    assert_eq!(
+        sorted(CoreBookmarkSort::TitleDesc),
+        ["Gamma", "Beta", "Alpha"]
+    );
+    assert_eq!(sorted(CoreBookmarkSort::Site), ["Gamma", "Alpha", "Beta"]);
+}
+
+#[test]
+fn every_sort_has_a_key_that_reads_back() {
+    for (sort, key, _) in SORTS {
+        assert_eq!(sort_key(sort), key);
+        assert_eq!(sort_from_key(key), sort);
+    }
+    assert_eq!(sort_from_key("nonsense"), CoreBookmarkSort::Updated);
+}
+
+#[test]
+fn the_sidebar_opens_only_the_way_to_the_viewed_collection() {
+    let collections = [
+        collection("w", "Work"),
+        under("s", "Sub", "w"),
+        under("d", "Deep", "s"),
+        collection("p", "Play"),
+        under("g", "Games", "p"),
+    ];
+    let default = DEFAULT_BOOKMARK_COLLECTION_NAME;
+    let closed = look(&[], &collections, &BookmarkView::All, by_title());
+    assert_eq!(
+        names(&closed.collections),
+        [(default, 0), ("Play", 0), ("Work", 0)]
+    );
+    let open = look(&[], &collections, &viewing("s"), by_title());
+    assert_eq!(
+        names(&open.collections),
+        [
+            (default, 0),
+            ("Play", 0),
+            ("Work", 0),
+            ("Sub", 1),
+            ("Deep", 2)
+        ]
+    );
+}
+
+#[test]
+fn nested_collections_wear_their_roots_tone() {
+    let mut root = collection("w", "Work");
+    root.color = Some("#123456".into());
+    let snapshot = look(
+        &[filed("a", "s")],
+        &[root, under("s", "Sub", "w")],
+        &viewing("s"),
+        by_title(),
+    );
+    assert_eq!(snapshot.rows[0].tone, "#123456");
+    let sub = snapshot.collections.iter().find(|e| e.id == "s").unwrap();
+    assert_eq!(sub.tone, "#123456");
+}
+
+#[test]
+fn only_the_topmost_archived_collections_are_listed() {
+    let mut child = under("c", "Child", "s");
+    child.archived = true;
+    let snapshot = look(
+        &[],
+        &[archived("s", "Shelved"), child],
+        &BookmarkView::All,
+        by_title(),
+    );
+    assert_eq!(names(&snapshot.archived_collections), [("Shelved", 0)]);
+}
+
+#[test]
+fn cards_show_top_level_collections_only_on_an_unfiltered_all() {
+    let collections = [collection("w", "Work"), under("s", "Sub", "w")];
+    let items = [tagged("a", &["x"])];
+    let all = look(&items, &collections, &BookmarkView::All, by_title());
+    assert_eq!(
+        names(&all.cards),
+        [(DEFAULT_BOOKMARK_COLLECTION_NAME, 0), ("Work", 0)]
+    );
+    for filter in [
+        Look {
+            query: "a",
+            ..by_title()
+        },
+        Look {
+            tag: Some("x"),
+            ..by_title()
+        },
+    ] {
+        assert!(look(&items, &collections, &BookmarkView::All, filter)
+            .cards
+            .is_empty());
+    }
+    assert!(look(&items, &collections, &viewing("w"), by_title())
+        .cards
+        .is_empty());
+}
+
+#[test]
+fn trashed_bookmarks_and_collections_are_left_out() {
+    let items = [
+        bookmark("a", "Kept", "https://a.example"),
+        bookmark("b", "Gone", "https://b.example"),
+    ];
+    let snapshot = look(
+        &items,
+        &[],
+        &BookmarkView::All,
+        Look {
+            trashed: &["b"],
+            ..by_title()
+        },
+    );
+    assert_eq!(titles(&snapshot), ["Kept"]);
+}
+
+#[test]
+fn the_trash_view_names_what_is_in_it() {
+    let items = [bookmark("a", "Gone", "https://a.example")];
+    let work = collection("w", "Work");
+    let bookmarks: Vec<&CoreBookmark> = items.iter().collect();
+    let trash = [
+        TrashItem {
+            id: "a".into(),
+            days_left: Some(1),
+            contained: 0,
+        },
+        TrashItem {
+            id: "w".into(),
+            days_left: Some(30),
+            contained: 2,
+        },
+    ];
+    let hidden: HashSet<String> = ["a".to_string(), "w".to_string()].into();
+    let snapshot = build(&Inputs {
+        bookmarks: &bookmarks,
+        collections: &[&work],
+        hidden: &hidden,
+        trash: &trash,
+        view: &BookmarkView::Trash,
+        query: "",
+        scope: SearchScope::Collection,
+        tag: None,
+        sort: CoreBookmarkSort::Updated,
+    });
+    assert_eq!(snapshot.trash_count, 2);
+    assert_eq!(snapshot.trash[0].title, "Gone");
+    assert!(!snapshot.trash[0].is_collection);
+    assert!(snapshot.trash[1].is_collection);
+    assert!(snapshot.trash[1].detail.contains("2 items inside"));
+    assert!(snapshot.rows.is_empty());
+}
+
+#[test]
+fn a_collection_cannot_move_into_itself_and_the_default_stays_put() {
+    let items = [
+        collection("w", "Work"),
+        under("s", "Sub", "w"),
+        collection("p", "Play"),
+    ];
+    let refs: Vec<&CoreBookmarkCollection> = items.iter().collect();
+    assert!(can_move_collection(&refs, "s", Some("p")));
+    assert!(can_move_collection(&refs, "s", None));
+    assert!(!can_move_collection(&refs, "w", Some("w")));
+    assert!(!can_move_collection(&refs, "w", Some("s")));
+    let default = default_bookmark_collection_id();
+    assert!(!can_move_collection(&refs, &default, Some("w")));
+}
+
+#[test]
+fn leaving_the_viewed_collection_goes_to_its_parent() {
+    let items = [
+        collection("w", "Work"),
+        under("s", "Sub", "w"),
+        under("d", "Deep", "s"),
+    ];
+    let refs: Vec<&CoreBookmarkCollection> = items.iter().collect();
+    assert_eq!(view_after_leaving(&refs, &viewing("d"), "s"), viewing("w"));
+    assert_eq!(
+        view_after_leaving(&refs, &viewing("w"), "w"),
+        BookmarkView::All
+    );
+    assert_eq!(view_after_leaving(&refs, &viewing("w"), "s"), viewing("w"));
+}
+
+#[test]
+fn targets_are_the_live_collections_in_tree_order_with_the_default() {
+    let items = [
+        collection("w", "Work"),
+        under("s", "Sub", "w"),
+        archived("a", "Old"),
+    ];
+    let refs: Vec<&CoreBookmarkCollection> = items.iter().collect();
+    let found = targets(&refs, &HashSet::new());
+    let listed: Vec<(&str, i32)> = found.iter().map(|t| (t.name.as_str(), t.depth)).collect();
+    assert_eq!(
+        listed,
+        [
+            (DEFAULT_BOOKMARK_COLLECTION_NAME, 0),
+            ("Work", 0),
+            ("Sub", 1)
+        ]
+    );
+}
+
+fn strings(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| value.to_string()).collect()
+}
+
+#[test]
+fn typed_tags_split_on_commas_and_take_the_known_spelling() {
+    let history = strings(&["Rust", "Web"]);
+    let tags = add_tags(&strings(&["Reading"]), "rust, new , reading", &history);
+    assert_eq!(tags, ["Reading", "Rust", "new"]);
+}
+
+#[test]
+fn suggestions_match_what_is_typed_and_skip_what_is_added() {
+    let history = strings(&["Rust", "Rustacean", "Web"]);
+    assert_eq!(
+        suggest_tags(&strings(&["rust"]), "rus", &history),
+        ["Rustacean"]
+    );
+    assert!(suggest_tags(&[], " ", &history).is_empty());
+}
+
+#[test]
+fn bulk_edits_write_only_what_changes_and_skip_newer_bookmarks() {
+    let has = tagged("a", &["Rust"]);
+    let lacks = tagged("b", &[]);
+    let mut newer = tagged("c", &[]);
+    newer.readable = false;
+    let picked = [has, lacks, newer];
+
+    let (drafts, skipped) = plan_bulk(picked.iter(), &BulkEdit::AddTag("rust".into()));
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].0, "b");
+    assert_eq!(skipped, 1);
+
+    let (drafts, skipped) = plan_bulk(picked.iter(), &BulkEdit::RemoveTag("RUST".into()));
+    assert_eq!(drafts.len(), 1);
+    assert_eq!(drafts[0].0, "a");
+    assert!(drafts[0].1.tags.is_empty());
+    assert_eq!(
+        skipped, 0,
+        "a newer bookmark with nothing to change is not counted"
+    );
+
+    let (drafts, _) = plan_bulk(
+        picked.iter(),
+        &BulkEdit::MoveTo(default_bookmark_collection_id()),
+    );
+    assert!(drafts.is_empty());
+    let (drafts, skipped) = plan_bulk(picked.iter(), &BulkEdit::MoveTo("w".into()));
+    assert_eq!((drafts.len(), skipped), (2, 1));
+}
+
+#[test]
+fn only_web_addresses_can_be_saved() {
+    assert_eq!(
+        checked_url(" example.com/a ").unwrap(),
+        "https://example.com/a"
+    );
+    assert!(checked_url("javascript:alert(1)").is_err());
+    assert!(checked_url("file:///etc/passwd").is_err());
+    assert!(checked_url("  ").is_err());
+}
+
+#[test]
+fn the_form_edits_the_fields_it_owns_and_keeps_the_rest() {
+    let stored = at(
+        "b",
+        serde_json::json!({
+            "title": "Old", "url": "https://old.example", "tags": ["x"],
+            "createdAt": "2026-01-01T00:00:00Z",
+        }),
+    );
+    let data = detail(&stored);
+    let untouched = Form {
+        title: data.title.clone(),
+        url: data.url.clone(),
+        notes: data.notes.clone(),
+        tags: data.tags.clone(),
+        collection_id: data.collection_id.clone(),
+    };
+    assert_eq!(apply_form(&stored, &untouched).unwrap(), stored.draft());
+    let edited = Form {
+        title: " New ".into(),
+        url: "new.example".into(),
+        notes: "Body\n".into(),
+        tags: strings(&["a", "b", "A"]),
+        collection_id: "c".into(),
+    };
+    let draft = apply_form(&stored, &edited).unwrap();
+    assert_eq!(draft.title, "New");
+    assert_eq!(draft.url, "https://new.example");
+    assert_eq!(draft.notes, "Body");
+    assert_eq!(draft.tags, ["a", "b"]);
+    assert_eq!(draft.collection_id, "c");
+    assert_eq!(draft.created_at.as_deref(), Some("2026-01-01T00:00:00Z"));
+    let made = new_draft(&edited).unwrap();
+    assert_eq!(made.url, "https://new.example");
+    assert_eq!(made.raw, None);
+    let bad = Form {
+        url: "ftp://x".into(),
+        ..edited
+    };
+    assert!(apply_form(&stored, &bad).is_err());
+    assert!(new_draft(&bad).is_err());
+}
+
+#[test]
+fn view_keys_round_trip() {
+    for view in [BookmarkView::All, BookmarkView::Trash, viewing("x")] {
+        assert_eq!(BookmarkView::from_key(&view.key()), view);
+    }
+}
+
+#[test]
+fn the_collection_menu_depends_on_what_the_collection_is() {
+    use CollectionAction as Action;
+    let kinds = |collection: Option<&CoreBookmarkCollection>, id: &str, archived| {
+        collection_actions(collection, id, archived)
+            .into_iter()
+            .map(|(action, _)| action)
+            .collect::<Vec<_>>()
+    };
+    let root = collection("w", "Work");
+    assert!(kinds(Some(&root), "w", false).contains(&Action::Colour));
+    let nested = under("s", "Sub", "w");
+    assert!(!kinds(Some(&nested), "s", false).contains(&Action::Colour));
+    let default = default_bookmark_collection_id();
+    let protected = kinds(None, &default, false);
+    assert!(!protected.contains(&Action::Delete) && !protected.contains(&Action::Archive));
+    assert_eq!(
+        kinds(Some(&root), "w", true),
+        [Action::Restore, Action::Delete]
+    );
+}

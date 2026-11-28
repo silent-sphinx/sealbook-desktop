@@ -1,0 +1,257 @@
+import { Theme } from "../theme.slint";
+import { BookmarksBridge } from "../globals/bookmarks.slint";
+import { BookmarkRow, BookmarkCollectionItem } from "../models.slint";
+import { Icon } from "icon.slint";
+import { IconButton } from "icon-button.slint";
+import { HDivider } from "divider.slint";
+import { Centred } from "centred.slint";
+import { ContextMenu } from "context-menu.slint";
+import { ChoiceMenu } from "choice-menu.slint";
+import { DragTouch, DropProbe } from "bookmark-drag.slint";
+
+// The collection's dot, which is also the row's tick box: it grows on hover, is a ring while selecting,
+// and holds a check once picked.
+component RowDot inherits Rectangle {
+    in property <BookmarkRow> bookmark;
+    out property <bool> hovered: touch.has-hover;
+
+    property <bool> selecting: BookmarksBridge.selected-count > 0;
+
+    width: 22px;
+    accessible-role: checkbox;
+    accessible-label: "Select " + root.bookmark.title;
+    accessible-checked: root.bookmark.picked;
+    accessible-action-default => {
+        BookmarksBridge.pick-row(root.bookmark.id, false);
+    }
+
+    Rectangle {
+        property <length> size: root.bookmark.picked || root.selecting || touch.has-hover ? 18px : 10px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: self.size;
+        height: self.size;
+        border-radius: self.size / 2;
+        border-width: !root.bookmark.picked && (root.selecting || touch.has-hover) ? 2px : 0px;
+        border-color: root.bookmark.tone;
+        background: root.bookmark.picked ? Theme.accent : root.selecting || touch.has-hover ? transparent : root.bookmark.tone;
+        animate width, height { duration: 90ms; }
+
+        if root.bookmark.picked: Icon {
+            source: @image-url("../../assets/icons/check.svg");
+            size: 12px;
+            tint: Theme.on-accent;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && self.has-hover {
+                BookmarksBridge.pick-row(root.bookmark.id, event.modifiers.shift);
+            }
+        }
+    }
+}
+
+export component BookmarkListRow inherits Rectangle {
+    in property <BookmarkRow> bookmark;
+    // Told to take the keyboard, so Escape and select-all reach the list.
+    callback pressed();
+
+    property <bool> selecting: BookmarksBridge.selected-count > 0;
+    property <bool> hovered: touch.has-hover || dot.hovered || open-button.hovered || move-button.hovered
+        || edit-button.hovered || trash-button.hovered;
+
+    height: 60px;
+    background: root.bookmark.picked ? Theme.accent.with-alpha(0.12)
+        : BookmarksBridge.pane-open && BookmarksBridge.open-id == root.bookmark.id ? Theme.accent-soft
+        : root.hovered ? Theme.hover : transparent;
+
+    touch := DragTouch {
+        key: root.bookmark.id;
+        tapped(command, shift) => {
+            root.pressed();
+            BookmarksBridge.press-row(root.bookmark.id, command, shift);
+        }
+        menu-requested(x, y) => {
+            menu.items = BookmarksBridge.row-menu(root.bookmark.id);
+            menu.open-at(x, y);
+        }
+    }
+
+    menu := ContextMenu {
+        x: 0;
+        y: 0;
+        chosen(index) => {
+            BookmarksBridge.row-menu-chosen(root.bookmark.id, index);
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.gutter - 6px;
+        padding-right: 12px;
+        spacing: 10px;
+
+        dot := RowDot {
+            bookmark: root.bookmark;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+            Text {
+                text: root.bookmark.title;
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                overflow: elide;
+            }
+            Text {
+                text: root.bookmark.detail;
+                color: Theme.mute;
+                font-size: Theme.text-xs;
+                overflow: elide;
+            }
+        }
+        Centred {
+            open-button := IconButton {
+                icon: @image-url("../../assets/icons/link.svg");
+                visible: root.bookmark.openable;
+                opacity: root.hovered ? 1 : 0;
+                clicked => {
+                    BookmarksBridge.open-link(root.bookmark.id);
+                }
+            }
+        }
+        Centred {
+            visible: !root.selecting;
+            move-button := IconButton {
+                icon: @image-url("../../assets/icons/folder.svg");
+                opacity: root.hovered ? 1 : 0;
+                accessible-role: button;
+                accessible-label: "Move to another collection";
+                clicked => {
+                    move-menu.items = BookmarksBridge.ticked(BookmarksBridge.targets, root.bookmark.collection-id);
+                    move-menu.open();
+                }
+            }
+        }
+        Centred {
+            visible: !root.selecting;
+            edit-button := IconButton {
+                icon: @image-url("../../assets/icons/pencil.svg");
+                opacity: root.hovered ? 1 : 0;
+                clicked => {
+                    BookmarksBridge.open-detail(root.bookmark.id);
+                }
+            }
+        }
+        Centred {
+            visible: !root.selecting;
+            trash-button := IconButton {
+                icon: @image-url("../../assets/icons/trash.svg");
+                opacity: root.hovered ? 1 : 0;
+                clicked => {
+                    BookmarksBridge.trash-bookmark(root.bookmark.id);
+                }
+            }
+        }
+    }
+
+    move-menu := ChoiceMenu {
+        x: parent.width - 12px;
+        y: 0;
+        width: 0px;
+        height: 40px;
+        align-right: true;
+        heading: "Move to";
+        create-label: "New collection";
+        chosen(key) => {
+            BookmarksBridge.move-bookmark(root.bookmark.id, key);
+        }
+        create(name) => {
+            BookmarksBridge.move-bookmark-new(root.bookmark.id, name);
+        }
+    }
+
+    HDivider {
+        y: parent.height - 1px;
+    }
+}
+
+export component CollectionCard inherits Rectangle {
+    in property <BookmarkCollectionItem> collection;
+
+    height: 56px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: touch.has-hover ? Theme.accent-line : Theme.line;
+    background: touch.has-hover ? Theme.hover : Theme.panel-tint;
+    accessible-role: button;
+    accessible-label: root.collection.name + ", " + root.collection.count + " bookmarks";
+    accessible-action-default => {
+        BookmarksBridge.select-view(root.collection.id);
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 10px;
+        opacity: root.collection.dimmed ? 0.6 : 1;
+
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: root.collection.tone;
+            }
+        }
+        Text {
+            text: root.collection.name;
+            horizontal-stretch: 1;
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.collection.hidden: Icon {
+            source: @image-url("../../assets/icons/eye-off.svg");
+            size: 14px;
+            tint: Theme.faint;
+        }
+        Text {
+            text: root.collection.count;
+            color: Theme.faint;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := DragTouch {
+        key: root.collection.id;
+        is-collection: true;
+        tapped => {
+            BookmarksBridge.select-view(root.collection.id);
+        }
+        menu-requested(x, y) => {
+            menu.items = BookmarksBridge.card-menu(root.collection.id);
+            menu.open-at(x, y);
+        }
+    }
+
+    menu := ContextMenu {
+        x: 0;
+        y: 0;
+        chosen(index) => {
+            BookmarksBridge.card-menu-chosen(root.collection.id, index);
+        }
+    }
+
+    DropProbe {
+        key: root.collection.id;
+        card: true;
+    }
+}

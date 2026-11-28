@@ -84,7 +84,7 @@ enum RowAction {
 
 /// The data on screen: a made-up account, or the unlocked vault's model.
 pub enum Source {
-    Demo(DemoData),
+    Demo(Box<DemoData>),
     Live(Arc<VaultModel>),
 }
 
@@ -1943,6 +1943,7 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
 /// Connects the Contacts screen's callbacks to the controller.
 pub fn wire(ui: &AppWindow, controller: &Shared) {
     wire_shell(ui, controller);
+    crate::app::choices::wire(ui);
     tasks::wire(ui, controller);
     bookmarks::wire(ui, controller);
     notes::wire(ui, controller);

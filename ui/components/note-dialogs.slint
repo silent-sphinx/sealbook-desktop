@@ -5,6 +5,7 @@ import { TextField } from "text-field.slint";
 import { FormButton } from "form-button.slint";
 import { Checkbox } from "checkbox.slint";
 import { Picker } from "picker.slint";
+import { SwatchGrid } from "swatch-grid.slint";
 
 // Renames a note, links some text, or makes and manages a notebook.
 export component NoteDialog inherits Modal {
@@ -45,30 +46,11 @@ export component NoteDialog inherits Modal {
         if root.notebook: VerticalLayout {
             spacing: 14px;
 
-            VerticalLayout {
-                spacing: 6px;
-                for shade in NotesBridge.palette: HorizontalLayout {
-                    spacing: 6px;
-                    alignment: start;
-                    for option in shade: Rectangle {
-                        width: 26px;
-                        height: 26px;
-                        border-radius: 13px;
-                        border-width: 2px;
-                        border-color: option.key == NotesBridge.dialog-color ? Theme.text : transparent;
-                        Rectangle {
-                            width: 18px;
-                            height: 18px;
-                            border-radius: 9px;
-                            background: option.color;
-                        }
-                        TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                NotesBridge.dialog-color = option.key;
-                            }
-                        }
-                    }
+            SwatchGrid {
+                palette: NotesBridge.palette;
+                chosen: NotesBridge.dialog-color;
+                picked(key) => {
+                    NotesBridge.dialog-color = key;
                 }
             }
 

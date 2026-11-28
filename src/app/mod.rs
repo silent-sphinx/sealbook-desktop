@@ -1,4 +1,5 @@
 pub mod accents;
+pub mod choices;
 pub mod controller;
 #[cfg(debug_assertions)]
 pub mod drive;

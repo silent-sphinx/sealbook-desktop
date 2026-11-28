@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
-import { AddressBookItem, MenuItem } from "../models.slint";
+import { Choice, MenuItem } from "../models.slint";
+import { ChoiceMenu } from "choice-menu.slint";
 import { IconButton } from "icon-button.slint";
 import { Icon } from "icon.slint";
 import { Checkbox } from "checkbox.slint";
@@ -56,147 +57,31 @@ component BarButton inherits Rectangle {
     }
 }
 
-// The Move to dropdown: every active address book, and a field to make a new one.
-// It stays open while the name is typed, so only a click outside closes it.
-component BookMenu inherits Rectangle {
-    in property <[AddressBookItem]> books;
-    callback chosen(string);
-    callback create(string);
-
-    public function open() {
-        move-popup.show();
-    }
-
-    width: 0px;
-    height: 0px;
-
-    move-popup := PopupWindow {
-        x: 0;
-        y: 4px;
-        width: 240px;
-        close-policy: close-on-click-outside;
-
-        Rectangle {
-            border-radius: Theme.radius-lg;
-            border-width: 1px;
-            border-color: Theme.line-light;
-            background: Theme.elevated;
-
-            VerticalLayout {
-                padding: 4px;
-                spacing: 2px;
-
-                HorizontalLayout {
-                    padding-left: 10px;
-                    Text {
-                        text: "Move selected contacts to";
-                        color: Theme.mute;
-                        font-size: Theme.text-2xs;
-                        font-weight: Theme.weight-medium;
-                        height: 26px;
-                        vertical-alignment: center;
-                    }
-                }
-                for book in root.books: Rectangle {
-                    height: 30px;
-                    border-radius: Theme.radius-md;
-                    background: book-touch.has-hover ? Theme.hover : transparent;
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        spacing: 10px;
-                        VerticalLayout {
-                            alignment: center;
-                            Rectangle {
-                                width: 10px;
-                                height: 10px;
-                                border-radius: 5px;
-                                background: book.tone;
-                            }
-                        }
-                        Text {
-                            text: book.name;
-                            color: Theme.text;
-                            font-size: Theme.text-sm;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                    }
-                    book-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            move-popup.close();
-                            root.chosen(book.id);
-                        }
-                    }
-                }
-                Rectangle {
-                    height: 1px;
-                    background: Theme.line;
-                }
-                Rectangle {
-                    height: 32px;
-                    border-radius: Theme.radius-md;
-                    border-width: 1px;
-                    border-color: new-book.has-focus ? Theme.accent-dim : transparent;
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        spacing: 8px;
-                        Icon {
-                            source: @image-url("../../assets/icons/plus.svg");
-                            size: 14px;
-                        }
-                        Rectangle {
-                            Text {
-                                width: 100%;
-                                height: 100%;
-                                visible: new-book.text == "";
-                                text: "New address book";
-                                color: Theme.mute;
-                                font-size: Theme.text-sm;
-                                vertical-alignment: center;
-                            }
-                            new-book := TextInput {
-                                width: 100%;
-                                height: 100%;
-                                color: Theme.text;
-                                font-size: Theme.text-sm;
-                                vertical-alignment: center;
-                                single-line: true;
-                                accepted => {
-                                    if self.text != "" {
-                                        root.create(self.text);
-                                        self.text = "";
-                                        move-popup.close();
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-}
-
-// The strip under the top bar while cards are ticked, laid out like the web's: select all, the count,
+// The strip under the top bar while items are ticked, laid out like the web's: select all, the count,
 // Move to, Delete, More, and a way out.
 export component BulkBar inherits Rectangle {
     in property <int> count;
     in property <int> total;
-    // An archive list offers Restore where a book offers Archive, and has no Move to.
-    in property <bool> restores;
-    in property <[AddressBookItem]> books;
+    in property <bool> can-move: true;
+    in property <string> move-heading;
+    in property <[Choice]> move-choices;
+    in property <string> create-label;
+    in property <[MenuItem]> more-items;
+    // For lists that can be tagged, More holds "Add tag" then "Remove tag", each opening its own menu.
+    in property <bool> tagging;
+    in property <[Choice]> add-tag-choices;
+    in property <[Choice]> remove-tag-choices;
+    // Bumped to open the "Add tag" or "Remove tag" menu from elsewhere.
+    in property <int> add-request;
+    in property <int> remove-request;
     callback clear();
     callback toggle-all();
-    callback archive();
     callback move-to(string);
     callback move-new(string);
+    callback more-chosen(int);
+    callback add-tag(string);
+    callback remove-tag(string);
     callback trash();
-
-    property <string> noun: root.count == 1 ? "1 contact" : root.count + " contacts";
 
     height: 44px;
     background: Theme.accent-faint;
@@ -225,7 +110,7 @@ export component BulkBar inherits Rectangle {
             horizontal-stretch: 1;
             overflow: elide;
         }
-        if !root.restores: VerticalLayout {
+        if root.can-move: VerticalLayout {
             alignment: center;
             BarButton {
                 text: "Move to…";
@@ -235,10 +120,14 @@ export component BulkBar inherits Rectangle {
                     move-menu.open();
                 }
             }
-            move-menu := BookMenu {
-                books: root.books;
-                chosen(id) => {
-                    root.move-to(id);
+            move-menu := ChoiceMenu {
+                width: 0px;
+                height: 0px;
+                heading: root.move-heading;
+                items: root.move-choices;
+                create-label: root.create-label;
+                chosen(key) => {
+                    root.move-to(key);
                 }
                 create(name) => {
                     root.move-new(name);
@@ -269,9 +158,50 @@ export component BulkBar inherits Rectangle {
             more := Menu {
                 width: 0px;
                 height: 0px;
-                items: [{ label: root.restores ? "Restore " + root.noun + " from archive" : "Archive " + root.noun }];
-                chosen => {
-                    root.archive();
+                items: root.more-items;
+                chosen(index) => {
+                    if !root.tagging {
+                        root.more-chosen(index);
+                    } else if index == 0 {
+                        add-menu.open();
+                    } else {
+                        remove-menu.open();
+                    }
+                }
+            }
+            add-menu := ChoiceMenu {
+                property <int> asked: root.add-request;
+                changed asked => {
+                    self.open();
+                }
+                width: 0px;
+                height: 0px;
+                align-right: true;
+                heading: "Add a tag";
+                items: root.add-tag-choices;
+                create-label: "Find or type a new tag";
+                always-search: true;
+                footer-field: false;
+                create-verb: "Add";
+                chosen(key) => {
+                    root.add-tag(key);
+                }
+                create(name) => {
+                    root.add-tag(name);
+                }
+            }
+            remove-menu := ChoiceMenu {
+                property <int> asked: root.remove-request;
+                changed asked => {
+                    self.open();
+                }
+                width: 0px;
+                height: 0px;
+                align-right: true;
+                heading: "Remove a tag";
+                items: root.remove-tag-choices;
+                chosen(key) => {
+                    root.remove-tag(key);
                 }
             }
         }

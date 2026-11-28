@@ -1,0 +1,30 @@
+import { Theme } from "../theme.slint";
+import { BookmarksBridge } from "../globals/bookmarks.slint";
+import { Modal } from "modal.slint";
+import { SwatchGrid } from "swatch-grid.slint";
+
+// The swatches a top-level collection can be coloured from.
+export component BookmarkColourDialog inherits Modal {
+    card-width: 400px;
+    dismiss => {
+        BookmarksBridge.close-colour();
+    }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+        Text {
+            text: "Change colour";
+            color: Theme.text;
+            font-size: Theme.text-base;
+            font-weight: Theme.weight-semibold;
+        }
+        SwatchGrid {
+            palette: BookmarksBridge.palette;
+            chosen: BookmarksBridge.colour-current;
+            picked(key) => {
+                BookmarksBridge.pick-colour(key);
+            }
+        }
+    }
+}
