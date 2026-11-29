@@ -20,6 +20,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 rfd = "0.18"
 serde_json = "1"
 uuid = "1"
+# Wipes the password Touch ID gives back. sealbook-vault already depends on it.
+zeroize = "1"
 open = "5"
 notify-rust = "4.19"
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }

@@ -676,6 +676,17 @@ export component AuthScreen inherits Rectangle {
                                 }
                             }
 
+                            if AuthBridge.touch-id-ready: AuthButton {
+                                kind: AuthButtonKind.secondary;
+                                text: "Unlock with Touch ID";
+                                leading: @image-url("../../assets/icons/fingerprint.svg");
+                                enabled: !AuthBridge.busy;
+                                clicked => {
+                                    root.password = "";
+                                    AuthBridge.unlock-with-touch-id(AuthBridge.server-hint, AuthBridge.username-hint);
+                                }
+                            }
+
                             HorizontalLayout {
                                 alignment: center;
                                 spacing: 16px;

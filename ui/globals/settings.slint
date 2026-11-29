@@ -72,6 +72,13 @@ export global SettingsBridge {
 
     callback set-feature(string, bool);
 
+    // Touch ID unlock, kept for this device. Both are false off a Mac.
+    in property <bool> touch-id-available;
+    in property <bool> touch-id-on;
+    // The account password, which is what a finger gives back.
+    callback turn-on-touch-id(string);
+    callback turn-off-touch-id();
+
     callback choose-import-book(int);
     callback choose-export-book(int);
     callback import-contacts();

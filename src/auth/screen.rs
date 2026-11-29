@@ -12,7 +12,7 @@ use sealbook_client::{certificate_fingerprint, fetch_server_certificate, ClientE
 use sealbook_core::{
     normalize_username, phrase_check_positions, phrase_word_matches, PHRASE_CHECK_ATTEMPTS,
 };
-use sealbook_vault::store::{self, Store};
+use sealbook_vault::store::{self, Store, StoreError};
 use sealbook_vault::{AccountEntry, ServerTrust, VaultError, VaultHandle};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
@@ -20,6 +20,7 @@ use super::flows::{
     self, normalise_server, validate_new_account, validate_recovery, JoinOutcome, Registered,
 };
 use super::qr;
+use super::touch_id;
 use super::trust::{self, Standing};
 use crate::{AppWindow, AuthBridge, AuthStep};
 
@@ -99,12 +100,23 @@ pub fn show_home(ui: &AppWindow, data_root: &std::path::Path, prefer: Option<&Ac
         bridge.set_username_hint(account.username.as_str().into());
     }
     bridge.set_has_accounts(chosen.is_some());
+    bridge.set_touch_id_ready(chosen.is_some_and(|account| touch_id_ready(data_root, account)));
     bridge.set_error("".into());
     bridge.set_step(if chosen.is_some() {
         AuthStep::Unlock
     } else {
         AuthStep::Signin
     });
+}
+
+fn touch_id_ready(data_root: &Path, account: &AccountEntry) -> bool {
+    touch_id::is_on(data_root, account) && touch_id::available()
+}
+
+fn saved_account(root: &Path, server: &str, username: &str) -> Option<AccountEntry> {
+    store::read_accounts(root)
+        .into_iter()
+        .find(|account| account.server == server && account.username == username)
 }
 
 impl Auth {
@@ -163,6 +175,18 @@ impl Auth {
                 true
             }
         }
+    }
+
+    /// Removes a Touch ID unlock that can no longer work, and says why.
+    fn drop_touch_id(&self, account: &AccountEntry, reason: &str) {
+        let message = match touch_id::turn_off(&self.data_root, account) {
+            Ok(()) => format!(
+                "{reason} Touch ID unlock is now off. Unlock with your password, then turn it on again in Settings."
+            ),
+            Err(error) => format!("{reason} Touch ID unlock could not be removed: {error}"),
+        };
+        self.with_bridge(|bridge| bridge.set_touch_id_ready(false));
+        self.fail(&message);
     }
 
     fn start(&self) {
@@ -278,29 +302,74 @@ fn sign_in_refusal(error: &ClientError) -> String {
     error.to_string()
 }
 
-fn sign_in(auth: &Shared, server: &str, username: &str, password: String) {
+/// Where the password for an unlock came from.
+#[derive(Clone, Copy, PartialEq)]
+enum PasswordSource {
+    Typed,
+    TouchId,
+}
+
+fn sign_in(auth: &Shared, server: &str, username: &str, password: String, source: PasswordSource) {
     let server = match normalise_server(server) {
         Ok(server) => server,
         Err(message) => return auth.borrow().fail(message),
     };
     let username = normalize_username(username);
-    let account = store::read_accounts(&auth.borrow().data_root)
-        .into_iter()
-        .find(|account| account.server == server && account.username == username);
+    let account = saved_account(&auth.borrow().data_root, &server, &username);
     let Some(account) = account else {
         return auth.borrow().fail("That account is not on this device.");
     };
     auth.borrow().start();
     auth.borrow().use_server(&account.server);
-    let reply = auth.borrow().vault.unlock(account, password);
+    let reply = auth.borrow().vault.unlock(account.clone(), password);
     let auth = Rc::clone(auth);
     let _ = slint::spawn_local(async move {
         match reply.await {
             Ok(Ok(entry)) => auth.borrow_mut().enter_app(entry),
+            Ok(Err(VaultError::Store(StoreError::WrongPassword)))
+                if source == PasswordSource::TouchId =>
+            {
+                auth.borrow()
+                    .drop_touch_id(&account, "The saved password no longer works.");
+            }
             Ok(Err(error)) => auth.borrow().fail(&describe(&error)),
             Err(_) => auth
                 .borrow()
                 .fail("The vault stopped before it could open."),
+        }
+    });
+}
+
+fn unlock_with_touch_id(auth: &Shared, server: &str, username: &str) {
+    let root = auth.borrow().data_root.clone();
+    let Some(account) = saved_account(&root, server, username) else {
+        return auth.borrow().fail("That account is not on this device.");
+    };
+    auth.borrow().start();
+    // The prompt blocks its thread until it is answered.
+    let reply = flows::run({
+        let account = account.clone();
+        move || async move { touch_id::password(&root, &account) }
+    });
+    let auth = Rc::clone(auth);
+    let _ = slint::spawn_local(async move {
+        match reply.await {
+            Ok(Ok(password)) => sign_in(
+                &auth,
+                &account.server,
+                &account.username,
+                password.to_string(),
+                PasswordSource::TouchId,
+            ),
+            Ok(Err(error)) => {
+                let auth = auth.borrow();
+                match error.message() {
+                    Some(message) if error.is_permanent() => auth.drop_touch_id(&account, &message),
+                    Some(message) => auth.fail(&format!("{message} Unlock with your password.")),
+                    None => auth.fail(""),
+                }
+            }
+            Err(_) => auth.borrow().fail("Touch ID stopped unexpectedly."),
         }
     });
 }
@@ -708,7 +777,17 @@ pub fn wire(ui: &AppWindow, auth: &Shared) {
 
     let shared = Rc::clone(auth);
     bridge.on_unlock(move |server, username, password| {
-        sign_in(&shared, &server, &username, password.into());
+        sign_in(
+            &shared,
+            &server,
+            &username,
+            password.into(),
+            PasswordSource::Typed,
+        );
+    });
+    let shared = Rc::clone(auth);
+    bridge.on_unlock_with_touch_id(move |server, username| {
+        unlock_with_touch_id(&shared, &server, &username);
     });
     let shared = Rc::clone(auth);
     bridge.on_register(move |server, username, password, confirm| {

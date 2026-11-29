@@ -20,6 +20,10 @@ permissions:
 env:
   RUSTUP_TOOLCHAIN: "1.100.0"
   CARGO_TERM_COLOR: always
+  # Lets the TLS library build on Windows without NASM installed.
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+  # Matches package-windows.ps1, so testing and packaging share compiled crates.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
 
 jobs:
   prepare:
@@ -119,16 +123,23 @@ jobs:
         run: rustup toolchain install "$env:RUSTUP_TOOLCHAIN" --profile minimal
         shell: pwsh
 
+      # A release tag can only read caches saved on the default branch, so a manual
+      # run on main is what warms them.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: sealbook-desktop
+          key: ${{ matrix.id }}
+          cache-on-failure: true
+
+      # The release profile, so that packaging reuses what this compiles.
       - name: Test
         working-directory: sealbook-desktop
-        run: cargo test --locked
+        run: cargo test --release --locked
 
       - name: Package
         working-directory: sealbook-desktop
         env:
           SEALBOOK_VERSION: ${{ needs.prepare.outputs.version }}
-          # Lets the TLS library build on Windows without NASM installed.
-          AWS_LC_SYS_PREBUILT_NASM: "1"
         run: ${{ matrix.package }}
 
       - uses: actions/upload-artifact@v7

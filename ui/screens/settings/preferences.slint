@@ -1,7 +1,7 @@
 import { Theme } from "../../theme.slint";
 import { ShellBridge } from "../../globals/shell.slint";
 import { SettingsBridge } from "../../globals/settings.slint";
-import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, Switch, NoticeLine } from "../../components/settings-kit.slint";
+import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, SettingsButton, ButtonKind, ActionRow, PasswordField, Switch, NoticeLine } from "../../components/settings-kit.slint";
 import { Segmented } from "../../components/segmented.slint";
 import { Icon } from "../../components/icon.slint";
 import { Centred } from "../../components/centred.slint";
@@ -103,19 +103,80 @@ export component AppearancePage inherits VerticalLayout {
     }
 }
 
-export component LockPage inherits SettingsGroup {
-    title: "Lock after inactivity";
-    description: "A warning shows shortly before the lock, and any click, key press or scroll starts the timer again. Locking ends the session; unlocking takes your password.";
+component TouchIdGroup inherits SettingsGroup {
+    title: "Unlock with Touch ID";
+    divided: true;
+    description: SettingsBridge.touch-id-on ? "On for this Mac. Your password still works, and changing it or the fingerprints on this Mac turns this off."
+        : "Opens the vault with your finger instead of your password. A copy of the password is kept on this Mac, encrypted so that it takes an enrolled fingerprint to read. Anyone whose fingerprint is enrolled on this Mac can unlock the vault.";
 
-    SettingsList {
-        for label[index] in ShellBridge.auto-lock-labels: SettingsOption {
-            first: index == 0;
-            label: label;
-            description: label == "Never" ? "The vault stays open until you lock it or quit." : "";
-            checked: index == ShellBridge.auto-lock-index;
-            selected => {
-                ShellBridge.set-auto-lock-index(index);
+    function submit() {
+        if !SettingsBridge.busy {
+            SettingsBridge.turn-on-touch-id(secret.text);
+        }
+    }
+
+    if SettingsBridge.touch-id-on: HorizontalLayout {
+        alignment: start;
+        SettingsButton {
+            text: "Turn off Touch ID unlock";
+            enabled: !SettingsBridge.busy;
+            clicked => {
+                SettingsBridge.turn-off-touch-id();
             }
         }
     }
+
+    // Hidden rather than built conditionally, so that `secret` can be read by name.
+    HorizontalLayout {
+        visible: !SettingsBridge.touch-id-on;
+        height: self.visible ? self.preferred-height : 0px;
+        alignment: start;
+        VerticalLayout {
+            width: 384px;
+            spacing: 14px;
+            secret := PasswordField {
+                label: "Password";
+                placeholder: "";
+                enabled: !SettingsBridge.touch-id-on && SettingsBridge.touch-id-available;
+                accepted => {
+                    root.submit();
+                }
+            }
+            ActionRow {
+                SettingsButton {
+                    text: SettingsBridge.busy ? "Waiting..." : "Turn on Touch ID unlock";
+                    kind: ButtonKind.primary;
+                    enabled: !SettingsBridge.busy && SettingsBridge.touch-id-available && secret.text != "";
+                    clicked => {
+                        root.submit();
+                    }
+                }
+            }
+        }
+    }
+
+    NoticeLine { }
+}
+
+export component LockPage inherits VerticalLayout {
+    spacing: 28px;
+
+    SettingsGroup {
+        title: "Lock after inactivity";
+        description: "A warning shows shortly before the lock, and any click, key press or scroll starts the timer again. Locking ends the session; unlocking takes your password" + (SettingsBridge.touch-id-on ? " or Touch ID." : ".");
+
+        SettingsList {
+            for label[index] in ShellBridge.auto-lock-labels: SettingsOption {
+                first: index == 0;
+                label: label;
+                description: label == "Never" ? "The vault stays open until you lock it or quit." : "";
+                checked: index == ShellBridge.auto-lock-index;
+                selected => {
+                    ShellBridge.set-auto-lock-index(index);
+                }
+            }
+        }
+    }
+
+    if SettingsBridge.touch-id-available || SettingsBridge.touch-id-on: TouchIdGroup { }
 }

@@ -120,6 +120,7 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
 
     let steps: Vec<(&'static str, AuthStep, bool)> = vec![
         ("unlock", AuthStep::Unlock, false),
+        ("unlock-touch-id", AuthStep::Unlock, false),
         ("signin", AuthStep::Signin, false),
         ("signin-error", AuthStep::Signin, true),
         ("register", AuthStep::Register, false),
@@ -162,6 +163,7 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
             } else {
                 "".into()
             });
+            auth.set_touch_id_ready(name == "unlock-touch-id");
             auth.set_step(step);
             // Conditional elements are built on the first render, which starts their entrance; the next snapshot then shows it finished.
             let _ = ui.window().take_snapshot();

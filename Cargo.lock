@@ -5200,6 +5200,7 @@ dependencies = [
  "syntect",
  "tokio",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

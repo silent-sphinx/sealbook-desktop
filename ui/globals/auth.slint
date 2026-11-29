@@ -19,6 +19,9 @@ export global AuthBridge {
     in property <image> join-qr;
 
     callback unlock(string, string, string);
+    // Whether the account on the lock screen can be unlocked with a finger now.
+    in property <bool> touch-id-ready;
+    callback unlock-with-touch-id(string, string);
     callback register(string, string, string, string);
     callback recover(string, string, string, string, string);
     // Starts pairing from the server and username; the password comes after approval.

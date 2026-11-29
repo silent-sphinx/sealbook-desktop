@@ -1908,15 +1908,19 @@ fn reset_fields(ui: &slint::Weak<AppWindow>) {
 }
 
 fn reconnect(controller: &Shared, password: String) {
-    let reply = {
+    let (unchanged, reply) = {
         let this = controller.borrow();
         let Some(vault) = &this.vault else { return };
         this.dialog_working();
-        vault.reconnect(password)
+        // Checked against the saved copy, which still has the old password
+        // when it was changed on another device.
+        let unchanged = vault.check_password(password.clone());
+        (unchanged, vault.reconnect(password))
     };
     let controller = Rc::clone(controller);
     let _ = slint::spawn_local(async move {
         let result = reply.await;
+        let unchanged = unchanged.await.unwrap_or(true);
         let mut this = controller.borrow_mut();
         match result {
             Ok(Ok(())) => {
@@ -1925,6 +1929,15 @@ fn reconnect(controller: &Shared, password: String) {
                 this.close_dialog();
                 this.show_status();
                 this.sync_now();
+                if !unchanged {
+                    if let Some(note) = this.forget_touch_id_password() {
+                        toast(
+                            &this.ui,
+                            &format!("Your password has changed. {note}"),
+                            false,
+                        );
+                    }
+                }
             }
             Ok(Err(error)) => this.dialog_failed(&error.to_string()),
             Err(_) => this.dialog_failed("The vault stopped before it could sign in."),

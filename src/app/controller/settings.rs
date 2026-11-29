@@ -19,6 +19,7 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use uuid::Uuid;
 
 use super::{sign_out, toast, with_controller, Controller, Shared, Source, CURRENT};
+use crate::auth::{flows, touch_id};
 use crate::settings::model;
 use crate::{
     AppWindow, DeviceRow, FeatureRow, MenuItem, NoticeTone, Route, SettingsBridge, SettingsModal,
@@ -185,11 +186,90 @@ impl Controller {
             SettingsPage::Devices | SettingsPage::Signout => self.load_devices(),
             SettingsPage::Contacts => self.show_settings_books(),
             SettingsPage::Data => self.cancel_account_import(),
+            SettingsPage::Lock => self.show_touch_id(),
             _ => {}
         }
         if page == SettingsPage::Calendar {
             self.show_calendar_settings();
         }
+    }
+
+    fn show_touch_id(&self) {
+        let on = match (&self.data_root, &self.account) {
+            (Some(root), Some(account)) => touch_id::is_on(root, account),
+            _ => false,
+        };
+        let available = self.vault.is_some() && touch_id::available();
+        self.with_settings(|bridge| {
+            bridge.set_touch_id_available(available);
+            bridge.set_touch_id_on(on);
+        });
+    }
+
+    fn turn_on_touch_id(&mut self, password: String) {
+        let page = SettingsPage::Lock;
+        if password.is_empty() || self.settings_busy() {
+            return;
+        }
+        let (Some(vault), Some(root), Some(account)) =
+            (&self.vault, self.data_root.clone(), self.account.clone())
+        else {
+            return self.settings_notice(page, NoticeTone::Error, DEMO);
+        };
+        let check = vault.check_password(password.clone());
+        self.set_settings_busy(true);
+        self.with_settings(|bridge| bridge.set_notice_text("".into()));
+        let _ = slint::spawn_local(async move {
+            if !check.await.unwrap_or(false) {
+                return with_controller(|c| {
+                    c.settings_finished(page, Err("Wrong password.".into()));
+                });
+            }
+            let result =
+                flows::run(move || async move { touch_id::turn_on(&root, &account, &password) })
+                    .await
+                    .unwrap_or(Err(touch_id::Error::Failed));
+            with_controller(|c| {
+                match result {
+                    Ok(()) => c.settings_finished(page, Ok("Touch ID unlock is on.".into())),
+                    Err(error) => match error.message() {
+                        Some(message) => c.settings_finished(page, Err(message)),
+                        // Cancelled by the person, so there is nothing to report.
+                        None => c.set_settings_busy(false),
+                    },
+                }
+                c.show_touch_id();
+            });
+        });
+    }
+
+    fn turn_off_touch_id(&mut self) {
+        let page = SettingsPage::Lock;
+        let (Some(root), Some(account)) = (&self.data_root, &self.account) else {
+            return;
+        };
+        match touch_id::turn_off(root, account) {
+            Ok(()) => self.settings_notice(page, NoticeTone::Success, "Touch ID unlock is off."),
+            Err(error) => self.settings_notice(
+                page,
+                NoticeTone::Error,
+                &format!("Could not turn off Touch ID unlock: {error}"),
+            ),
+        }
+        self.show_touch_id();
+    }
+
+    /// Removes the saved password once the account's has changed. Returns what
+    /// to tell the person, or `None` when Touch ID unlock was not on.
+    pub(super) fn forget_touch_id_password(&self) -> Option<String> {
+        let (root, account) = (self.data_root.as_ref()?, self.account.as_ref()?);
+        if !touch_id::is_on(root, account) {
+            return None;
+        }
+        Some(match touch_id::turn_off(root, account) {
+            Ok(()) => "Touch ID unlock is now off. Turn it on again under Auto-lock.".into(),
+            Err(error) => format!("The old Touch ID unlock could not be removed: {error}"),
+        })
     }
 
     pub(super) fn reset_settings(&mut self) {
@@ -378,14 +458,17 @@ impl Controller {
         let reply = vault.key_change(KeyChange::ChangePassword { current, new });
         self.set_settings_busy(true);
         when_replied(reply, move |c, result| {
-            c.settings_finished(
-                page,
-                result
-                    .map(|_| {
-                        "Password updated. Your other devices sign in with the new one.".to_string()
-                    })
-                    .map_err(|error| describe(&error)),
-            );
+            let result = result
+                .map(|_| {
+                    let mut text = "Password updated. Your other devices sign in with the new one."
+                        .to_string();
+                    if let Some(note) = c.forget_touch_id_password() {
+                        text = format!("{text} {note}");
+                    }
+                    text
+                })
+                .map_err(|error| describe(&error));
+            c.settings_finished(page, result);
         });
     }
 
@@ -1256,6 +1339,9 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_pick_account_file, |c| c.pick_account_file());
     on!(on_cancel_account_import, |c| c.cancel_account_import());
     on!(on_run_account_import, |c| c.run_account_import());
+    on!(on_turn_on_touch_id, |c, password| c
+        .turn_on_touch_id(password.into()));
+    on!(on_turn_off_touch_id, |c| c.turn_off_touch_id());
     on!(on_set_feature, |c, key, enabled| c
         .set_feature(key.into(), enabled));
     on!(on_choose_import_book, |c, index| c
