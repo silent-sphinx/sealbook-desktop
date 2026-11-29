@@ -60,4 +60,13 @@ export global TasksBridge {
     callback toggle(string);
     callback trash-task(string);
     callback add-list(string);
+
+    // The list being renamed in the sidebar, and the one a sublist is being named under ("" for none).
+    in property <string> renaming-id;
+    in property <string> adding-under;
+    callback list-menu(string) -> [MenuItem];
+    callback list-menu-chosen(string, int);
+    callback commit-list-name(string, string);
+    callback commit-sublist(string);
+    callback cancel-naming();
 }

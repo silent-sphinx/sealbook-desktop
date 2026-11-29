@@ -34,23 +34,38 @@ export component ContextMenu {
             VerticalLayout {
                 padding: 4px;
                 spacing: 2px;
-                for item[index] in root.items: Rectangle {
-                    height: 30px;
-                    border-radius: Theme.radius-md;
-                    background: touch.has-hover ? (item.danger ? Theme.danger.with-alpha(0.1) : Theme.hover) : transparent;
-                    Text {
-                        x: 10px;
-                        width: parent.width - 20px;
-                        text: item.label;
-                        color: item.danger ? Theme.danger : Theme.text;
-                        font-size: Theme.text-sm;
-                        vertical-alignment: center;
-                        overflow: elide;
+                for item[index] in root.items: VerticalLayout {
+                    spacing: 2px;
+                    if item.starts-section: Rectangle {
+                        height: 5px;
+                        Rectangle {
+                            x: 6px;
+                            y: 2px;
+                            width: parent.width - 12px;
+                            height: 1px;
+                            background: Theme.line-light;
+                        }
                     }
-                    touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            root.chosen(index);
+                    Rectangle {
+                        property <color> tone: item.danger ? Theme.danger : item.caution ? Theme.warning : Theme.text;
+
+                        height: 30px;
+                        border-radius: Theme.radius-md;
+                        background: !touch.has-hover ? transparent : item.danger || item.caution ? self.tone.with-alpha(0.1) : Theme.hover;
+                        Text {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            text: item.label;
+                            color: parent.tone;
+                            font-size: Theme.text-sm;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.chosen(index);
+                            }
                         }
                     }
                 }

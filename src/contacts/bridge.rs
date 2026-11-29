@@ -442,6 +442,7 @@ impl ContactsView {
                 .map(|row| MenuItem {
                     label: row.name.as_str().into(),
                     danger: false,
+                    ..Default::default()
                 })
                 .collect::<Vec<_>>(),
         )));

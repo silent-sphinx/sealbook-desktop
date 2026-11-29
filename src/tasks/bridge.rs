@@ -56,6 +56,7 @@ impl TasksView {
                     name: list.name.as_str().into(),
                     open_count: list.open_count,
                     depth: list.depth,
+                    hidden_from_all: list.hidden_from_all,
                 })
                 .collect(),
         );
@@ -68,6 +69,7 @@ impl TasksView {
                     name: list.name.as_str().into(),
                     open_count: list.open_count,
                     depth: list.depth,
+                    hidden_from_all: list.hidden_from_all,
                 })
                 .collect(),
         );
@@ -90,6 +92,7 @@ impl TasksView {
             .map(|list| MenuItem {
                 label: format!("{}{}", "  ".repeat(list.depth as usize), list.name).into(),
                 danger: false,
+                ..Default::default()
             })
             .collect();
         bridge.set_list_choices(slint::ModelRc::new(slint::VecModel::from(choices)));
@@ -110,10 +113,12 @@ impl TasksView {
         let mut choices = vec![MenuItem {
             label: "No parent".into(),
             danger: false,
+            ..Default::default()
         }];
         choices.extend(detail.parent_candidates.iter().map(|(_, title)| MenuItem {
             label: title.as_str().into(),
             danger: false,
+            ..Default::default()
         }));
         bridge.set_parent_choices(slint::ModelRc::new(slint::VecModel::from(choices)));
         if reload {

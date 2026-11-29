@@ -18,6 +18,7 @@ use super::layout::{
     day_key, day_slots, month_days, occurrences_in, parse_day, shift_days, timed_events_for_day,
     week_days, weekday_index, weekday_labels, Placed, WeekStart,
 };
+use crate::app::menu::{Section, Tone};
 use crate::app::trash_list::{self, TrashRowData};
 use crate::contacts::books::PALETTE;
 
@@ -1177,6 +1178,76 @@ pub fn calendar_draft(calendar: &CoreCalendar) -> CoreCalendarDraft {
     }
 }
 
+/// What a sidebar calendar's right-click menu can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalendarAction {
+    Edit,
+    ToggleShown,
+    ToggleFavourite,
+    Archive,
+    Unarchive,
+    PurgeEvents,
+    Delete,
+}
+
+impl CalendarAction {
+    pub fn tone(self) -> Tone {
+        match self {
+            Self::PurgeEvents | Self::Delete => Tone::Danger,
+            Self::Archive => Tone::Caution,
+            _ => Tone::Plain,
+        }
+    }
+
+    pub fn section(self) -> Section {
+        match self {
+            Self::Edit | Self::ToggleShown | Self::ToggleFavourite => Section::Change,
+            Self::Archive | Self::Unarchive | Self::PurgeEvents | Self::Delete => Section::Remove,
+        }
+    }
+}
+
+/// The default calendar cannot be deleted, an archived one is not listed as a
+/// favourite, and one with no events has none to trash.
+pub fn calendar_actions(
+    calendar: &CoreCalendar,
+    shown: bool,
+    events: usize,
+) -> Vec<(CalendarAction, &'static str)> {
+    use CalendarAction as Action;
+    let mut actions = vec![
+        (Action::Edit, "Edit calendar"),
+        (
+            Action::ToggleShown,
+            if shown {
+                "Hide calendar"
+            } else {
+                "Show calendar"
+            },
+        ),
+    ];
+    if calendar.archived {
+        actions.push((Action::Unarchive, "Unarchive calendar"));
+    } else {
+        actions.push((
+            Action::ToggleFavourite,
+            if calendar.favorite {
+                "Remove from favourites"
+            } else {
+                "Add to favourites"
+            },
+        ));
+        actions.push((Action::Archive, "Archive calendar"));
+    }
+    if events > 0 {
+        actions.push((Action::PurgeEvents, "Move all events to trash"));
+    }
+    if calendar.id != default_calendar_id() {
+        actions.push((Action::Delete, "Delete calendar"));
+    }
+    actions
+}
+
 /// Why a calendar may not be archived: it would leave none in use.
 pub fn archive_refusal(calendars: &[&CoreCalendar], id: &str) -> Option<String> {
     let active: Vec<&&CoreCalendar> = calendars.iter().filter(|c| !c.archived).collect();
@@ -1252,6 +1323,45 @@ mod tests {
         let mut body = json;
         body["version"] = "1.0.0".into();
         calendar_parse(id, &body.to_string())
+    }
+
+    #[test]
+    fn a_calendar_menu_offers_only_what_applies() {
+        let kinds = |entry: &CoreCalendar, events| -> Vec<CalendarAction> {
+            calendar_actions(entry, true, events)
+                .into_iter()
+                .map(|(action, _)| action)
+                .collect()
+        };
+        use CalendarAction as Action;
+        let default = calendar(
+            &default_calendar_id(),
+            serde_json::json!({ "name": "Main" }),
+        );
+        assert_eq!(
+            kinds(&default, 0),
+            [
+                Action::Edit,
+                Action::ToggleShown,
+                Action::ToggleFavourite,
+                Action::Archive
+            ]
+        );
+        let old = calendar(
+            "old",
+            serde_json::json!({ "name": "Old", "archived": true }),
+        );
+        assert!(old.archived);
+        assert_eq!(
+            kinds(&old, 2),
+            [
+                Action::Edit,
+                Action::ToggleShown,
+                Action::Unarchive,
+                Action::PurgeEvents,
+                Action::Delete
+            ]
+        );
     }
 
     #[test]

@@ -15,6 +15,7 @@ use sealbook_vault::{trash, EditContext};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::{report, toast, Controller, Shared, Source};
+use crate::app::menu::sectioned;
 use crate::bookmarks::bridge::{menu, model as list, tag_choices, target_choice};
 use crate::bookmarks::model::{
     self, BookmarkView, BulkEdit, CollectionAction, DetailData, SearchScope, TrashItem, SORTS,
@@ -1137,14 +1138,15 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     bridge.on_row_menu(move |id| rows(shared.borrow().bookmark_row_menu(&id)));
     for card in [false, true] {
         let shared = Rc::clone(controller);
-        let answer =
-            move |id: SharedString| {
-                menu(
-                    shared.borrow().collection_menu(&id, card).into_iter().map(
-                        |(action, label)| (label.to_string(), action == CollectionAction::Delete),
-                    ),
-                )
-            };
+        let answer = move |id: SharedString| {
+            sectioned(
+                shared
+                    .borrow()
+                    .collection_menu(&id, card)
+                    .into_iter()
+                    .map(|(action, label)| (label, action.tone(), action.section())),
+            )
+        };
         if card {
             bridge.on_card_menu(answer);
         } else {

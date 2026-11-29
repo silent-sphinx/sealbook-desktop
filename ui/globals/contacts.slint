@@ -103,6 +103,11 @@ export global ContactsBridge {
     callback toggle-book-archive(string);
     callback trash-book(string);
     callback close-book-editor();
+    callback book-menu(string) -> [MenuItem];
+    callback book-menu-chosen(string, int);
+    // The book a trash confirmation is asking about.
+    in property <string> trash-book-name;
+    callback confirm-trash-book();
     // The link picker: who the open card could be linked to in one relation.
     in-out property <bool> picker-open;
     in property <string> picker-title;

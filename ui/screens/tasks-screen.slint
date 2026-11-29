@@ -1,7 +1,8 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { TasksBridge } from "../globals/tasks.slint";
-import { TaskRow } from "../models.slint";
+import { TaskRow, TaskListItem } from "../models.slint";
+import { NameInput } from "../components/bookmark-sidebar.slint";
 import { SidebarRow } from "../components/sidebar-row.slint";
 import { SectionLabel } from "../components/section-label.slint";
 import { IconButton } from "../components/icon-button.slint";
@@ -93,6 +94,63 @@ component TaskListRow inherits Rectangle {
 
     if !root.task.header: HDivider {
         y: parent.height - 1px;
+    }
+}
+
+// A list in the sidebar, with its right-click menu and the fields that name it or a new sublist in place.
+component SidebarListRow inherits VerticalLayout {
+    in property <TaskListItem> list;
+    in property <image> icon;
+
+    property <length> indent: root.list.depth * 16px;
+
+    spacing: 2px;
+
+    if TasksBridge.renaming-id == root.list.id: HorizontalLayout {
+        padding-left: root.indent;
+        NameInput {
+            initial: root.list.name;
+            placeholder: "List name";
+            commit(name) => {
+                TasksBridge.commit-list-name(root.list.id, name);
+            }
+            cancel => {
+                TasksBridge.cancel-naming();
+            }
+        }
+    }
+
+    if TasksBridge.renaming-id != root.list.id: HorizontalLayout {
+        padding-left: root.indent;
+        SidebarRow {
+            icon: root.icon;
+            label: root.list.name;
+            count: root.list.open-count;
+            hidden-from-all: root.list.hidden-from-all;
+            active: TasksBridge.view-key == root.list.id;
+            clicked => {
+                TasksBridge.select-view(root.list.id);
+            }
+            menu-items => {
+                return TasksBridge.list-menu(root.list.id);
+            }
+            menu-chosen(index) => {
+                TasksBridge.list-menu-chosen(root.list.id, index);
+            }
+        }
+    }
+
+    if TasksBridge.adding-under == root.list.id: HorizontalLayout {
+        padding-left: root.indent + 16px;
+        NameInput {
+            placeholder: "Sublist name";
+            commit(name) => {
+                TasksBridge.commit-sublist(name);
+            }
+            cancel => {
+                TasksBridge.cancel-naming();
+            }
+        }
     }
 }
 
@@ -189,17 +247,9 @@ export component TasksScreen inherits Rectangle {
                         }
                     }
 
-                    for list in TasksBridge.lists: HorizontalLayout {
-                        padding-left: list.depth * 16px;
-                        SidebarRow {
-                            icon: @image-url("../../assets/icons/page.svg");
-                            label: list.name;
-                            count: list.open-count;
-                            active: TasksBridge.view-key == list.id;
-                            clicked => {
-                                TasksBridge.select-view(list.id);
-                            }
-                        }
+                    for list in TasksBridge.lists: SidebarListRow {
+                        list: list;
+                        icon: @image-url("../../assets/icons/page.svg");
                     }
 
                     if TasksBridge.archived-lists.length > 0: Rectangle {
@@ -209,14 +259,9 @@ export component TasksScreen inherits Rectangle {
                             x: 8px;
                         }
                     }
-                    for list in TasksBridge.archived-lists: SidebarRow {
+                    for list in TasksBridge.archived-lists: SidebarListRow {
+                        list: list;
                         icon: @image-url("../../assets/icons/archive.svg");
-                        label: list.name;
-                        count: list.open-count;
-                        active: TasksBridge.view-key == list.id;
-                        clicked => {
-                            TasksBridge.select-view(list.id);
-                        }
                     }
                 }
 

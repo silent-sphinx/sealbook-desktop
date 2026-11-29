@@ -15,9 +15,17 @@ use sealbook_vault::trash;
 use slint::{ComponentHandle, Model};
 
 use super::{report, toast, with_controller, Controller, Shared, Source};
+use crate::app::menu::sectioned;
 use crate::app::trash_list;
-use crate::tasks::model::{self, TaskView};
+use crate::tasks::model::{self, ListAction, TaskView};
 use crate::{AppWindow, TaskForm, TasksBridge};
+
+/// The sidebar field naming a list: the one renamed, or the parent of a new one.
+#[derive(Default)]
+pub(super) struct Naming {
+    renaming: String,
+    adding_under: String,
+}
 
 fn now_local() -> String {
     jiff::Zoned::now().strftime("%Y-%m-%dT%H:%M").to_string()
@@ -74,6 +82,9 @@ impl Controller {
         let reload = std::mem::take(&mut self.reload_task_detail);
         self.tasks.show(&ui, &self.task_view.key(), &snapshot);
         self.tasks.show_detail(&ui, detail.as_ref(), reload);
+        let bridge = ui.global::<TasksBridge>();
+        bridge.set_renaming_id(self.task_naming.renaming.as_str().into());
+        bridge.set_adding_under(self.task_naming.adding_under.as_str().into());
     }
 
     pub(super) fn select_task(&mut self, id: String) {
@@ -200,69 +211,82 @@ impl Controller {
         }
     }
 
-    fn rename_task_list(&self, name: String) {
-        let (Some(id), name) = (self.viewed_list(), name.trim().to_string()) else {
-            return;
-        };
-        if name.is_empty() {
+    fn rename_task_list(&self, id: String, name: String) {
+        let name = name.trim().to_string();
+        if id == default_task_list_id() || name.is_empty() {
             return;
         }
+        self.edit_task_list(id, "rename the list", |draft| draft.name = name);
+    }
+
+    fn edit_task_list(
+        &self,
+        id: String,
+        failure: &'static str,
+        change: impl FnOnce(&mut CoreTaskListDraft) + Send + 'static,
+    ) {
         self.write(
-            "rename list",
+            "edit list",
             move |ctx| {
-                let Some(list) = ctx.model.task_lists().find(|list| list.id == id) else {
-                    return Ok(Vec::new());
+                let stored = ctx.model.task_lists().find(|list| list.id == id);
+                let mut draft = match stored {
+                    Some(list) => list.draft(),
+                    // The default list is shown before it is ever written.
+                    None if id == default_task_list_id() => CoreTaskListDraft {
+                        name: sealbook_core::DEFAULT_TASK_LIST_NAME.into(),
+                        ..Default::default()
+                    },
+                    None => return Ok(Vec::new()),
                 };
-                let draft = CoreTaskListDraft {
-                    name,
-                    ..list.draft()
-                };
+                change(&mut draft);
                 Ok(vec![ctx.editor.task_list(&id, &draft)?])
             },
-            report(&self.ui, "rename the list"),
+            report(&self.ui, failure),
         );
     }
 
-    /// Archives the viewed list, or brings an archived one back.
-    fn archive_task_list(&mut self) {
-        let Some(id) = self.viewed_list() else { return };
-        let restoring = match &self.source {
-            Source::Live(vault) => vault
-                .task_lists()
-                .find(|list| list.id == id)
-                .is_some_and(|list| list.archived),
-            Source::Demo(_) => false,
-        };
-        if !restoring {
+    fn task_list(&self, id: &str) -> Option<&CoreTaskList> {
+        match &self.source {
+            Source::Live(vault) => vault.task_lists().find(|list| list.id == id),
+            Source::Demo(_) => None,
+        }
+    }
+
+    /// Steps out of the list if it is on screen and about to leave the sidebar.
+    fn leave_task_list(&mut self, id: &str) {
+        if matches!(&self.task_view, TaskView::List(viewed) if viewed == id) {
             self.task_view = TaskView::Open;
         }
-        self.write(
-            "archive list",
-            move |ctx| {
-                let Some(list) = ctx.model.task_lists().find(|list| list.id == id) else {
-                    return Ok(Vec::new());
-                };
-                let draft = CoreTaskListDraft {
-                    archived: !restoring,
-                    ..list.draft()
-                };
-                Ok(vec![ctx.editor.task_list(&id, &draft)?])
-            },
-            report(
-                &self.ui,
-                if restoring {
-                    "restore the list"
-                } else {
-                    "archive the list"
-                },
-            ),
-        );
+    }
+
+    fn set_task_list_archived(&mut self, id: String, archived: bool) {
+        if id == default_task_list_id() {
+            return;
+        }
+        if archived {
+            self.leave_task_list(&id);
+        }
+        let failure = if archived {
+            "archive the list"
+        } else {
+            "restore the list"
+        };
+        self.edit_task_list(id, failure, move |draft| draft.archived = archived);
         self.refresh_tasks();
     }
 
-    fn trash_task_list(&mut self) {
+    /// Archives the viewed list, or brings an archived one back.
+    fn archive_viewed_list(&mut self) {
         let Some(id) = self.viewed_list() else { return };
-        self.task_view = TaskView::Open;
+        let archived = self.task_list(&id).is_some_and(|list| list.archived);
+        self.set_task_list_archived(id, !archived);
+    }
+
+    fn trash_task_list(&mut self, id: String) {
+        if id == default_task_list_id() {
+            return;
+        }
+        self.leave_task_list(&id);
         self.write(
             "trash list",
             move |ctx| {
@@ -272,6 +296,82 @@ impl Controller {
             },
             report(&self.ui, "delete the list"),
         );
+        self.refresh_tasks();
+    }
+
+    fn ask_trash_task_list(&mut self, id: String) {
+        let Some(name) = self.task_list(&id).map(|list| list.name.clone()) else {
+            return;
+        };
+        self.task_list_trash = Some(id);
+        self.show_task_confirm(
+            &format!("Move \u{201c}{name}\u{201d} to the trash?"),
+            "The list and everything inside it can be restored from the trash for 30 days.",
+            "Move to trash",
+        );
+    }
+
+    fn list_menu(&self, id: &str) -> Vec<(ListAction, &'static str)> {
+        if matches!(self.source, Source::Demo(_)) {
+            return Vec::new();
+        }
+        let list = self.task_list(id);
+        model::list_actions(
+            id,
+            list.is_some_and(|list| list.archived),
+            list.is_some_and(|list| list.hide_from_all),
+        )
+    }
+
+    fn list_menu_chosen(&mut self, id: String, index: usize) {
+        let Some((action, _)) = self.list_menu(&id).get(index).copied() else {
+            return;
+        };
+        match action {
+            ListAction::AddSub => self.start_naming_list(Naming {
+                adding_under: id,
+                ..Default::default()
+            }),
+            ListAction::Rename => self.start_naming_list(Naming {
+                renaming: id,
+                ..Default::default()
+            }),
+            ListAction::ToggleHidden => {
+                self.edit_task_list(id, "change the list", |draft| {
+                    draft.hide_from_all = !draft.hide_from_all;
+                });
+            }
+            ListAction::Archive => self.set_task_list_archived(id, true),
+            ListAction::Unarchive => self.set_task_list_archived(id, false),
+            ListAction::Delete => self.ask_trash_task_list(id),
+        }
+    }
+
+    fn start_naming_list(&mut self, naming: Naming) {
+        self.task_naming = naming;
+        self.refresh_tasks();
+    }
+
+    // The field reports again as it loses focus, so only the first report counts.
+    fn commit_list_name(&mut self, id: String, name: String) {
+        if self.task_naming.renaming != id {
+            return;
+        }
+        self.task_naming.renaming.clear();
+        if self
+            .task_list(&id)
+            .is_some_and(|list| list.name != name.trim())
+        {
+            self.rename_task_list(id, name);
+        }
+        self.refresh_tasks();
+    }
+
+    fn commit_sublist(&mut self, name: String) {
+        let parent = std::mem::take(&mut self.task_naming.adding_under);
+        if !parent.is_empty() {
+            self.add_task_list(name, Some(parent));
+        }
         self.refresh_tasks();
     }
 
@@ -359,9 +459,13 @@ impl Controller {
             return;
         }
         self.task_purge = ids;
+        let (title, body, confirm) = trash_list::forever_prompt(everything);
+        self.show_task_confirm(title, body, confirm);
+    }
+
+    fn show_task_confirm(&self, title: &str, body: &str, confirm: &str) {
         let Some(ui) = self.ui.upgrade() else { return };
         let bridge = ui.global::<TasksBridge>();
-        let (title, body, confirm) = trash_list::forever_prompt(everything);
         bridge.set_confirm_title(title.into());
         bridge.set_confirm_body(body.into());
         bridge.set_confirm_text(confirm.into());
@@ -383,12 +487,18 @@ impl Controller {
 
     fn cancel_task_confirm(&mut self) {
         self.task_purge.clear();
+        self.task_list_trash = None;
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<TasksBridge>().set_confirm_open(false);
         }
     }
 
-    fn confirm_task_purge(&mut self) {
+    fn confirm_task_dialog(&mut self) {
+        if let Some(list) = self.task_list_trash.take() {
+            self.cancel_task_confirm();
+            self.trash_task_list(list);
+            return;
+        }
         let ids = std::mem::take(&mut self.task_purge);
         self.cancel_task_confirm();
         if ids.is_empty() {
@@ -401,7 +511,7 @@ impl Controller {
         );
     }
 
-    fn add_task_list(&self, name: String) {
+    fn add_task_list(&self, name: String, parent_id: Option<String>) {
         let name = name.trim().to_string();
         if name.is_empty() {
             return;
@@ -411,6 +521,7 @@ impl Controller {
             move |ctx| {
                 let draft = CoreTaskListDraft {
                     name,
+                    parent_id,
                     ..Default::default()
                 };
                 Ok(vec![ctx.editor.task_list(&new_id(), &draft)?])
@@ -567,11 +678,45 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let shared = Rc::clone(controller);
     bridge.on_export_tasks(move || shared.borrow().export_tasks());
     let shared = Rc::clone(controller);
-    bridge.on_rename_list(move |name| shared.borrow().rename_task_list(name.into()));
+    bridge.on_rename_list(move |name| {
+        let controller = shared.borrow();
+        if let Some(id) = controller.viewed_list() {
+            controller.rename_task_list(id, name.into());
+        }
+    });
     let shared = Rc::clone(controller);
-    bridge.on_archive_list(move || shared.borrow_mut().archive_task_list());
+    bridge.on_archive_list(move || shared.borrow_mut().archive_viewed_list());
     let shared = Rc::clone(controller);
-    bridge.on_trash_list(move || shared.borrow_mut().trash_task_list());
+    bridge.on_trash_list(move || {
+        let mut controller = shared.borrow_mut();
+        if let Some(id) = controller.viewed_list() {
+            controller.ask_trash_task_list(id);
+        }
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_list_menu(move |id| {
+        sectioned(
+            shared
+                .borrow()
+                .list_menu(&id)
+                .into_iter()
+                .map(|(action, label)| (label, action.tone(), action.section())),
+        )
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_list_menu_chosen(move |id, index| {
+        shared
+            .borrow_mut()
+            .list_menu_chosen(id.into(), usize::try_from(index).unwrap_or(usize::MAX));
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_commit_list_name(move |id, name| {
+        shared.borrow_mut().commit_list_name(id.into(), name.into());
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_commit_sublist(move |name| shared.borrow_mut().commit_sublist(name.into()));
+    let shared = Rc::clone(controller);
+    bridge.on_cancel_naming(move || shared.borrow_mut().start_naming_list(Naming::default()));
     let shared = Rc::clone(controller);
     bridge.on_restore(move |id| shared.borrow().restore_task(id.into()));
     let shared = Rc::clone(controller);
@@ -579,11 +724,11 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let shared = Rc::clone(controller);
     bridge.on_ask_empty_trash(move || shared.borrow_mut().ask_empty_task_trash());
     let shared = Rc::clone(controller);
-    bridge.on_confirm(move || shared.borrow_mut().confirm_task_purge());
+    bridge.on_confirm(move || shared.borrow_mut().confirm_task_dialog());
     let shared = Rc::clone(controller);
     bridge.on_cancel_confirm(move || shared.borrow_mut().cancel_task_confirm());
     let shared = Rc::clone(controller);
-    bridge.on_add_list(move |name| shared.borrow().add_task_list(name.into()));
+    bridge.on_add_list(move |name| shared.borrow().add_task_list(name.into(), None));
 }
 
 /// Debug-only helpers for `--drive`, which has no file dialog to press.

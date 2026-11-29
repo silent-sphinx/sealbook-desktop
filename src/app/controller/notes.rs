@@ -20,11 +20,12 @@ use editing::Draft;
 pub use editing::{drive_attach_photo, drive_note_markdown};
 
 use super::{report, toast, with_controller, Controller, Shared, Source};
+use crate::app::menu::sectioned;
 use crate::contacts::attachments;
 use crate::contacts::books;
 use crate::notes::bridge::{colour, menu, Photo};
 use crate::notes::editor::ops::Focus;
-use crate::notes::model::{self, Inputs, NoteSort, NotesView, TrashItem, SORTS};
+use crate::notes::model::{self, Inputs, NoteSort, NotebookAction, NotesView, TrashItem, SORTS};
 use crate::{AccentOption, AppWindow, MenuItem, NotesBridge, NotesDialog};
 
 /// What a confirmation is about to do.
@@ -624,23 +625,56 @@ impl Controller {
         }
     }
 
+    fn notebook_actions(&self, id: &str) -> Vec<(NotebookAction, &'static str)> {
+        let book = self.source.notebook(id);
+        model::notebook_actions(
+            id,
+            book.is_some_and(|book| book.archived),
+            book.is_some_and(|book| book.hide_from_all),
+        )
+    }
+
     fn notebook_menu(&self, id: &str) -> ModelRc<MenuItem> {
-        let mut items = vec![
-            ("Open notebook".to_string(), false),
-            ("Edit notebook".to_string(), false),
-        ];
-        if id != default_notebook_id() {
-            items.push(("Delete notebook".to_string(), true));
-        }
-        menu(items)
+        sectioned(
+            self.notebook_actions(id)
+                .into_iter()
+                .map(|(action, label)| (label, action.tone(), action.section())),
+        )
     }
 
     fn notebook_menu_chosen(&mut self, id: String, index: usize) {
-        match index {
-            0 => self.select_notes_view(&id),
-            1 => self.open_notebook_editor(Some(id)),
-            _ => self.ask_trash_notebook(id),
+        let Some((action, _)) = self.notebook_actions(&id).get(index).copied() else {
+            return;
+        };
+        match action {
+            NotebookAction::Open => self.select_notes_view(&id),
+            NotebookAction::NewNote => {
+                self.select_notes_view(&id);
+                self.new_note();
+            }
+            NotebookAction::AddSub => self.add_subnotebook(id),
+            NotebookAction::Edit => self.open_notebook_editor(Some(id)),
+            NotebookAction::ToggleHidden => {
+                let hide = !self
+                    .source
+                    .notebook(&id)
+                    .is_some_and(|book| book.hide_from_all);
+                self.rewrite_notebook(id, "change the notebook", None, Some(hide));
+            }
+            NotebookAction::Archive => self.set_notebook_archived(id, true),
+            NotebookAction::Unarchive => self.set_notebook_archived(id, false),
+            NotebookAction::Delete => self.ask_trash_notebook(id),
         }
+    }
+
+    fn add_subnotebook(&mut self, id: String) {
+        // The sidebar lists a notebook's children only while it is viewed.
+        self.select_notes_view(&id);
+        self.open_notebook_editor(None);
+        if let Dialog::Notebook { parent, .. } = &mut self.note_state.dialog {
+            *parent = Some(id);
+        }
+        self.show_parent_choices();
     }
 
     fn open_rename(&mut self, id: String) {
@@ -819,39 +853,55 @@ impl Controller {
         let Dialog::Notebook { id: Some(id), .. } = self.note_state.dialog.clone() else {
             return;
         };
-        let Some(restoring) = self.source.notebook(&id).map(|book| book.archived) else {
+        let Some(archived) = self.source.notebook(&id).map(|book| book.archived) else {
             return;
         };
         self.close_note_dialog();
-        if !restoring && self.note_state.view == NotesView::Notebook(id.clone()) {
+        self.set_notebook_archived(id, !archived);
+    }
+
+    fn set_notebook_archived(&mut self, id: String, archived: bool) {
+        if archived && self.note_state.view == NotesView::Notebook(id.clone()) {
             self.note_state.view = NotesView::Overview;
         }
+        let failure = if archived {
+            "archive the notebook"
+        } else {
+            "restore the notebook"
+        };
+        self.rewrite_notebook(id, failure, Some(archived), None);
+        self.refresh_notes();
+    }
+
+    /// Writes a stored notebook again with the named flags changed.
+    fn rewrite_notebook(
+        &self,
+        id: String,
+        failure: &'static str,
+        archived: Option<bool>,
+        hidden: Option<bool>,
+    ) {
         self.write(
-            "archive notebook",
+            "edit notebook",
             move |ctx| {
-                let Some(book) = ctx.model.notebooks().find(|book| book.id == id) else {
+                let stored = ctx.model.notebooks().find(|book| book.id == id);
+                // The default notebook is shown before it is ever written.
+                if stored.is_none() && id != default_notebook_id() {
                     return Ok(Vec::new());
-                };
+                }
                 let edit = NotebookEdit {
-                    name: &book.name,
-                    parent_id: book.parent_id.as_deref(),
-                    color: book.color.as_deref(),
-                    archived: !restoring,
-                    hide_from_all: book.hide_from_all,
-                    previous_raw: Some(&book.raw),
+                    name: stored.map_or(sealbook_core::DEFAULT_NOTEBOOK_NAME, |book| &book.name),
+                    parent_id: stored.and_then(|book| book.parent_id.as_deref()),
+                    color: stored.and_then(|book| book.color.as_deref()),
+                    archived: archived.unwrap_or_else(|| stored.is_some_and(|book| book.archived)),
+                    hide_from_all: hidden
+                        .unwrap_or_else(|| stored.is_some_and(|book| book.hide_from_all)),
+                    previous_raw: stored.map(|book| book.raw.as_str()),
                 };
                 Ok(vec![ctx.editor.notebook(&id, &edit)?])
             },
-            report(
-                &self.ui,
-                if restoring {
-                    "restore the notebook"
-                } else {
-                    "archive the notebook"
-                },
-            ),
+            report(&self.ui, failure),
         );
-        self.refresh_notes();
     }
 
     fn confirm_notes(&mut self, pending: Pending, title: &str, body: String, confirm: &str) {

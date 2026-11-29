@@ -52,6 +52,7 @@ pub fn menu(labels: impl IntoIterator<Item = (String, bool)>) -> ModelRc<MenuIte
             .map(|(label, danger)| MenuItem {
                 label: label.into(),
                 danger,
+                ..Default::default()
             })
             .collect(),
     )

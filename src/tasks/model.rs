@@ -10,6 +10,7 @@ use sealbook_core::{
     DEFAULT_TASK_LIST_NAME as DEFAULT_LIST_NAME,
 };
 
+use crate::app::menu::{Section, Tone};
 use crate::app::trash_list::{self, TrashRowData};
 
 /// What the parent menu offers, so it stays a menu rather than a scroll.
@@ -73,6 +74,66 @@ pub struct ListData {
     pub name: String,
     pub open_count: i32,
     pub depth: i32,
+    pub hidden_from_all: bool,
+}
+
+/// What a sidebar list's right-click menu can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListAction {
+    AddSub,
+    Rename,
+    ToggleHidden,
+    Archive,
+    Unarchive,
+    Delete,
+}
+
+impl ListAction {
+    pub fn tone(self) -> Tone {
+        match self {
+            Self::Delete => Tone::Danger,
+            Self::Archive => Tone::Caution,
+            _ => Tone::Plain,
+        }
+    }
+
+    pub fn section(self) -> Section {
+        match self {
+            Self::AddSub => Section::Create,
+            Self::Rename | Self::ToggleHidden => Section::Change,
+            Self::Archive | Self::Unarchive | Self::Delete => Section::Remove,
+        }
+    }
+}
+
+/// The default list can be neither renamed, archived nor deleted, and an
+/// archived one can only come back or go.
+pub fn list_actions(id: &str, archived: bool, hidden: bool) -> Vec<(ListAction, &'static str)> {
+    use ListAction as Action;
+    if archived {
+        return vec![
+            (Action::Unarchive, "Unarchive list"),
+            (Action::Delete, "Delete list"),
+        ];
+    }
+    let default = id == default_task_list_id();
+    let mut actions = vec![(Action::AddSub, "Add sublist")];
+    if !default {
+        actions.push((Action::Rename, "Rename list"));
+    }
+    actions.push((
+        Action::ToggleHidden,
+        if hidden {
+            "Show in All tasks"
+        } else {
+            "Hide from All tasks"
+        },
+    ));
+    if !default {
+        actions.push((Action::Archive, "Archive list"));
+        actions.push((Action::Delete, "Delete list"));
+    }
+    actions
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -182,6 +243,7 @@ struct Stored {
     id: String,
     name: String,
     parent: Option<String>,
+    hidden: bool,
 }
 
 /// Lists that appear in the sidebar, children after their parent. The default
@@ -199,6 +261,7 @@ fn list_rows(
             id: list.id.clone(),
             name: list.name.clone(),
             parent: list.parent_id.clone(),
+            hidden: list.hide_from_all,
         })
         .collect();
     if !visible.iter().any(|list| list.id == default_id) {
@@ -206,6 +269,7 @@ fn list_rows(
             id: default_id,
             name: DEFAULT_LIST_NAME.to_string(),
             parent: None,
+            hidden: false,
         });
     }
     visible.sort_by(|a, b| {
@@ -232,6 +296,7 @@ fn list_rows(
             name: list.name.clone(),
             open_count: open.get(list.id.as_str()).copied().unwrap_or(0),
             depth,
+            hidden_from_all: list.hidden,
         });
         for child in visible
             .iter()
@@ -272,6 +337,7 @@ fn archived_rows(
             name: list.name.clone(),
             open_count: open.get(list.id.as_str()).copied().unwrap_or(0),
             depth: 0,
+            hidden_from_all: list.hide_from_all,
         })
         .collect();
     rows.sort_by(|a, b| {
@@ -770,6 +836,22 @@ mod tests {
     use super::*;
 
     const NOW: &str = "2026-11-25T10:00";
+
+    #[test]
+    fn a_list_menu_protects_the_default_and_limits_an_archived_one() {
+        let kinds = |id: &str, archived| -> Vec<ListAction> {
+            list_actions(id, archived, false)
+                .into_iter()
+                .map(|(action, _)| action)
+                .collect()
+        };
+        use ListAction as Action;
+        assert_eq!(
+            kinds(&default_task_list_id(), false),
+            [Action::AddSub, Action::ToggleHidden]
+        );
+        assert_eq!(kinds("work", true), [Action::Unarchive, Action::Delete]);
+    }
 
     fn task(id: &str, title: &str) -> CoreTask {
         let raw = serde_json::json!({ "title": title }).to_string();

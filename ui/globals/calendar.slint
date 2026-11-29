@@ -103,6 +103,8 @@ export global CalendarBridge {
     callback purge-calendar(string);
     callback delete-calendar(string);
     callback close-editor();
+    callback calendar-menu(string) -> [MenuItem];
+    callback calendar-menu-chosen(string, int);
 
     callback edit-field(string, string);
     callback set-all-day(bool);

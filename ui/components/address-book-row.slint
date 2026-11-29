@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
-import { AddressBookItem } from "../models.slint";
+import { AddressBookItem, MenuItem } from "../models.slint";
+import { ContextMenu } from "context-menu.slint";
 import { Icon } from "icon.slint";
 import { IconButton } from "icon-button.slint";
 
@@ -31,6 +32,9 @@ export component AddressBookRow inherits Rectangle {
     in property <bool> editable: true;
     callback clicked();
     callback edit();
+    // A right-click asks what the row's menu offers; no entries means no menu.
+    callback menu-items() -> [MenuItem];
+    callback menu-chosen(int);
 
     height: 32px;
     border-radius: Theme.radius-lg;
@@ -63,6 +67,22 @@ export component AddressBookRow inherits Rectangle {
         mouse-cursor: pointer;
         clicked => {
             root.clicked();
+        }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                menu.items = root.menu-items();
+                if menu.items.length > 0 {
+                    menu.open-at(self.mouse-x, self.mouse-y);
+                }
+            }
+        }
+    }
+
+    menu := ContextMenu {
+        x: 0;
+        y: 0;
+        chosen(index) => {
+            root.menu-chosen(index);
         }
     }
 

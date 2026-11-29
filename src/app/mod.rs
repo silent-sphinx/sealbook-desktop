@@ -5,6 +5,7 @@ pub mod controller;
 pub mod drive;
 pub mod idle;
 pub mod keyed_model;
+pub mod menu;
 pub mod prefs;
 pub mod shots;
 pub mod status;

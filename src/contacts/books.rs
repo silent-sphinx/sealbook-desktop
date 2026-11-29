@@ -1,5 +1,6 @@
 //! Changes to an address book, as pure functions to the draft to write.
 
+use crate::app::menu::{Section, Tone};
 use sealbook_core::{default_address_book_id, CoreAddressBook, CoreAddressBookDraft};
 
 /// The colours a book can be given, as sealbook-web's `COLLECTION_PALETTE`:
@@ -44,6 +45,63 @@ pub fn is_default(id: &str) -> bool {
     id == default_address_book_id()
 }
 
+/// What an address book's right-click menu can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BookAction {
+    NewContact,
+    Edit,
+    ToggleShown,
+    Archive,
+    Unarchive,
+    Trash,
+}
+
+impl BookAction {
+    pub fn tone(self) -> Tone {
+        match self {
+            Self::Trash => Tone::Danger,
+            Self::Archive => Tone::Caution,
+            _ => Tone::Plain,
+        }
+    }
+
+    pub fn section(self) -> Section {
+        match self {
+            Self::NewContact => Section::Create,
+            Self::Edit | Self::ToggleShown => Section::Change,
+            Self::Archive | Self::Unarchive | Self::Trash => Section::Remove,
+        }
+    }
+}
+
+/// The default book can be neither archived nor trashed, and nothing new goes
+/// into an archived one.
+pub fn actions(id: &str, archived: bool, shown: bool) -> Vec<(BookAction, &'static str)> {
+    use BookAction as Action;
+    let mut actions = Vec::new();
+    if !archived {
+        actions.push((Action::NewContact, "New contact"));
+    }
+    actions.push((Action::Edit, "Edit address book"));
+    actions.push((
+        Action::ToggleShown,
+        if shown {
+            "Hide address book"
+        } else {
+            "Show address book"
+        },
+    ));
+    if archived {
+        actions.push((Action::Unarchive, "Unarchive address book"));
+    } else if !is_default(id) {
+        actions.push((Action::Archive, "Archive address book"));
+    }
+    if !is_default(id) {
+        actions.push((Action::Trash, "Delete address book"));
+    }
+    actions
+}
+
 /// The book as drafted: the stored one (with the payload it came from, so fields
 /// this build does not own survive) renamed and/or moved in or out of the archive.
 /// A new book passes `None` and `raw` of `None`.
@@ -79,6 +137,30 @@ mod tests {
     use sealbook_core::address_book_parse;
 
     use super::*;
+
+    #[test]
+    fn a_book_menu_protects_the_default_and_limits_an_archived_one() {
+        let kinds = |id: &str, archived| -> Vec<BookAction> {
+            actions(id, archived, true)
+                .into_iter()
+                .map(|(action, _)| action)
+                .collect()
+        };
+        use BookAction as Action;
+        assert_eq!(
+            kinds(&sealbook_core::default_address_book_id(), false),
+            [Action::NewContact, Action::Edit, Action::ToggleShown]
+        );
+        assert_eq!(
+            kinds("work", true),
+            [
+                Action::Edit,
+                Action::ToggleShown,
+                Action::Unarchive,
+                Action::Trash
+            ]
+        );
+    }
 
     #[test]
     fn the_palette_is_hex_and_holds_every_derived_tone() {

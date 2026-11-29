@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::app::menu::{Section, Tone};
 use crate::app::trash_list;
 use sealbook_core::markdown;
 use sealbook_core::{
@@ -356,6 +357,73 @@ pub fn tree_order(notebooks: &[&CoreNotebook]) -> Vec<(String, String, i32)> {
     out
 }
 
+/// What a notebook's right-click menu can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotebookAction {
+    Open,
+    NewNote,
+    AddSub,
+    Edit,
+    ToggleHidden,
+    Archive,
+    Unarchive,
+    Delete,
+}
+
+impl NotebookAction {
+    pub fn tone(self) -> Tone {
+        match self {
+            Self::Delete => Tone::Danger,
+            Self::Archive => Tone::Caution,
+            _ => Tone::Plain,
+        }
+    }
+
+    pub fn section(self) -> Section {
+        match self {
+            Self::Open | Self::NewNote | Self::AddSub => Section::Create,
+            Self::Edit | Self::ToggleHidden => Section::Change,
+            Self::Archive | Self::Unarchive | Self::Delete => Section::Remove,
+        }
+    }
+}
+
+/// The default notebook can be neither archived nor deleted, and nothing new
+/// goes into an archived one.
+pub fn notebook_actions(
+    id: &str,
+    archived: bool,
+    hidden: bool,
+) -> Vec<(NotebookAction, &'static str)> {
+    use NotebookAction as Action;
+    let default = id == default_notebook_id();
+    let mut actions = vec![(Action::Open, "Open notebook")];
+    if !archived {
+        actions.push((Action::NewNote, "New note"));
+        actions.push((Action::AddSub, "Add subnotebook"));
+    }
+    actions.push((Action::Edit, "Edit notebook"));
+    if archived {
+        actions.push((Action::Unarchive, "Unarchive notebook"));
+    } else {
+        actions.push((
+            Action::ToggleHidden,
+            if hidden {
+                "Show in overview"
+            } else {
+                "Hide from overview"
+            },
+        ));
+        if !default {
+            actions.push((Action::Archive, "Archive notebook"));
+        }
+    }
+    if !default {
+        actions.push((Action::Delete, "Delete notebook"));
+    }
+    actions
+}
+
 /// The notebooks `id` may be moved under: not itself, not anything inside it.
 pub fn parent_choices(notebooks: &[&CoreNotebook], id: &str) -> Vec<(String, String, i32)> {
     let items = pairs(notebooks);
@@ -653,6 +721,36 @@ mod tests {
 
     fn ids(books: &[NotebookData]) -> Vec<&str> {
         books.iter().map(|book| book.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_notebook_menu_protects_the_default_and_limits_an_archived_one() {
+        let kinds = |id: &str, archived| -> Vec<NotebookAction> {
+            notebook_actions(id, archived, false)
+                .into_iter()
+                .map(|(action, _)| action)
+                .collect()
+        };
+        use NotebookAction as Action;
+        assert_eq!(
+            kinds(&default_notebook_id(), false),
+            [
+                Action::Open,
+                Action::NewNote,
+                Action::AddSub,
+                Action::Edit,
+                Action::ToggleHidden
+            ]
+        );
+        assert_eq!(
+            kinds("work", true),
+            [
+                Action::Open,
+                Action::Edit,
+                Action::Unarchive,
+                Action::Delete
+            ]
+        );
     }
 
     #[test]

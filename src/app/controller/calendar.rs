@@ -20,11 +20,12 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::calendar_data::DataState;
 use super::{report, toast, Controller, Shared, Source};
+use crate::app::menu::sectioned;
 use crate::app::trash_list::{self, TrashRowData};
 use crate::calendar::bridge::{entries, hex_color, menu_items, strings};
 use crate::calendar::layout::{day_key, parse_day};
 use crate::calendar::model::{
-    self, Context, Cursor, DayEntry, Editing, Mode, Repeat, RepeatEnd, FREQUENCIES,
+    self, CalendarAction, Context, Cursor, DayEntry, Editing, Mode, Repeat, RepeatEnd, FREQUENCIES,
     FREQUENCY_LABELS,
 };
 use crate::calendar::prefs::CalendarPrefs;
@@ -1104,6 +1105,56 @@ impl Controller {
         });
     }
 
+    fn calendar_menu(&self, id: &str) -> Vec<(CalendarAction, &'static str)> {
+        if self.vault.is_none() {
+            return Vec::new();
+        }
+        let (events, calendars, _) = self.calendar_data();
+        let Some(calendar) = calendars.into_iter().find(|c| c.id == id) else {
+            return Vec::new();
+        };
+        let shown = if calendar.archived {
+            self.calendar.prefs.shown_archived.iter().any(|s| s == id)
+        } else {
+            !calendar.hide_from_all
+        };
+        let events = events
+            .iter()
+            .filter(|e| e.calendar_id.as_deref() == Some(id))
+            .count();
+        model::calendar_actions(calendar, shown, events)
+    }
+
+    fn calendar_menu_chosen(&mut self, id: &str, index: usize) {
+        let Some((action, _)) = self.calendar_menu(id).get(index).copied() else {
+            return;
+        };
+        match action {
+            CalendarAction::Edit => self.open_calendar_editor(id),
+            CalendarAction::ToggleShown => self.toggle_calendar(id),
+            CalendarAction::ToggleFavourite => {
+                if let Some(calendar) = self.find_calendar(id) {
+                    let favourite = !calendar.favorite;
+                    self.change_calendar(&calendar, "change your favourites", move |d| {
+                        d.favorite = favourite;
+                    });
+                }
+            }
+            CalendarAction::Archive | CalendarAction::Unarchive => {
+                // The editor has its own place for a refusal; a menu has only the toast.
+                let refusal = (action == CalendarAction::Archive)
+                    .then(|| model::archive_refusal(&self.calendar_data().1, id))
+                    .flatten();
+                match refusal {
+                    Some(refusal) => toast(&self.ui, &refusal, true),
+                    None => self.toggle_calendar_archive(id),
+                }
+            }
+            CalendarAction::PurgeEvents => self.purge_calendar(id),
+            CalendarAction::Delete => self.delete_calendar(id),
+        }
+    }
+
     fn toggle_calendar_archive(&mut self, id: &str) {
         let Some(calendar) = self.find_calendar(id) else {
             return;
@@ -1345,6 +1396,21 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         .delete_calendar(&id));
     on!(on_close_editor, || |c: &mut Controller| c
         .close_calendar_editor());
+    on!(on_calendar_menu_chosen, |id, index| |c: &mut Controller| c
+        .calendar_menu_chosen(
+            &id,
+            usize::try_from(index).unwrap_or(usize::MAX)
+        ));
+    let shared = Rc::clone(controller);
+    bridge.on_calendar_menu(move |id| {
+        sectioned(
+            shared
+                .borrow()
+                .calendar_menu(&id)
+                .into_iter()
+                .map(|(action, label)| (label, action.tone(), action.section())),
+        )
+    });
     on!(on_confirm_action, || |c: &mut Controller| c
         .confirm_calendar_action());
     on!(on_cancel_confirm, || |c: &mut Controller| c

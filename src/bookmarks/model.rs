@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::app::menu::{Section, Tone};
 use crate::app::trash_list;
 use sealbook_core::{
     ancestor_ids, bookmark_collection_tone, default_bookmark_collection_id,
@@ -163,6 +164,24 @@ pub enum CollectionAction {
     Archive,
     Restore,
     Delete,
+}
+
+impl CollectionAction {
+    pub fn tone(self) -> Tone {
+        match self {
+            Self::Delete => Tone::Danger,
+            Self::Archive => Tone::Caution,
+            _ => Tone::Plain,
+        }
+    }
+
+    pub fn section(self) -> Section {
+        match self {
+            Self::AddSub => Section::Create,
+            Self::Rename | Self::Colour | Self::ToggleHidden => Section::Change,
+            Self::Archive | Self::Restore | Self::Delete => Section::Remove,
+        }
+    }
 }
 
 /// A collection's right-click menu. The default collection can be neither

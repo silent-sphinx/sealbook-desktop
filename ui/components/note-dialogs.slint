@@ -30,16 +30,22 @@ export component NoteDialog inherits Modal {
             font-size: Theme.text-base;
             font-weight: Theme.weight-semibold;
         }
-        TextField {
+        name-field := TextField {
             property <bool> link: NotesBridge.dialog == NotesDialog.link;
             label: self.link ? "Address (leave empty to remove the link)" : root.notebook ? "Name" : "Title";
             placeholder: self.link ? "https://" : "";
-            init => {
-                self.focus-field();
-            }
             text <=> root.name;
             accepted => {
                 NotesBridge.save-dialog(root.name);
+            }
+        }
+        // After the modal has taken focus for Escape, the field takes it back.
+        Timer {
+            interval: 20ms;
+            running: true;
+            triggered => {
+                self.running = false;
+                name-field.focus-field();
             }
         }
 

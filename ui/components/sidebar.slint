@@ -1,6 +1,7 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { AddressBookItem } from "../models.slint";
+import { ContactsBridge } from "../globals/contacts.slint";
 import { AddressBookRow } from "address-book-row.slint";
 import { SidebarRow } from "sidebar-row.slint";
 import { ArchivedHeading, SidebarHeading, SidebarLink, SidebarTitleBar } from "sidebar-parts.slint";
@@ -84,6 +85,12 @@ export component Sidebar inherits Rectangle {
                     edit => {
                         root.edit-book(book.id);
                     }
+                    menu-items => {
+                        return ContactsBridge.book-menu(book.id);
+                    }
+                    menu-chosen(index) => {
+                        ContactsBridge.book-menu-chosen(book.id, index);
+                    }
                 }
 
                 // Left out when there are none, as on the web.
@@ -109,6 +116,12 @@ export component Sidebar inherits Rectangle {
                             }
                             edit => {
                                 root.edit-book(book.id);
+                            }
+                            menu-items => {
+                                return ContactsBridge.book-menu(book.id);
+                            }
+                            menu-chosen(index) => {
+                                ContactsBridge.book-menu-chosen(book.id, index);
                             }
                         }
                     }

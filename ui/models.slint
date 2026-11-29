@@ -188,6 +188,10 @@ export struct ContactDetail {
 export struct MenuItem {
     label: string,
     danger: bool,
+    // A big step short of destroying anything, such as archiving. Only right-click menus colour it.
+    caution: bool,
+    // Draws a divider above this entry in a right-click menu.
+    starts-section: bool,
 }
 
 export struct TaskRow {
@@ -206,6 +210,7 @@ export struct TaskListItem {
     name: string,
     open-count: int,
     depth: int,
+    hidden-from-all: bool,
 }
 
 // The task detail pane's editable fields, copied from the bridge when a task opens and sent back on Save.

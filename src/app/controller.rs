@@ -33,6 +33,7 @@ pub(crate) mod tasks;
 
 use super::accents::{ACCENTS_DARK, ACCENTS_LIGHT, DEFAULT_ACCENT};
 use super::idle::{self, Idle};
+use super::menu::sectioned;
 use super::prefs::DevicePrefs;
 use super::status::Status;
 use super::theme::{self, ThemeMode};
@@ -40,7 +41,7 @@ use super::trash_sweep::SweepSchedule;
 use crate::bookmarks::bridge::BookmarksView;
 use crate::calendar::bridge::CalendarView;
 use crate::contacts::attachments;
-use crate::contacts::books;
+use crate::contacts::books::{self, BookAction};
 use crate::contacts::bridge::ContactsView;
 use crate::contacts::edit::{self, Change, Editing, Relation, Section};
 use crate::contacts::links::is_contact_href;
@@ -64,7 +65,8 @@ enum Nav {
     View(View),
     Linked(String),
     Contact(String),
-    NewContact,
+    /// A new card, in the named address book when one is given.
+    NewContact(Option<String>),
     Book(String),
     ShowAllBooks,
     Home,
@@ -81,6 +83,17 @@ enum RowAction {
     Purge,
     BulkArchive,
     BulkTrash,
+}
+
+/// Puts a failed book write in the editor, or in a toast when a menu asked for it.
+fn show_book_error(ui: &slint::Weak<AppWindow>, message: &str) {
+    let Some(window) = ui.upgrade() else { return };
+    let bridge = window.global::<ContactsBridge>();
+    if bridge.get_book_editor_open() {
+        bridge.set_book_error(message.into());
+    } else {
+        toast(ui, message, true);
+    }
 }
 
 /// The data on screen: a made-up account, or the unlocked vault's model.
@@ -113,6 +126,11 @@ pub struct Controller {
     trash_sweep: SweepSchedule,
     /// What the open task trash confirmation would delete.
     task_purge: Vec<String>,
+    /// The address book a trash confirmation is asking about.
+    book_to_trash: Option<String>,
+    task_naming: tasks::Naming,
+    /// The list a trash confirmation is asking about.
+    task_list_trash: Option<String>,
     reload_task_detail: bool,
     parent_choices: Vec<String>,
     state: ViewState,
@@ -168,6 +186,9 @@ impl Controller {
             selected_task: None,
             trash_sweep: SweepSchedule::default(),
             task_purge: Vec::new(),
+            book_to_trash: None,
+            task_naming: tasks::Naming::default(),
+            task_list_trash: None,
             reload_task_detail: false,
             parent_choices: Vec::new(),
             state,
@@ -462,6 +483,8 @@ impl Controller {
                 self.state = ViewState::default();
                 self.task_view = TaskView::default();
                 self.task_purge.clear();
+                self.task_naming = tasks::Naming::default();
+                self.task_list_trash = None;
                 self.trash_sweep = SweepSchedule::default();
                 self.bookmark_state = bookmarks::BookmarkState::default();
                 self.lock_notes();
@@ -651,7 +674,7 @@ impl Controller {
             Nav::View(view) => self.select_view(view),
             Nav::Linked(id) => self.open_linked(&id),
             Nav::Contact(id) => self.select_contact(&id),
-            Nav::NewContact => self.new_contact(),
+            Nav::NewContact(book) => self.new_contact(book),
             Nav::Book(id) => self.toggle_book(&id),
             Nav::ShowAllBooks => self.show_all_books(),
             Nav::Home => self.go_home(),
@@ -787,6 +810,7 @@ impl Controller {
             .map(|(label, danger, _)| MenuItem {
                 label: label.into(),
                 danger,
+                ..Default::default()
             })
             .collect();
         ModelRc::new(VecModel::from(items))
@@ -1252,12 +1276,12 @@ impl Controller {
     }
 
     /// Opens an empty card in the detail pane, filed in the one book showing or the default.
-    fn new_contact(&mut self) {
-        if self.editing_blocks(Nav::NewContact) {
+    fn new_contact(&mut self, book: Option<String>) {
+        if self.editing_blocks(Nav::NewContact(book.clone())) {
             return;
         }
-        let book_id = self
-            .sole_shown_book()
+        let book_id = book
+            .or_else(|| self.sole_shown_book())
             .unwrap_or_else(default_address_book_id);
         self.state.selected = None;
         self.editing = Some(Editing::create(&new_id(), &book_id));
@@ -1354,6 +1378,52 @@ impl Controller {
         });
     }
 
+    fn book_menu(&self, id: &str) -> Vec<(BookAction, &'static str)> {
+        if self.vault.is_none() {
+            return Vec::new();
+        }
+        let Some(book) = self.book(id) else {
+            return Vec::new();
+        };
+        let shown = if book.archived {
+            self.state.shown_archived.contains(id)
+        } else {
+            !book.hide_from_all
+        };
+        books::actions(id, book.archived, shown)
+    }
+
+    fn book_menu_chosen(&mut self, id: String, index: usize) {
+        let Some((action, _)) = self.book_menu(&id).get(index).copied() else {
+            return;
+        };
+        match action {
+            BookAction::NewContact => self.new_contact(Some(id)),
+            BookAction::Edit => self.open_book_editor(&id),
+            BookAction::ToggleShown => self.switch_book(&id),
+            BookAction::Archive => self.change_book(id, None, Some(true), None, true),
+            BookAction::Unarchive => self.change_book(id, None, Some(false), None, true),
+            BookAction::Trash => self.ask_trash_book(id),
+        }
+    }
+
+    fn ask_trash_book(&mut self, id: String) {
+        let name = self
+            .book(&id)
+            .map(|book| book.name.clone())
+            .unwrap_or_default();
+        self.with_contacts(|bridge| bridge.set_trash_book_name(name.into()));
+        self.book_to_trash = Some(id);
+        self.open_dialog(DialogKind::TrashBook);
+    }
+
+    fn confirm_trash_book(&mut self) {
+        self.close_dialog();
+        if let Some(id) = self.book_to_trash.take() {
+            self.trash_book(id);
+        }
+    }
+
     /// Writes a book from the editor and closes it, or says why it could not.
     fn change_book(
         &self,
@@ -1392,8 +1462,8 @@ impl Controller {
                 Ok(vec![ctx.editor.address_book(&target, &draft)?])
             },
             move |error| {
-                let Some(ui) = ui.upgrade() else { return };
-                let bridge = ui.global::<ContactsBridge>();
+                let Some(window) = ui.upgrade() else { return };
+                let bridge = window.global::<ContactsBridge>();
                 match error {
                     None => {
                         bridge.set_book_editor_open(false);
@@ -1406,7 +1476,7 @@ impl Controller {
                             }
                         });
                     }
-                    Some(message) => bridge.set_book_error(message.into()),
+                    Some(message) => show_book_error(&ui, &message),
                 }
             },
         );
@@ -1441,6 +1511,10 @@ impl Controller {
             self.select_view(View::Contacts);
             return;
         }
+        self.switch_book(id);
+    }
+
+    fn switch_book(&mut self, id: &str) {
         let Some(book) = self.book(id) else { return };
         if book.archived {
             if !self.state.shown_archived.remove(id) {
@@ -1507,14 +1581,15 @@ impl Controller {
                     .collect())
             },
             move |error| {
-                let Some(ui) = ui.upgrade() else { return };
-                let bridge = ui.global::<ContactsBridge>();
+                let Some(window) = ui.upgrade() else { return };
                 match error {
                     None => {
-                        bridge.set_book_editor_open(false);
+                        window
+                            .global::<ContactsBridge>()
+                            .set_book_editor_open(false);
                         with_controller(|controller| controller.leave_book(&view_id));
                     }
-                    Some(message) => bridge.set_book_error(message.into()),
+                    Some(message) => show_book_error(&ui, &message),
                 }
             },
         );
@@ -2047,7 +2122,25 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
         controller.refresh();
     });
     let shared = Rc::clone(controller);
-    bridge.on_new_contact(move || shared.borrow_mut().new_contact());
+    bridge.on_new_contact(move || shared.borrow_mut().new_contact(None));
+    let shared = Rc::clone(controller);
+    bridge.on_book_menu(move |id| {
+        sectioned(
+            shared
+                .borrow()
+                .book_menu(&id)
+                .into_iter()
+                .map(|(action, label)| (label, action.tone(), action.section())),
+        )
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_book_menu_chosen(move |id, index| {
+        shared
+            .borrow_mut()
+            .book_menu_chosen(id.into(), usize::try_from(index).unwrap_or(usize::MAX));
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_confirm_trash_book(move || shared.borrow_mut().confirm_trash_book());
     let shared = Rc::clone(controller);
     bridge.on_begin_edit(move || shared.borrow_mut().begin_edit());
     let shared = Rc::clone(controller);
@@ -2225,7 +2318,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
         match model::EmptyAction::parse(&key) {
             model::EmptyAction::ClearSearch => controller.clear_search(),
             model::EmptyAction::LeaveArchive => controller.select_view(View::Contacts),
-            model::EmptyAction::NewContact => controller.new_contact(),
+            model::EmptyAction::NewContact => controller.new_contact(None),
             model::EmptyAction::ShowAllBooks => controller.show_all_books(),
             model::EmptyAction::None => {}
         }

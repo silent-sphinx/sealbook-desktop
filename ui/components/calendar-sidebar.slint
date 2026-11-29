@@ -20,6 +20,12 @@ component CalendarListRow inherits AddressBookRow {
     edit => {
         CalendarBridge.edit-calendar(root.item.id);
     }
+    menu-items => {
+        return CalendarBridge.calendar-menu(root.item.id);
+    }
+    menu-chosen(index) => {
+        CalendarBridge.calendar-menu-chosen(root.item.id, index);
+    }
 }
 
 export component CalendarSidebar inherits Rectangle {

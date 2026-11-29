@@ -795,6 +795,8 @@ fn trash_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         3 => tasks.invoke_add_task("Write report".into()),
         5 => {
             tasks.invoke_trash_list();
+            println!("drive: asks {:?}", tasks.get_confirm_title());
+            tasks.invoke_confirm();
             tasks.invoke_trash_task(task_row("Buy milk"));
         }
         7 => {

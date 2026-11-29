@@ -8,6 +8,7 @@ import { SidebarRow } from "sidebar-row.slint";
 import { IconButton } from "icon-button.slint";
 import { HDivider, VDivider } from "divider.slint";
 import { Centred } from "centred.slint";
+import { ContextMenu } from "context-menu.slint";
 
 // A notebook: a book in its colour, then its name and how many notes it holds.
 component NotebookRow inherits Rectangle {
@@ -72,6 +73,20 @@ component NotebookRow inherits Rectangle {
             mouse-cursor: pointer;
             clicked => {
                 NotesBridge.select-view(root.notebook.id);
+            }
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                    menu.items = NotesBridge.notebook-menu(root.notebook.id);
+                    menu.open-at(self.mouse-x, self.mouse-y);
+                }
+            }
+        }
+
+        menu := ContextMenu {
+            x: 0;
+            y: 0;
+            chosen(index) => {
+                NotesBridge.notebook-menu-chosen(root.notebook.id, index);
             }
         }
 

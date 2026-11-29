@@ -53,6 +53,7 @@ fn menu(labels: impl IntoIterator<Item = String>) -> ModelRc<MenuItem> {
         .map(|label| MenuItem {
             label: label.into(),
             danger: false,
+            ..Default::default()
         })
         .collect();
     ModelRc::new(VecModel::from(items))
