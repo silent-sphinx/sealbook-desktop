@@ -122,6 +122,7 @@ pub struct Controller {
     calendar: calendar::CalendarState,
     reminders: reminders::Reminders,
     task_view: TaskView,
+    task_query: String,
     selected_task: Option<String>,
     trash_sweep: SweepSchedule,
     /// What the open task trash confirmation would delete.
@@ -183,6 +184,7 @@ impl Controller {
             calendar_view: CalendarView::new(ui),
             reminders: reminders::Reminders::new(),
             task_view: TaskView::default(),
+            task_query: String::new(),
             selected_task: None,
             trash_sweep: SweepSchedule::default(),
             task_purge: Vec::new(),
@@ -482,6 +484,7 @@ impl Controller {
                 self.source = Source::Live(Arc::default());
                 self.state = ViewState::default();
                 self.task_view = TaskView::default();
+                self.set_task_search(String::new());
                 self.task_purge.clear();
                 self.task_naming = tasks::Naming::default();
                 self.task_list_trash = None;

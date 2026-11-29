@@ -156,6 +156,8 @@ fn main() -> Result<(), slint::PlatformError> {
         controller
             .borrow_mut()
             .configure_device(prefs, system_dark, Some(idle));
+    } else {
+        app::click_away::install(&ui);
     }
     let result = if let Some(dir) = flag_value("--shots") {
         app::shots::run(&ui, dir, &controller)

@@ -13,6 +13,8 @@ export global TasksBridge {
     in property <int> open-count;
     in property <int> completed-count;
     in property <string> empty-text;
+    in-out property <string> query;
+    callback set-search(string);
 
     // True when the viewed list can be renamed, archived or trashed (not the default list).
     in property <bool> list-editable;

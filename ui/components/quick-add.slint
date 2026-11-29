@@ -14,6 +14,10 @@ export component QuickAdd inherits Rectangle {
     border-color: input.has-focus ? Theme.accent-dim : Theme.line-light;
     background: Theme.bg;
 
+    public function focus-input() {
+        input.focus();
+    }
+
     init => {
         input.text = root.initial;
     }

@@ -5,6 +5,7 @@ import { CalendarMonth } from "../components/calendar-month.slint";
 import { CalendarTimeline } from "../components/calendar-timeline.slint";
 import { CalendarYear } from "../components/calendar-year.slint";
 import { Segmented } from "../components/segmented.slint";
+import { DateStepper } from "../components/date-stepper.slint";
 import { IconButton } from "../components/icon-button.slint";
 import { FormButton } from "../components/form-button.slint";
 import { PrimaryButton } from "../components/primary-button.slint";
@@ -19,6 +20,14 @@ export component CalendarScreen inherits Rectangle {
     in property <bool> archived-expanded: true;
     callback toggle-sidebar();
     callback toggle-archived();
+
+    // The search results panel, here so the search box can tell a click on it from one elsewhere.
+    property <length> results-width: 340px;
+    property <length> results-height: min(max(1, CalendarBridge.search-results.length) * 44px + 12px, self.height - 80px);
+    property <length> results-left: self.width - self.results-width - 12px;
+    property <length> results-top: Theme.bar-height - 4px;
+    property <length> results-x: self.absolute-position.x + self.results-left;
+    property <length> results-y: self.absolute-position.y + self.results-top;
 
     background: Theme.bg;
 
@@ -43,20 +52,16 @@ export component CalendarScreen inherits Rectangle {
             if CalendarBridge.trash-open: PaneHeader {
                 title: "Trash";
                 count: CalendarBridge.trash-count;
-
-                if !root.sidebar-open: Centred {
-                    IconButton {
-                        icon: @image-url("../../assets/icons/sidebar.svg");
-                        clicked => {
-                            root.toggle-sidebar();
-                        }
-                    }
+                show-sidebar-toggle: !root.sidebar-open;
+                toggle-sidebar => {
+                    root.toggle-sidebar();
                 }
+
                 // With the sidebar hidden, its Trash row is not there to leave by.
                 if !root.sidebar-open: Centred {
                     FormButton {
                         width: 130px;
-                        height: 32px;
+                        height: 28px;
                         text: "Back to calendar";
                         secondary: true;
                         clicked => {
@@ -67,7 +72,7 @@ export component CalendarScreen inherits Rectangle {
                 if CalendarBridge.trash.length > 0: Centred {
                     FormButton {
                         width: 120px;
-                        height: 32px;
+                        height: 28px;
                         text: "Empty trash";
                         secondary: true;
                         clicked => {
@@ -87,82 +92,85 @@ export component CalendarScreen inherits Rectangle {
                 }
             }
 
-            if !CalendarBridge.trash-open: HorizontalLayout {
+            if !CalendarBridge.trash-open: Rectangle {
                 // The divider below makes up the last pixel, in line with the sidebar's.
                 height: Theme.bar-height - 1px;
-                padding-left: root.sidebar-open ? 16px : 8px;
-                padding-right: 12px;
-                spacing: 8px;
-                if !root.sidebar-open: Centred {
-                    IconButton {
-                        icon: @image-url("../../assets/icons/sidebar.svg");
-                        clicked => {
-                            root.toggle-sidebar();
+                HorizontalLayout {
+                    // Placed by hand, as in PaneHeader, so the actions can react to the width.
+                    x: 0;
+                    width: parent.width;
+                    padding-left: root.sidebar-open ? 16px : 8px;
+                    padding-right: 12px;
+                    spacing: 8px;
+                    if !root.sidebar-open: Centred {
+                        IconButton {
+                            icon: @image-url("../../assets/icons/sidebar.svg");
+                            clicked => {
+                                root.toggle-sidebar();
+                            }
                         }
                     }
-                }
-                Text {
-                    text: CalendarBridge.heading;
-                    color: Theme.text;
-                    font-size: Theme.text-base;
-                    font-weight: Theme.weight-semibold;
-                    vertical-alignment: center;
-                    horizontal-stretch: 1;
-                    min-width: 0px;
-                    overflow: elide;
-                }
-                Centred {
-                    IconButton {
-                        icon: @image-url("../../assets/icons/arrow-left.svg");
-                        clicked => {
-                            CalendarBridge.step(-1);
+                    Text {
+                        text: CalendarBridge.heading;
+                        color: Theme.text;
+                        font-size: Theme.text-base;
+                        font-weight: Theme.weight-semibold;
+                        vertical-alignment: center;
+                        min-width: 0px;
+                        overflow: elide;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                    Centred {
+                        DateStepper {
+                            previous => {
+                                CalendarBridge.step(-1);
+                            }
+                            today => {
+                                CalendarBridge.go-today();
+                            }
+                            next => {
+                                CalendarBridge.step(1);
+                            }
                         }
                     }
-                }
-                Centred {
-                    FormButton {
-                        text: "Today";
-                        width: 68px;
-                        secondary: true;
-                        clicked => {
-                            CalendarBridge.go-today();
+                    Centred {
+                        Segmented {
+                            width: 232px;
+                            height: 28px;
+                            labels: ["Day", "Week", "Month", "Year"];
+                            current: CalendarBridge.mode;
+                            picked(index) => {
+                                CalendarBridge.select-mode(index);
+                            }
                         }
                     }
-                }
-                Centred {
-                    IconButton {
-                        icon: @image-url("../../assets/icons/arrow-right.svg");
-                        clicked => {
-                            CalendarBridge.step(1);
+                    if CalendarBridge.editable: Centred {
+                        PrimaryButton {
+                            text: "New event";
+                            icon: @image-url("../../assets/icons/plus.svg");
+                            compact: root.width < 1060px;
+                            clicked => {
+                                CalendarBridge.new-event("", -1);
+                            }
                         }
                     }
-                }
-                Centred {
-                    Segmented {
-                        width: 232px;
-                        labels: ["Day", "Week", "Month", "Year"];
-                        current: CalendarBridge.mode;
-                        picked(index) => {
-                            CalendarBridge.select-mode(index);
-                        }
-                    }
-                }
-                Centred {
-                    SearchField {
-                        width: 180px;
-                        placeholder: "Search events";
-                        text <=> CalendarBridge.search-query;
-                        edited(text) => {
-                            CalendarBridge.search(text);
-                        }
-                    }
-                }
-                if CalendarBridge.editable: Centred {
-                    PrimaryButton {
-                        text: "New event";
-                        icon: @image-url("../../assets/icons/plus.svg");
-                        clicked => {
-                            CalendarBridge.new-event("", -1);
+                    Centred {
+                        SearchField {
+                            placeholder: "Search events";
+                            text <=> CalendarBridge.search-query;
+                            edited(text) => {
+                                CalendarBridge.search(text);
+                            }
+                            clicked-away(x, y) => {
+                                // A click on a result is left to pick it.
+                                if self.text != "" && !(x >= results-x && x <= results-x + results-width
+                                    && y >= results-y && y <= results-y + results-height) {
+                                    self.text = "";
+                                    CalendarBridge.search("");
+                                }
+                            }
                         }
                     }
                 }
@@ -183,10 +191,10 @@ export component CalendarScreen inherits Rectangle {
 
     // Search results hang under the search field.
     if CalendarBridge.search-query != "": Rectangle {
-        x: root.width - self.width - 12px;
-        y: Theme.bar-height - 4px;
-        width: 340px;
-        height: min(max(1, CalendarBridge.search-results.length) * 44px + 12px, root.height - 80px);
+        x: root.results-left;
+        y: root.results-top;
+        width: root.results-width;
+        height: root.results-height;
         border-radius: Theme.radius-lg;
         border-width: 1px;
         border-color: Theme.line-light;

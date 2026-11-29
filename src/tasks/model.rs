@@ -349,11 +349,18 @@ fn archived_rows(
     rows
 }
 
+/// `needle` is already lower case.
+fn matches_query(task: &CoreTask, needle: &str) -> bool {
+    let has = |text: &str| text.to_lowercase().contains(needle);
+    has(&task.title) || task.tags.iter().any(|tag| has(tag)) || has(&task.notes)
+}
+
 pub fn build(
     tasks: &[&CoreTask],
     lists: &[&CoreTaskList],
     hidden: &HashSet<String>,
     view: &TaskView,
+    query: &str,
     now_local: &str,
 ) -> Snapshot {
     let today = now_local.get(..10).unwrap_or(now_local);
@@ -386,15 +393,31 @@ pub fn build(
         }
     }
 
+    let needle = query.trim().to_lowercase();
+    let searching = !needle.is_empty();
+    let archived = |task: &CoreTask| {
+        list_by_id
+            .get(task.task_list_id.as_str())
+            .is_some_and(|list| list.archived)
+    };
+    // As on the web, a search reaches lists kept out of "all" but never an archived one.
+    let reachable = |task: &CoreTask| {
+        if searching {
+            !archived(task)
+        } else {
+            in_all(task)
+        }
+    };
     let shown: Vec<&CoreTask> = live
         .iter()
         .copied()
         .filter(|task| match view {
-            TaskView::Open | TaskView::UpNext => !task.done && in_all(task),
-            TaskView::Completed => task.done,
+            TaskView::Open | TaskView::UpNext => !task.done && reachable(task),
+            TaskView::Completed => task.done && !(searching && archived(task)),
             TaskView::Trash => false,
-            TaskView::List(id) => task.task_list_id == *id,
+            TaskView::List(id) => task.task_list_id == *id && !(searching && archived(task)),
         })
+        .filter(|task| !searching || matches_query(task, &needle))
         .collect();
     let order = order_tasks(
         &shown
@@ -454,7 +477,8 @@ pub fn build(
         }
     };
     let mut rows = Vec::new();
-    if *view == TaskView::UpNext {
+    // Results are a plain tree, not grouped by day.
+    if *view == TaskView::UpNext && !searching {
         let all_by_id: HashMap<&str, &CoreTask> =
             live.iter().map(|task| (task.id.as_str(), *task)).collect();
         let items: Vec<CoreTaskAgendaItem> = live
@@ -515,6 +539,11 @@ pub fn build(
         TaskView::Completed => ("Completed".to_string(), "Nothing completed yet".to_string()),
         TaskView::Trash => ("Trash".to_string(), "The trash is empty".to_string()),
         TaskView::List(id) => (name_of(id), "No tasks in this list".to_string()),
+    };
+    let empty_text = if searching {
+        "No tasks match that search".to_string()
+    } else {
+        empty_text
     };
     let list_name = match view {
         TaskView::List(id) => name_of(id),
@@ -870,7 +899,42 @@ mod tests {
     fn build_all(tasks: &[CoreTask], lists: &[CoreTaskList], view: &TaskView) -> Snapshot {
         let tasks: Vec<&CoreTask> = tasks.iter().collect();
         let lists: Vec<&CoreTaskList> = lists.iter().collect();
-        build(&tasks, &lists, &HashSet::new(), view, NOW)
+        build(&tasks, &lists, &HashSet::new(), view, "", NOW)
+    }
+
+    #[test]
+    fn a_search_matches_title_tags_and_notes_outside_archived_lists() {
+        let found = at("a", serde_json::json!({ "title": "Buy Milk" }));
+        let tagged = at("b", serde_json::json!({ "title": "b", "tags": ["milk"] }));
+        let noted = at(
+            "c",
+            serde_json::json!({ "title": "c", "notes": "oat MILK" }),
+        );
+        let other = at("d", serde_json::json!({ "title": "Bread" }));
+        let hidden = at(
+            "e",
+            serde_json::json!({ "title": "milk hidden", "taskListId": "quiet" }),
+        );
+        let away = at(
+            "f",
+            serde_json::json!({ "title": "milk archived", "taskListId": "old" }),
+        );
+        let quiet = task_list_parse("quiet", r#"{"name":"Quiet","hideFromAll":true}"#);
+        let old = task_list_parse("old", r#"{"name":"Old","archived":true}"#);
+        let tasks = [&found, &tagged, &noted, &other, &hidden, &away];
+        for view in [TaskView::Open, TaskView::UpNext] {
+            let snapshot = build(
+                &tasks,
+                &[&quiet, &old],
+                &HashSet::new(),
+                &view,
+                " milk ",
+                NOW,
+            );
+            let mut ids: Vec<&str> = snapshot.rows.iter().map(|row| row.id.as_str()).collect();
+            ids.sort_unstable();
+            assert_eq!(ids, ["a", "b", "c", "e"]);
+        }
     }
 
     #[test]
@@ -973,7 +1037,7 @@ mod tests {
         let task_refs: Vec<&CoreTask> = tasks.iter().collect();
         let list_refs: Vec<&CoreTaskList> = lists.iter().collect();
         let hidden: HashSet<String> = ["b".to_string()].into();
-        let snapshot = build(&task_refs, &list_refs, &hidden, &TaskView::Open, NOW);
+        let snapshot = build(&task_refs, &list_refs, &hidden, &TaskView::Open, "", NOW);
         assert!(snapshot.rows.is_empty());
         assert_eq!(snapshot.open_count, 0);
     }

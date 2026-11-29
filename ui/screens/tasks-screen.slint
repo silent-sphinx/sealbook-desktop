@@ -13,6 +13,8 @@ import { HDivider, VDivider } from "../components/divider.slint";
 import { Centred } from "../components/centred.slint";
 import { FormButton } from "../components/form-button.slint";
 import { QuickAdd } from "../components/quick-add.slint";
+import { PrimaryButton } from "../components/primary-button.slint";
+import { SearchField } from "../components/search-field.slint";
 import { TrashPane } from "../components/trash-pane.slint";
 import { TaskDetail } from "../components/task-detail.slint";
 
@@ -157,7 +159,11 @@ component SidebarListRow inherits VerticalLayout {
 export component TasksScreen inherits Rectangle {
     property <bool> adding-list;
     property <bool> renaming;
+    property <bool> adding-task;
     property <bool> in-trash: TasksBridge.view-key == "trash";
+    property <bool> can-add: TasksBridge.view-key != "completed" && !root.in-trash && !TasksBridge.list-archived;
+    // The detail pane leaves the header too little room for every button.
+    property <bool> crowded: TasksBridge.selected-id != "" && self.width < 1200px;
 
     background: Theme.bg;
 
@@ -308,10 +314,29 @@ export component TasksScreen inherits Rectangle {
                         root.renaming = false;
                     }
                 }
+                if !root.renaming && root.can-add: Centred {
+                    PrimaryButton {
+                        text: "New task";
+                        icon: @image-url("../../assets/icons/plus.svg");
+                        compact: root.crowded;
+                        clicked => {
+                            root.adding-task = !root.adding-task;
+                        }
+                    }
+                }
+                if !root.renaming && !root.in-trash: Centred {
+                    SearchField {
+                        placeholder: "Search tasks";
+                        text <=> TasksBridge.query;
+                        edited(text) => {
+                            TasksBridge.set-search(text);
+                        }
+                    }
+                }
                 if root.in-trash && TasksBridge.trash.length > 0: Centred {
                     FormButton {
                         width: 120px;
-                        height: 32px;
+                        height: 28px;
                         text: "Empty trash";
                         secondary: true;
                         clicked => {
@@ -319,7 +344,7 @@ export component TasksScreen inherits Rectangle {
                         }
                     }
                 }
-                if !root.renaming && !root.in-trash: Centred {
+                if !root.renaming && !root.in-trash && !root.crowded: Centred {
                     FormButton {
                         width: 70px;
                         height: 28px;
@@ -330,7 +355,7 @@ export component TasksScreen inherits Rectangle {
                         }
                     }
                 }
-                if !root.renaming && !root.in-trash: Centred {
+                if !root.renaming && !root.in-trash && !root.crowded: Centred {
                     FormButton {
                         width: 70px;
                         height: 28px;
@@ -370,13 +395,16 @@ export component TasksScreen inherits Rectangle {
                 }
             }
 
-            if TasksBridge.view-key != "completed" && TasksBridge.view-key != "upnext" && !root.in-trash && !TasksBridge.list-archived: Rectangle {
+            if root.adding-task && root.can-add: Rectangle {
                 height: 60px;
                 VerticalLayout {
                     padding: Theme.gutter;
                     padding-top: 12px;
                     padding-bottom: 12px;
                     QuickAdd {
+                        init => {
+                            self.focus-input();
+                        }
                         placeholder: "Add a task and press Enter";
                         accepted(title) => {
                             TasksBridge.add-task(title);

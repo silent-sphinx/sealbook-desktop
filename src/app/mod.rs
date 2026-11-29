@@ -1,5 +1,6 @@
 pub mod accents;
 pub mod choices;
+pub mod click_away;
 pub mod controller;
 #[cfg(debug_assertions)]
 pub mod drive;

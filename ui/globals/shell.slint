@@ -36,6 +36,11 @@ export global ShellBridge {
     // The account's contacts mode, which follows the account like the accent.
     in property <bool> contacts-detailed;
 
+    // Where the latest mouse click started, in window coordinates. Only the count is watched.
+    in property <int> click-count;
+    in property <length> click-x;
+    in property <length> click-y;
+
     in property <string> toast-text;
     in property <bool> toast-error;
 

@@ -14,17 +14,20 @@ import { PrimaryButton } from "../components/primary-button.slint";
 import { FormButton } from "../components/form-button.slint";
 import { SearchField } from "../components/search-field.slint";
 import { SectionLabel } from "../components/section-label.slint";
-import { Segmented } from "../components/segmented.slint";
 import { HDivider } from "../components/divider.slint";
 import { Centred } from "../components/centred.slint";
+import { Icon } from "../components/icon.slint";
 
 // A bordered button that opens a menu from the toolbar.
 component ToolButton inherits Rectangle {
     in property <string> text;
+    in property <image> icon;
     in property <bool> active;
     callback clicked();
 
-    height: 32px;
+    // The padding, the icon and its gap, around the label.
+    width: min(label.preferred-width, 150px) + 40px;
+    height: 28px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: root.active ? Theme.accent-line : Theme.line;
@@ -38,13 +41,18 @@ component ToolButton inherits Rectangle {
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 10px;
-        Text {
+        spacing: 6px;
+        Icon {
+            source: root.icon;
+            size: 14px;
+            tint: label.color;
+        }
+        label := Text {
             text: root.text;
             color: root.active || touch.has-hover ? Theme.text : Theme.mute;
             font-size: Theme.text-xs;
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
-            max-width: 150px;
             overflow: elide;
         }
     }
@@ -228,6 +236,8 @@ export component BookmarksScreen inherits Rectangle {
     callback toggle-archived();
 
     property <bool> in-trash: BookmarksBridge.view-key == "trash";
+    // The detail pane leaves the header too little room for button labels.
+    property <bool> crowded: BookmarksBridge.pane-open && self.width < 1100px;
 
     background: Theme.bg;
 
@@ -263,98 +273,84 @@ export component BookmarksScreen inherits Rectangle {
                     title: BookmarksBridge.title;
                     count: root.in-trash ? BookmarksBridge.trash-count : BookmarksBridge.rows.length;
 
-                    if !root.sidebar-open: Centred {
-                        IconButton {
-                            icon: @image-url("../../assets/icons/sidebar.svg");
-                            clicked => {
-                                root.toggle-sidebar();
-                            }
-                        }
+                    show-sidebar-toggle: !root.sidebar-open;
+                    toggle-sidebar => {
+                        root.toggle-sidebar();
                     }
                     if !root.in-trash && !BookmarksBridge.collection-archived && BookmarksBridge.selected-count == 0: Centred {
                         PrimaryButton {
                             text: "New bookmark";
                             icon: @image-url("../../assets/icons/plus.svg");
+                            compact: root.crowded;
                             clicked => {
                                 BookmarksBridge.new-bookmark();
                             }
                         }
                     }
-                    if root.in-trash && BookmarksBridge.trash.length > 0: Centred {
-                        FormButton {
-                            width: 120px;
-                            height: 32px;
-                            text: "Empty trash";
-                            secondary: true;
-                            clicked => {
-                                BookmarksBridge.ask-empty-trash();
-                            }
-                        }
-                    }
-                }
-
-                if !root.in-trash: Rectangle {
-                    height: 52px;
-                    HorizontalLayout {
-                        padding-left: Theme.gutter;
-                        padding-right: Theme.gutter;
-                        padding-top: 10px;
-                        padding-bottom: 10px;
-                        spacing: 8px;
-
-                        search := SearchField {
-                            horizontal-stretch: 1;
+                    if !root.in-trash: Centred {
+                        SearchField {
                             placeholder: "Search bookmarks";
                             text <=> BookmarksBridge.query;
                             edited(text) => {
                                 BookmarksBridge.set-search(text);
                             }
-                        }
-                        // The scope shows while a search is being typed or is in force.
-                        if search.focused || BookmarksBridge.query != "": Segmented {
-                            width: 170px;
-                            height: 32px;
-                            labels: ["Collection", "All"];
-                            current: BookmarksBridge.search-everywhere ? 1 : 0;
-                            picked(index) => {
+                            scopes: ["Collection", "Everywhere"];
+                            scope: BookmarksBridge.search-everywhere ? 1 : 0;
+                            scope-picked(index) => {
                                 BookmarksBridge.set-search-scope(index == 1);
                             }
                         }
-                        sort-button := ToolButton {
+                    }
+                    if !root.in-trash: Centred {
+                        ToolButton {
                             text: "Sort";
+                            icon: @image-url("../../assets/icons/sort.svg");
                             clicked => {
                                 sort-menu.open();
                             }
                         }
                         sort-menu := Menu {
                             width: 0px;
+                            height: 0px;
                             items: BookmarksBridge.sort-items;
                             chosen(index) => {
                                 BookmarksBridge.pick-sort(index);
                             }
                         }
-                        if BookmarksBridge.tag-choices.length > 0: HorizontalLayout {
-                            horizontal-stretch: 0;
-                            ToolButton {
-                                text: BookmarksBridge.tag == "" ? "Tags  " + BookmarksBridge.tag-choices.length : "Tag: " + BookmarksBridge.tag;
-                                active: BookmarksBridge.tag != "";
-                                clicked => {
-                                    tag-menu.open();
-                                }
+                    }
+                    if !root.in-trash && BookmarksBridge.tag-choices.length > 0: Centred {
+                        ToolButton {
+                            text: BookmarksBridge.tag == "" ? "Tags" : "Tag: " + BookmarksBridge.tag;
+                            icon: @image-url("../../assets/icons/tag.svg");
+                            active: BookmarksBridge.tag != "";
+                            clicked => {
+                                tag-menu.open();
                             }
-                            tag-menu := ChoiceMenu {
-                                width: 0px;
-                                align-right: true;
-                                always-search: true;
-                                heading: "Filter by tag";
-                                items: BookmarksBridge.tag-choices;
-                                clear-label: BookmarksBridge.tag == "" ? "" : "Clear";
-                                chosen(key) => {
-                                    BookmarksBridge.pick-tag(key);
-                                }
-                                cleared => {
-                                    BookmarksBridge.pick-tag("");
-                                }
+                        }
+                        tag-menu := ChoiceMenu {
+                            width: 0px;
+                            height: 0px;
+                            align-right: true;
+                            always-search: true;
+                            heading: "Filter by tag";
+                            items: BookmarksBridge.tag-choices;
+                            clear-label: BookmarksBridge.tag == "" ? "" : "Clear";
+                            chosen(key) => {
+                                BookmarksBridge.pick-tag(key);
+                            }
+                            cleared => {
+                                BookmarksBridge.pick-tag("");
+                            }
+                        }
+                    }
+                    if root.in-trash && BookmarksBridge.trash.length > 0: Centred {
+                        FormButton {
+                            width: 120px;
+                            height: 28px;
+                            text: "Empty trash";
+                            secondary: true;
+                            clicked => {
+                                BookmarksBridge.ask-empty-trash();
                             }
                         }
                     }

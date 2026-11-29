@@ -9,6 +9,7 @@ use std::time::{Duration, Instant, SystemTime};
 use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
 use slint::ComponentHandle;
 
+use super::click_away::Clicks;
 use super::controller::Shared;
 use crate::{AppWindow, AuthBridge, AuthStep, ShellBridge};
 
@@ -148,7 +149,9 @@ pub fn install(ui: &AppWindow, controller: &Shared, timeout: Option<Duration>) -
     // never reaches into the controller while the controller is borrowed.
     let os_theme = Rc::new(Cell::new(None));
     let (hook_clock, hook_theme) = (Rc::clone(&clock), Rc::clone(&os_theme));
-    ui.window().on_winit_window_event(move |_, event| {
+    let (weak, mut clicks) = (ui.as_weak(), Clicks::default());
+    ui.window().on_winit_window_event(move |window, event| {
+        clicks.observe(&weak, window, event);
         if is_activity(event) {
             hook_clock
                 .borrow_mut()

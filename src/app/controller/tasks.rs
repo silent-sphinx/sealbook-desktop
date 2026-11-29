@@ -56,8 +56,14 @@ impl Controller {
                         .find(|task| task.id == *id && !hidden.contains(&task.id))
                         .map(|task| model::detail(task, &tasks, &lists));
                 }
-                let mut snapshot =
-                    model::build(&tasks, &lists, &hidden, &self.task_view, &now_local());
+                let mut snapshot = model::build(
+                    &tasks,
+                    &lists,
+                    &hidden,
+                    &self.task_view,
+                    &self.task_query,
+                    &now_local(),
+                );
                 let roots = trash::roots(vault, jiff::Timestamp::now().as_second());
                 snapshot.trash = model::trash_rows(&roots, &tasks, &lists);
                 if self.task_view == TaskView::Trash {
@@ -375,8 +381,16 @@ impl Controller {
         self.refresh_tasks();
     }
 
+    pub(super) fn set_task_search(&mut self, query: String) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<TasksBridge>().set_query(query.as_str().into());
+        }
+        self.task_query = query;
+    }
+
     fn select_task_view(&mut self, key: &str) {
         self.task_view = TaskView::from_key(key);
+        self.set_task_search(String::new());
         if self.task_view == TaskView::Trash {
             self.selected_task = None;
         }
@@ -651,6 +665,12 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let bridge = ui.global::<TasksBridge>();
     let shared = Rc::clone(controller);
     bridge.on_select_view(move |key| shared.borrow_mut().select_task_view(&key));
+    let shared = Rc::clone(controller);
+    bridge.on_set_search(move |query| {
+        let mut controller = shared.borrow_mut();
+        controller.task_query = query.into();
+        controller.refresh_tasks();
+    });
     let shared = Rc::clone(controller);
     bridge.on_add_task(move |title| shared.borrow().add_task(title.into()));
     let shared = Rc::clone(controller);

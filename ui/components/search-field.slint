@@ -1,18 +1,86 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
+import { ShellBridge } from "../globals/shell.slint";
 
-// A dark search box. std-widgets LineEdit can't take custom colours, so this wraps TextInput.
+// A choice inside the search box of where a search looks.
+component ScopeChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked();
+
+    height: 22px;
+    width: label.preferred-width + 14px;
+    border-radius: Theme.radius-md;
+    background: root.active ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    label := Text {
+        text: root.text;
+        color: root.active ? Theme.accent : Theme.mute;
+        font-size: Theme.text-2xs;
+        font-weight: Theme.weight-medium;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// The toolbar search box, which widens while focused and gives focus up to a click elsewhere. std-widgets LineEdit can't take
+// custom colours, so this wraps TextInput.
 export component SearchField inherits Rectangle {
     in property <string> placeholder;
     in-out property <string> text;
     callback edited(string);
-    out property <bool> focused: input.has-focus;
+    // Where the search can look. Empty for a search with no choice to make.
+    in property <[string]> scopes;
+    in property <int> scope;
+    callback scope-picked(int);
+    // A click that started outside the box, at this point in the window.
+    callback clicked-away(length, length);
 
-    height: 32px;
+    property <bool> expanded: input.has-focus;
+    property <int> clicks: ShellBridge.click-count;
+    changed clicks => {
+        if ShellBridge.click-x < self.absolute-position.x || ShellBridge.click-x > self.absolute-position.x + self.width
+            || ShellBridge.click-y < self.absolute-position.y || ShellBridge.click-y > self.absolute-position.y + self.height {
+            input.clear-focus();
+            root.clicked-away(ShellBridge.click-x, ShellBridge.click-y);
+        }
+    }
+    property <length> wanted: root.expanded ? 360px : 200px;
+    animate wanted {
+        duration: 160ms;
+        easing: ease-out;
+    }
+    // Too narrow for every choice beside the text, so one chip steps through them.
+    property <bool> tight: self.width < 300px;
+
+    // Bounds rather than a fixed width, so a crowded header can still squeeze it.
+    min-width: 120px;
+    preferred-width: self.wanted;
+    max-width: self.wanted;
+    horizontal-stretch: 0;
+    height: 28px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: input.has-focus ? Theme.accent-dim : Theme.line;
     background: Theme.bg;
+
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            input.focus();
+        }
+    }
 
     HorizontalLayout {
         padding-left: 10px;
@@ -24,28 +92,45 @@ export component SearchField inherits Rectangle {
         }
         Rectangle {
             horizontal-stretch: 1;
+            min-width: 0px;
+            clip: true;
             Text {
                 x: 0;
                 width: parent.width;
                 visible: input.text == "";
+                overflow: elide;
                 text: root.placeholder;
                 color: Theme.faint;
                 font-size: Theme.text-sm;
                 vertical-alignment: center;
             }
-            input := TextInput {
+            FocusScope {
                 x: 0;
                 width: parent.width;
-                height: parent.height;
-                text <=> root.text;
-                color: Theme.text;
-                font-size: Theme.text-sm;
-                vertical-alignment: center;
-                single-line: true;
-                selection-background-color: Theme.accent-soft;
-                selection-foreground-color: Theme.text;
-                edited => {
-                    root.edited(self.text);
+                // The input passes Escape up to here.
+                key-pressed(event) => {
+                    if event.text == Key.Escape {
+                        root.text = "";
+                        root.edited("");
+                        input.clear-focus();
+                        return accept;
+                    }
+                    reject
+                }
+                input := TextInput {
+                    x: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    text <=> root.text;
+                    color: Theme.text;
+                    font-size: Theme.text-sm;
+                    vertical-alignment: center;
+                    single-line: true;
+                    selection-background-color: Theme.accent-soft;
+                    selection-foreground-color: Theme.text;
+                    edited => {
+                        root.edited(self.text);
+                    }
                 }
             }
         }
@@ -67,6 +152,29 @@ export component SearchField inherits Rectangle {
                 clicked => {
                     root.text = "";
                     root.edited("");
+                }
+            }
+        }
+        if root.expanded && root.scopes.length > 0 && !root.tight: HorizontalLayout {
+            spacing: 2px;
+            for label[index] in root.scopes: VerticalLayout {
+                alignment: center;
+                ScopeChip {
+                    text: label;
+                    active: index == root.scope;
+                    clicked => {
+                        root.scope-picked(index);
+                    }
+                }
+            }
+        }
+        if root.expanded && root.scopes.length > 0 && root.tight: VerticalLayout {
+            alignment: center;
+            ScopeChip {
+                text: root.scopes[root.scope];
+                active: true;
+                clicked => {
+                    root.scope-picked(mod(root.scope + 1, root.scopes.length));
                 }
             }
         }

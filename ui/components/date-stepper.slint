@@ -1,0 +1,81 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+component Step inherits Rectangle {
+    in property <string> label;
+    callback clicked();
+
+    border-radius: Theme.radius-md;
+    background: touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    @children
+}
+
+// Back, today and forward, framed to match the Segmented it sits beside.
+export component DateStepper inherits Rectangle {
+    callback previous();
+    callback today();
+    callback next();
+
+    width: 132px;
+    height: 28px;
+    border-radius: Theme.radius-lg;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.line-light;
+
+    HorizontalLayout {
+        padding: 3px;
+        spacing: 2px;
+        Step {
+            width: 32px;
+            label: "Previous";
+            clicked => {
+                root.previous();
+            }
+            Icon {
+                source: @image-url("../../assets/icons/arrow-left.svg");
+                size: 14px;
+                tint: Theme.text;
+            }
+        }
+        Step {
+            label: "Today";
+            clicked => {
+                root.today();
+            }
+            Text {
+                text: "Today";
+                color: Theme.text;
+                font-size: Theme.text-xs;
+                font-weight: Theme.weight-medium;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+        Step {
+            width: 32px;
+            label: "Next";
+            clicked => {
+                root.next();
+            }
+            Icon {
+                source: @image-url("../../assets/icons/arrow-right.svg");
+                size: 14px;
+                tint: Theme.text;
+            }
+        }
+    }
+}

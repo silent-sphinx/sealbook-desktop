@@ -5,15 +5,24 @@ import { Icon } from "icon.slint";
 export component PrimaryButton inherits Rectangle {
     in property <string> text;
     in property <image> icon;
+    // Shows the icon alone, for a crowded toolbar. The text stays as the accessible label.
+    in property <bool> compact;
     callback clicked();
 
-    height: 32px;
+    height: 28px;
+    min-width: self.compact ? 28px : content.min-width;
+    max-width: self.compact ? 28px : 10000px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
     border-radius: Theme.radius-lg;
     background: touch.pressed ? Theme.accent-dim : touch.has-hover ? Theme.accent.brighter(0.08) : Theme.accent;
 
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 14px;
+    content := HorizontalLayout {
+        padding-left: root.compact ? 0px : 12px;
+        padding-right: root.compact ? 0px : 14px;
         spacing: 6px;
         alignment: center;
         Icon {
@@ -21,7 +30,7 @@ export component PrimaryButton inherits Rectangle {
             size: 16px;
             tint: Theme.on-accent;
         }
-        Text {
+        if !root.compact: Text {
             text: root.text;
             color: Theme.on-accent;
             font-size: Theme.text-sm;
