@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Sealbook
+Comment=Encrypted contacts, calendar, notes, bookmarks and tasks
+Exec=sealbook-desktop
+Icon=sealbook
+Terminal=false
+Categories=Office;
+StartupWMClass=sealbook-desktop

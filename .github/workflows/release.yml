@@ -1,0 +1,160 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build, e.g. 1.2.3. Defaults to the tag.
+        required: false
+        type: string
+      tag:
+        description: Existing release tag to build and attach files to. Leave empty for a test build.
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: "1.100.0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      ref: ${{ steps.resolve.outputs.ref }}
+      sealbook-ref: ${{ steps.sealbook.outputs.ref }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - id: resolve
+        # Tags and inputs are passed as variables, never pasted into the script.
+        env:
+          VERSION: ${{ inputs.version }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          version=$(scripts/resolve-version.sh)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [[ -n "$TAG" ]]; then
+            git check-ref-format "refs/tags/$TAG"
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+            echo "ref=refs/tags/$TAG" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Read from the source being built, which may be an older tag.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.resolve.outputs.ref }}
+          persist-credentials: false
+
+      - id: sealbook
+        run: |
+          ref=$(tr -d '[:space:]' < .sealbook-ref)
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo ".sealbook-ref must hold a full commit SHA" >&2; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple Silicon
+            id: macos-arm64
+            runner: macos-26
+            package: ./scripts/package-macos.sh
+            files: sealbook-desktop/target/package/*.dmg
+          - name: macOS Intel
+            id: macos-x86_64
+            runner: macos-26-intel
+            package: ./scripts/package-macos.sh
+            files: sealbook-desktop/target/package/*.dmg
+          # The oldest Ubuntu image, so the binary also runs on older distributions.
+          - name: Linux x64
+            id: linux-x64
+            runner: ubuntu-22.04
+            package: ./scripts/package-linux.sh
+            files: |
+              sealbook-desktop/target/package/*.deb
+              sealbook-desktop/target/package/*.tar.gz
+          - name: Windows x64
+            id: windows-x64
+            runner: windows-2025
+            package: ./scripts/package-windows.ps1
+            files: sealbook-desktop/target/package/*.zip
+    steps:
+      # The app depends on ../sealbook, so the two sit side by side.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.ref }}
+          path: sealbook-desktop
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          repository: silent-sphinx/sealbook
+          ref: ${{ needs.prepare.outputs.sealbook-ref }}
+          path: sealbook
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+
+      - name: Install Rust
+        run: rustup toolchain install "$env:RUSTUP_TOOLCHAIN" --profile minimal
+        shell: pwsh
+
+      - name: Test
+        working-directory: sealbook-desktop
+        run: cargo test --locked
+
+      - name: Package
+        working-directory: sealbook-desktop
+        env:
+          SEALBOOK_VERSION: ${{ needs.prepare.outputs.version }}
+          # Lets the TLS library build on Windows without NASM installed.
+          AWS_LC_SYS_PREBUILT_NASM: "1"
+        run: ${{ matrix.package }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.id }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+
+  publish:
+    needs: [prepare, build]
+    if: needs.prepare.outputs.tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Write checksums
+        working-directory: dist
+        run: sha256sum Sealbook-* > SHA256SUMS.txt
+
+      - name: Attach files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"

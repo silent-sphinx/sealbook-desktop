@@ -1,3 +1,9 @@
+// A release build on Windows is a windowed app, with no console behind it.
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 mod app;
 mod auth;
 mod bookmarks;
@@ -9,6 +15,7 @@ mod notes;
 mod overview;
 mod settings;
 mod tasks;
+mod version;
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -57,6 +64,7 @@ fn main() -> Result<(), slint::PlatformError> {
         .backend_name("winit".into())
         .select()?;
     let ui = AppWindow::new()?;
+    ui.global::<AppInfo>().set_version(version::VERSION.into());
     let system_dark = theme::system_is_dark(&ui);
     ui.set_account_initial(ACCOUNT_INITIAL.into());
 
@@ -159,6 +167,7 @@ fn main() -> Result<(), slint::PlatformError> {
     } else {
         app::click_away::install(&ui);
     }
+    app::lifecycle::install(&ui, &controller, vault.clone());
     let result = if let Some(dir) = flag_value("--shots") {
         app::shots::run(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--auth-shots") {
@@ -178,10 +187,7 @@ fn main() -> Result<(), slint::PlatformError> {
             _ => ui.run(),
         }
     };
-    if let Some(vault) = vault {
-        controller.borrow_mut().save_open_note();
-        vault.shutdown();
-    }
+    app::lifecycle::finish(&controller, vault.as_ref());
     result
 }
 

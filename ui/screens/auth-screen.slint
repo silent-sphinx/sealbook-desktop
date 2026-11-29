@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { AuthBridge, AuthStep } from "../globals/auth.slint";
+import { AppInfo } from "../globals/app-info.slint";
 import { AuthField } from "../components/auth-field.slint";
 import { AuthButton, AuthButtonKind } from "../components/auth-button.slint";
 import { AuthHero } from "../components/auth-hero.slint";
@@ -859,6 +860,14 @@ export component AuthScreen inherits Rectangle {
                         }
                     }
                 }
+            }
+
+            Text {
+                x: parent.width - self.width - 8px;
+                y: parent.height - self.height - 4px;
+                text: "Version " + AppInfo.version;
+                color: Theme.faint;
+                font-size: Theme.text-xs;
             }
 
             ThemeSwitch {

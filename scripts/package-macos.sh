@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Builds Sealbook.app and a .dmg for this Mac's architecture, ad-hoc signed.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+APP_NAME="Sealbook"
+BUNDLE_ID="app.sealbook.desktop"
+export MACOSX_DEPLOYMENT_TARGET="11.0"
+
+CARGO_VERSION=$(sed -n '/^\[package\]/,/^\[dependencies\]/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+export SEALBOOK_VERSION="${SEALBOOK_VERSION:-$CARGO_VERSION}"
+VERSION="$SEALBOOK_VERSION"
+# The bundle's version keys only take numbers, so a pre-release suffix is left off.
+BUNDLE_VERSION="${VERSION%%-*}"
+ARCH=$(uname -m)
+OUT="target/package"
+APP="$OUT/$APP_NAME.app"
+DMG="$OUT/$APP_NAME-$VERSION-macos-$ARCH.dmg"
+
+cargo build --release --locked
+
+rm -rf "$OUT"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+cp target/release/sealbook-desktop "$APP/Contents/MacOS/"
+strip "$APP/Contents/MacOS/sealbook-desktop"
+
+cp ../sealbook/LICENSE ../sealbook/NOTICE "$APP/Contents/Resources/"
+cp assets/fonts/OFL.txt "$APP/Contents/Resources/Inter-OFL.txt"
+
+ICONSET="$OUT/$APP_NAME.iconset"
+mkdir "$ICONSET"
+for size in 16 32 128 256 512; do
+  sips -z $size $size packaging/icon.png --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+  sips -z $((size * 2)) $((size * 2)) packaging/icon.png --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/$APP_NAME.icns"
+rm -rf "$ICONSET"
+
+cat > "$APP/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>$APP_NAME</string>
+  <key>CFBundleDisplayName</key><string>$APP_NAME</string>
+  <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
+  <key>CFBundleExecutable</key><string>sealbook-desktop</string>
+  <key>CFBundleIconFile</key><string>$APP_NAME</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$BUNDLE_VERSION</string>
+  <key>CFBundleVersion</key><string>$BUNDLE_VERSION</string>
+  <key>LSMinimumSystemVersion</key><string>$MACOSX_DEPLOYMENT_TARGET</string>
+  <key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+PLIST
+plutil -lint "$APP/Contents/Info.plist"
+
+# "-" is an ad-hoc signature: it seals the bundle without needing a certificate.
+codesign --force --sign - "$APP"
+codesign --verify --deep --strict "$APP"
+
+STAGE="$OUT/dmg"
+mkdir "$STAGE"
+cp -R "$APP" "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -volname "$APP_NAME" -srcfolder "$STAGE" -format UDZO "$DMG"
+rm -rf "$STAGE"
+hdiutil verify "$DMG"
+
+echo "Built $DMG"

@@ -9,6 +9,7 @@ import { SidebarHeading } from "../components/sidebar-parts.slint";
 import { Callout, Prose } from "../components/settings-kit.slint";
 import { UsernamePage, PasswordPage, DevicesPage, RecoveryPage, DataPage, SignOutPage, DeletePage } from "settings/account.slint";
 import { FeaturesPage, AppearancePage, LockPage } from "settings/preferences.slint";
+import { AboutPage } from "settings/about.slint";
 import { ContactsPage, CalendarPage, NotesPage, BookmarksPage, TasksPage } from "settings/apps.slint";
 
 component NavRow inherits Rectangle {
@@ -82,6 +83,7 @@ export component SettingsScreen inherits Rectangle {
         : page == SettingsPage.calendar ? "Calendar"
         : page == SettingsPage.notes ? "Notes"
         : page == SettingsPage.bookmarks ? "Bookmarks"
+        : page == SettingsPage.about ? "About"
         : "Tasks";
     private property <string> blurb: page == SettingsPage.username ? "The name you sign in with. Changing it keeps everything in your vault where it is."
         : page == SettingsPage.password ? "Your password unlocks this device's keys. Changing it re-wraps them under the new one."
@@ -97,11 +99,13 @@ export component SettingsScreen inherits Rectangle {
         : page == SettingsPage.calendar ? "Choose the timezone your calendar shows, and move events in and out of Sealbook."
         : page == SettingsPage.notes ? "Move notes in and out of Sealbook."
         : page == SettingsPage.bookmarks ? "Move bookmarks in and out of Sealbook."
+        : page == SettingsPage.about ? "The version you are running, and what it is built with."
         : "Move tasks in and out of Sealbook.";
     // These pages reach no server, or keep working from the saved copy.
     private property <bool> local: page == SettingsPage.signout || page == SettingsPage.features || page == SettingsPage.appearance
         || page == SettingsPage.lock || page == SettingsPage.contacts || page == SettingsPage.calendar
-        || page == SettingsPage.notes || page == SettingsPage.bookmarks || page == SettingsPage.tasks;
+        || page == SettingsPage.notes || page == SettingsPage.bookmarks || page == SettingsPage.tasks
+        || page == SettingsPage.about;
     private property <bool> server-only: !root.local && ShellBridge.banner-kind != BannerKind.none;
 
     background: Theme.bg;
@@ -157,6 +161,9 @@ export component SettingsScreen inherits Rectangle {
                         if SettingsBridge.show-notes: NavRow { page: SettingsPage.notes; label: "Notes"; icon: @image-url("../../assets/icons/page.svg"); }
                         if SettingsBridge.show-bookmarks: NavRow { page: SettingsPage.bookmarks; label: "Bookmarks"; icon: @image-url("../../assets/icons/bookmark.svg"); }
                         if SettingsBridge.show-tasks: NavRow { page: SettingsPage.tasks; label: "Tasks"; icon: @image-url("../../assets/icons/tasks.svg"); }
+
+                        NavHeading { text: "Sealbook"; }
+                        NavRow { page: SettingsPage.about; label: "About"; icon: @image-url("../../assets/icons/book.svg"); }
                     }
                 }
             }
@@ -211,6 +218,7 @@ export component SettingsScreen inherits Rectangle {
                                 if shown == SettingsPage.notes: NotesPage { }
                                 if shown == SettingsPage.bookmarks: BookmarksPage { }
                                 if shown == SettingsPage.tasks: TasksPage { }
+                                if shown == SettingsPage.about: AboutPage { }
                             }
                         }
                         Rectangle {
