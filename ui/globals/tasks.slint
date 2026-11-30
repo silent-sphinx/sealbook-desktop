@@ -1,74 +1,140 @@
-import { TaskRow, TaskListItem, TaskForm, TrashRow, MenuItem } from "../models.slint";
+import { TaskRow, TaskListItem, TaskForm, TaskDetailData, TrashRow, MenuItem, Choice } from "../models.slint";
+import { AccentOption } from "shell.slint";
 
 // What the Tasks screen shows and the actions it can take. The host owns every decision.
 export global TasksBridge {
     in property <[TaskRow]> rows;
     in property <[TaskListItem]> lists;
-    in property <string> title;
-    // "open", "upnext", "completed", "trash" or a list's id.
-    in property <string> view-key: "open";
     in property <[TaskListItem]> archived-lists;
+    in property <string> title;
+    // "upnext", "all", "completed", "trash" or a list's id.
+    in property <string> view-key: "upnext";
     in property <int> shown-count;
     in property <bool> list-archived;
     in property <int> open-count;
     in property <int> completed-count;
-    in property <string> empty-text;
+    in property <int> overdue-count;
+    in property <string> empty-title;
+    in property <string> empty-detail;
     in-out property <string> query;
+    // The tag filtering the view, or "".
+    in property <string> tag;
+    in property <[Choice]> tag-choices;
+    callback go-home();
+    callback select-view(string);
     callback set-search(string);
+    callback pick-tag(string);
 
-    // True when the viewed list can be renamed, archived or trashed (not the default list).
-    in property <bool> list-editable;
-    in property <string> list-name;
+    // A row was pressed, with Ctrl/Cmd or Shift.
+    callback press-row(string, bool, bool);
+    callback toggle(string);
+    callback expand(string);
+    callback toggle-section(string);
+    callback show-all();
+    // Opens a task from its row in the read view's subtask list or back link.
+    callback open-task(string);
+    callback new-task();
+    // From an agenda section's "+": "header:today" or "header:tomorrow".
+    callback new-in-section(string);
+    callback add-subtask(string);
+    callback trash-task(string);
+    callback row-menu(string) -> [MenuItem];
+    callback row-menu-chosen(string, int);
 
-    // The task open in the detail pane, or "". `detail-revision` bumps when the pane should reload its fields.
+    // The list should scroll so this many pixels down is in view, each time `reveal-request` bumps.
+    in property <length> reveal-offset;
+    in property <int> reveal-request;
+
+    // 0 nothing open, 1 the read view, 2 the form.
+    in property <int> pane;
     in property <string> selected-id;
-    in property <TaskForm> detail;
-    in property <int> detail-revision;
-    in property <string> detail-list-name;
-    in property <string> detail-parent;
-    in property <string> detail-repeats;
-    in property <int> detail-subtasks;
-    in property <string> detail-error;
-    in property <[MenuItem]> list-choices;
-    // "No parent" first, then the tasks this one could go under.
-    in property <[MenuItem]> parent-choices;
+    in property <TaskDetailData> detail;
+    callback edit-task();
+    callback close-detail();
+
+    in-out property <TaskForm> form;
+    // Bumps when the form should be rebuilt from `form`.
+    in property <int> form-revision;
+    in property <bool> form-is-new;
+    in property <bool> form-saving;
+    in property <string> form-error;
+    in property <string> form-list-label;
+    in property <string> form-parent-label;
+    in property <[Choice]> form-lists;
+    in property <[Choice]> form-parents;
+    // Text still in the tag field, which Save takes as a tag.
+    in-out property <string> tag-typed;
+    callback form-changed();
+    callback form-pick-list(string);
+    callback form-new-list(string);
+    callback form-pick-parent(string);
+    callback form-toggle-weekday(int);
+    callback save-form();
+    callback cancel-form();
+    pure callback suggest-tags([string], string) -> [string];
+    pure callback add-tags([string], string) -> [string];
+    pure callback remove-tag([string], int) -> [string];
+
+    in property <int> selected-count;
+    // The tasks on screen, which "select all" ticks.
+    in property <int> listed-count;
+    in property <[Choice]> move-choices;
+    in property <[MenuItem]> bulk-more;
+    callback select-all();
+    callback clear-selection();
+    callback bulk-move(string);
+    callback bulk-move-new(string);
+    callback bulk-more-chosen(int);
+    callback bulk-trash();
+    in property <bool> due-open;
+    callback ask-due();
+    callback apply-due(string);
+    callback close-due();
 
     // The deleted tasks and lists, and how many there are.
     in property <[TrashRow]> trash;
     in property <int> trash-count;
-    // The confirmation asked for before anything is deleted forever.
+    callback restore(string);
+    callback ask-purge(string);
+    callback ask-empty-trash();
+
+    // Every question asked before something is deleted or thrown away.
     in property <bool> confirm-open;
     in property <string> confirm-title;
     in property <string> confirm-body;
     in property <string> confirm-text;
-
-    callback restore(string);
-    callback ask-purge(string);
-    callback ask-empty-trash();
     callback confirm();
     callback cancel-confirm();
-    callback select-view(string);
-    callback select-task(string);
-    callback close-detail();
-    callback save-task(TaskForm);
-    callback add-subtask(string, string);
-    callback set-parent(int);
-    callback import-tasks();
-    callback export-tasks();
-    callback rename-list(string);
-    callback archive-list();
-    callback trash-list();
-    callback add-task(string);
-    callback toggle(string);
-    callback trash-task(string);
-    callback add-list(string);
 
     // The list being renamed in the sidebar, and the one a sublist is being named under ("" for none).
     in property <string> renaming-id;
     in property <string> adding-under;
+    callback add-list(string);
     callback list-menu(string) -> [MenuItem];
     callback list-menu-chosen(string, int);
     callback commit-list-name(string, string);
     callback commit-sublist(string);
     callback cancel-naming();
+    // "Move list…" opens a menu of places, each time `list-move-request` bumps.
+    in property <[Choice]> list-move-choices;
+    in property <int> list-move-request;
+    callback move-list(string);
+
+    in property <bool> colour-open;
+    in property <[[AccentOption]]> palette;
+    in property <string> colour-current;
+    callback pick-colour(string);
+    callback close-colour();
+
+    // Dragging a task onto a task, or a list onto a list. "" when nothing is dragged.
+    in-out property <string> drag-id;
+    in-out property <bool> drag-is-list;
+    in-out property <string> drag-label;
+    in-out property <length> drag-x;
+    in-out property <length> drag-y;
+    // "into:<id>", "beside:<id>" or "top".
+    in-out property <string> drop-target;
+    callback drag-started(string, bool) -> string;
+    callback can-drop(string) -> bool;
+    callback dropped(string);
 }

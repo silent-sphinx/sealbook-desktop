@@ -1,7 +1,6 @@
 import { Theme } from "../../theme.slint";
 import { ShellBridge } from "../../globals/shell.slint";
 import { CalendarBridge } from "../../globals/calendar.slint";
-import { TasksBridge } from "../../globals/tasks.slint";
 import { SettingsBridge } from "../../globals/settings.slint";
 import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, SettingsButton, ButtonKind, Switch, ActionRow, Callout, NoticeLine, PasswordField, Prose } from "../../components/settings-kit.slint";
 import { Segmented } from "../../components/segmented.slint";
@@ -283,13 +282,62 @@ export component TasksPage inherits VerticalLayout {
     SettingsGroup {
         title: "Import tasks";
         meta: ".json";
-        description: "Adds the tasks in a Sealbook backup to the list open on the Tasks screen, or to the default list.";
-        ActionRow {
+        description: "Adds the tasks in a Sealbook backup, or in a JSON list of tasks, to one list. You see what is in the file first.";
+        if !SettingsBridge.task-import-picked: ActionRow {
             SettingsButton {
                 text: "Choose a file...";
                 enabled: !SettingsBridge.busy;
                 clicked => {
-                    TasksBridge.import-tasks();
+                    SettingsBridge.pick-task-file();
+                }
+            }
+        }
+        if SettingsBridge.task-import-picked: VerticalLayout {
+            spacing: 12px;
+            Prose {
+                text: SettingsBridge.task-import-summary;
+            }
+            VerticalLayout {
+                spacing: 4px;
+                for title in SettingsBridge.task-import-preview: Text {
+                    text: title;
+                    color: Theme.mute;
+                    font-size: Theme.text-sm;
+                    overflow: elide;
+                }
+            }
+            FieldLabel {
+                text: "Import into";
+            }
+            Picker {
+                text: SettingsBridge.task-import-label;
+                items: SettingsBridge.task-import-lists;
+                chosen(index) => {
+                    SettingsBridge.choose-task-import(index);
+                }
+            }
+            new-name := TextField {
+                visible: SettingsBridge.task-import-new;
+                height: SettingsBridge.task-import-new ? self.preferred-height : 0px;
+                label: "Name of the new list";
+                placeholder: "List name";
+            }
+            ActionRow {
+                SettingsButton {
+                    text: "Cancel";
+                    kind: ButtonKind.secondary;
+                    enabled: !SettingsBridge.busy;
+                    clicked => {
+                        SettingsBridge.cancel-task-import();
+                    }
+                }
+                SettingsButton {
+                    text: "Import";
+                    kind: ButtonKind.primary;
+                    enabled: !SettingsBridge.busy && (!SettingsBridge.task-import-new || new-name.text != "");
+                    clicked => {
+                        SettingsBridge.run-task-import(new-name.text);
+                    }
                 }
             }
         }
@@ -300,6 +348,16 @@ export component TasksPage inherits VerticalLayout {
         meta: ".json";
         divided: true;
         description: "A JSON backup that keeps due dates, repeats, priorities, tags and subtasks. The file is not encrypted.";
+        FieldLabel {
+            text: "List";
+        }
+        Picker {
+            text: SettingsBridge.task-export-label;
+            items: SettingsBridge.task-export-lists;
+            chosen(index) => {
+                SettingsBridge.choose-task-export(index);
+            }
+        }
         secret := PasswordField {
             accepted => {
                 SettingsBridge.export-tasks(self.text);

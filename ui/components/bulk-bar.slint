@@ -14,9 +14,18 @@ component BarButton inherits Rectangle {
     in property <bool> danger;
     in property <bool> primary;
     in property <bool> chevron;
+    // Shows the icon alone. The text stays as the accessible label.
+    in property <bool> compact;
     callback clicked();
 
+    property <color> foreground: root.danger ? Theme.danger : root.primary || touch.has-hover ? Theme.text : Theme.mute;
+
     height: 28px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
     border-radius: Theme.radius-lg;
     border-width: root.primary ? 1px : 0px;
     border-color: touch.has-hover ? Theme.accent-dim : Theme.accent-line;
@@ -32,11 +41,11 @@ component BarButton inherits Rectangle {
         if root.has-icon: Icon {
             source: root.icon;
             size: 14px;
-            tint: label.color;
+            tint: root.foreground;
         }
-        label := Text {
+        if !root.compact: Text {
             text: root.text;
-            color: root.danger ? Theme.danger : root.primary || touch.has-hover ? Theme.text : Theme.mute;
+            color: root.foreground;
             font-size: Theme.text-xs;
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
@@ -45,7 +54,7 @@ component BarButton inherits Rectangle {
             source: @image-url("../../assets/icons/chevron.svg");
             size: 12px;
             rotation: 90deg;
-            tint: label.color;
+            tint: root.foreground;
         }
     }
 
@@ -82,6 +91,12 @@ export component BulkBar inherits Rectangle {
     callback add-tag(string);
     callback remove-tag(string);
     callback trash();
+    // Lists whose items have a due date offer to set it.
+    in property <bool> dated;
+    callback pick-date();
+
+    // The host sets this where the labelled buttons would not fit.
+    in property <bool> narrow;
 
     height: 44px;
     background: Theme.accent-faint;
@@ -109,6 +124,7 @@ export component BulkBar inherits Rectangle {
             vertical-alignment: center;
             horizontal-stretch: 1;
             overflow: elide;
+            min-width: root.dated ? self.preferred-width : 0px;
         }
         if root.can-move: VerticalLayout {
             alignment: center;
@@ -134,10 +150,23 @@ export component BulkBar inherits Rectangle {
                 }
             }
         }
+        if root.dated: VerticalLayout {
+            alignment: center;
+            BarButton {
+                text: "Due date";
+                compact: root.narrow;
+                icon: @image-url("../../assets/icons/calendar.svg");
+                has-icon: true;
+                clicked => {
+                    root.pick-date();
+                }
+            }
+        }
         VerticalLayout {
             alignment: center;
             BarButton {
                 text: "Delete";
+                compact: root.narrow;
                 icon: @image-url("../../assets/icons/trash.svg");
                 has-icon: true;
                 danger: true;

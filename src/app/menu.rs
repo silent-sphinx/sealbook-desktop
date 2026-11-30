@@ -1,6 +1,6 @@
 //! Right-click menus split into sections by what their entries do.
 
-use slint::{ModelRc, VecModel};
+use slint::{ModelRc, SharedString, VecModel};
 
 use crate::MenuItem;
 
@@ -26,13 +26,15 @@ pub enum Tone {
 /// Each entry's label, tone and section. A divider
 /// follows from the section changing, so entries a menu leaves out never leave
 /// a stray one behind.
-pub fn sectioned(
-    entries: impl IntoIterator<Item = (&'static str, Tone, Section)>,
+pub fn sectioned<L: Into<SharedString>>(
+    entries: impl IntoIterator<Item = (L, Tone, Section)>,
 ) -> ModelRc<MenuItem> {
     ModelRc::new(VecModel::from(items(entries)))
 }
 
-fn items(entries: impl IntoIterator<Item = (&'static str, Tone, Section)>) -> Vec<MenuItem> {
+fn items<L: Into<SharedString>>(
+    entries: impl IntoIterator<Item = (L, Tone, Section)>,
+) -> Vec<MenuItem> {
     let mut previous = None;
     entries
         .into_iter()

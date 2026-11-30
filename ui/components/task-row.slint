@@ -1,0 +1,320 @@
+import { Theme } from "../theme.slint";
+import { TasksBridge } from "../globals/tasks.slint";
+import { TaskRow } from "../models.slint";
+import { Checkbox } from "checkbox.slint";
+import { Icon } from "icon.slint";
+import { IconButton } from "icon-button.slint";
+import { ContextMenu } from "context-menu.slint";
+import { HDivider } from "divider.slint";
+import { Centred } from "centred.slint";
+import { TaskDragTouch, TaskDropProbe } from "task-drag.slint";
+
+export global PriorityStyle {
+    out property <[string]> labels: ["None", "Low", "Medium", "High"];
+    pure public function tint(priority: int) -> color {
+        return priority >= 3 ? Theme.danger : priority == 2 ? Theme.warning : priority == 1 ? Theme.accent : Theme.line-light;
+    }
+}
+
+component Detail inherits Text {
+    color: Theme.mute;
+    font-size: Theme.text-xs;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+// A small label naming a task's list, in the list's colour.
+export component ListPill inherits Rectangle {
+    in property <string> name;
+    in property <color> tone;
+
+    height: 20px;
+    width: min(label.preferred-width, 120px) + 24px;
+    border-radius: 10px;
+    background: root.tone.with-alpha(0.14);
+
+    Rectangle {
+        x: 8px;
+        y: 7px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: root.tone;
+    }
+    label := Text {
+        x: 18px;
+        width: parent.width - 24px;
+        text: root.name;
+        color: Theme.text;
+        font-size: Theme.text-2xs;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+}
+
+component SectionRow inherits Rectangle {
+    in property <TaskRow> task;
+
+    height: 34px;
+
+    TouchArea {
+        enabled: root.task.foldable;
+        mouse-cursor: root.task.foldable ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            TasksBridge.toggle-section(root.task.id);
+        }
+    }
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: 12px;
+        spacing: 6px;
+        Text {
+            text: root.task.title.to-uppercase();
+            color: root.task.overdue ? Theme.danger : Theme.mute;
+            font-size: Theme.text-2xs;
+            font-weight: Theme.weight-semibold;
+            letter-spacing: 0.6px;
+            vertical-alignment: center;
+        }
+        if root.task.foldable: Icon {
+            source: @image-url("../../assets/icons/chevron.svg");
+            size: 12px;
+            rotation: root.task.expanded ? 90deg : 0deg;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        if root.task.addable: Centred {
+            IconButton {
+                icon: @image-url("../../assets/icons/plus.svg");
+                size: 24px;
+                accessible-role: button;
+                accessible-label: root.task.id == "header:tomorrow" ? "Add a task due tomorrow" : "Add a task due today";
+                clicked => {
+                    TasksBridge.new-in-section(root.task.id);
+                }
+            }
+        }
+    }
+}
+
+component EntryRow inherits Rectangle {
+    in property <TaskRow> task;
+    in property <bool> draggable;
+    callback pressed-row();
+
+    property <length> indent: Theme.gutter + root.task.depth * 24px;
+    property <bool> selecting: TasksBridge.selected-count > 0;
+    property <bool> open: TasksBridge.pane != 0 && TasksBridge.selected-id == root.task.id;
+    property <bool> hovered: touch.has-hover || expander.has-hover || sub.hovered || bin.hovered;
+
+    height: 52px;
+    background: root.task.picked ? Theme.accent-faint : root.open ? Theme.accent-soft : root.hovered ? Theme.hover : transparent;
+
+    TaskDropProbe {
+        key: "into:" + root.task.id;
+        edge-key: "beside:" + root.task.id;
+    }
+
+    touch := TaskDragTouch {
+        key: root.task.id;
+        draggable: root.draggable;
+        tapped(command, shift) => {
+            root.pressed-row();
+            TasksBridge.press-row(root.task.id, command, shift);
+        }
+        menu-requested(x, y) => {
+            menu.items = TasksBridge.row-menu(root.task.id);
+            menu.open-at(x, y);
+        }
+    }
+    menu := ContextMenu {
+        x: 0;
+        y: 0;
+        chosen(index) => {
+            TasksBridge.row-menu-chosen(root.task.id, index);
+        }
+    }
+
+    // A guide down the left of a subtask, one for each level.
+    for level in root.task.depth: Rectangle {
+        x: Theme.gutter + level * 24px + 9px;
+        width: 1px;
+        background: Theme.line;
+    }
+
+    Rectangle {
+        visible: root.task.has-children;
+        x: root.indent - 18px;
+        width: 18px;
+        accessible-role: button;
+        accessible-label: root.task.expanded ? "Hide subtasks" : "Show subtasks";
+        accessible-action-default => {
+            TasksBridge.expand(root.task.id);
+        }
+        Icon {
+            source: @image-url("../../assets/icons/chevron.svg");
+            size: 12px;
+            rotation: root.task.expanded ? 90deg : 0deg;
+            tint: expander.has-hover ? Theme.text : Theme.mute;
+        }
+        expander := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                TasksBridge.expand(root.task.id);
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: root.indent;
+        padding-right: 12px;
+        spacing: 12px;
+
+        Centred {
+            Checkbox {
+                checked: root.task.done;
+                ring: PriorityStyle.tint(root.task.priority);
+                toggled => {
+                    TasksBridge.toggle(root.task.id);
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 3px;
+            title := Text {
+                text: root.task.title;
+                color: root.task.done ? Theme.mute : Theme.text;
+                font-size: Theme.text-sm;
+                overflow: elide;
+                // Slint's Text has no strikethrough of its own.
+                if root.task.done: Rectangle {
+                    x: 0;
+                    y: parent.height / 2;
+                    width: min(title.preferred-width, parent.width);
+                    height: 1px;
+                    background: Theme.mute;
+                }
+            }
+            if root.task.parent-title != "" || root.task.due != "" || root.task.priority > 0 || root.task.repeats || root.task.subtasks != "" || root.task.tags != "": HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                if root.task.parent-title != "": Detail {
+                    text: "in " + root.task.parent-title;
+                    max-width: 180px;
+                    min-width: 40px;
+                }
+                if root.task.due != "": Detail {
+                    text: root.task.due;
+                    min-width: self.preferred-width;
+                    color: root.task.overdue ? Theme.danger : Theme.mute;
+                }
+                if root.task.priority > 0: Detail {
+                    text: PriorityStyle.labels[root.task.priority];
+                    min-width: self.preferred-width;
+                    color: PriorityStyle.tint(root.task.priority);
+                }
+                if root.task.repeats: Detail {
+                    text: "Repeats";
+                    min-width: self.preferred-width;
+                }
+                if root.task.subtasks != "": Detail {
+                    text: root.task.subtasks;
+                    min-width: self.preferred-width;
+                }
+                if root.task.tags != "": Detail {
+                    text: root.task.tags;
+                    color: Theme.faint;
+                }
+            }
+        }
+        if root.task.list-name != "": Centred {
+            ListPill {
+                name: root.task.list-name;
+                tone: root.task.list-tone;
+            }
+        }
+        Centred {
+            sub := IconButton {
+                visible: !root.selecting && !TasksBridge.list-archived;
+                icon: @image-url("../../assets/icons/plus.svg");
+                opacity: root.hovered ? 1 : 0;
+                accessible-role: button;
+                accessible-label: "Add subtask";
+                clicked => {
+                    TasksBridge.add-subtask(root.task.id);
+                }
+            }
+        }
+        Centred {
+            bin := IconButton {
+                visible: !root.selecting;
+                icon: @image-url("../../assets/icons/trash.svg");
+                opacity: root.hovered ? 1 : 0;
+                hover-tint: Theme.danger;
+                accessible-role: button;
+                accessible-label: "Delete task";
+                clicked => {
+                    TasksBridge.trash-task(root.task.id);
+                }
+            }
+        }
+    }
+
+    HDivider {
+        y: parent.height - 1px;
+    }
+}
+
+// One line of the task list. The heights are mirrored by `row_height` in src/tasks/bridge.rs.
+export component TaskListRow inherits VerticalLayout {
+    in property <TaskRow> task;
+    in property <bool> draggable;
+    callback pressed-row();
+
+    if root.task.kind == 0: EntryRow {
+        task: root.task;
+        draggable: root.draggable;
+        pressed-row => {
+            root.pressed-row();
+        }
+    }
+    if root.task.kind == 1: SectionRow {
+        task: root.task;
+    }
+    if root.task.kind == 2: Rectangle {
+        height: 36px;
+        Text {
+            x: Theme.gutter;
+            width: parent.width - Theme.gutter * 2;
+            text: root.task.title;
+            color: Theme.faint;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+        }
+    }
+    if root.task.kind == 3: Rectangle {
+        height: 36px;
+        Text {
+            x: Theme.gutter;
+            width: self.preferred-width;
+            text: root.task.title;
+            color: more.has-hover ? Theme.text : Theme.accent;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+            accessible-role: button;
+            accessible-label: self.text;
+            accessible-action-default => {
+                TasksBridge.show-all();
+            }
+            more := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    TasksBridge.show-all();
+                }
+            }
+        }
+    }
+}

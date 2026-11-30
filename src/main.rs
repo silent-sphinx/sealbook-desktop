@@ -76,6 +76,7 @@ fn main() -> Result<(), slint::PlatformError> {
             "--notes-shots",
             "--overview-shots",
             "--bookmarks-shots",
+            "--tasks-shots",
         ]
         .iter()
         .any(|name| flag_value(name).is_some());
@@ -178,6 +179,8 @@ fn main() -> Result<(), slint::PlatformError> {
         app::shots::notes(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--bookmarks-shots") {
         app::shots::bookmarks(&ui, dir, &controller)
+    } else if let Some(dir) = flag_value("--tasks-shots") {
+        app::shots::tasks(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--overview-shots") {
         app::shots::overview(&ui, dir, &controller)
     } else {

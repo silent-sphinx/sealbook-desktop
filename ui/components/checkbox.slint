@@ -7,13 +7,15 @@ export component Checkbox inherits Rectangle {
     // Some but not all of a group are ticked; drawn as a dash.
     in property <bool> mixed;
     in property <bool> enabled: true;
+    // The empty ring's colour, which a task's priority tints.
+    in property <color> ring: Theme.line-light;
     callback toggled();
 
     width: 20px;
     height: 20px;
     border-radius: 10px;
     border-width: root.checked || root.mixed ? 0px : 1.5px;
-    border-color: touch.has-hover ? Theme.accent : Theme.line-light;
+    border-color: touch.has-hover ? Theme.accent : root.ring;
     background: root.checked || root.mixed ? Theme.accent : transparent;
 
     if root.checked: Icon {

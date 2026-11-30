@@ -52,7 +52,6 @@ use crate::demo::DemoData;
 use crate::notes::bridge::NotesViewModels;
 use crate::overview::bridge::OverviewView;
 use crate::tasks::bridge::TasksView;
-use crate::tasks::model::TaskView;
 use crate::{
     AccentOption, AppWindow, AuthBridge, CalendarBridge, ContactsBridge, DialogKind, MenuItem,
     Route, SettingsBridge, ShellBridge,
@@ -121,19 +120,10 @@ pub struct Controller {
     calendar_view: CalendarView,
     calendar: calendar::CalendarState,
     reminders: reminders::Reminders,
-    task_view: TaskView,
-    task_query: String,
-    selected_task: Option<String>,
+    task_state: tasks::TaskState,
     trash_sweep: SweepSchedule,
-    /// What the open task trash confirmation would delete.
-    task_purge: Vec<String>,
     /// The address book a trash confirmation is asking about.
     book_to_trash: Option<String>,
-    task_naming: tasks::Naming,
-    /// The list a trash confirmation is asking about.
-    task_list_trash: Option<String>,
-    reload_task_detail: bool,
-    parent_choices: Vec<String>,
     state: ViewState,
     /// The card being edited or made in the detail pane, if any.
     editing: Option<Editing>,
@@ -183,16 +173,9 @@ impl Controller {
             overview_clock: None,
             calendar_view: CalendarView::new(ui),
             reminders: reminders::Reminders::new(),
-            task_view: TaskView::default(),
-            task_query: String::new(),
-            selected_task: None,
+            task_state: tasks::TaskState::default(),
             trash_sweep: SweepSchedule::default(),
-            task_purge: Vec::new(),
             book_to_trash: None,
-            task_naming: tasks::Naming::default(),
-            task_list_trash: None,
-            reload_task_detail: false,
-            parent_choices: Vec::new(),
             state,
             editing: None,
             picker: None,
@@ -471,6 +454,12 @@ impl Controller {
                 if changes.everything || changes.touches(CorePayloadKind::AddressBook) {
                     self.show_settings_books();
                 }
+                if changes.everything
+                    || changes.touches(CorePayloadKind::Task)
+                    || changes.touches(CorePayloadKind::TaskList)
+                {
+                    self.show_settings_task_lists();
+                }
                 // Nearly every kind of record is on it, and an unchanged summary is not redrawn.
                 self.refresh_overview();
             }
@@ -483,11 +472,7 @@ impl Controller {
                 self.reset_settings();
                 self.source = Source::Live(Arc::default());
                 self.state = ViewState::default();
-                self.task_view = TaskView::default();
-                self.set_task_search(String::new());
-                self.task_purge.clear();
-                self.task_naming = tasks::Naming::default();
-                self.task_list_trash = None;
+                self.lock_tasks();
                 self.trash_sweep = SweepSchedule::default();
                 self.bookmark_state = bookmarks::BookmarkState::default();
                 self.lock_notes();
@@ -498,7 +483,6 @@ impl Controller {
                     calendar.set_dialog_open(false);
                     calendar.set_data_open(false);
                     calendar.set_confirm_open(false);
-                    ui.global::<crate::TasksBridge>().set_confirm_open(false);
                     // The next unlock starts where a new session does.
                     ui.global::<ShellBridge>().set_route(Route::Overview);
                 }
@@ -2374,10 +2358,25 @@ pub fn drive_photo(bytes: &[u8]) {
 pub fn toast(ui: &slint::Weak<AppWindow>, text: &str, error: bool) {
     let Some(window) = ui.upgrade() else { return };
     let shell = window.global::<ShellBridge>();
+    shell.set_toast_action_label("".into());
     shell.set_toast_text(text.into());
     shell.set_toast_error(error);
+    hide_toast_after(ui, Duration::from_secs(if error { 7 } else { 4 }));
+}
+
+/// A toast with a button, which `ShellBridge.toast-action` reports. It stays
+/// longer, to give time to press it.
+pub fn toast_with_action(ui: &slint::Weak<AppWindow>, text: &str, action: &str) {
+    let Some(window) = ui.upgrade() else { return };
+    toast(ui, text, false);
+    window
+        .global::<ShellBridge>()
+        .set_toast_action_label(action.into());
+    hide_toast_after(ui, Duration::from_secs(8));
+}
+
+fn hide_toast_after(ui: &slint::Weak<AppWindow>, lifetime: Duration) {
     let ui = ui.clone();
-    let lifetime = Duration::from_secs(if error { 7 } else { 4 });
     TOAST_TIMER.with(|timer| {
         timer.start(slint::TimerMode::SingleShot, lifetime, move || {
             if let Some(window) = ui.upgrade() {
@@ -2418,6 +2417,12 @@ pub fn drive_upload(paths: Vec<PathBuf>) {
 #[cfg(debug_assertions)]
 pub fn drive_calendar_import(name: &str, bytes: &[u8]) {
     with_controller(|controller| controller.load_calendar_import(name, bytes));
+}
+
+/// For the debug driver: follows an Overview task row.
+#[cfg(debug_assertions)]
+pub fn drive_open_overview_task(id: &str) {
+    with_controller(|controller| controller.open_overview_task(id.to_string()));
 }
 
 /// The export as the save dialog would be handed it, as (text, file name).

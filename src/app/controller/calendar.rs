@@ -1307,7 +1307,7 @@ impl Controller {
             ui.global::<crate::ShellBridge>()
                 .set_route(crate::Route::Tasks);
         }
-        self.select_task(id.to_string());
+        self.focus_task(id.to_string());
     }
 
     pub(super) fn calendar_palette() -> ModelRc<ModelRc<AccentOption>> {

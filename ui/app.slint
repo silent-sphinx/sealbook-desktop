@@ -9,7 +9,8 @@ import { BookmarksBridge } from "globals/bookmarks.slint";
 import { NotesBridge, NotesDialog } from "globals/notes.slint";
 import { NotesScreen } from "screens/notes-screen.slint";
 import { NoteDialog } from "components/note-dialogs.slint";
-import { BookmarkColourDialog } from "components/bookmark-colour.slint";
+import { ColourDialog } from "components/colour-dialog.slint";
+import { TaskDueDialog } from "components/task-due-dialog.slint";
 import { CalendarBridge } from "globals/calendar.slint";
 import { CalendarScreen } from "screens/calendar-screen.slint";
 import { CalendarEventDialog } from "components/calendar-event-dialog.slint";
@@ -64,6 +65,9 @@ export component AppWindow inherits Window {
     in-out property <bool> calendar-archived-expanded: true;
     in-out property <bool> notes-archived-expanded: true;
     in-out property <bool> bookmarks-archived-expanded;
+    in-out property <bool> tasks-archived-expanded: true;
+    // Kept for the session, so leaving Tasks does not reset the split.
+    in-out property <length> tasks-list-width: 480px;
     in-out property <length> list-width: 352px;
 
     title: "Sealbook";
@@ -274,6 +278,15 @@ export component AppWindow inherits Window {
 
         if ShellBridge.route == Route.tasks: TasksScreen {
             horizontal-stretch: 1;
+            sidebar-open: root.sidebar-open;
+            archived-expanded: root.tasks-archived-expanded;
+            list-width <=> root.tasks-list-width;
+            toggle-sidebar => {
+                root.sidebar-open = !root.sidebar-open;
+            }
+            toggle-archived => {
+                root.tasks-archived-expanded = !root.tasks-archived-expanded;
+            }
         }
 
         if ShellBridge.route == Route.overview: OverviewScreen {
@@ -324,7 +337,33 @@ export component AppWindow inherits Window {
         height: root.height;
     }
 
-    if AuthBridge.step == AuthStep.main && BookmarksBridge.colour-open: BookmarkColourDialog {
+    if AuthBridge.step == AuthStep.main && BookmarksBridge.colour-open: ColourDialog {
+        width: root.width;
+        height: root.height;
+        palette: BookmarksBridge.palette;
+        current: BookmarksBridge.colour-current;
+        picked(key) => {
+            BookmarksBridge.pick-colour(key);
+        }
+        dismiss => {
+            BookmarksBridge.close-colour();
+        }
+    }
+
+    if AuthBridge.step == AuthStep.main && TasksBridge.colour-open: ColourDialog {
+        width: root.width;
+        height: root.height;
+        palette: TasksBridge.palette;
+        current: TasksBridge.colour-current;
+        picked(key) => {
+            TasksBridge.pick-colour(key);
+        }
+        dismiss => {
+            TasksBridge.close-colour();
+        }
+    }
+
+    if AuthBridge.step == AuthStep.main && TasksBridge.due-open: TaskDueDialog {
         width: root.width;
         height: root.height;
     }

@@ -195,14 +195,29 @@ export struct MenuItem {
 }
 
 export struct TaskRow {
+    // 0 a task, 1 a section heading, 2 a line of text, 3 the "Show all" link.
+    kind: int,
     id: string,
     title: string,
     due: string,
     overdue: bool,
     done: bool,
     depth: int,
+    // "" where the row needs no list label.
     list-name: string,
-    header: bool,
+    list-tone: color,
+    parent-title: string,
+    // 0 none, 1 low, 2 medium, 3 high.
+    priority: int,
+    repeats: bool,
+    subtasks: string,
+    tags: string,
+    has-children: bool,
+    // A parent whose subtasks show, or a section that is unfolded.
+    expanded: bool,
+    picked: bool,
+    foldable: bool,
+    addable: bool,
 }
 
 export struct TaskListItem {
@@ -211,20 +226,60 @@ export struct TaskListItem {
     open-count: int,
     depth: int,
     hidden-from-all: bool,
+    tone: color,
 }
 
-// The task detail pane's editable fields, copied from the bridge when a task opens and sent back on Save.
+// What the New task and Edit form holds, as typed.
 export struct TaskForm {
-    id: string,
     title: string,
-    notes: string,
-    due: string,
-    priority: int,
-    tags: string,
     list-id: string,
+    // "" for a task at the top of its list.
+    parent-id: string,
+    // `YYYY-MM-DD`, or "".
+    date: string,
+    // `HH:MM`, or "" for the whole day.
+    time: string,
+    priority: int,
+    // 0 never, 1 daily, 2 weekly, 3 monthly, 4 yearly; -1 for a rule this build cannot edit.
     repeat: int,
     interval: string,
+    // Sunday first.
+    weekdays: [bool],
     until: string,
+    tags: [string],
+    notes: string,
+}
+
+export struct TaskSubtask {
+    id: string,
+    title: string,
+    due: string,
+    overdue: bool,
+    done: bool,
+}
+
+// What the read view shows for the open task.
+export struct TaskDetailData {
+    id: string,
+    title: string,
+    done: bool,
+    list-name: string,
+    list-tone: color,
+    due-label: string,
+    overdue: bool,
+    parent-id: string,
+    parent-title: string,
+    due-long: string,
+    priority: int,
+    repeats: string,
+    tags: [string],
+    completed: string,
+    notes: string,
+    subtasks: [TaskSubtask],
+    subtasks-done: int,
+    history: [string],
+    added: string,
+    changed-at: string,
 }
 
 // One row of a searchable menu: a place to move to, a tag, and so on.

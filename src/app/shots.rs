@@ -424,6 +424,104 @@ pub fn bookmarks(
     ui.run()
 }
 
+/// `sealbook-desktop --tasks-shots <dir>` writes each tasks view, pane and
+/// dialog on the demo account, in both themes.
+pub fn tasks(
+    ui: &AppWindow,
+    dir: PathBuf,
+    controller: &Shared,
+) -> Result<(), slint::PlatformError> {
+    use crate::{Route, ShellBridge, TasksBridge};
+
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
+    const VIEWS: [&str; 14] = [
+        "upnext", "all", "list", "tree", "search", "tag", "read", "new", "edit", "bulk", "due",
+        "colour", "confirm", "archived",
+    ];
+    let steps: Vec<(bool, &'static str)> = [true, false]
+        .into_iter()
+        .flat_map(|dark| VIEWS.into_iter().map(move |view| (dark, view)))
+        .collect();
+    let weak = ui.as_weak();
+    let controller = controller.clone();
+    let mut steps = steps.into_iter();
+    let mut pending: Option<String> = None;
+    let mut settled = false;
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(300),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            // One beat between a change and its shot, so a new view has laid out.
+            if pending.is_some() && !settled {
+                slint::platform::update_timers_and_animations();
+                let _ = ui.window().take_snapshot();
+                settled = true;
+                return;
+            }
+            settled = false;
+            if let Some(name) = pending.take() {
+                slint::platform::update_timers_and_animations();
+                if let Err(error) = save(&ui, &dir, &name) {
+                    eprintln!("{error}");
+                }
+            }
+            let Some((dark, view)) = steps.next() else {
+                let _ = slint::quit_event_loop();
+                return;
+            };
+            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+            controller.borrow_mut().set_dark(dark);
+            ui.global::<ShellBridge>().set_route(Route::Tasks);
+            let bridge = ui.global::<TasksBridge>();
+            bridge.invoke_cancel_confirm();
+            bridge.invoke_close_colour();
+            bridge.invoke_close_due();
+            bridge.invoke_cancel_form();
+            bridge.invoke_close_detail();
+            bridge.invoke_go_home();
+            match view {
+                "all" => bridge.invoke_select_view("all".into()),
+                "list" => bridge.invoke_select_view("teaching".into()),
+                "tree" => {
+                    bridge.invoke_select_view("assessment".into());
+                    bridge.invoke_expand("marking".into());
+                }
+                "search" => {
+                    bridge.invoke_set_search("the".into());
+                    bridge.set_query("the".into());
+                }
+                "tag" => bridge.invoke_pick_tag("admin".into()),
+                "read" => bridge.invoke_open_task("marking".into()),
+                "new" => bridge.invoke_new_task(),
+                "edit" => {
+                    bridge.invoke_open_task("office".into());
+                    bridge.invoke_edit_task();
+                }
+                "bulk" => {
+                    bridge.invoke_press_row("slides".into(), true, false);
+                    bridge.invoke_press_row("room".into(), true, false);
+                }
+                "due" => {
+                    bridge.invoke_press_row("slides".into(), true, false);
+                    bridge.invoke_ask_due();
+                }
+                // The second row of a top-level list's menu, after Add sublist and Rename.
+                "colour" => bridge.invoke_list_menu_chosen("teaching".into(), 2),
+                "confirm" => bridge.invoke_trash_task("marking".into()),
+                "archived" => bridge.invoke_select_view("last-year".into()),
+                _ => {}
+            }
+            // Conditional views are built on the first render.
+            let _ = ui.window().take_snapshot();
+            pending = Some(format!("{}-{view}", if dark { "dark" } else { "light" }));
+        },
+    );
+    ui.run()
+}
+
 /// `sealbook-desktop --notes-shots <dir>` writes each notes view and dialog on
 /// the demo data, in dark and light.
 pub fn notes(

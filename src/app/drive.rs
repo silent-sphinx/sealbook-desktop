@@ -131,6 +131,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                 Mode::Calendar => 300,
                 Mode::Settings => 240,
                 Mode::Notes | Mode::NotesEdit => 220,
+                Mode::Tasks => 120,
                 _ => 60,
             };
             if started.elapsed() > Duration::from_secs(limit) {
@@ -726,6 +727,44 @@ fn script_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     false
 }
 
+/// Fills the New task form and presses Add.
+fn drive_new_task(tasks: &TasksBridge<'_>, title: &str) {
+    tasks.invoke_new_task();
+    let mut form = tasks.get_form();
+    form.title = title.into();
+    tasks.set_form(form);
+    tasks.invoke_save_form();
+}
+
+fn drive_task_row(tasks: &TasksBridge<'_>, title: &str) -> slint::SharedString {
+    tasks
+        .get_rows()
+        .iter()
+        .find(|row| row.title == title)
+        .map(|row| row.id)
+        .unwrap_or_default()
+}
+
+fn drive_task_list(tasks: &TasksBridge<'_>, name: &str) -> slint::SharedString {
+    tasks
+        .get_lists()
+        .iter()
+        .chain(tasks.get_archived_lists().iter())
+        .find(|list| list.name == name)
+        .map(|list| list.id)
+        .unwrap_or_default()
+}
+
+/// Right-clicks a list and picks the entry labelled `label`.
+fn drive_list_menu(tasks: &TasksBridge<'_>, name: &str, label: &str) {
+    let id = drive_task_list(tasks, name);
+    let menu = tasks.invoke_list_menu(id.clone());
+    match menu.iter().position(|item| item.label == label) {
+        Some(at) => tasks.invoke_list_menu_chosen(id, at as i32),
+        None => println!("drive: no {label:?} in the menu of {name:?}"),
+    }
+}
+
 fn trash_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     let tasks = ui.global::<TasksBridge>();
     let calendar = ui.global::<CalendarBridge>();
@@ -762,22 +801,6 @@ fn trash_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             named(calendar.get_trash())
         );
     };
-    let task_row = |title: &str| {
-        tasks
-            .get_rows()
-            .iter()
-            .find(|row| row.title == title)
-            .map(|row| row.id)
-            .unwrap_or_default()
-    };
-    let list_id = |name: &str| {
-        tasks
-            .get_lists()
-            .iter()
-            .find(|list| list.name == name)
-            .map(|list| list.id)
-            .unwrap_or_default()
-    };
     let search_event = |title: &str| {
         calendar.invoke_search(title.into());
         let found = calendar.get_search_results().row_data(0);
@@ -788,19 +811,27 @@ fn trash_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         0 => {
             shell.set_route(Route::Tasks);
             tasks.invoke_add_list("Work".into());
-            tasks.invoke_add_task("Buy milk".into());
-            tasks.invoke_add_task("Call Sam".into());
         }
-        2 => tasks.invoke_select_view(list_id("Work")),
-        3 => tasks.invoke_add_task("Write report".into()),
-        5 => {
-            tasks.invoke_trash_list();
+        2 => {
+            tasks.invoke_select_view("all".into());
+            drive_new_task(&tasks, "Buy milk");
+        }
+        3 => drive_new_task(&tasks, "Call Sam"),
+        4 => tasks.invoke_select_view(drive_task_list(&tasks, "Work")),
+        5 => drive_new_task(&tasks, "Write report"),
+        6 => {
+            drive_list_menu(&tasks, "Work", "Delete list");
             println!("drive: asks {:?}", tasks.get_confirm_title());
             tasks.invoke_confirm();
-            tasks.invoke_trash_task(task_row("Buy milk"));
+            tasks.invoke_select_view("all".into());
         }
         7 => {
-            tasks.invoke_trash_task(task_row("Call Sam"));
+            tasks.invoke_trash_task(drive_task_row(&tasks, "Buy milk"));
+            tasks.invoke_confirm();
+        }
+        8 => {
+            tasks.invoke_trash_task(drive_task_row(&tasks, "Call Sam"));
+            tasks.invoke_confirm();
         }
         9 => tasks.invoke_select_view("trash".into()),
         10 => {
@@ -834,7 +865,7 @@ fn trash_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         }
         19 => {
             report("emptied");
-            tasks.invoke_select_view("open".into());
+            tasks.invoke_select_view("all".into());
         }
         20 => {
             report("all tasks");
@@ -904,9 +935,13 @@ fn trash_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             report_calendar("emptied");
             let _ = save(ui, dir, "x6-calendar-empty");
             shell.set_route(Route::Tasks);
-            tasks.invoke_add_task("Last one".into());
+            tasks.invoke_select_view("all".into());
+            drive_new_task(&tasks, "Last one");
         }
-        43 => tasks.invoke_trash_task(task_row("Last one")),
+        43 => {
+            tasks.invoke_trash_task(drive_task_row(&tasks, "Last one"));
+            tasks.invoke_confirm();
+        }
         45 => {
             tasks.invoke_select_view("trash".into());
             tasks.invoke_ask_empty_trash();
@@ -927,192 +962,272 @@ fn trash_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
 
 fn tasks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     let tasks = ui.global::<TasksBridge>();
+    let shell = ui.global::<ShellBridge>();
+    let settings = ui.global::<SettingsBridge>();
     let report = |label: &str| {
         let rows: Vec<String> = tasks
             .get_rows()
             .iter()
-            .map(|row| {
-                format!(
-                    "{}{}{} [{}]",
+            .map(|row| match row.kind {
+                0 => format!(
+                    "{}{}{} [{}]{}",
                     "  ".repeat(row.depth as usize),
                     if row.done { "x " } else { "" },
                     row.title,
-                    row.due
-                )
+                    row.due,
+                    if row.picked { " *" } else { "" }
+                ),
+                _ => format!("-- {}", row.title),
             })
             .collect();
         let lists: Vec<String> = tasks
             .get_lists()
             .iter()
-            .map(|list| format!("{} ({})", list.name, list.open_count))
+            .map(|list| {
+                format!(
+                    "{}{} ({})",
+                    "  ".repeat(list.depth as usize),
+                    list.name,
+                    list.open_count
+                )
+            })
             .collect();
         println!(
-            "drive: {label}: view {:?} title {:?} open {} done {} rows {rows:?} lists {lists:?}",
+            "drive: {label}: view {:?} title {:?} count {} open {} done {} overdue {} pane {} rows {rows:?} lists {lists:?}",
             tasks.get_view_key(),
             tasks.get_title(),
+            tasks.get_shown_count(),
             tasks.get_open_count(),
-            tasks.get_completed_count()
+            tasks.get_completed_count(),
+            tasks.get_overdue_count(),
+            tasks.get_pane()
         );
     };
-    let list_id = |name: &str| {
-        tasks
-            .get_lists()
-            .iter()
-            .find(|list| list.name == name)
-            .map(|list| list.id)
-            .unwrap_or_default()
-    };
-    let row_id = |title: &str| {
-        tasks
-            .get_rows()
-            .iter()
-            .find(|row| row.title == title)
-            .map(|row| row.id)
-            .unwrap_or_default()
+    let row = |title: &str| drive_task_row(&tasks, title);
+    let list = |name: &str| drive_task_list(&tasks, name);
+    let today = jiff::Zoned::now().date().to_string();
+    let edit_form = |change: &dyn Fn(&mut crate::TaskForm)| {
+        let mut form = tasks.get_form();
+        change(&mut form);
+        tasks.set_form(form);
+        tasks.invoke_form_changed();
     };
     match step {
         0 => {
-            ui.global::<ShellBridge>().set_route(Route::Tasks);
+            shell.set_route(Route::Tasks);
             report("start");
             tasks.invoke_add_list("Work".into());
-            tasks.invoke_add_task("Buy milk".into());
         }
-        2 => {
-            report("added");
-            tasks.invoke_select_view(list_id("Work"));
-            tasks.invoke_add_task("Write report".into());
-        }
+        2 => drive_new_task(&tasks, "Write report"),
         4 => {
             report("work list");
-            let _ = save(ui, dir, "t1-work");
-            tasks.invoke_select_view("open".into());
+            tasks.invoke_select_view("all".into());
+            drive_new_task(&tasks, "Buy milk");
         }
-        5 => {
+        6 => {
             report("all");
-            tasks.invoke_toggle(row_id("Buy milk"));
-        }
-        7 => {
-            report("milk done");
-            let _ = save(ui, dir, "t2-all");
-            tasks.invoke_select_view("completed".into());
+            tasks.invoke_toggle(row("Buy milk"));
         }
         8 => {
-            report("completed");
-            let _ = save(ui, dir, "t3-completed");
-            tasks.invoke_toggle(row_id("Buy milk"));
+            report("milk done");
+            tasks.invoke_select_view("completed".into());
         }
-        10 => {
-            report("milk reopened");
-            tasks.invoke_select_view("open".into());
+        9 => {
+            report("completed");
+            tasks.invoke_toggle(row("Buy milk"));
         }
         11 => {
-            tasks.invoke_select_task(row_id("Buy milk"));
+            tasks.invoke_select_view("all".into());
+            tasks.invoke_press_row(row("Buy milk"), false, false);
+            println!(
+                "drive: read pane {} title {:?}",
+                tasks.get_pane(),
+                tasks.get_detail().title
+            );
+            tasks.invoke_edit_task();
+            edit_form(&|form| {
+                form.title = "Buy oat milk".into();
+                form.notes = "Two cartons".into();
+                form.date = "2026-12-24".into();
+                form.time = "17:30".into();
+                form.priority = 3;
+                form.tags = slint::ModelRc::new(slint::VecModel::from(vec![
+                    "home".into(),
+                    "errands".into(),
+                ]));
+            });
+            tasks.invoke_form_pick_list(list("Work"));
+            tasks.invoke_save_form();
         }
-        12 => {
+        13 => {
+            report("saved");
             let detail = tasks.get_detail();
             println!(
-                "drive: detail opened: id set {} title {:?} list {:?}",
-                !tasks.get_selected_id().is_empty(),
-                detail.title,
-                tasks.get_detail_list_name()
+                "drive: detail list {:?} due {:?} priority {} error {:?}",
+                detail.list_name,
+                detail.due_long,
+                detail.priority,
+                tasks.get_form_error()
             );
-            tasks.invoke_save_task(crate::TaskForm {
-                title: "Buy oat milk".into(),
-                notes: "Two cartons".into(),
-                due: "2026-12-24".into(),
-                priority: 3,
-                tags: "home, errands".into(),
-                list_id: list_id("Work"),
-                ..detail
-            });
-            tasks.invoke_add_subtask(tasks.get_selected_id(), "Check the fridge".into());
-        }
-        14 => {
-            report("saved");
+            let _ = save(ui, dir, "t1-read");
+            tasks.invoke_edit_task();
+            edit_form(&|form| form.date = "2026-12".into());
+            tasks.invoke_save_form();
+            println!("drive: bad due error {:?}", tasks.get_form_error());
+            let _ = save(ui, dir, "t2-form-error");
+            tasks.invoke_select_view("completed".into());
             println!(
-                "drive: detail now: subtasks {} error {:?}",
-                tasks.get_detail_subtasks(),
-                tasks.get_detail_error()
+                "drive: leaving a changed form asks {} {:?}",
+                tasks.get_confirm_open(),
+                tasks.get_confirm_title()
             );
-            let _ = save(ui, dir, "t5-detail");
-            let mut bad = tasks.get_detail();
-            bad.due = "soon".into();
-            tasks.invoke_save_task(bad);
+            tasks.invoke_cancel_confirm();
+            println!("drive: kept: pane {}", tasks.get_pane());
+            tasks.invoke_cancel_form();
+            tasks.invoke_add_subtask(tasks.get_selected_id());
+            edit_form(&|form| form.title = "Check the fridge".into());
+            tasks.invoke_save_form();
         }
         15 => {
-            println!("drive: bad due error {:?}", tasks.get_detail_error());
-            tasks.invoke_close_detail();
-            tasks.invoke_select_view(list_id("Work"));
+            report("subtask");
+            tasks.invoke_select_view(list("Work"));
+            tasks.invoke_new_task();
+            let day = today.clone();
+            edit_form(&move |form| {
+                form.title = "Standup".into();
+                form.date = day.as_str().into();
+                form.time = "09:30".into();
+                form.repeat = 1;
+            });
+            tasks.invoke_save_form();
         }
-        16 => {
+        17 => {
+            report("repeating added");
+            tasks.invoke_toggle(row("Standup"));
+        }
+        19 => {
+            report("rolled");
             println!(
-                "drive: work list: selected {:?} editable {}",
-                tasks.get_selected_id(),
-                tasks.get_list_editable()
+                "drive: toast {:?} action {:?}",
+                shell.get_toast_text(),
+                shell.get_toast_action_label()
             );
-            tasks.invoke_rename_list("Office".into());
+            let _ = save(ui, dir, "t3-rolled");
+            shell.invoke_toast_action();
         }
-        18 => {
-            report("renamed");
+        21 => {
+            report("undone");
             tasks.invoke_select_view("upnext".into());
         }
-        20 => {
-            report("up next");
-            let _ = save(ui, dir, "t6-upnext");
-            tasks.invoke_select_view(list_id("Office"));
-        }
-        21 => tasks.invoke_select_task(row_id("Check the fridge")),
         22 => {
-            let choices: Vec<String> = tasks
-                .get_parent_choices()
-                .iter()
-                .map(|item| item.label.to_string())
-                .collect();
-            println!("drive: parent choices {choices:?}");
-            let at = choices.iter().position(|label| label == "Write report");
-            tasks.invoke_set_parent(at.unwrap_or(0) as i32);
+            report("up next");
+            let _ = save(ui, dir, "t4-upnext");
+            tasks.invoke_new_in_section("header:tomorrow".into());
+            println!(
+                "drive: tomorrow form date {:?} list {:?}",
+                tasks.get_form().date,
+                tasks.get_form_list_label()
+            );
+            tasks.invoke_cancel_form();
+            crate::app::controller::drive_open_overview_task(&row("Standup"));
         }
-        24 => {
-            report("reparented");
-            tasks.invoke_select_task(row_id("Write report"));
+        23 => {
+            report("opened from overview");
+            tasks.invoke_select_view(list("Work"));
+            tasks.invoke_select_all();
+            println!(
+                "drive: selected {} more {:?}",
+                tasks.get_selected_count(),
+                tasks
+                    .get_bulk_more()
+                    .iter()
+                    .map(|item| item.label.to_string())
+                    .collect::<Vec<_>>()
+            );
+            let _ = save(ui, dir, "t5-bulk");
+            tasks.invoke_apply_due("2026-12-31".into());
         }
         25 => {
-            let mut form = tasks.get_detail();
-            form.due = "2026-12-01".into();
-            form.repeat = 2;
-            form.interval = "2".into();
-            tasks.invoke_save_task(form);
+            report("bulk due");
+            tasks.invoke_select_all();
+            tasks.invoke_bulk_more_chosen(0);
         }
         27 => {
-            report("repeating");
-            tasks.invoke_select_task(row_id("Buy oat milk"));
-        }
-        28 => {
-            tasks.invoke_select_task(row_id("Write report"));
+            report("bulk completed");
+            tasks.invoke_select_all();
+            tasks.invoke_bulk_move_new("Errands".into());
         }
         29 => {
-            let form = tasks.get_detail();
+            tasks.invoke_select_view(list("Errands"));
+            report("bulk moved");
+            drive_list_menu(&tasks, "Errands", "Change colour");
             println!(
-                "drive: repeat form: repeat {} interval {:?} due {:?}",
-                form.repeat, form.interval, form.due
+                "drive: colour dialog {} current {:?}",
+                tasks.get_colour_open(),
+                tasks.get_colour_current()
             );
-            let _ = save(ui, dir, "t7-repeat");
-            let mut bad = form;
-            bad.interval = "0".into();
-            tasks.invoke_save_task(bad);
+            tasks.invoke_pick_colour("#f7768e".into());
+            tasks.set_drag_is_list(true);
+            tasks.set_drag_id(list("Errands"));
+            let target = format!("into:{}", list("Work"));
+            println!(
+                "drive: list can drop {}",
+                tasks.invoke_can_drop(target.as_str().into())
+            );
+            tasks.invoke_dropped(target.into());
+            tasks.set_drag_id("".into());
         }
-        30 => {
-            println!("drive: bad interval error {:?}", tasks.get_detail_error());
-            tasks.invoke_close_detail();
-            let text = crate::app::controller::tasks::export_text();
+        31 => {
+            report("list nested");
+            tasks.invoke_select_view("all".into());
+            drive_new_task(&tasks, "Loose end");
+        }
+        33 => {
+            tasks.invoke_select_view("all".into());
+            let target = format!("into:{}", row("Loose end"));
+            tasks.set_drag_is_list(false);
+            tasks.set_drag_id(row("Standup"));
+            println!(
+                "drive: task can drop {}",
+                tasks.invoke_can_drop(target.as_str().into())
+            );
+            tasks.invoke_dropped(target.into());
+            tasks.set_drag_id("".into());
+        }
+        35 => {
+            report("task nested");
+            tasks.invoke_row_menu_chosen(row("Loose end"), 3);
+            println!("drive: row delete asks {:?}", tasks.get_confirm_title());
+            tasks.invoke_confirm();
+        }
+        37 => {
+            report("deleted");
+            let text = crate::app::controller::settings::drive_task_export();
             println!("drive: export {} bytes", text.len());
-            crate::app::controller::tasks::import_bytes(text.as_bytes());
+            shell.set_route(Route::Settings);
+            settings.invoke_open_page(SettingsPage::Tasks);
+            crate::app::controller::settings::drive_task_file("drive.json", text.as_bytes());
+            println!(
+                "drive: import review {:?} {:?} into {:?}",
+                settings.get_task_import_summary(),
+                settings
+                    .get_task_import_preview()
+                    .iter()
+                    .map(|title| title.to_string())
+                    .collect::<Vec<_>>(),
+                settings.get_task_import_label()
+            );
+            let _ = save(ui, dir, "t6-import");
+            settings.invoke_run_task_import("".into());
         }
-        32 => {
+        40 => {
+            println!("drive: import notice {:?}", settings.get_notice_text());
+            shell.set_route(Route::Tasks);
+            tasks.invoke_select_view("all".into());
             report("imported");
-            tasks.invoke_archive_list();
+            drive_list_menu(&tasks, "Work", "Archive list");
         }
-        34 => {
+        42 => {
             println!(
                 "drive: archived lists {:?}",
                 tasks
@@ -1121,25 +1236,18 @@ fn tasks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                     .map(|list| list.name.to_string())
                     .collect::<Vec<_>>()
             );
-            tasks.invoke_select_view(
-                tasks
-                    .get_archived_lists()
-                    .iter()
-                    .next()
-                    .map(|list| list.id)
-                    .unwrap_or_default(),
-            );
+            tasks.invoke_select_view(list("Work"));
         }
-        35 => {
+        43 => {
             println!(
                 "drive: viewing archived: archived {} rows {}",
                 tasks.get_list_archived(),
                 tasks.get_rows().row_count()
             );
-            let _ = save(ui, dir, "t8-archived");
-            tasks.invoke_archive_list();
+            let _ = save(ui, dir, "t7-archived");
+            drive_list_menu(&tasks, "Work", "Restore list");
         }
-        37 => {
+        45 => {
             report("restored");
             println!(
                 "drive: archived left {}",
@@ -2145,7 +2253,7 @@ fn notes_edit_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             // The photo's corner, dragged 150px to the left.
             use slint::platform::{PointerEventButton, WindowEvent};
             let button = PointerEventButton::Left;
-            let at = |x: f32| slint::LogicalPosition::new(x, 645.0);
+            let at = |x: f32| slint::LogicalPosition::new(x, 664.0);
             let window = ui.window();
             window.dispatch_event(WindowEvent::PointerMoved {
                 position: at(834.0),
@@ -2172,7 +2280,7 @@ fn notes_edit_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         24 => {
             let _ = save(ui, dir, "e10-resized");
             // A click on a handle, without dragging, opens the block's menu.
-            click_at(ui, 510.0, 214.0);
+            click_at(ui, 510.0, 226.0);
         }
         25 => {
             let _ = save(ui, dir, "e11-handle-menu");
@@ -3324,18 +3432,15 @@ fn overview_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             recent(overview.get_bookmarks()),
         );
     };
-    let task_id = |title: &str| {
-        tasks
-            .get_rows()
-            .iter()
-            .find(|row| row.title == title)
-            .map(|row| row.id)
-            .unwrap_or_default()
-    };
-    let set_due = |offset: i64| {
-        let mut form = tasks.get_detail();
-        form.due = day(offset).to_string().into();
-        tasks.invoke_save_task(form);
+    let task_id = |title: &str| drive_task_row(&tasks, title);
+    // Opens a listed task, gives it a due date and saves.
+    let set_due = |title: &str, offset: i64| {
+        tasks.invoke_open_task(task_id(title));
+        tasks.invoke_edit_task();
+        let mut form = tasks.get_form();
+        form.date = day(offset).to_string().into();
+        tasks.set_form(form);
+        tasks.invoke_save_form();
     };
     let overview_task = |title: &str| {
         overview
@@ -3360,8 +3465,8 @@ fn overview_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             );
             report("empty");
             let _ = save(ui, dir, "o1-empty");
-            tasks.invoke_add_task("Water the plants".into());
-            tasks.invoke_add_task("File taxes".into());
+            tasks.invoke_select_view("all".into());
+            drive_new_task(&tasks, "Water the plants");
             let bookmarks = ui.global::<crate::BookmarksBridge>();
             bookmarks.invoke_new_bookmark();
             bookmarks.invoke_save_bookmark(crate::BookmarkForm {
@@ -3387,15 +3492,10 @@ fn overview_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             notes.invoke_title_edited(id, "Engine notes".into());
             notes.invoke_commit_title();
             shell.set_route(Route::Tasks);
+            drive_new_task(&tasks, "File taxes");
         }
-        2 => {
-            tasks.invoke_select_task(task_id("Water the plants"));
-            set_due(0);
-        }
-        3 => {
-            tasks.invoke_select_task(task_id("File taxes"));
-            set_due(-2);
-        }
+        2 => set_due("Water the plants", 0),
+        3 => set_due("File taxes", -2),
         4 => {
             tasks.invoke_close_detail();
             contacts.invoke_close_detail();

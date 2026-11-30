@@ -1,0 +1,385 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { TasksBridge } from "../globals/tasks.slint";
+import { Choice } from "../models.slint";
+import { Icon } from "icon.slint";
+import { ChoiceMenu } from "choice-menu.slint";
+import { Segmented } from "segmented.slint";
+import { PrimaryButton } from "primary-button.slint";
+import { FormButton } from "form-button.slint";
+import { PaneHeader } from "pane-header.slint";
+import { PartialDateField, TimeField } from "date-fields.slint";
+import { FieldLabel, FormInput } from "form-controls.slint";
+import { TagsInput } from "tags-input.slint";
+import { Centred } from "centred.slint";
+
+// A field that opens a searchable menu.
+component ChoiceField inherits Rectangle {
+    in property <string> text;
+    in property <[Choice]> items;
+    in property <string> heading;
+    in property <string> create-label;
+    callback chosen(string);
+    callback create(string);
+
+    height: 32px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.line-light;
+    background: touch.has-hover ? Theme.hover : Theme.bg;
+    accessible-role: button;
+    accessible-label: root.heading + ": " + root.text;
+    accessible-action-default => {
+        menu.open();
+    }
+
+    Text {
+        x: 10px;
+        width: parent.width - 34px;
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.text-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Rectangle {
+        x: parent.width - 24px;
+        width: 14px;
+        Icon {
+            source: @image-url("../../assets/icons/chevron.svg");
+            size: 12px;
+            tint: Theme.mute;
+            rotation: 90deg;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            menu.open();
+        }
+    }
+    menu := ChoiceMenu {
+        width: 0px;
+        height: 0px;
+        heading: root.heading;
+        items: root.items;
+        create-label: root.create-label;
+        chosen(key) => {
+            root.chosen(key);
+        }
+        create(name) => {
+            root.create(name);
+        }
+    }
+}
+
+component Field inherits VerticalLayout {
+    in property <string> label;
+
+    spacing: 6px;
+    FieldLabel {
+        text: root.label;
+    }
+    @children
+}
+
+component DayToggle inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+
+    height: 30px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.on ? Theme.accent-line : Theme.line-light;
+    background: root.on ? Theme.accent-soft : touch.has-hover ? Theme.hover : Theme.bg;
+    accessible-role: button;
+    accessible-label: root.text + (root.on ? ", on" : ", off");
+    accessible-action-default => {
+        root.clicked();
+    }
+    Text {
+        text: root.text;
+        color: root.on ? Theme.accent : Theme.mute;
+        font-size: Theme.text-xs;
+        font-weight: Theme.weight-medium;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// Rebuilt for each form, so every field starts from what the host handed over. Each change goes
+// straight back into `TasksBridge.form`.
+component FormBody inherits ScrollView {
+    property <[string]> day-names: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+    mouse-drag-pan-enabled: false;
+
+    VerticalLayout {
+        padding: Theme.gutter;
+        spacing: 16px;
+        alignment: start;
+
+        Field {
+            label: "Title";
+            title-input := FormInput {
+                value: TasksBridge.form.title;
+                placeholder: "What needs doing";
+                edited(text) => {
+                    TasksBridge.form.title = text;
+                    TasksBridge.form-changed();
+                }
+                accepted => {
+                    TasksBridge.save-form();
+                }
+                // The pane takes focus after this exists, so the field asks a moment later.
+                Timer {
+                    property <bool> done;
+                    interval: 20ms;
+                    running: !self.done && TasksBridge.form-is-new;
+                    triggered => {
+                        self.done = true;
+                        title-input.focus-input();
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            Field {
+                label: "List";
+                horizontal-stretch: 1;
+                ChoiceField {
+                    heading: "List";
+                    text: TasksBridge.form-list-label;
+                    items: TasksBridge.form-lists;
+                    create-label: "New list";
+                    chosen(key) => {
+                        TasksBridge.form-pick-list(key);
+                    }
+                    create(name) => {
+                        TasksBridge.form-new-list(name);
+                    }
+                }
+            }
+            Field {
+                label: "Parent task";
+                horizontal-stretch: 1;
+                ChoiceField {
+                    heading: "Parent task";
+                    text: TasksBridge.form-parent-label;
+                    items: TasksBridge.form-parents;
+                    chosen(key) => {
+                        TasksBridge.form-pick-parent(key);
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            Field {
+                label: "Due date";
+                horizontal-stretch: 1;
+                PartialDateField {
+                    name: "Due date";
+                    value: TasksBridge.form.date;
+                    edited(value) => {
+                        TasksBridge.form.date = value;
+                        TasksBridge.form-changed();
+                    }
+                }
+            }
+            Field {
+                label: "Due time";
+                TimeField {
+                    placeholder: "09:30";
+                    enabled: TasksBridge.form.date != "";
+                    init => {
+                        self.text = TasksBridge.form.time;
+                    }
+                    edited(value) => {
+                        TasksBridge.form.time = value;
+                        TasksBridge.form-changed();
+                    }
+                    accepted => {
+                        TasksBridge.save-form();
+                    }
+                }
+            }
+        }
+
+        Field {
+            label: "Priority";
+            Segmented {
+                labels: ["None", "Low", "Medium", "High"];
+                current: TasksBridge.form.priority;
+                picked(index) => {
+                    TasksBridge.form.priority = index;
+                    TasksBridge.form-changed();
+                }
+            }
+        }
+
+        if TasksBridge.form.repeat >= 0: Field {
+            label: "Repeat";
+            Segmented {
+                labels: ["Never", "Daily", "Weekly", "Monthly", "Yearly"];
+                current: TasksBridge.form.repeat;
+                picked(index) => {
+                    TasksBridge.form.repeat = index;
+                    TasksBridge.form-changed();
+                }
+            }
+        }
+        if TasksBridge.form.repeat < 0: Text {
+            text: "This task repeats by a rule set in a newer version of Sealbook. It is kept as it is.";
+            color: Theme.mute;
+            font-size: Theme.text-xs;
+            wrap: word-wrap;
+        }
+
+        if TasksBridge.form.repeat > 0: HorizontalLayout {
+            spacing: 12px;
+            Field {
+                label: ["", "Every (days)", "Every (weeks)", "Every (months)", "Every (years)"][TasksBridge.form.repeat];
+                TimeField {
+                    init => {
+                        self.text = TasksBridge.form.interval;
+                    }
+                    edited(value) => {
+                        TasksBridge.form.interval = value;
+                        TasksBridge.form-changed();
+                    }
+                    accepted => {
+                        TasksBridge.save-form();
+                    }
+                }
+            }
+            Field {
+                label: "Repeat until";
+                horizontal-stretch: 1;
+                PartialDateField {
+                    name: "Repeat until";
+                    value: TasksBridge.form.until;
+                    edited(value) => {
+                        TasksBridge.form.until = value;
+                        TasksBridge.form-changed();
+                    }
+                }
+            }
+        }
+
+        if TasksBridge.form.repeat == 2: Field {
+            label: "On";
+            HorizontalLayout {
+                spacing: 4px;
+                for name[index] in root.day-names: DayToggle {
+                    text: name;
+                    on: TasksBridge.form.weekdays[index];
+                    clicked => {
+                        TasksBridge.form-toggle-weekday(index);
+                    }
+                }
+            }
+        }
+
+        Field {
+            label: "Tags";
+            TagsInput {
+                suggest(tags, typed) => {
+                    return TasksBridge.suggest-tags(tags, typed);
+                }
+                add(tags, typed) => {
+                    return TasksBridge.add-tags(tags, typed);
+                }
+                remove(tags, index) => {
+                    return TasksBridge.remove-tag(tags, index);
+                }
+                property <string> pending: self.typed;
+                changed pending => {
+                    TasksBridge.tag-typed = self.pending;
+                }
+                changed tags => {
+                    TasksBridge.form.tags = self.tags;
+                    TasksBridge.form-changed();
+                }
+                init => {
+                    self.tags = TasksBridge.form.tags;
+                }
+                submitted => {
+                    TasksBridge.save-form();
+                }
+            }
+        }
+
+        Field {
+            label: "Notes";
+            FormInput {
+                value: TasksBridge.form.notes;
+                multiline: true;
+                min-lines-height: 96px;
+                edited(text) => {
+                    TasksBridge.form.notes = text;
+                    TasksBridge.form-changed();
+                }
+            }
+        }
+    }
+}
+
+// The New task and Edit pane.
+export component TaskFormPane inherits Rectangle {
+    background: Theme.bg;
+
+    VerticalLayout {
+        PaneHeader {
+            title: TasksBridge.form-is-new ? "New task" : "Edit task";
+            Centred {
+                FormButton {
+                    width: 80px;
+                    height: 28px;
+                    text: "Cancel";
+                    secondary: true;
+                    clicked => {
+                        TasksBridge.cancel-form();
+                    }
+                }
+            }
+            Centred {
+                FormButton {
+                    width: 80px;
+                    height: 28px;
+                    text: TasksBridge.form-is-new ? "Add" : "Save";
+                    enabled: !TasksBridge.form-saving;
+                    clicked => {
+                        TasksBridge.save-form();
+                    }
+                }
+            }
+        }
+
+        if TasksBridge.form-error != "": HorizontalLayout {
+            padding-left: Theme.gutter;
+            padding-right: Theme.gutter;
+            padding-top: 10px;
+            Text {
+                text: TasksBridge.form-error;
+                color: Theme.danger;
+                font-size: Theme.text-sm;
+                wrap: word-wrap;
+            }
+        }
+
+        for revision in [TasksBridge.form-revision]: FormBody {
+            vertical-stretch: 1;
+        }
+    }
+}

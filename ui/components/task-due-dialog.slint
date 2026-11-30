@@ -1,0 +1,53 @@
+import { Theme } from "../theme.slint";
+import { TasksBridge } from "../globals/tasks.slint";
+import { Modal } from "modal.slint";
+import { PartialDateField } from "date-fields.slint";
+import { FormButton } from "form-button.slint";
+
+// The day the ticked tasks are all given.
+export component TaskDueDialog inherits Modal {
+    property <string> day;
+
+    card-width: 360px;
+    dismiss => {
+        TasksBridge.close-due();
+    }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+        Text {
+            text: "Set due date";
+            color: Theme.text;
+            font-size: Theme.text-base;
+            font-weight: Theme.weight-semibold;
+        }
+        PartialDateField {
+            name: "Due date";
+            value: root.day;
+            edited(value) => {
+                root.day = value;
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 8px;
+            FormButton {
+                width: 96px;
+                text: "Cancel";
+                secondary: true;
+                clicked => {
+                    TasksBridge.close-due();
+                }
+            }
+            FormButton {
+                width: 110px;
+                text: "Set date";
+                enabled: root.day != "";
+                clicked => {
+                    TasksBridge.apply-due(root.day);
+                }
+            }
+        }
+    }
+}

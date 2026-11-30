@@ -344,3 +344,48 @@ export component DateRangeFields inherits VerticalLayout {
         }
     }
 }
+
+// A short boxed field, for a time of day or a small number.
+export component TimeField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    callback edited(string);
+    callback accepted();
+
+    width: 76px;
+    height: 32px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent-dim : Theme.line-light;
+    background: Theme.bg;
+    opacity: root.enabled ? 1 : 0.5;
+
+    if input.text == "": Text {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        text: root.placeholder;
+        color: Theme.faint;
+        font-size: Theme.text-sm;
+        vertical-alignment: center;
+    }
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        height: parent.height;
+        enabled: root.enabled;
+        color: Theme.text;
+        font-size: Theme.text-sm;
+        vertical-alignment: center;
+        single-line: true;
+        selection-background-color: Theme.accent-soft;
+        selection-foreground-color: Theme.text;
+        edited => {
+            root.edited(self.text);
+        }
+        accepted => {
+            root.accepted();
+        }
+    }
+}

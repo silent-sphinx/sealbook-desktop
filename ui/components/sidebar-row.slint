@@ -9,6 +9,8 @@ export component SidebarRow inherits Rectangle {
     in property <string> label;
     in property <int> count: -1;
     in property <bool> active;
+    // A count that wants attention, such as overdue tasks, or 0 for none.
+    in property <int> badge;
     // Marks a list that is left out of the screen's "all" view.
     in property <bool> hidden-from-all;
     callback clicked();
@@ -42,6 +44,21 @@ export component SidebarRow inherits Rectangle {
             source: @image-url("../../assets/icons/eye-off.svg");
             size: 14px;
             tint: Theme.faint;
+        }
+        if root.badge > 0: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: max(18px, badge-text.preferred-width + 10px);
+                height: 18px;
+                border-radius: 9px;
+                background: Theme.danger-soft;
+                badge-text := Text {
+                    text: root.badge;
+                    color: Theme.danger;
+                    font-size: Theme.text-2xs;
+                    font-weight: Theme.weight-semibold;
+                }
+            }
         }
         if root.count >= 0: Text {
             text: root.count;

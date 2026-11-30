@@ -23,7 +23,7 @@ pub struct BookmarksView {
 }
 
 /// A collection's tone as it reads on this theme's background.
-fn tone(hex: &str, dark: bool) -> slint::Color {
+pub(crate) fn tone(hex: &str, dark: bool) -> slint::Color {
     let plain = colour(hex);
     let adjusted = tone_on_surface(Rgb(plain.red(), plain.green(), plain.blue()), dark);
     slint::Color::from_rgb_u8(adjusted.0, adjusted.1, adjusted.2)

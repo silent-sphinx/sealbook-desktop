@@ -880,24 +880,9 @@ impl Controller {
             data.live_collections().into_iter().cloned().collect();
         let current = bookmark_collection_tone(&owned, &id).to_lowercase();
         drop(data);
-        let palette: Vec<ModelRc<AccentOption>> = books::PALETTE
-            .iter()
-            .map(|shade| {
-                ModelRc::new(VecModel::from(
-                    shade
-                        .iter()
-                        .map(|hex| AccentOption {
-                            key: (*hex).into(),
-                            label: "".into(),
-                            color: colour(hex),
-                        })
-                        .collect::<Vec<_>>(),
-                ))
-            })
-            .collect();
         self.bookmark_state.colouring = Some(id);
         self.with_bookmarks(|bridge| {
-            bridge.set_palette(list(palette));
+            bridge.set_palette(colour_palette());
             bridge.set_colour_current(current.into());
             bridge.set_colour_open(true);
         });
@@ -993,6 +978,27 @@ impl Controller {
         self.bookmark_state.notice.clear();
         self.refresh_bookmarks();
     }
+}
+
+/// The swatches a collection or a task list can be coloured from.
+pub(super) fn colour_palette() -> ModelRc<ModelRc<AccentOption>> {
+    list(
+        books::PALETTE
+            .iter()
+            .map(|shade| {
+                ModelRc::new(VecModel::from(
+                    shade
+                        .iter()
+                        .map(|hex| AccentOption {
+                            key: (*hex).into(),
+                            label: "".into(),
+                            color: colour(hex),
+                        })
+                        .collect::<Vec<_>>(),
+                ))
+            })
+            .collect(),
+    )
 }
 
 /// The tag field and menu helpers, which only work on what they are given.

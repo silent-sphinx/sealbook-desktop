@@ -91,6 +91,11 @@ export component FormInput inherits Rectangle {
     in property <bool> multiline;
     in property <length> min-lines-height: 72px;
     callback edited(string);
+    callback accepted();
+
+    public function focus-input() {
+        input.focus();
+    }
 
     property <int> reset: ContactsBridge.edit-reset;
     property <length> text-x: root.pill != "" ? pill-box.width + 12px : 10px;
@@ -167,6 +172,9 @@ export component FormInput inherits Rectangle {
         selection-foreground-color: Theme.text;
         edited => {
             root.edited(self.text);
+        }
+        accepted => {
+            root.accepted();
         }
     }
 }

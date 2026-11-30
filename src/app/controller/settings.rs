@@ -4,20 +4,23 @@
 use std::collections::HashSet;
 use std::future::Future;
 use std::rc::Rc;
+use std::time::Duration;
 
 use sealbook_core::{
     account_export_filename, account_export_parse, account_export_write, bookmark_export,
     bookmark_export_html, bookmark_import, bookmark_import_plan, default_address_book_id,
-    device_entries, device_label_rename, notes_import, notes_write_json, notes_write_markdown,
-    settings_parse, settings_with_feature, stale_device_labels, CoreAccountImport,
-    CoreAccountSettings, CoreBookmarkImportOptions, CoreDeviceEntry, CoreDeviceLabelObject,
-    CoreNoteDraft, CoreNoteFileEntry, CorePayloadKind, DEVICE_LABEL_CONTENT_TYPE,
+    default_task_list_id, device_entries, device_label_rename, notes_import, notes_write_json,
+    notes_write_markdown, settings_parse, settings_with_feature, stale_device_labels,
+    CoreAccountImport, CoreAccountSettings, CoreBookmarkImportOptions, CoreDeviceEntry,
+    CoreDeviceLabelObject, CoreNoteDraft, CoreNoteFileEntry, CorePayloadKind, CoreTaskImport,
+    CoreTaskListDraft, DEVICE_LABEL_CONTENT_TYPE,
 };
 use sealbook_vault::edits::new_id;
 use sealbook_vault::{store, trash, DeviceRoster, KeyChange, KeyChanged, VaultError, VaultModel};
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use uuid::Uuid;
 
+use super::tasks::{read_import, MAX_IMPORT_BYTES};
 use super::{sign_out, toast, with_controller, Controller, Shared, Source, CURRENT};
 use crate::auth::{flows, touch_id};
 use crate::settings::model;
@@ -45,6 +48,12 @@ pub(super) struct SettingsState {
     /// `None` is every book.
     export_book: Option<String>,
     book_ids: Vec<String>,
+    /// `None` is every list.
+    task_export: Option<String>,
+    task_list_ids: Vec<String>,
+    task_import: Option<(String, CoreTaskImport)>,
+    /// `None` makes a new list.
+    task_target: Option<String>,
     /// The demo account's switches, which have no vault to live in.
     demo_features: Option<CoreAccountSettings>,
 }
@@ -185,6 +194,10 @@ impl Controller {
         match page {
             SettingsPage::Devices | SettingsPage::Signout => self.load_devices(),
             SettingsPage::Contacts => self.show_settings_books(),
+            SettingsPage::Tasks => {
+                self.cancel_task_import();
+                self.show_settings_task_lists();
+            }
             SettingsPage::Data => self.cancel_account_import(),
             SettingsPage::Lock => self.show_touch_id(),
             _ => {}
@@ -285,6 +298,8 @@ impl Controller {
             bridge.set_devices_loading(false);
             bridge.set_only_device(false);
             bridge.set_import_picked(false);
+            bridge.set_task_import_picked(false);
+            bridge.set_task_import_preview(ModelRc::default());
         });
     }
 
@@ -1235,13 +1250,196 @@ impl Controller {
     }
 
     fn export_tasks_from_settings(&mut self, password: String) {
-        self.export_with_password(SettingsPage::Tasks, password, |c| {
-            let (text, written) = c.export_document().ok_or(DEMO)?;
+        let list = self.settings.task_export.clone();
+        self.export_with_password(SettingsPage::Tasks, password, move |c| {
+            let (text, written) = c.export_document(list.as_deref()).ok_or(DEMO)?;
+            if written == 0 {
+                return Err("No tasks to export in the selected list.".into());
+            }
             Ok(Document {
                 name: format!("sealbook-tasks-{}.json", today()),
                 text,
                 done: format!("Exported {}", model::count(written, "task")),
             })
+        });
+    }
+
+    pub(super) fn show_settings_task_lists(&mut self) {
+        let lists = self.task_list_options();
+        let known = |id: &String| lists.iter().any(|(list, _, _)| list == id);
+        self.settings.task_export = self.settings.task_export.take().filter(known);
+        self.settings.task_target = self.settings.task_target.take().filter(|id| known(id));
+        let total: usize = lists.iter().map(|(_, _, count)| count).sum();
+        let all = format!("All tasks ({total})");
+        let labels: Vec<String> = lists
+            .iter()
+            .map(|(_, name, count)| format!("{name} ({count})"))
+            .collect();
+        let export_label = self
+            .settings
+            .task_export
+            .as_ref()
+            .and_then(|id| lists.iter().position(|(list, _, _)| list == id))
+            .map_or_else(|| all.clone(), |at| labels[at].trim_start().to_string());
+        let new_list = "New list\u{2026}".to_string();
+        let target_label = self
+            .settings
+            .task_target
+            .as_ref()
+            .and_then(|id| lists.iter().find(|(list, _, _)| list == id))
+            .map_or_else(|| new_list.clone(), |(_, name, _)| name.trim_start().into());
+        let making = self.settings.task_target.is_none();
+        let names: Vec<String> = lists.iter().map(|(_, name, _)| name.clone()).collect();
+        self.settings.task_list_ids = lists.into_iter().map(|(id, _, _)| id).collect();
+        self.with_settings(|bridge| {
+            bridge.set_task_export_lists(strings_to_menu(std::iter::once(all).chain(labels)));
+            bridge.set_task_export_label(export_label.into());
+            bridge.set_task_import_lists(strings_to_menu(
+                names.into_iter().chain(std::iter::once(new_list)),
+            ));
+            bridge.set_task_import_label(target_label.into());
+            bridge.set_task_import_new(making);
+        });
+    }
+
+    /// Index 0 is every list.
+    fn choose_task_export(&mut self, index: i32) {
+        self.settings.task_export = usize::try_from(index)
+            .ok()
+            .and_then(|i| i.checked_sub(1))
+            .and_then(|i| self.settings.task_list_ids.get(i).cloned());
+        self.show_settings_task_lists();
+    }
+
+    /// The index past the last list is a new one.
+    fn choose_task_import(&mut self, index: i32) {
+        self.settings.task_target = usize::try_from(index)
+            .ok()
+            .and_then(|i| self.settings.task_list_ids.get(i).cloned());
+        self.show_settings_task_lists();
+    }
+
+    fn pick_task_file(&mut self) {
+        let _ = slint::spawn_local(async move {
+            let Some(file) = rfd::AsyncFileDialog::new()
+                .set_title("Import tasks")
+                .add_filter("JSON", &["json"])
+                .pick_file()
+                .await
+            else {
+                return;
+            };
+            let name = file.file_name();
+            // Checked before reading, so a huge file is never held in memory.
+            let too_large = std::fs::metadata(file.path())
+                .is_ok_and(|meta| meta.len() > MAX_IMPORT_BYTES as u64);
+            if too_large {
+                with_controller(|c| {
+                    c.settings_notice(
+                        SettingsPage::Tasks,
+                        NoticeTone::Error,
+                        "Import files must be 32 MB or smaller.",
+                    )
+                });
+                return;
+            }
+            let bytes = file.read().await;
+            with_controller(|c| c.review_task_import(&name, &bytes));
+        });
+    }
+
+    /// Shows what a picked file holds before anything is written.
+    fn review_task_import(&mut self, name: &str, bytes: &[u8]) {
+        let import = match read_import(name, bytes) {
+            Ok(import) => import,
+            Err(message) => {
+                return self.settings_notice(SettingsPage::Tasks, NoticeTone::Error, &message)
+            }
+        };
+        let mut summary = format!("{} in {name}.", model::count(import.tasks.len(), "task"));
+        if import.skipped > 0 {
+            summary.push_str(&format!(" {} without a title skipped.", import.skipped));
+        }
+        let mut preview: Vec<SharedString> = import
+            .tasks
+            .iter()
+            .take(3)
+            .map(|task| task.draft.title.as_str().into())
+            .collect();
+        if import.tasks.len() > preview.len() {
+            preview.push(format!("and {} more", import.tasks.len() - preview.len()).into());
+        }
+        self.settings.task_import = Some((name.to_string(), import));
+        self.settings.task_target = Some(default_task_list_id());
+        self.show_settings_task_lists();
+        self.with_settings(|bridge| {
+            bridge.set_notice_text("".into());
+            bridge.set_task_import_summary(summary.into());
+            bridge.set_task_import_preview(ModelRc::new(VecModel::from(preview)));
+            bridge.set_task_import_picked(true);
+        });
+    }
+
+    fn cancel_task_import(&mut self) {
+        self.settings.task_import = None;
+        self.with_settings(|bridge| {
+            bridge.set_task_import_picked(false);
+            bridge.set_task_import_preview(ModelRc::default());
+        });
+    }
+
+    fn run_task_import(&mut self, new_name: &str) {
+        let page = SettingsPage::Tasks;
+        if self.settings_busy() {
+            return;
+        }
+        let (list, new_list, list_name) = match &self.settings.task_target {
+            Some(id) => {
+                let name = self
+                    .task_list_options()
+                    .into_iter()
+                    .find(|(list, _, _)| list == id)
+                    .map(|(_, name, _)| name.trim_start().to_string())
+                    .unwrap_or_default();
+                (id.clone(), None, name)
+            }
+            None => {
+                let name = new_name.trim().to_string();
+                if name.is_empty() {
+                    return;
+                }
+                let draft = CoreTaskListDraft {
+                    name: name.clone(),
+                    ..Default::default()
+                };
+                (new_id(), Some(draft), name)
+            }
+        };
+        let Some((_, import)) = self.settings.task_import.clone() else {
+            return;
+        };
+        let mut done = format!(
+            "Imported {} into \u{201c}{list_name}\u{201d}.",
+            model::count(import.tasks.len(), "task")
+        );
+        if import.skipped > 0 {
+            done.push_str(&format!(" {} without a title skipped.", import.skipped));
+        }
+        self.set_settings_busy(true);
+        self.import_tasks(import, list, new_list, move |error| {
+            // A write can report from inside the call that made it.
+            slint::Timer::single_shot(Duration::ZERO, move || {
+                with_controller(|c| {
+                    let result = match error {
+                        Some(error) => Err(format!("Could not import the tasks: {error}")),
+                        None => {
+                            c.cancel_task_import();
+                            Ok(done)
+                        }
+                    };
+                    c.settings_finished(page, result);
+                });
+            });
         });
     }
 }
@@ -1285,6 +1483,24 @@ pub fn drive_note_export(json: bool) -> Result<String, String> {
 #[cfg(debug_assertions)]
 pub fn drive_note_import(name: &str, text: &str) {
     with_controller(|controller| controller.import_notes(name, text));
+}
+
+/// For the debug driver, which has no file picker or save panel to press.
+#[cfg(debug_assertions)]
+pub fn drive_task_export() -> String {
+    let mut text = String::new();
+    with_controller(|controller| {
+        text = controller
+            .export_document(None)
+            .map(|document| document.0)
+            .unwrap_or_default();
+    });
+    text
+}
+
+#[cfg(debug_assertions)]
+pub fn drive_task_file(name: &str, bytes: &[u8]) {
+    with_controller(|controller| controller.review_task_import(name, bytes));
 }
 
 /// For the debug driver, which has no file picker to press.
@@ -1359,4 +1575,11 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         .export_bookmarks(password.into(), html));
     on!(on_export_tasks, |c, password| c
         .export_tasks_from_settings(password.into()));
+    on!(on_choose_task_export, |c, index| c
+        .choose_task_export(index));
+    on!(on_pick_task_file, |c| c.pick_task_file());
+    on!(on_choose_task_import, |c, index| c
+        .choose_task_import(index));
+    on!(on_run_task_import, |c, name| c.run_task_import(&name));
+    on!(on_cancel_task_import, |c| c.cancel_task_import());
 }

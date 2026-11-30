@@ -1,456 +1,369 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { TasksBridge } from "../globals/tasks.slint";
-import { TaskRow, TaskListItem } from "../models.slint";
-import { NameInput } from "../components/bookmark-sidebar.slint";
-import { SidebarRow } from "../components/sidebar-row.slint";
-import { SectionLabel } from "../components/section-label.slint";
-import { IconButton } from "../components/icon-button.slint";
-import { Checkbox } from "../components/checkbox.slint";
+import { TaskSidebar } from "../components/task-sidebar.slint";
+import { TaskListRow } from "../components/task-row.slint";
+import { TaskDetail } from "../components/task-detail.slint";
+import { TaskFormPane } from "../components/task-form.slint";
+import { TaskTopZone } from "../components/task-drag.slint";
+import { BulkBar } from "../components/bulk-bar.slint";
+import { ChoiceMenu } from "../components/choice-menu.slint";
 import { EmptyState } from "../components/empty-state.slint";
 import { PaneHeader } from "../components/pane-header.slint";
-import { HDivider, VDivider } from "../components/divider.slint";
-import { Centred } from "../components/centred.slint";
-import { FormButton } from "../components/form-button.slint";
-import { QuickAdd } from "../components/quick-add.slint";
 import { PrimaryButton } from "../components/primary-button.slint";
+import { FormButton } from "../components/form-button.slint";
+import { IconButton } from "../components/icon-button.slint";
 import { SearchField } from "../components/search-field.slint";
 import { TrashPane } from "../components/trash-pane.slint";
-import { TaskDetail } from "../components/task-detail.slint";
+import { Splitter } from "../components/splitter.slint";
+import { HDivider } from "../components/divider.slint";
+import { Centred } from "../components/centred.slint";
 
-component TaskListRow inherits Rectangle {
-    in property <TaskRow> task;
-    in property <bool> show-list;
-    in property <bool> selected;
-    callback opened();
-    callback toggled();
-    callback trash();
+component Strip inherits Rectangle {
+    in property <string> text;
+    in property <string> action;
+    callback acted();
 
-    height: 44px;
-    background: root.task.header ? transparent : root.selected ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
-
-    touch := TouchArea {
-        enabled: !root.task.header;
-        mouse-cursor: root.task.header ? MouseCursor.default : MouseCursor.pointer;
-        clicked => {
-            root.opened();
-        }
-    }
-
-    if root.task.header: Text {
-        x: Theme.gutter;
-        width: parent.width - Theme.gutter * 2;
-        y: parent.height - 24px;
-        text: root.task.title.to-uppercase();
-        color: root.task.overdue ? Theme.danger : Theme.mute;
-        font-size: Theme.text-2xs;
-        font-weight: Theme.weight-semibold;
-        letter-spacing: 0.6px;
-    }
-
-    if !root.task.header: HorizontalLayout {
-        padding-left: Theme.gutter + root.task.depth * 24px;
-        padding-right: 12px;
+    height: 40px;
+    background: Theme.accent-faint;
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
         spacing: 12px;
-
-        Centred {
-            Checkbox {
-                checked: root.task.done;
-                toggled => {
-                    root.toggled();
-                }
-            }
-        }
         Text {
-            text: root.task.title;
+            text: root.text;
             horizontal-stretch: 1;
-            color: root.task.done ? Theme.mute : Theme.text;
+            color: Theme.text;
             font-size: Theme.text-sm;
             vertical-alignment: center;
             overflow: elide;
         }
-        if root.show-list && root.task.list-name != "": Text {
-            text: root.task.list-name;
-            color: Theme.faint;
-            font-size: Theme.text-xs;
+        Text {
+            text: root.action;
+            color: action-touch.has-hover ? Theme.text : Theme.accent;
+            font-size: Theme.text-sm;
+            font-weight: Theme.weight-medium;
             vertical-alignment: center;
-            overflow: elide;
-            max-width: 140px;
-        }
-        if root.task.due != "": Text {
-            text: root.task.due;
-            color: root.task.overdue ? Theme.danger : Theme.mute;
-            font-size: Theme.text-xs;
-            vertical-alignment: center;
-        }
-        Centred {
-            IconButton {
-                icon: @image-url("../../assets/icons/trash.svg");
-                opacity: touch.has-hover || self.hovered ? 1 : 0;
+            action-touch := TouchArea {
+                mouse-cursor: pointer;
                 clicked => {
-                    root.trash();
+                    root.acted();
                 }
             }
         }
     }
-
-    if !root.task.header: HDivider {
+    HDivider {
         y: parent.height - 1px;
     }
 }
 
-// A list in the sidebar, with its right-click menu and the fields that name it or a new sublist in place.
-component SidebarListRow inherits VerticalLayout {
-    in property <TaskListItem> list;
-    in property <image> icon;
-
-    property <length> indent: root.list.depth * 16px;
-
-    spacing: 2px;
-
-    if TasksBridge.renaming-id == root.list.id: HorizontalLayout {
-        padding-left: root.indent;
-        NameInput {
-            initial: root.list.name;
-            placeholder: "List name";
-            commit(name) => {
-                TasksBridge.commit-list-name(root.list.id, name);
-            }
-            cancel => {
-                TasksBridge.cancel-naming();
-            }
-        }
-    }
-
-    if TasksBridge.renaming-id != root.list.id: HorizontalLayout {
-        padding-left: root.indent;
-        SidebarRow {
-            icon: root.icon;
-            label: root.list.name;
-            count: root.list.open-count;
-            hidden-from-all: root.list.hidden-from-all;
-            active: TasksBridge.view-key == root.list.id;
-            clicked => {
-                TasksBridge.select-view(root.list.id);
-            }
-            menu-items => {
-                return TasksBridge.list-menu(root.list.id);
-            }
-            menu-chosen(index) => {
-                TasksBridge.list-menu-chosen(root.list.id, index);
-            }
-        }
-    }
-
-    if TasksBridge.adding-under == root.list.id: HorizontalLayout {
-        padding-left: root.indent + 16px;
-        NameInput {
-            placeholder: "Sublist name";
-            commit(name) => {
-                TasksBridge.commit-sublist(name);
-            }
-            cancel => {
-                TasksBridge.cancel-naming();
-            }
-        }
-    }
-}
-
 export component TasksScreen inherits Rectangle {
-    property <bool> adding-list;
-    property <bool> renaming;
-    property <bool> adding-task;
+    in property <bool> sidebar-open: true;
+    in property <bool> archived-expanded: true;
+    // The width of the task list; the pane takes the rest.
+    in-out property <length> list-width: 480px;
+    callback toggle-sidebar();
+    callback toggle-archived();
+
     property <bool> in-trash: TasksBridge.view-key == "trash";
-    property <bool> can-add: TasksBridge.view-key != "completed" && !root.in-trash && !TasksBridge.list-archived;
-    // The detail pane leaves the header too little room for every button.
-    property <bool> crowded: TasksBridge.selected-id != "" && self.width < 1200px;
+    property <bool> can-add: !root.in-trash && !TasksBridge.list-archived;
+    property <bool> filtered: TasksBridge.query != "" || TasksBridge.tag != "";
+    // The agenda is grouped by date, so a drag has nowhere to go in it.
+    property <bool> can-drag: !TasksBridge.list-archived && (TasksBridge.view-key != "upnext" || root.filtered);
+    property <length> max-list-width: max(Theme.list-min-width, root.width - (root.sidebar-open ? Theme.sidebar-width : 0px) - 7px - Theme.detail-min-width);
+    property <length> shown-list-width: clamp(root.list-width, Theme.list-min-width, root.max-list-width);
+    // The header has too little room for button labels.
+    property <bool> crowded: root.shown-list-width < 600px;
+
+    property <int> reveal: TasksBridge.reveal-request;
+    property <int> list-move: TasksBridge.list-move-request;
+
+    changed reveal => {
+        reveal-timer.running = true;
+    }
+    changed list-move => {
+        list-move-menu.open();
+    }
+    init => {
+        if TasksBridge.reveal-request > 0 {
+            reveal-timer.running = true;
+        }
+    }
+
+    // A beat after the rows change, so the list knows its height.
+    reveal-timer := Timer {
+        interval: 40ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            main.scroll-to(TasksBridge.reveal-offset);
+        }
+    }
 
     background: Theme.bg;
 
-    HorizontalLayout {
-        Rectangle {
-            width: Theme.sidebar-width;
-            background: Theme.panel-tint;
-
-            VerticalLayout {
-                Rectangle {
-                    height: Theme.bar-height;
-                    background: Theme.bg.with-alpha(0.7);
-                    Text {
-                        x: 16px;
-                        text: "Tasks";
-                        color: Theme.text;
-                        font-size: Theme.text-base;
-                        font-weight: Theme.weight-semibold;
-                        vertical-alignment: center;
-                    }
-                    HDivider {
-                        y: parent.height - 1px;
-                    }
-                }
-
-                VerticalLayout {
-                    padding: 8px;
-                    spacing: 2px;
-                    vertical-stretch: 1;
-                    alignment: start;
-
-                    SidebarRow {
-                        icon: @image-url("../../assets/icons/calendar.svg");
-                        label: "Up next";
-                        active: TasksBridge.view-key == "upnext";
-                        clicked => {
-                            TasksBridge.select-view("upnext");
-                        }
-                    }
-                    SidebarRow {
-                        icon: @image-url("../../assets/icons/tasks.svg");
-                        label: "All tasks";
-                        count: TasksBridge.open-count;
-                        active: TasksBridge.view-key == "open";
-                        clicked => {
-                            TasksBridge.select-view("open");
-                        }
-                    }
-                    SidebarRow {
-                        icon: @image-url("../../assets/icons/check.svg");
-                        label: "Completed";
-                        count: TasksBridge.completed-count;
-                        active: TasksBridge.view-key == "completed";
-                        clicked => {
-                            TasksBridge.select-view("completed");
-                        }
-                    }
-
-                    Rectangle {
-                        height: 21px;
-                        HDivider {
-                            x: 8px;
-                            width: parent.width - 16px;
-                        }
-                    }
-
-                    HorizontalLayout {
-                        padding-left: 8px;
-                        height: 28px;
-                        SectionLabel {
-                            text: "LISTS";
-                            horizontal-stretch: 1;
-                        }
-                        Centred {
-                            IconButton {
-                                icon: @image-url("../../assets/icons/plus.svg");
-                                size: 24px;
-                                clicked => {
-                                    root.adding-list = !root.adding-list;
-                                }
-                            }
-                        }
-                    }
-
-                    if root.adding-list: QuickAdd {
-                        placeholder: "List name";
-                        accepted(name) => {
-                            TasksBridge.add-list(name);
-                            root.adding-list = false;
-                        }
-                    }
-
-                    for list in TasksBridge.lists: SidebarListRow {
-                        list: list;
-                        icon: @image-url("../../assets/icons/page.svg");
-                    }
-
-                    if TasksBridge.archived-lists.length > 0: Rectangle {
-                        height: 28px;
-                        SectionLabel {
-                            text: "ARCHIVED";
-                            x: 8px;
-                        }
-                    }
-                    for list in TasksBridge.archived-lists: SidebarListRow {
-                        list: list;
-                        icon: @image-url("../../assets/icons/archive.svg");
-                    }
-                }
-
-                HDivider { }
-
-                VerticalLayout {
-                    padding: 8px;
-
-                    SidebarRow {
-                        icon: @image-url("../../assets/icons/trash.svg");
-                        label: "Trash";
-                        count: TasksBridge.trash-count;
-                        active: root.in-trash;
-                        clicked => {
-                            TasksBridge.select-view(root.in-trash ? "open" : "trash");
-                        }
-                    }
-                }
+    // Holds the keyboard once a row is pressed, so Escape and select-all act on the list.
+    keys := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Escape && TasksBridge.selected-count > 0 {
+                TasksBridge.clear-selection();
+                return accept;
             }
-
-            VDivider {
-                x: parent.width - 1px;
-                height: parent.height;
+            if event.text == "a" && event.modifiers.control && !root.in-trash {
+                TasksBridge.select-all();
+                return accept;
             }
+            return reject;
         }
 
-        VerticalLayout {
-            horizontal-stretch: 1;
-
-            PaneHeader {
-                title: root.renaming ? "" : TasksBridge.title;
-                count: root.renaming ? -1 : TasksBridge.shown-count;
-
-                if root.renaming: QuickAdd {
-                    horizontal-stretch: 1;
-                    placeholder: "List name";
-                    initial: TasksBridge.list-name;
-                    keep: true;
-                    accepted(name) => {
-                        TasksBridge.rename-list(name);
-                        root.renaming = false;
-                    }
+        HorizontalLayout {
+            // Placed by hand so the panes never size the screen, whose width they read.
+            x: 0;
+            y: 0;
+            width: parent.width;
+            height: parent.height;
+            if root.sidebar-open: TaskSidebar {
+                archived-expanded: root.archived-expanded;
+                toggle-archived => {
+                    root.toggle-archived();
                 }
-                if !root.renaming && root.can-add: Centred {
-                    PrimaryButton {
-                        text: "New task";
-                        icon: @image-url("../../assets/icons/plus.svg");
-                        compact: root.crowded;
-                        clicked => {
-                            root.adding-task = !root.adding-task;
-                        }
-                    }
-                }
-                if !root.renaming && !root.in-trash: Centred {
-                    SearchField {
-                        placeholder: "Search tasks";
-                        text <=> TasksBridge.query;
-                        edited(text) => {
-                            TasksBridge.set-search(text);
-                        }
-                    }
-                }
-                if root.in-trash && TasksBridge.trash.length > 0: Centred {
-                    FormButton {
-                        width: 120px;
-                        height: 28px;
-                        text: "Empty trash";
-                        secondary: true;
-                        clicked => {
-                            TasksBridge.ask-empty-trash();
-                        }
-                    }
-                }
-                if !root.renaming && !root.in-trash && !root.crowded: Centred {
-                    FormButton {
-                        width: 70px;
-                        height: 28px;
-                        secondary: true;
-                        text: "Import";
-                        clicked => {
-                            TasksBridge.import-tasks();
-                        }
-                    }
-                }
-                if !root.renaming && !root.in-trash && !root.crowded: Centred {
-                    FormButton {
-                        width: 70px;
-                        height: 28px;
-                        secondary: true;
-                        text: "Export";
-                        clicked => {
-                            TasksBridge.export-tasks();
-                        }
-                    }
-                }
-                if TasksBridge.list-editable && !root.renaming: HorizontalLayout {
-                    spacing: 2px;
-                    Centred {
-                        IconButton {
-                            icon: @image-url("../../assets/icons/pencil.svg");
-                            clicked => {
-                                root.renaming = true;
-                            }
-                        }
-                    }
-                    Centred {
-                        IconButton {
-                            icon: @image-url("../../assets/icons/archive.svg");
-                            clicked => {
-                                TasksBridge.archive-list();
-                            }
-                        }
-                    }
-                    Centred {
-                        IconButton {
-                            icon: @image-url("../../assets/icons/trash.svg");
-                            clicked => {
-                                TasksBridge.trash-list();
-                            }
-                        }
-                    }
+                toggle-sidebar => {
+                    root.toggle-sidebar();
                 }
             }
 
-            if root.adding-task && root.can-add: Rectangle {
-                height: 60px;
-                VerticalLayout {
-                    padding: Theme.gutter;
-                    padding-top: 12px;
-                    padding-bottom: 12px;
-                    QuickAdd {
-                        init => {
-                            self.focus-input();
+            main := VerticalLayout {
+                width: root.in-trash ? root.width - (root.sidebar-open ? Theme.sidebar-width : 0px) : root.shown-list-width;
+                horizontal-stretch: 0;
+
+                public function scroll-to(offset: length) {
+                    list-area.scroll-to(offset);
+                }
+
+                PaneHeader {
+                    title: TasksBridge.title;
+                    count: TasksBridge.shown-count;
+                    show-sidebar-toggle: !root.sidebar-open;
+                    toggle-sidebar => {
+                        root.toggle-sidebar();
+                    }
+
+                    if root.can-add && TasksBridge.selected-count == 0: Centred {
+                        PrimaryButton {
+                            text: "New task";
+                            icon: @image-url("../../assets/icons/plus.svg");
+                            compact: root.crowded;
+                            clicked => {
+                                TasksBridge.new-task();
+                            }
                         }
-                        placeholder: "Add a task and press Enter";
-                        accepted(title) => {
-                            TasksBridge.add-task(title);
+                    }
+                    if !root.in-trash && TasksBridge.selected-count == 0 && TasksBridge.listed-count > 0: Centred {
+                        IconButton {
+                            icon: @image-url("../../assets/icons/check.svg");
+                            accessible-role: button;
+                            accessible-label: "Select all";
+                            clicked => {
+                                keys.focus();
+                                TasksBridge.select-all();
+                            }
+                        }
+                    }
+                    if !root.in-trash && TasksBridge.tag-choices.length > 0: Centred {
+                        IconButton {
+                            icon: @image-url("../../assets/icons/tag.svg");
+                            tint: TasksBridge.tag == "" ? Theme.mute : Theme.accent;
+                            accessible-role: button;
+                            accessible-label: TasksBridge.tag == "" ? "Filter by tag" : "Tag: " + TasksBridge.tag;
+                            clicked => {
+                                tag-menu.open();
+                            }
+                        }
+                        tag-menu := ChoiceMenu {
+                            width: 0px;
+                            height: 0px;
+                            align-right: true;
+                            always-search: true;
+                            heading: "Find a tag";
+                            items: TasksBridge.tag-choices;
+                            clear-label: TasksBridge.tag == "" ? "" : "Clear";
+                            chosen(key) => {
+                                TasksBridge.pick-tag(key);
+                            }
+                            cleared => {
+                                TasksBridge.pick-tag("");
+                            }
+                        }
+                    }
+                    if !root.in-trash: Centred {
+                        SearchField {
+                            placeholder: "Search tasks";
+                            text <=> TasksBridge.query;
+                            edited(text) => {
+                                TasksBridge.set-search(text);
+                            }
+                        }
+                    }
+                    if root.in-trash && TasksBridge.trash.length > 0: Centred {
+                        FormButton {
+                            width: 120px;
+                            height: 28px;
+                            text: "Empty trash";
+                            secondary: true;
+                            clicked => {
+                                TasksBridge.ask-empty-trash();
+                            }
                         }
                     }
                 }
-            }
 
-            if TasksBridge.rows.length > 0: ListView {
-                vertical-stretch: 1;
-                for task in TasksBridge.rows: TaskListRow {
-                    task: task;
-                    show-list: TasksBridge.view-key == "open" || TasksBridge.view-key == "completed";
-                    selected: task.id == TasksBridge.selected-id;
-                    opened => {
-                        TasksBridge.select-task(task.id);
+                if TasksBridge.selected-count > 0 && !root.in-trash: BulkBar {
+                    count: TasksBridge.selected-count;
+                    total: TasksBridge.listed-count;
+                    can-move: !TasksBridge.list-archived;
+                    move-heading: "Move to";
+                    move-choices: TasksBridge.move-choices;
+                    create-label: "New list";
+                    dated: true;
+                    narrow: root.shown-list-width < 640px;
+                    more-items: TasksBridge.bulk-more;
+                    clear => {
+                        TasksBridge.clear-selection();
                     }
-                    toggled => {
-                        TasksBridge.toggle(task.id);
+                    toggle-all => {
+                        TasksBridge.select-all();
+                    }
+                    move-to(id) => {
+                        TasksBridge.bulk-move(id);
+                    }
+                    move-new(name) => {
+                        TasksBridge.bulk-move-new(name);
+                    }
+                    pick-date => {
+                        TasksBridge.ask-due();
+                    }
+                    more-chosen(index) => {
+                        TasksBridge.bulk-more-chosen(index);
                     }
                     trash => {
-                        TasksBridge.trash-task(task.id);
+                        TasksBridge.bulk-trash();
+                    }
+                }
+
+                if TasksBridge.tag != "" && !root.in-trash: Strip {
+                    text: "Tag: " + TasksBridge.tag;
+                    action: "Clear";
+                    acted => {
+                        TasksBridge.pick-tag("");
+                    }
+                }
+                if TasksBridge.list-archived: Strip {
+                    text: "This list is archived.";
+                    action: "Restore";
+                    acted => {
+                        TasksBridge.list-menu-chosen(TasksBridge.view-key, 0);
+                    }
+                }
+
+                if TasksBridge.drag-id != "" && !TasksBridge.drag-is-list: HorizontalLayout {
+                    padding: 6px;
+                    TaskTopZone { }
+                }
+
+                list-area := Rectangle {
+                    vertical-stretch: 1;
+
+                    public function scroll-to(offset: length) {
+                        if TasksBridge.rows.length > 0 {
+                            list-view.content-y = clamp(list-area.height / 2 - offset, min(0px, list-area.height - list-view.content-height), 0px);
+                        }
+                    }
+
+                    list-view := ListView {
+                        visible: !root.in-trash && TasksBridge.rows.length > 0;
+                        for task in TasksBridge.rows: TaskListRow {
+                            task: task;
+                            draggable: root.can-drag;
+                            pressed-row => {
+                                keys.focus();
+                            }
+                        }
+                    }
+
+                    if root.in-trash: TrashPane {
+                        rows: TasksBridge.trash;
+                        restore(id) => {
+                            TasksBridge.restore(id);
+                        }
+                        purge(id) => {
+                            TasksBridge.ask-purge(id);
+                        }
+                    }
+
+                    if TasksBridge.rows.length == 0 && !root.in-trash: EmptyState {
+                        icon: @image-url("../../assets/icons/tasks.svg");
+                        title: TasksBridge.empty-title;
+                        detail: TasksBridge.empty-detail;
                     }
                 }
             }
 
-            if root.in-trash: TrashPane {
-                vertical-stretch: 1;
-                rows: TasksBridge.trash;
-                restore(id) => {
-                    TasksBridge.restore(id);
-                }
-                purge(id) => {
-                    TasksBridge.ask-purge(id);
+            if !root.in-trash: Splitter {
+                position: root.shown-list-width;
+                min-position: Theme.list-min-width;
+                max-position: root.max-list-width;
+                changed position => {
+                    root.list-width = self.position;
                 }
             }
 
-            if TasksBridge.rows.length == 0 && !root.in-trash: EmptyState {
-                vertical-stretch: 1;
-                icon: @image-url("../../assets/icons/tasks.svg");
-                title: TasksBridge.empty-text;
+            if !root.in-trash: Rectangle {
+                horizontal-stretch: 1;
+                min-width: Theme.detail-min-width;
+
+                if TasksBridge.pane == 0: Text {
+                    text: "Select a task to see its details.";
+                    color: Theme.faint;
+                    font-size: Theme.text-sm;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                if TasksBridge.pane == 1: TaskDetail { }
+                if TasksBridge.pane == 2: TaskFormPane { }
             }
         }
 
-        if TasksBridge.selected-id != "": TaskDetail {
-            width: 380px;
+        list-move-menu := ChoiceMenu {
+            x: root.sidebar-open ? 24px : 0px;
+            y: 96px;
+            width: 0px;
+            height: 0px;
+            heading: "Move list to";
+            items: TasksBridge.list-move-choices;
+            chosen(key) => {
+                TasksBridge.move-list(key);
+            }
+        }
+
+        if TasksBridge.drag-id != "": Rectangle {
+            x: TasksBridge.drag-x - root.absolute-position.x + 12px;
+            y: TasksBridge.drag-y - root.absolute-position.y + 12px;
+            width: min(ghost.preferred-width + 24px, 260px);
+            height: 30px;
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.accent-line;
+            background: Theme.elevated;
+            ghost := Text {
+                x: 12px;
+                width: parent.width - 24px;
+                height: 100%;
+                text: TasksBridge.drag-label;
+                color: Theme.text;
+                font-size: Theme.text-xs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
         }
     }
 }

@@ -1,14 +1,15 @@
 import { Theme } from "../theme.slint";
-import { BookmarksBridge } from "../globals/bookmarks.slint";
+import { AccentOption } from "../globals/shell.slint";
 import { Modal } from "modal.slint";
 import { SwatchGrid } from "swatch-grid.slint";
 
-// The swatches a top-level collection can be coloured from.
-export component BookmarkColourDialog inherits Modal {
+// The swatches a top-level collection or list can be coloured from.
+export component ColourDialog inherits Modal {
+    in property <[[AccentOption]]> palette;
+    in property <string> current;
+    callback picked(string);
+
     card-width: 400px;
-    dismiss => {
-        BookmarksBridge.close-colour();
-    }
 
     VerticalLayout {
         padding: 20px;
@@ -20,10 +21,10 @@ export component BookmarkColourDialog inherits Modal {
             font-weight: Theme.weight-semibold;
         }
         SwatchGrid {
-            palette: BookmarksBridge.palette;
-            chosen: BookmarksBridge.colour-current;
+            palette: root.palette;
+            chosen: root.current;
             picked(key) => {
-                BookmarksBridge.pick-colour(key);
+                root.picked(key);
             }
         }
     }

@@ -2,6 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { NotesBridge } from "../globals/notes.slint";
 import { NoteBlockView } from "note-body.slint";
+import { NoteBlockKind } from "../models.slint";
 import { NoteCommandMenu } from "note-command-menu.slint";
 import { TableToolbar } from "table-toolbar.slint";
 import { IconButton } from "icon-button.slint";
@@ -119,12 +120,12 @@ export component NotePage inherits Rectangle {
                     alignment: center;
                     VerticalLayout {
                         width: body.column + body.gutter;
-                        padding-top: 24px;
-                        spacing: 10px;
+                        padding-top: 28px;
                         alignment: start;
 
                         HorizontalLayout {
                             padding-left: body.gutter;
+                            padding-bottom: 16px;
                             title := TextInput {
                                 height: 34px;
                                 color: Theme.text;
@@ -157,8 +158,10 @@ export component NotePage inherits Rectangle {
                                 }
                             }
                         }
-                        for block in NotesBridge.note-blocks: NoteBlockView {
+                        for block[index] in NotesBridge.note-blocks: NoteBlockView {
                             block: block;
+                            first: index == 0;
+                            previous: index > 0 ? NotesBridge.note-blocks[index - 1].kind : NoteBlockKind.text;
                             body-width: body.column;
                         }
                         // A click below the note carries on writing it.

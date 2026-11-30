@@ -13,7 +13,6 @@ use super::{Controller, Shared, Source};
 use crate::bookmarks::model::BookmarkView;
 use crate::notes::model::NotesView;
 use crate::overview::model::{self, Features, Inputs};
-use crate::tasks::model::TaskView;
 use crate::{AppWindow, OverviewBridge, Route, ShellBridge};
 
 /// How often the clock is looked at, so the greeting, the overdue line and the
@@ -106,10 +105,9 @@ impl Controller {
         self.open_calendar_event(id);
     }
 
-    fn open_overview_task(&mut self, id: String) {
+    pub(super) fn open_overview_task(&mut self, id: String) {
         self.go_to(Route::Tasks);
-        self.task_view = TaskView::Open;
-        self.select_task(id);
+        self.focus_task(id);
     }
 
     fn open_overview_contact(&mut self, id: &str) {

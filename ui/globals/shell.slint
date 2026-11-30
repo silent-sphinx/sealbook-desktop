@@ -46,6 +46,9 @@ export global ShellBridge {
 
     callback sync-now();
     callback dismiss-toast();
+    // The button a toast offers, such as Undo, or "" for none.
+    in property <string> toast-action-label;
+    callback toast-action();
     callback reconnect(string);
     callback rotate();
     callback set-theme-index(int);

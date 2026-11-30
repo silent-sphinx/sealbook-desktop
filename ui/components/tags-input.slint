@@ -51,10 +51,25 @@ export component TagsInput inherits VerticalLayout {
     out property <string> typed <=> input.text;
     callback submitted();
 
-    property <[string]> suggestions: BookmarksBridge.suggest-tags(root.tags, input.text);
+    // Bookmarks' tags unless the screen using the field hands in its own.
+    pure callback suggest([string], string) -> [string];
+    suggest(tags, typed) => {
+        return BookmarksBridge.suggest-tags(tags, typed);
+    }
+
+    pure callback add([string], string) -> [string];
+    add(tags, typed) => {
+        return BookmarksBridge.add-tags(tags, typed);
+    }
+    pure callback remove([string], int) -> [string];
+    remove(tags, index) => {
+        return BookmarksBridge.remove-tag(tags, index);
+    }
+
+    property <[string]> suggestions: root.suggest(root.tags, input.text);
 
     function commit(text: string) {
-        root.tags = BookmarksBridge.add-tags(root.tags, text);
+        root.tags = root.add(root.tags, text);
         input.text = "";
     }
     public function reset() {
@@ -68,7 +83,7 @@ export component TagsInput inherits VerticalLayout {
         for tag[index] in root.tags: Chip {
             text: tag;
             removed => {
-                root.tags = BookmarksBridge.remove-tag(root.tags, index);
+                root.tags = root.remove(root.tags, index);
             }
         }
     }
@@ -100,7 +115,7 @@ export component TagsInput inherits VerticalLayout {
                     return accept;
                 }
                 if event.text == Key.Backspace && input.text == "" && root.tags.length > 0 {
-                    root.tags = BookmarksBridge.remove-tag(root.tags, root.tags.length - 1);
+                    root.tags = root.remove(root.tags, root.tags.length - 1);
                     return accept;
                 }
                 return reject;

@@ -5,7 +5,7 @@ import { Modal } from "modal.slint";
 import { TextField } from "text-field.slint";
 import { Checkbox } from "checkbox.slint";
 import { Picker } from "picker.slint";
-import { PartialDateField } from "date-fields.slint";
+import { PartialDateField, TimeField } from "date-fields.slint";
 import { FormButton } from "form-button.slint";
 import { Icon } from "icon.slint";
 import { Centred } from "centred.slint";
@@ -16,36 +16,6 @@ component Label inherits Text {
     color: Theme.mute;
     font-size: Theme.text-sm;
     vertical-alignment: center;
-}
-
-component TimeField inherits Rectangle {
-    in-out property <string> text <=> input.text;
-    callback edited(string);
-
-    width: 76px;
-    height: 32px;
-    border-radius: Theme.radius-lg;
-    border-width: 1px;
-    border-color: input.has-focus ? Theme.accent-dim : Theme.line-light;
-    background: Theme.bg;
-
-    input := TextInput {
-        x: 10px;
-        width: parent.width - 20px;
-        height: parent.height;
-        color: Theme.text;
-        font-size: Theme.text-sm;
-        vertical-alignment: center;
-        single-line: true;
-        selection-background-color: Theme.accent-soft;
-        selection-foreground-color: Theme.text;
-        edited => {
-            root.edited(self.text);
-        }
-        accepted => {
-            CalendarBridge.save-event();
-        }
-    }
 }
 
 // A removable pill: a reminder or a participant.
@@ -208,6 +178,9 @@ export component CalendarEventDialog inherits Modal {
                         }
                     }
                     if !CalendarBridge.form.all-day: TimeField {
+                        accepted => {
+                            CalendarBridge.save-event();
+                        }
                         text: root.start-time;
                         edited(value) => {
                             CalendarBridge.edit-field("start-time", value);
@@ -229,6 +202,9 @@ export component CalendarEventDialog inherits Modal {
                         }
                     }
                     if !CalendarBridge.form.all-day: TimeField {
+                        accepted => {
+                            CalendarBridge.save-event();
+                        }
                         text: root.end-time;
                         edited(value) => {
                             CalendarBridge.edit-field("end-time", value);
@@ -257,6 +233,9 @@ export component CalendarEventDialog inherits Modal {
                         text: "Every";
                     }
                     TimeField {
+                        accepted => {
+                            CalendarBridge.save-event();
+                        }
                         text: root.interval;
                         edited(value) => {
                             CalendarBridge.edit-field("custom-interval", value);
@@ -291,6 +270,9 @@ export component CalendarEventDialog inherits Modal {
                         text: "Times";
                     }
                     TimeField {
+                        accepted => {
+                            CalendarBridge.save-event();
+                        }
                         text: root.count;
                         edited(value) => {
                             CalendarBridge.edit-field("repeat-count", value);

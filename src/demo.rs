@@ -6,13 +6,14 @@ use sealbook_core::{
     address_book_parse, address_book_write, bookmark_collection_parse, bookmark_collection_write,
     bookmark_parse, bookmark_write, calendar_parse, calendar_write, contact_parse, contact_write,
     default_bookmark_collection_id, default_calendar_id, default_task_list_id, event_parse,
-    event_write, note_parse, note_write, notebook_parse, notebook_write, task_parse, task_write,
-    CoreAddressBook, CoreAddressBookDraft, CoreBookmark, CoreBookmarkCollection,
-    CoreBookmarkCollectionDraft, CoreBookmarkDraft, CoreCalendar, CoreCalendarDraft,
-    CoreCalendarEvent, CoreCalendarEventDraft, CoreChannelKind, CoreContact, CoreContactChannel,
-    CoreContactDate, CoreContactDateKind, CoreContactDraft, CoreContactProfile, CoreContactWork,
-    CoreNote, CoreNoteAttachment, CoreNoteDraft, CoreNotebook, CoreProfilePerson, CoreRecurrence,
-    CoreRecurrenceFrequency, CoreTask, CoreTaskDraft,
+    event_write, note_parse, note_write, notebook_parse, notebook_write, task_list_parse,
+    task_list_write, task_parse, task_write, CoreAddressBook, CoreAddressBookDraft, CoreBookmark,
+    CoreBookmarkCollection, CoreBookmarkCollectionDraft, CoreBookmarkDraft, CoreCalendar,
+    CoreCalendarDraft, CoreCalendarEvent, CoreCalendarEventDraft, CoreChannelKind, CoreContact,
+    CoreContactChannel, CoreContactDate, CoreContactDateKind, CoreContactDraft, CoreContactProfile,
+    CoreContactWork, CoreNote, CoreNoteAttachment, CoreNoteDraft, CoreNotebook, CoreProfilePerson,
+    CoreRecurrence, CoreRecurrenceFrequency, CoreTask, CoreTaskDraft, CoreTaskList,
+    CoreTaskListDraft,
 };
 
 pub struct DemoData {
@@ -22,8 +23,8 @@ pub struct DemoData {
     pub events: Vec<CoreCalendarEvent>,
     pub notes: Vec<CoreNote>,
     pub notebooks: Vec<CoreNotebook>,
-    /// Only the Overview shows these: the demo's Tasks and Bookmarks screens are empty.
     pub tasks: Vec<CoreTask>,
+    pub task_lists: Vec<CoreTaskList>,
     pub bookmarks: Vec<CoreBookmark>,
     pub bookmark_collections: Vec<CoreBookmarkCollection>,
 }
@@ -513,34 +514,193 @@ pub fn data() -> DemoData {
         notes: demo_notes(),
         notebooks: demo_notebooks(),
         tasks: demo_tasks(jiff::Zoned::now().date()),
+        task_lists: demo_task_lists(),
         bookmarks: demo_bookmarks(),
         bookmark_collections: demo_bookmark_collections(),
     }
 }
 
-fn demo_tasks(today: jiff::civil::Date) -> Vec<CoreTask> {
+fn demo_task_lists() -> Vec<CoreTaskList> {
     [
-        ("marking", "Return second-year marking", -2),
-        ("slides", "Finish lecture slides", 0),
-        ("room", "Book the seminar room", 3),
+        ("teaching", "Teaching", None, Some("#7aa2f7"), false),
+        ("assessment", "Assessment", Some("teaching"), None, false),
+        ("house", "House", None, Some("#8fbf73"), false),
+        ("last-year", "Last year", None, None, true),
     ]
     .into_iter()
-    .map(|(id, title, offset)| {
-        let due = today
-            .checked_add(jiff::Span::new().days(offset))
-            .unwrap_or(today);
-        let draft = CoreTaskDraft {
-            title: title.into(),
-            due_date: Some(due.to_string()),
-            task_list_id: default_task_list_id(),
-            ..CoreTaskDraft::default()
+    .map(|(id, name, parent, colour, archived)| {
+        let draft = CoreTaskListDraft {
+            name: name.into(),
+            parent_id: parent.map(Into::into),
+            color: colour.map(Into::into),
+            archived,
+            ..CoreTaskListDraft::default()
         };
-        task_parse(
+        task_list_parse(
             id,
-            &task_write(&draft, CREATED).expect("a demo task is valid"),
+            &task_list_write(&draft, CREATED).expect("a demo task list is valid"),
         )
     })
     .collect()
+}
+
+fn demo_tasks(today: jiff::civil::Date) -> Vec<CoreTask> {
+    let day = |offset: i64| {
+        today
+            .checked_add(jiff::Span::new().days(offset))
+            .unwrap_or(today)
+            .to_string()
+    };
+    let done_at = format!("{today}T08:15:00");
+    // (id, title, list, due, priority, parent, tags)
+    type Row<'a> = (
+        &'a str,
+        &'a str,
+        &'a str,
+        Option<String>,
+        u32,
+        &'a str,
+        &'a [&'a str],
+    );
+    let default = default_task_list_id();
+    let rows: [Row<'_>; 12] = [
+        (
+            "marking",
+            "Return second-year marking",
+            "assessment",
+            Some(day(-2)),
+            3,
+            "",
+            &["marking"],
+        ),
+        (
+            "moderate",
+            "Moderate the borderline scripts",
+            "assessment",
+            Some(day(-1)),
+            2,
+            "marking",
+            &[],
+        ),
+        (
+            "sheet",
+            "Upload the mark sheet",
+            "assessment",
+            None,
+            0,
+            "marking",
+            &[],
+        ),
+        (
+            "slides",
+            "Finish lecture slides",
+            "teaching",
+            Some(day(0)),
+            2,
+            "",
+            &["lecture"],
+        ),
+        (
+            "office",
+            "Hold office hours",
+            "teaching",
+            Some(format!("{}T23:30", day(0))),
+            0,
+            "",
+            &[],
+        ),
+        (
+            "room",
+            "Book the seminar room",
+            "teaching",
+            Some(day(1)),
+            1,
+            "",
+            &["admin"],
+        ),
+        (
+            "reading",
+            "Send the reading list",
+            "teaching",
+            Some(day(4)),
+            0,
+            "",
+            &["lecture", "admin"],
+        ),
+        (
+            "boiler",
+            "Get the boiler serviced",
+            "house",
+            Some(day(21)),
+            0,
+            "",
+            &["home"],
+        ),
+        (
+            "plants",
+            "Water the plants",
+            "house",
+            None,
+            0,
+            "",
+            &["home"],
+        ),
+        ("shelves", "Put up the shelves", &default, None, 1, "", &[]),
+        (
+            "emails",
+            "Reply to the external examiner",
+            &default,
+            Some(day(0)),
+            0,
+            "",
+            &["admin"],
+        ),
+        (
+            "old",
+            "Archive last year's scripts",
+            "last-year",
+            None,
+            0,
+            "",
+            &[],
+        ),
+    ];
+    rows.into_iter()
+        .map(|(id, title, list, due, priority, parent, tags)| {
+            let done = id == "emails";
+            let recurrence = (id == "office").then(|| CoreRecurrence {
+                frequency: CoreRecurrenceFrequency::Weekly,
+                interval: None,
+                until: None,
+                count: None,
+                weekdays: Vec::new(),
+                day_of_month: None,
+                nth_weekday: None,
+                extra: None,
+            });
+            let draft = CoreTaskDraft {
+                title: title.into(),
+                notes: if id == "marking" {
+                    "Second markers need the scripts by Friday.\nUse the new rubric.".into()
+                } else {
+                    String::new()
+                },
+                due_date: due,
+                priority: (priority > 0).then_some(priority),
+                tags: tags.iter().map(|tag| tag.to_string()).collect(),
+                task_list_id: list.into(),
+                parent_id: (!parent.is_empty()).then(|| parent.into()),
+                recurrence,
+                done,
+                completed_at: done.then(|| done_at.clone()),
+                ..CoreTaskDraft::default()
+            };
+            task_parse(
+                id,
+                &task_write(&draft, CREATED).expect("a demo task is valid"),
+            )
+        })
+        .collect()
 }
 
 fn demo_bookmarks() -> Vec<CoreBookmark> {

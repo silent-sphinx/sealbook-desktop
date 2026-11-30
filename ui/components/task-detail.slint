@@ -1,274 +1,314 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { TasksBridge } from "../globals/tasks.slint";
-import { TextField } from "text-field.slint";
-import { Segmented } from "segmented.slint";
-import { FormButton } from "form-button.slint";
+import { TaskSubtask } from "../models.slint";
+import { Checkbox } from "checkbox.slint";
 import { IconButton } from "icon-button.slint";
-import { Picker } from "picker.slint";
-import { QuickAdd } from "quick-add.slint";
 import { PaneHeader } from "pane-header.slint";
-import { VDivider } from "divider.slint";
+import { SectionLabel } from "section-label.slint";
+import { HDivider } from "divider.slint";
+import { Centred } from "centred.slint";
+import { ListPill, PriorityStyle } from "task-row.slint";
 
-component Label inherits Text {
-    color: Theme.mute;
-    font-size: Theme.text-xs;
-    font-weight: Theme.weight-medium;
+component Link inherits Text {
+    callback clicked();
+
+    color: touch.has-hover ? Theme.text : Theme.accent;
+    font-size: Theme.text-sm;
+    vertical-alignment: center;
+    overflow: elide;
+    accessible-role: button;
+    accessible-label: self.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
 }
 
-// The pane on the right of the task list. It copies the bridge's fields when a task opens, so typing never reaches the vault until Save.
+component Fact inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> value;
+    in property <color> tone: Theme.text;
+
+    spacing: 12px;
+    Text {
+        width: 84px;
+        text: root.label;
+        color: Theme.mute;
+        font-size: Theme.text-sm;
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.value;
+        color: root.tone;
+        font-size: Theme.text-sm;
+        wrap: word-wrap;
+    }
+}
+
+component SubtaskRow inherits Rectangle {
+    in property <TaskSubtask> task;
+
+    height: 36px;
+    border-radius: Theme.radius-md;
+    background: touch.has-hover ? Theme.hover : transparent;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            TasksBridge.open-task(root.task.id);
+        }
+    }
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 8px;
+        spacing: 10px;
+        Centred {
+            Checkbox {
+                checked: root.task.done;
+                toggled => {
+                    TasksBridge.toggle(root.task.id);
+                }
+            }
+        }
+        Text {
+            text: root.task.title;
+            horizontal-stretch: 1;
+            color: root.task.done ? Theme.mute : Theme.text;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.task.due != "": Text {
+            text: root.task.due;
+            color: root.task.overdue ? Theme.danger : Theme.mute;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The open task, read only. Edit opens the form.
 export component TaskDetail inherits Rectangle {
-    property <string> title;
-    property <string> notes;
-    property <string> due;
-    property <int> priority;
-    property <string> tags;
-    property <string> list-id;
-    property <string> list-label;
-    property <int> repeat;
-    property <string> interval;
-    property <string> until;
-    property <int> revision: TasksBridge.detail-revision;
+    property <string> shown-id: TasksBridge.detail.id;
 
     background: Theme.bg;
-
-    function load() {
-        root.title = TasksBridge.detail.title;
-        root.notes = TasksBridge.detail.notes;
-        root.due = TasksBridge.detail.due;
-        root.priority = TasksBridge.detail.priority;
-        root.tags = TasksBridge.detail.tags;
-        root.list-id = TasksBridge.detail.list-id;
-        root.list-label = TasksBridge.detail-list-name;
-        root.repeat = TasksBridge.detail.repeat;
-        root.interval = TasksBridge.detail.interval;
-        root.until = TasksBridge.detail.until;
-    }
-
-    function save() {
-        TasksBridge.save-task({
-            id: TasksBridge.selected-id,
-            title: root.title,
-            notes: root.notes,
-            due: root.due,
-            priority: root.priority,
-            tags: root.tags,
-            list-id: root.list-id,
-            repeat: root.repeat,
-            interval: root.interval,
-            until: root.until,
-        });
-    }
-
-    init => {
-        root.load();
-    }
-
-    changed revision => {
-        root.load();
-    }
 
     VerticalLayout {
         PaneHeader {
             title: "Task";
-            IconButton {
-                icon: @image-url("../../assets/icons/close.svg");
-                clicked => {
-                    TasksBridge.close-detail();
-                }
-            }
-        }
-
-        Flickable {
-            vertical-stretch: 1;
-            VerticalLayout {
-                padding: Theme.gutter;
-                padding-top: 16px;
-                spacing: 14px;
-                alignment: start;
-
-                TextField {
-                    label: "Title";
-                    placeholder: "What needs doing";
-                    text <=> root.title;
-                    accepted => {
-                        root.save();
-                    }
-                }
-
-                VerticalLayout {
-                    spacing: 6px;
-                    Label {
-                        text: "Notes";
-                    }
-                    Rectangle {
-                        height: 96px;
-                        border-radius: Theme.radius-lg;
-                        border-width: 1px;
-                        border-color: notes-input.has-focus ? Theme.accent-dim : Theme.line-light;
-                        background: Theme.bg;
-                        notes-input := TextInput {
-                            x: 12px;
-                            y: 8px;
-                            width: parent.width - 24px;
-                            height: parent.height - 16px;
-                            text <=> root.notes;
-                            wrap: word-wrap;
-                            single-line: false;
-                            color: Theme.text;
-                            font-size: Theme.text-sm;
-                            selection-background-color: Theme.accent-soft;
-                            selection-foreground-color: Theme.text;
-                        }
-                    }
-                }
-
-                TextField {
-                    label: "Due";
-                    placeholder: "2026-11-25 or 2026-11-25T09:30";
-                    text <=> root.due;
-                    accepted => {
-                        root.save();
-                    }
-                }
-
-                VerticalLayout {
-                    spacing: 6px;
-                    Label {
-                        text: "Priority";
-                    }
-                    Segmented {
-                        labels: ["None", "Low", "Medium", "High"];
-                        current: root.priority;
-                        picked(index) => {
-                            root.priority = index;
-                        }
-                    }
-                }
-
-                TextField {
-                    label: "Tags";
-                    placeholder: "home, errands";
-                    text <=> root.tags;
-                    accepted => {
-                        root.save();
-                    }
-                }
-
-                VerticalLayout {
-                    spacing: 6px;
-                    Label {
-                        text: "List";
-                    }
-                    Picker {
-                        text: root.list-label;
-                        items: TasksBridge.list-choices;
-                        chosen(index) => {
-                            root.list-id = TasksBridge.lists[index].id;
-                            root.list-label = TasksBridge.lists[index].name;
-                        }
-                    }
-                }
-
-                VerticalLayout {
-                    spacing: 6px;
-                    Label {
-                        text: "Parent task";
-                    }
-                    Picker {
-                        text: TasksBridge.detail-parent == "" ? "None" : TasksBridge.detail-parent;
-                        items: TasksBridge.parent-choices;
-                        chosen(index) => {
-                            TasksBridge.set-parent(index);
-                        }
-                    }
-                }
-
-                if root.repeat >= 0: VerticalLayout {
-                    spacing: 6px;
-                    Label {
-                        text: "Repeat";
-                    }
-                    Segmented {
-                        labels: ["Never", "Daily", "Weekly", "Monthly", "Yearly"];
-                        current: root.repeat;
-                        picked(index) => {
-                            root.repeat = index;
-                        }
-                    }
-                    if root.repeat > 0: HorizontalLayout {
-                        spacing: 12px;
-                        TextField {
-                            label: "Every";
-                            text <=> root.interval;
-                            accepted => {
-                                root.save();
-                            }
-                        }
-                        TextField {
-                            label: "Until";
-                            placeholder: "optional, 2026-12-31";
-                            text <=> root.until;
-                            accepted => {
-                                root.save();
-                            }
-                        }
-                    }
-                }
-
-                if root.repeat < 0 && TasksBridge.detail-repeats != "": Text {
-                    text: TasksBridge.detail-repeats;
-                    color: Theme.mute;
-                    font-size: Theme.text-xs;
-                }
-
-                VerticalLayout {
-                    spacing: 6px;
-                    Label {
-                        text: TasksBridge.detail-subtasks == 0 ? "Subtasks" : "Subtasks (" + TasksBridge.detail-subtasks + ")";
-                    }
-                    QuickAdd {
-                        placeholder: "Add a subtask and press Enter";
-                        accepted(title) => {
-                            TasksBridge.add-subtask(TasksBridge.selected-id, title);
-                        }
+            if !TasksBridge.list-archived: Centred {
+                IconButton {
+                    icon: @image-url("../../assets/icons/pencil.svg");
+                    accessible-role: button;
+                    accessible-label: "Edit task";
+                    clicked => {
+                        TasksBridge.edit-task();
                     }
                 }
             }
-        }
-
-        VerticalLayout {
-            padding: Theme.gutter;
-            padding-top: 8px;
-            spacing: 10px;
-            if TasksBridge.detail-error != "": Text {
-                text: TasksBridge.detail-error;
-                color: Theme.danger;
-                font-size: Theme.text-sm;
-                wrap: word-wrap;
+            if !TasksBridge.list-archived: Centred {
+                IconButton {
+                    icon: @image-url("../../assets/icons/plus.svg");
+                    accessible-role: button;
+                    accessible-label: "Add subtask";
+                    clicked => {
+                        TasksBridge.add-subtask(TasksBridge.detail.id);
+                    }
+                }
             }
-            HorizontalLayout {
-                spacing: 8px;
-                alignment: end;
-                FormButton {
-                    width: 96px;
-                    text: "Close";
-                    secondary: true;
+            Centred {
+                IconButton {
+                    icon: @image-url("../../assets/icons/trash.svg");
+                    hover-tint: Theme.danger;
+                    accessible-role: button;
+                    accessible-label: "Delete task";
+                    clicked => {
+                        TasksBridge.trash-task(TasksBridge.detail.id);
+                    }
+                }
+            }
+            Centred {
+                Rectangle {
+                    width: 1px;
+                    height: 20px;
+                    background: Theme.line;
+                }
+            }
+            Centred {
+                IconButton {
+                    icon: @image-url("../../assets/icons/close.svg");
+                    accessible-role: button;
+                    accessible-label: "Close";
                     clicked => {
                         TasksBridge.close-detail();
                     }
                 }
-                FormButton {
-                    width: 120px;
-                    text: "Save";
+            }
+        }
+
+        // One per task, so each opens at the top.
+        for id in [root.shown-id]: ScrollView {
+            vertical-stretch: 1;
+            mouse-drag-pan-enabled: false;
+
+            VerticalLayout {
+                padding: Theme.gutter;
+                spacing: 18px;
+                alignment: start;
+
+                if TasksBridge.detail.parent-id != "": Link {
+                    text: "\u{2039} " + TasksBridge.detail.parent-title;
                     clicked => {
-                        root.save();
+                        TasksBridge.open-task(TasksBridge.detail.parent-id);
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        alignment: start;
+                        Checkbox {
+                            width: 24px;
+                            height: 24px;
+                            border-radius: 12px;
+                            checked: TasksBridge.detail.done;
+                            ring: PriorityStyle.tint(TasksBridge.detail.priority);
+                            accessible-role: button;
+                            accessible-label: TasksBridge.detail.done ? "Reopen this task" : "Complete this task";
+                            toggled => {
+                                TasksBridge.toggle(TasksBridge.detail.id);
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 8px;
+                        Text {
+                            text: TasksBridge.detail.title;
+                            color: TasksBridge.detail.done ? Theme.mute : Theme.text;
+                            font-size: Theme.text-xl;
+                            font-weight: Theme.weight-semibold;
+                            wrap: word-wrap;
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: start;
+                            ListPill {
+                                name: TasksBridge.detail.list-name;
+                                tone: TasksBridge.detail.list-tone;
+                            }
+                            if TasksBridge.detail.due-label != "": Text {
+                                text: TasksBridge.detail.due-label;
+                                color: TasksBridge.detail.overdue ? Theme.danger : Theme.mute;
+                                font-size: Theme.text-xs;
+                                vertical-alignment: center;
+                            }
+                            if TasksBridge.detail.done: Text {
+                                text: "Completed";
+                                color: Theme.success;
+                                font-size: Theme.text-xs;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 8px;
+                    SectionLabel {
+                        text: "DETAILS";
+                    }
+                    Fact {
+                        label: "Due";
+                        value: TasksBridge.detail.due-long;
+                        tone: TasksBridge.detail.overdue ? Theme.danger : Theme.text;
+                    }
+                    Fact {
+                        label: "Priority";
+                        value: PriorityStyle.labels[TasksBridge.detail.priority];
+                    }
+                    if TasksBridge.detail.repeats != "": Fact {
+                        label: "Repeats";
+                        value: TasksBridge.detail.repeats;
+                    }
+                    if TasksBridge.detail.completed != "": Fact {
+                        label: "Completed";
+                        value: TasksBridge.detail.completed;
+                    }
+                    if TasksBridge.detail.tags.length > 0: FlexboxLayout {
+                        spacing: 6px;
+                        for tag in TasksBridge.detail.tags: Rectangle {
+                            height: 22px;
+                            width: tag-text.preferred-width + 16px;
+                            border-radius: Theme.radius-md;
+                            background: Theme.elevated;
+                            tag-text := Text {
+                                text: "#" + tag;
+                                color: Theme.text;
+                                font-size: Theme.text-xs;
+                            }
+                        }
+                    }
+                }
+
+                if TasksBridge.detail.notes != "": VerticalLayout {
+                    spacing: 8px;
+                    SectionLabel {
+                        text: "NOTES";
+                    }
+                    Text {
+                        text: TasksBridge.detail.notes;
+                        color: Theme.text;
+                        font-size: Theme.text-sm;
+                        wrap: word-wrap;
+                    }
+                }
+
+                if TasksBridge.detail.subtasks.length > 0: VerticalLayout {
+                    spacing: 4px;
+                    SectionLabel {
+                        text: "SUBTASKS " + TasksBridge.detail.subtasks-done + "/" + TasksBridge.detail.subtasks.length;
+                    }
+                    for task in TasksBridge.detail.subtasks: SubtaskRow {
+                        task: task;
+                    }
+                }
+
+                if TasksBridge.detail.history.length > 0: VerticalLayout {
+                    spacing: 6px;
+                    SectionLabel {
+                        text: "COMPLETED BEFORE";
+                    }
+                    for entry in TasksBridge.detail.history: Text {
+                        text: entry;
+                        color: Theme.mute;
+                        font-size: Theme.text-sm;
+                    }
+                }
+
+                VerticalLayout {
+                    spacing: 4px;
+                    HDivider { }
+                    if TasksBridge.detail.added != "": Text {
+                        text: "Added " + TasksBridge.detail.added;
+                        color: Theme.faint;
+                        font-size: Theme.text-xs;
+                        wrap: word-wrap;
+                    }
+                    if TasksBridge.detail.changed-at != "": Text {
+                        text: "Last changed " + TasksBridge.detail.changed-at;
+                        color: Theme.faint;
+                        font-size: Theme.text-xs;
+                        wrap: word-wrap;
                     }
                 }
             }
         }
-    }
-    VDivider {
-        x: 0px;
-        height: parent.height;
     }
 }

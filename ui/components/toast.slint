@@ -18,6 +18,14 @@ export component Toast inherits Rectangle {
                 border-color: ShellBridge.toast-error ? Theme.danger.with-alpha(0.5) : Theme.line-light;
                 background: Theme.elevated;
 
+                // Under the content, so the action button takes its own presses.
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        ShellBridge.dismiss-toast();
+                    }
+                }
+
                 HorizontalLayout {
                     padding: 12px;
                     padding-left: 16px;
@@ -39,12 +47,23 @@ export component Toast inherits Rectangle {
                         wrap: word-wrap;
                         vertical-alignment: center;
                     }
-                }
-
-                TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        ShellBridge.dismiss-toast();
+                    if ShellBridge.toast-action-label != "": Text {
+                        text: ShellBridge.toast-action-label;
+                        color: action-touch.has-hover ? Theme.text : Theme.accent;
+                        font-size: Theme.text-sm;
+                        font-weight: Theme.weight-semibold;
+                        vertical-alignment: center;
+                        accessible-role: button;
+                        accessible-label: self.text;
+                        accessible-action-default => {
+                            ShellBridge.toast-action();
+                        }
+                        action-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                ShellBridge.toast-action();
+                            }
+                        }
                     }
                 }
             }

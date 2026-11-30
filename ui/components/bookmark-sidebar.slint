@@ -3,73 +3,13 @@ import { Theme } from "../theme.slint";
 import { BookmarksBridge } from "../globals/bookmarks.slint";
 import { BookmarkCollectionItem } from "../models.slint";
 import { Icon } from "icon.slint";
-import { ArchivedHeading, SidebarHeading, SidebarTitleBar } from "sidebar-parts.slint";
+import { ArchivedHeading, NameInput, SidebarHeading, SidebarTitleBar } from "sidebar-parts.slint";
 import { SidebarRow } from "sidebar-row.slint";
 import { IconButton } from "icon-button.slint";
 import { HDivider, VDivider } from "divider.slint";
 import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
 import { DragTouch, DropProbe } from "bookmark-drag.slint";
-
-// A name typed in place. Enter or leaving the field keeps it; Escape does not.
-export component NameInput inherits Rectangle {
-    in property <string> initial;
-    in property <string> placeholder;
-    callback commit(string);
-    callback cancel();
-
-    property <bool> focused: input.has-focus;
-
-    height: 30px;
-    border-radius: Theme.radius-lg;
-    border-width: 1px;
-    border-color: Theme.accent-dim;
-    background: Theme.bg;
-
-    init => {
-        input.text = root.initial;
-        input.focus();
-        input.select-all();
-    }
-    changed focused => {
-        if !root.focused {
-            root.commit(input.text);
-        }
-    }
-
-    Text {
-        x: 8px;
-        width: parent.width - 16px;
-        visible: input.text == "";
-        text: root.placeholder;
-        color: Theme.faint;
-        font-size: Theme.text-sm;
-        vertical-alignment: center;
-    }
-    FocusScope {
-        capture-key-pressed(event) => {
-            if event.text == Key.Escape {
-                root.cancel();
-                return accept;
-            }
-            return reject;
-        }
-        input := TextInput {
-            x: 8px;
-            width: parent.width - 16px;
-            height: parent.height;
-            color: Theme.text;
-            font-size: Theme.text-sm;
-            vertical-alignment: center;
-            single-line: true;
-            selection-background-color: Theme.accent-soft;
-            selection-foreground-color: Theme.text;
-            accepted => {
-                root.commit(self.text);
-            }
-        }
-    }
-}
 
 component CollectionRow inherits VerticalLayout {
     in property <BookmarkCollectionItem> collection;

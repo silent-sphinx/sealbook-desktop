@@ -584,16 +584,24 @@ export component NoteBlockView inherits Rectangle {
     in property <NoteBlock> block;
     // The width the body has, which tables and photos size themselves against.
     in property <length> body-width;
+    in property <bool> first;
+    // The kind of the block above, which the first block doesn't have.
+    in property <NoteBlockKind> previous;
 
     property <length> inset: root.block.indent * 24px + root.block.quote * 14px;
     property <length> room: root.body-width - root.inset;
-    property <[length]> heading-sizes: [26px, 22px, 19px, 17px, 15px, 14px];
+    property <[length]> heading-sizes: [26px, 20px, 17px, 14px, 14px, 14px];
+    // The web editor's spacing: list items sit close, and sections get air above them.
+    property <length> gap: root.block.kind == NoteBlockKind.heading && (root.block.level == 2 || root.block.level == 3) ? 26px
+        : root.first ? 0px
+        : root.block.kind == NoteBlockKind.item && root.previous == NoteBlockKind.item ? 4px
+        : 14px;
     property <length> text-size: root.block.kind == NoteBlockKind.heading ? root.heading-sizes[root.block.level - 1] : Theme.text-base;
 
     // Each block watches for the pointer crossing it while another is dragged.
     property <bool> under-drag: NotesBridge.dragging != 0
-        && NotesBridge.drag-y >= self.absolute-position.y - 5px
-        && NotesBridge.drag-y < self.absolute-position.y + self.height + 5px;
+        && NotesBridge.drag-y >= self.absolute-position.y
+        && NotesBridge.drag-y < self.absolute-position.y + self.height;
     changed under-drag => {
         if self.under-drag {
             NotesBridge.drag-target = root.block.id;
@@ -609,6 +617,8 @@ export component NoteBlockView inherits Rectangle {
     }
 
     HorizontalLayout {
+        // Inside the row, so the handle lines up with the text and a drag has no dead space.
+        padding-top: root.gap;
         if root.block.editable: BlockHandle {
             block: root.block;
             shown: hover.has-hover || target.has-hover || root.block.editing;
@@ -629,7 +639,6 @@ export component NoteBlockView inherits Rectangle {
 
         VerticalLayout {
             horizontal-stretch: 1;
-            padding-top: root.block.kind == NoteBlockKind.heading ? (root.block.level <= 2 ? 8px : 4px) : 0px;
 
             if root.block.kind == NoteBlockKind.text && !root.block.editing: VerticalLayout {
                 Prose {
@@ -652,6 +661,7 @@ export component NoteBlockView inherits Rectangle {
             if root.block.kind == NoteBlockKind.heading && !root.block.editing: Prose {
                 text: root.block.text;
                 default-font-size: root.text-size;
+                default-color: root.block.level >= 4 ? Theme.mute : Theme.text;
             }
 
             if (root.block.kind == NoteBlockKind.text || root.block.kind == NoteBlockKind.heading) && root.block.editing: BlockInput {
@@ -675,6 +685,7 @@ export component NoteBlockView inherits Rectangle {
                 if !root.block.task: Text {
                     min-width: 16px;
                     horizontal-stretch: 0;
+                    horizontal-alignment: right;
                     text: root.block.marker;
                     color: Theme.mute;
                     font-size: Theme.text-base;

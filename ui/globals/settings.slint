@@ -49,6 +49,17 @@ export global SettingsBridge {
     in property <[MenuItem]> export-books;
     in property <string> export-book-label;
 
+    // Which list a task export covers, and the lists an import can go into ("New list..." last).
+    in property <[MenuItem]> task-export-lists;
+    in property <string> task-export-label;
+    // The task file picked for import, if any, shown before anything is written.
+    in property <bool> task-import-picked;
+    in property <string> task-import-summary;
+    in property <[string]> task-import-preview;
+    in property <[MenuItem]> task-import-lists;
+    in property <string> task-import-label;
+    in property <bool> task-import-new;
+
     // The screen was opened from the rail.
     callback opened();
     callback open-page(SettingsPage);
@@ -87,6 +98,12 @@ export global SettingsBridge {
     // The flag asks for the browser's HTML format instead of JSON.
     callback export-bookmarks(string, bool);
     callback export-tasks(string);
+    callback choose-task-export(int);
+    callback pick-task-file();
+    callback choose-task-import(int);
+    // The name is for a new list, and ignored otherwise.
+    callback run-task-import(string);
+    callback cancel-task-import();
     callback import-notes();
     // The password, and whether to write the JSON backup rather than markdown.
     callback export-notes(string, bool);
