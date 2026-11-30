@@ -1999,7 +1999,8 @@ fn sign_out(controller: &Shared) {
         if let Err(message) = removed {
             if let Some(ui) = this.ui.upgrade() {
                 ui.global::<AuthBridge>().set_error(
-                    format!("Signed out, but the saved copy was not removed: {message}").into(),
+                    format!("Signed out, but not everything saved here was removed: {message}")
+                        .into(),
                 );
             }
         }

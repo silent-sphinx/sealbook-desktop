@@ -88,12 +88,20 @@ fn strings(items: impl IntoIterator<Item = String>) -> ModelRc<SharedString> {
 }
 
 /// Deletes the saved copy of an account and drops it from the list. Its data
-/// stays on the server, so it can be added again by pairing or recovery.
+/// stays on the server, so it can be added again by pairing or recovery. The
+/// server's pin goes too, unless another saved account uses it.
 pub fn remove_saved_account(root: &Path, account: &AccountEntry) -> Result<(), String> {
     match std::fs::remove_dir_all(Store::account_dir(root, account.account_id)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
         _ => store::forget_account(root, account.account_id).map_err(|error| error.to_string()),
+    }?;
+    let in_use = store::read_accounts(root)
+        .iter()
+        .any(|other| other.server == account.server);
+    if in_use {
+        return Ok(());
     }
+    trust::forget(root, &account.server)
 }
 
 /// The first screen: unlocking the account already on this device, or adding
@@ -817,7 +825,7 @@ fn sign_out(auth: &Shared) {
         show_home(&ui, &root, None);
         if let Err(message) = removed {
             ui.global::<AuthBridge>().set_error(
-                format!("Signed out, but the saved copy was not removed: {message}").into(),
+                format!("Signed out, but not everything saved here was removed: {message}").into(),
             );
         }
     });
@@ -885,6 +893,34 @@ mod tests {
             "username": username,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn the_last_account_on_a_server_takes_its_pin_with_it() {
+        let root = std::env::temp_dir().join(format!("sealbook-unpin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let first = entry("6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b", "ada");
+        let second = entry("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "grace");
+        for account in [&first, &second] {
+            store::remember_account(&root, account.clone()).unwrap();
+        }
+        let cert = rustls_pki_types::CertificateDer::from(vec![1]);
+        trust::save(&root, &first.server, &cert).unwrap();
+        trust::save(&root, "https://other.example", &cert).unwrap();
+
+        remove_saved_account(&root, &first).unwrap();
+        assert_eq!(
+            trust::standing(&root, &second.server),
+            Standing::Pinned(cert.clone())
+        );
+
+        remove_saved_account(&root, &second).unwrap();
+        assert_eq!(trust::standing(&root, &second.server), Standing::Unknown);
+        assert_eq!(
+            trust::standing(&root, "https://other.example"),
+            Standing::Pinned(cert)
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
