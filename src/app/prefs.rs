@@ -7,6 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use sealbook_core::CoreBookmarkSort;
+use sealbook_vault::store::{create_private_dir, write_private};
 use serde_json::{json, Value};
 
 use super::idle::{CHOICES_MINUTES, DEFAULT_MINUTES};
@@ -86,10 +87,10 @@ impl DevicePrefs {
 
     /// Writes beside the target and renames over it, so a crash never leaves half a file.
     pub fn save(self, data_root: &Path) -> io::Result<()> {
-        fs::create_dir_all(data_root)?;
+        create_private_dir(data_root)?;
         let target = Self::path(data_root);
         let staged = target.with_extension("json.tmp");
-        fs::write(&staged, self.to_json())?;
+        write_private(&staged, self.to_json().as_bytes())?;
         fs::rename(staged, target)
     }
 }
@@ -148,6 +149,13 @@ mod tests {
         };
         prefs.save(&dir).unwrap();
         assert_eq!(DevicePrefs::load(&dir), prefs);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&dir), 0o700);
+            assert_eq!(mode(&DevicePrefs::path(&dir)), 0o600);
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 }

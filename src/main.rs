@@ -87,9 +87,19 @@ fn main() -> Result<(), slint::PlatformError> {
     let session = if demo {
         None
     } else {
-        let root = flag_value("--data-dir")
-            .or_else(store::default_data_root)
-            .ok_or_else(|| slint::PlatformError::Other("no data folder for this user".into()))?;
+        let root = match flag_value("--data-dir") {
+            Some(dir) => dir,
+            None => {
+                let dir = store::default_data_root().ok_or_else(|| {
+                    slint::PlatformError::Other("no data folder for this user".into())
+                })?;
+                // Older versions left it open to other users. It is not there
+                // yet on a first run, and failing to close it is no reason not
+                // to start. A folder from `--data-dir` is not ours to change.
+                let _ = store::restrict_dir(&dir);
+                dir
+            }
+        };
         // For a self-hosted server whose certificate is not from a public authority.
         let pinned = match flag_value("--server-cert") {
             Some(path) => {

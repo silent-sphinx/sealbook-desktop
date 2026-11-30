@@ -7,6 +7,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use sealbook_vault::store::{create_private_dir, write_private};
 use serde_json::{json, Value};
 
 use super::layout::WeekStart;
@@ -108,10 +109,10 @@ impl CalendarPrefs {
 
     /// Writes beside the target and renames over it, so a crash never leaves half a file.
     pub fn save(&self, data_root: &Path) -> io::Result<()> {
-        fs::create_dir_all(data_root)?;
+        create_private_dir(data_root)?;
         let target = Self::path(data_root);
         let staged = target.with_extension("json.tmp");
-        fs::write(&staged, self.to_json())?;
+        write_private(&staged, self.to_json().as_bytes())?;
         fs::rename(staged, target)
     }
 }
@@ -130,6 +131,19 @@ mod tests {
             notifications: false,
         };
         assert_eq!(CalendarPrefs::parse(&prefs.to_json()), prefs);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_saved_file_is_closed_to_other_users() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("sealbook-calendar-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        CalendarPrefs::default().save(&dir).unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&CalendarPrefs::path(&dir)), 0o600);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

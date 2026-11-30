@@ -9,6 +9,7 @@ use std::path::Path;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use rustls_pki_types::CertificateDer;
+use sealbook_vault::store::{create_private_dir, write_private};
 
 const FILE: &str = "trusted-servers.json";
 
@@ -56,10 +57,10 @@ pub fn forget(root: &Path, server: &str) -> Result<(), String> {
 /// Writes a temporary file and renames it, so a crash cannot leave half a file
 /// that would forget every other server.
 fn write(root: &Path, all: &BTreeMap<String, String>) -> Result<(), String> {
-    std::fs::create_dir_all(root).map_err(|error| error.to_string())?;
+    create_private_dir(root).map_err(|error| error.to_string())?;
     let temp = root.join(format!("{FILE}.tmp"));
     let bytes = serde_json::to_vec_pretty(all).map_err(|error| error.to_string())?;
-    std::fs::write(&temp, bytes).map_err(|error| error.to_string())?;
+    write_private(&temp, &bytes).map_err(|error| error.to_string())?;
     std::fs::rename(&temp, root.join(FILE)).map_err(|error| error.to_string())
 }
 
@@ -87,6 +88,19 @@ mod tests {
         save(&dir, "https://a.example", &cert).unwrap();
         assert_eq!(standing(&dir, "https://a.example"), Standing::Pinned(cert));
         assert_eq!(standing(&dir, "https://b.example"), Standing::Unknown);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_pins_are_closed_to_other_users() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("private");
+        let cert = CertificateDer::from(vec![1]);
+        save(&dir, "https://a.example", &cert).unwrap();
+        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir), 0o700);
+        assert_eq!(mode(&dir.join(FILE)), 0o600);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
