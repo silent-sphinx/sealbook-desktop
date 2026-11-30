@@ -50,7 +50,7 @@ private func recordKey(_ secret: SharedSecret, _ binding: Data) -> SymmetricKey 
         outputByteCount: 32)
 }
 
-private func seal(_ secret: Data, _ binding: Data) throws -> Data {
+private func seal(_ secret: UnsafeBufferPointer<UInt8>, _ binding: Data) throws -> Data {
     guard SecureEnclave.isAvailable else { throw Failure(status: .unavailable) }
     let (_, fingerprints) = try biometry()
     // `biometryCurrentSet` makes the Enclave itself drop the key when a finger is added or removed.
@@ -114,7 +114,14 @@ private func reply(
     _ work: () throws -> Data
 ) -> Int32 {
     do {
-        let result = try work()
+        var result = try work()
+        // It may be the password. Nothing else holds it, so this wipes the
+        // bytes themselves and not a copy.
+        defer {
+            result.withUnsafeMutableBytes { bytes in
+                _ = memset_s(bytes.baseAddress, bytes.count, 0, bytes.count)
+            }
+        }
         let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: result.count)
         result.copyBytes(to: buffer, count: result.count)
         out.pointee = buffer
@@ -138,7 +145,9 @@ public func touchIdSeal(
     _ outLength: UnsafeMutablePointer<Int>
 ) -> Int32 {
     reply(out, outLength) {
-        try seal(data(secret, secretLength), data(binding, bindingLength))
+        // The password is read where Rust holds it, which Rust wipes.
+        try seal(
+            UnsafeBufferPointer(start: secret, count: secretLength), data(binding, bindingLength))
     }
 }
 

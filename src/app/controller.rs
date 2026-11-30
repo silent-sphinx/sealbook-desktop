@@ -20,6 +20,7 @@ use sealbook_vault::{
 };
 use slint::ComponentHandle;
 use slint::{ModelRc, SharedString, VecModel};
+use zeroize::Zeroizing;
 
 mod add_device;
 mod bookmarks;
@@ -42,6 +43,7 @@ use super::prefs::DevicePrefs;
 use super::status::Status;
 use super::theme::{self, ThemeMode};
 use super::trash_sweep::SweepSchedule;
+use crate::auth::{hand_over, secret};
 use crate::bookmarks::bridge::BookmarksView;
 use crate::calendar::bridge::CalendarView;
 use crate::contacts::attachments;
@@ -1940,15 +1942,15 @@ fn reset_fields(ui: &slint::Weak<AppWindow>) {
     }
 }
 
-fn reconnect(controller: &Shared, password: String) {
+fn reconnect(controller: &Shared, password: Zeroizing<String>) {
     let (unchanged, reply) = {
         let this = controller.borrow();
         let Some(vault) = &this.vault else { return };
         this.dialog_working();
         // Checked against the saved copy, which still has the old password
         // when it was changed on another device.
-        let unchanged = vault.check_password(password.clone());
-        (unchanged, vault.reconnect(password))
+        let unchanged = vault.check_password(hand_over(password.clone()));
+        (unchanged, vault.reconnect(hand_over(password)))
     };
     let controller = Rc::clone(controller);
     let _ = slint::spawn_local(async move {
@@ -2082,7 +2084,7 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
     let shared = Rc::clone(controller);
     shell.on_close_dialog(move || shared.borrow().close_dialog());
     let shared = Rc::clone(controller);
-    shell.on_reconnect(move |password| reconnect(&shared, password.into()));
+    shell.on_reconnect(move |password| reconnect(&shared, secret(&password)));
     let shared = Rc::clone(controller);
     shell.on_rotate(move || rotate(&shared));
     let shared = Rc::clone(controller);

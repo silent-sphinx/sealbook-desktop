@@ -11,9 +11,11 @@ use sealbook_vault::calendar::{event_day, event_draft, utc_offset_label};
 use sealbook_vault::edits::new_id;
 
 use slint::{ComponentHandle, SharedString};
+use zeroize::Zeroizing;
 
 use super::calendar::Confirm;
 use super::{toast, with_controller, Controller, Shared};
+use crate::auth::{hand_over, secret};
 use crate::calendar::bridge::{hex_color, menu_items, strings};
 use crate::calendar::bulk::{self, BulkForm, LISTED_MATCHES, MATCH_KINDS, TITLE_ACTIONS};
 use crate::calendar::io::{self, Import};
@@ -696,7 +698,7 @@ impl Controller {
 
     /// Writing decrypted events to a file takes the password, checked on this
     /// device, so it is not one click on a session someone else is sitting at.
-    fn run_calendar_export(&mut self, password: String) {
+    fn run_calendar_export(&mut self, password: Zeroizing<String>) {
         let Some(vault) = &self.vault else {
             self.change_data(|data| {
                 data.notice = Some(("This is demo data, so it can't be exported.".into(), true));
@@ -706,7 +708,7 @@ impl Controller {
         if password.is_empty() {
             return;
         }
-        let check = vault.check_password(password);
+        let check = vault.check_password(hand_over(password));
         self.change_data(|data| {
             data.busy = true;
             data.notice = None;
@@ -820,5 +822,5 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_choose_export, |what, index| |c: &mut Controller| c
         .choose_export(&what, index));
     on!(on_run_export, |password| |c: &mut Controller| c
-        .run_calendar_export(password.into()));
+        .run_calendar_export(secret(&password)));
 }

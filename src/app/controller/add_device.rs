@@ -12,11 +12,12 @@ use sealbook_core::{PairRefusal, PAIR_POLL_INTERVAL_MS};
 use sealbook_vault::{PairRequest, VaultError};
 use slint::{ComponentHandle, Image};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use super::settings::{describe, DEMO};
 use super::{toast, with_controller, Controller, Shared};
 use crate::auth::camera::{self, Problem, Scan, Scanner};
-use crate::auth::{flows, qr};
+use crate::auth::{flows, hand_over, qr, secret};
 use crate::{AddDeviceBridge, AddDeviceStage, AppWindow, AuthBridge, AuthStep};
 
 const ADDED: &str = "Device added. Sign in on it with your password to finish.";
@@ -252,7 +253,7 @@ impl Controller {
         }
     }
 
-    fn approve_device(&mut self, password: String) {
+    fn approve_device(&mut self, password: Zeroizing<String>) {
         if password.is_empty() {
             return;
         }
@@ -263,7 +264,7 @@ impl Controller {
             return;
         };
         self.show_add_device("");
-        let check = vault.check_password(password);
+        let check = vault.check_password(hand_over(password));
         let _ = slint::spawn_local(async move {
             let right = check.await.unwrap_or(false);
             let mut go_ahead = false;
@@ -463,7 +464,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     bridge.set_camera_supported(camera::SUPPORTED);
     on!(on_scan, |c| c.scan_device());
     on!(on_pick_image, |c| c.pick_pairing_image());
-    on!(on_approve, |c, password| c.approve_device(password.into()));
+    on!(on_approve, |c, password| c
+        .approve_device(secret(&password)));
     on!(on_back, |c| c.restart_add_device());
     on!(on_close, |c| c.close_add_device());
 }

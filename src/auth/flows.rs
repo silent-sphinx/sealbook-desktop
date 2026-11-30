@@ -15,6 +15,9 @@ use sealbook_core::PairJoinPoll;
 use sealbook_vault::AccountEntry;
 use tokio::sync::oneshot;
 use url::{Host, Url};
+use zeroize::Zeroizing;
+
+use super::secret;
 
 /// Runs `make()`'s future to completion on its own thread.
 pub fn run<T, Fut>(make: impl FnOnce() -> Fut + Send + 'static) -> oneshot::Receiver<T>
@@ -97,7 +100,7 @@ fn client_for(
 pub struct NewAccount {
     pub server: String,
     pub username: String,
-    pub password: String,
+    pub password: Zeroizing<String>,
 }
 
 pub fn validate_new_account(
@@ -125,7 +128,7 @@ pub fn validate_new_account(
     Ok(NewAccount {
         server,
         username,
-        password: password.to_string(),
+        password: secret(password),
     })
 }
 
@@ -171,7 +174,7 @@ pub struct Recovery {
     pub server: String,
     pub username: String,
     pub phrase: String,
-    pub password: String,
+    pub password: Zeroizing<String>,
 }
 
 pub fn validate_recovery(
@@ -277,7 +280,7 @@ pub async fn join(
 pub async fn sign_in_paired(
     state: LocalState,
     pinned: Option<CertificateDer<'static>>,
-    password: String,
+    password: Zeroizing<String>,
 ) -> Result<LocalState, ClientError> {
     let mut client = SealbookClient::with_state_and_tls(state, pinned)?;
     match client.login(&password).await {

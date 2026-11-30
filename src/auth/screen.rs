@@ -15,6 +15,7 @@ use sealbook_core::{
 use sealbook_vault::store::{self, Store, StoreError};
 use sealbook_vault::{AccountEntry, ServerTrust, VaultError, VaultHandle};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use zeroize::Zeroizing;
 
 use super::flows::{
     self, normalise_server, validate_new_account, validate_recovery, JoinOutcome, Registered,
@@ -22,13 +23,14 @@ use super::flows::{
 use super::qr;
 use super::touch_id;
 use super::trust::{self, Standing};
+use super::{hand_over, secret};
 use crate::{AppWindow, AuthBridge, AuthStep};
 
 /// A registered account that has not yet proved its phrase was written down.
 /// The account exists on the server already; the device adopts it afterwards.
 struct Pending {
     state: LocalState,
-    password: String,
+    password: Zeroizing<String>,
     phrase: String,
     positions: Vec<usize>,
     wrong: u32,
@@ -257,7 +259,7 @@ impl Auth {
         });
     }
 
-    fn show_phrase(&mut self, registered: Registered, password: String, intro: &str) {
+    fn show_phrase(&mut self, registered: Registered, password: Zeroizing<String>, intro: &str) {
         let positions = phrase_check_positions(registered.phrase.split_whitespace().count());
         let words = registered
             .phrase
@@ -359,7 +361,13 @@ enum PasswordSource {
     TouchId,
 }
 
-fn sign_in(auth: &Shared, server: &str, username: &str, password: String, source: PasswordSource) {
+fn sign_in(
+    auth: &Shared,
+    server: &str,
+    username: &str,
+    password: Zeroizing<String>,
+    source: PasswordSource,
+) {
     let server = match normalise_server(server) {
         Ok(server) => server,
         Err(message) => return auth.borrow().fail(message),
@@ -371,7 +379,10 @@ fn sign_in(auth: &Shared, server: &str, username: &str, password: String, source
     };
     auth.borrow().start();
     auth.borrow().use_server(&account.server);
-    let reply = auth.borrow().vault.unlock(account.clone(), password);
+    let reply = auth
+        .borrow()
+        .vault
+        .unlock(account.clone(), hand_over(password));
     let auth = Rc::clone(auth);
     let _ = slint::spawn_local(async move {
         match reply.await {
@@ -408,7 +419,7 @@ fn unlock_with_touch_id(auth: &Shared, server: &str, username: &str) {
                 &auth,
                 &account.server,
                 &account.username,
-                password.to_string(),
+                password,
                 PasswordSource::TouchId,
             ),
             Ok(Err(error)) => {
@@ -446,7 +457,7 @@ fn register(auth: &Shared, server: &str, username: &str, password: &str, confirm
         account.server.clone(),
         account.username.clone(),
         password.clone(),
-        confirm.to_string(),
+        secret(confirm),
     );
     let reply = flows::run(move || flows::register(account, pinned));
     let auth = Rc::clone(auth);
@@ -639,10 +650,10 @@ fn finish_join(auth: &Shared, password: &str) {
     auth.borrow().start();
     let pinned = auth.borrow().trust.get();
     let checked = flows::run({
-        let password = password.to_string();
+        let password = secret(password);
         move || flows::sign_in_paired(*state, pinned, password)
     });
-    let password = password.to_string();
+    let password = secret(password);
     let auth = Rc::clone(auth);
     let _ = slint::spawn_local(async move {
         let state = match checked.await {
@@ -653,7 +664,7 @@ fn finish_join(auth: &Shared, password: &str) {
         if auth.borrow().joining.is_none() {
             return;
         }
-        let reply = auth.borrow().vault.adopt(state, password);
+        let reply = auth.borrow().vault.adopt(state, hand_over(password));
         match reply.await {
             Ok(Ok(entry)) => {
                 auth.borrow_mut().joining = None;
@@ -781,7 +792,7 @@ fn confirm_words(auth: &Shared, typed: [String; 3]) {
         (pending.state.clone(), pending.password.clone())
     };
     auth.borrow().start();
-    let reply = auth.borrow().vault.adopt(adoption.0, adoption.1);
+    let reply = auth.borrow().vault.adopt(adoption.0, hand_over(adoption.1));
     let auth = Rc::clone(auth);
     let _ = slint::spawn_local(async move {
         match reply.await {
@@ -840,7 +851,7 @@ pub fn wire(ui: &AppWindow, auth: &Shared) {
             &shared,
             &server,
             &username,
-            password.into(),
+            secret(&password),
             PasswordSource::Typed,
         );
     });

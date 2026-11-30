@@ -19,10 +19,11 @@ use sealbook_vault::edits::new_id;
 use sealbook_vault::{store, trash, DeviceRoster, KeyChange, KeyChanged, VaultError, VaultModel};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use uuid::Uuid;
+use zeroize::Zeroizing;
 
 use super::tasks::{read_import, MAX_IMPORT_BYTES};
 use super::{sign_out, toast, with_controller, Controller, Shared, Source, CURRENT};
-use crate::auth::{flows, touch_id};
+use crate::auth::{flows, hand_over, secret, touch_id};
 use crate::settings::model;
 use crate::{
     AppWindow, DeviceRow, FeatureRow, MenuItem, NoticeTone, Route, SettingsBridge, SettingsModal,
@@ -219,7 +220,7 @@ impl Controller {
         });
     }
 
-    fn turn_on_touch_id(&mut self, password: String) {
+    fn turn_on_touch_id(&mut self, password: Zeroizing<String>) {
         let page = SettingsPage::Lock;
         if password.is_empty() || self.settings_busy() {
             return;
@@ -229,7 +230,7 @@ impl Controller {
         else {
             return self.settings_notice(page, NoticeTone::Error, DEMO);
         };
-        let check = vault.check_password(password.clone());
+        let check = vault.check_password(hand_over(password.clone()));
         self.set_settings_busy(true);
         self.with_settings(|bridge| bridge.set_notice_text("".into()));
         let _ = slint::spawn_local(async move {
@@ -421,7 +422,7 @@ impl Controller {
         self.show_username();
     }
 
-    fn change_username(&mut self, typed: String, password: String) {
+    fn change_username(&mut self, typed: String, password: Zeroizing<String>) {
         let page = SettingsPage::Username;
         let current = self
             .account
@@ -440,7 +441,7 @@ impl Controller {
         };
         let reply = vault.key_change(KeyChange::ChangeUsername {
             new: name.clone(),
-            password,
+            password: hand_over(password),
         });
         self.set_settings_busy(true);
         when_replied(reply, move |c, result| {
@@ -454,7 +455,12 @@ impl Controller {
         });
     }
 
-    fn change_password(&mut self, current: String, new: String, confirm: String) {
+    fn change_password(
+        &mut self,
+        current: Zeroizing<String>,
+        new: Zeroizing<String>,
+        confirm: Zeroizing<String>,
+    ) {
         let page = SettingsPage::Password;
         let username = self
             .account
@@ -470,7 +476,10 @@ impl Controller {
         let Some(vault) = &self.vault else {
             return self.settings_notice(page, NoticeTone::Error, DEMO);
         };
-        let reply = vault.key_change(KeyChange::ChangePassword { current, new });
+        let reply = vault.key_change(KeyChange::ChangePassword {
+            current: hand_over(current),
+            new: hand_over(new),
+        });
         self.set_settings_busy(true);
         when_replied(reply, move |c, result| {
             let result = result
@@ -616,7 +625,7 @@ impl Controller {
     /// it being one click on a session someone else is sitting at.
     fn rotate_with_password(
         &mut self,
-        password: String,
+        password: Zeroizing<String>,
         change: KeyChange,
         done: impl FnOnce(&mut Controller, KeyChanged) + 'static,
     ) {
@@ -626,7 +635,7 @@ impl Controller {
         let Some(vault) = self.vault.clone() else {
             return self.modal_failed(DEMO);
         };
-        let check = vault.check_password(password);
+        let check = vault.check_password(hand_over(password));
         self.set_settings_busy(true);
         self.with_settings(|bridge| bridge.set_modal_error("".into()));
         let _ = slint::spawn_local(async move {
@@ -645,7 +654,7 @@ impl Controller {
         });
     }
 
-    fn revoke(&mut self, password: String) {
+    fn revoke(&mut self, password: Zeroizing<String>) {
         let revoke = self.settings.revoking.clone();
         self.rotate_with_password(password, KeyChange::Rotate { revoke }, |c, changed| {
             c.settings_notice(
@@ -680,7 +689,7 @@ impl Controller {
         });
     }
 
-    fn generate_phrase(&mut self, password: String) {
+    fn generate_phrase(&mut self, password: Zeroizing<String>) {
         self.rotate_with_password(password, KeyChange::ChangePhrase, |c, changed| {
             c.settings_notice(
                 SettingsPage::Recovery,
@@ -691,7 +700,7 @@ impl Controller {
         });
     }
 
-    fn delete_account(&mut self, typed: String, password: String) {
+    fn delete_account(&mut self, typed: String, password: Zeroizing<String>) {
         let matches = self
             .account
             .as_ref()
@@ -706,7 +715,7 @@ impl Controller {
             return;
         }
         let Some(vault) = &self.vault else { return };
-        let reply = vault.delete_account(password);
+        let reply = vault.delete_account(hand_over(password));
         self.set_settings_busy(true);
         let _ = slint::spawn_local(async move {
             let result = reply.await.unwrap_or(Err(VaultError::Gone));
@@ -733,7 +742,7 @@ impl Controller {
     fn export_with_password(
         &mut self,
         page: SettingsPage,
-        password: String,
+        password: Zeroizing<String>,
         make: impl FnOnce(&Controller) -> Result<Document, String> + 'static,
     ) {
         if password.is_empty() || self.settings_busy() {
@@ -746,7 +755,7 @@ impl Controller {
                 "This is demo data, so it can't be exported.",
             );
         };
-        let check = vault.check_password(password);
+        let check = vault.check_password(hand_over(password));
         self.set_settings_busy(true);
         let _ = slint::spawn_local(async move {
             let right = check.await.unwrap_or(false);
@@ -763,7 +772,7 @@ impl Controller {
         });
     }
 
-    fn export_account(&mut self, password: String) {
+    fn export_account(&mut self, password: Zeroizing<String>) {
         let page = SettingsPage::Data;
         if password.is_empty() || self.settings_busy() {
             return;
@@ -771,7 +780,7 @@ impl Controller {
         let Some(vault) = self.vault.clone() else {
             return self.settings_notice(page, NoticeTone::Error, DEMO);
         };
-        let check = vault.check_password(password);
+        let check = vault.check_password(hand_over(password));
         self.set_settings_busy(true);
         let _ = slint::spawn_local(async move {
             if !check.await.unwrap_or(false) {
@@ -1023,7 +1032,7 @@ impl Controller {
         );
     }
 
-    fn export_contacts(&mut self, password: String) {
+    fn export_contacts(&mut self, password: Zeroizing<String>) {
         let book = self.settings.export_book.clone();
         self.export_with_password(SettingsPage::Contacts, password, move |c| {
             let Source::Live(vault) = &c.source else {
@@ -1102,7 +1111,7 @@ impl Controller {
         );
     }
 
-    fn export_bookmarks(&mut self, password: String, html: bool) {
+    fn export_bookmarks(&mut self, password: Zeroizing<String>, html: bool) {
         self.export_with_password(SettingsPage::Bookmarks, password, move |c| {
             let Source::Live(vault) = &c.source else {
                 return Err(DEMO.into());
@@ -1199,7 +1208,7 @@ impl Controller {
         );
     }
 
-    fn export_notes(&mut self, password: String, json: bool) {
+    fn export_notes(&mut self, password: Zeroizing<String>, json: bool) {
         self.export_with_password(SettingsPage::Notes, password, move |c| {
             c.notes_document(json)
         });
@@ -1249,7 +1258,7 @@ impl Controller {
         })
     }
 
-    fn export_tasks_from_settings(&mut self, password: String) {
+    fn export_tasks_from_settings(&mut self, password: Zeroizing<String>) {
         let list = self.settings.task_export.clone();
         self.export_with_password(SettingsPage::Tasks, password, move |c| {
             let (text, written) = c.export_document(list.as_deref()).ok_or(DEMO)?;
@@ -1534,29 +1543,33 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     });
     on!(on_open_page, |c, page| c.open_settings_page(page));
     on!(on_change_username, |c, name, password| c
-        .change_username(name.into(), password.into()));
+        .change_username(name.into(), secret(&password)));
     on!(on_change_password, |c, current, new, confirm| c
-        .change_password(current.into(), new.into(), confirm.into()));
+        .change_password(
+            secret(&current),
+            secret(&new),
+            secret(&confirm)
+        ));
     on!(on_rename_device, |c, id, name| c
         .rename_device(id.into(), name.into()));
     on!(on_ask_revoke, |c, id| c.ask_revoke(id.into()));
-    on!(on_revoke, |c, password| c.revoke(password.into()));
+    on!(on_revoke, |c, password| c.revoke(secret(&password)));
     on!(on_ask_phrase, |c| c
         .open_settings_modal(SettingsModal::Phrase));
     on!(on_generate_phrase, |c, password| c
-        .generate_phrase(password.into()));
+        .generate_phrase(secret(&password)));
     on!(on_ask_delete, |c| c
         .open_settings_modal(SettingsModal::Delete));
     on!(on_delete_account, |c, name, password| c
-        .delete_account(name.into(), password.into()));
+        .delete_account(name.into(), secret(&password)));
     on!(on_close_modal, |c| c.close_settings_modal());
     on!(on_export_account, |c, password| c
-        .export_account(password.into()));
+        .export_account(secret(&password)));
     on!(on_pick_account_file, |c| c.pick_account_file());
     on!(on_cancel_account_import, |c| c.cancel_account_import());
     on!(on_run_account_import, |c| c.run_account_import());
     on!(on_turn_on_touch_id, |c, password| c
-        .turn_on_touch_id(password.into()));
+        .turn_on_touch_id(secret(&password)));
     on!(on_turn_off_touch_id, |c| c.turn_off_touch_id());
     on!(on_set_feature, |c, key, enabled| c
         .set_feature(key.into(), enabled));
@@ -1566,15 +1579,15 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         .choose_export_book(index));
     on!(on_import_contacts, |c| c.pick_contact_import());
     on!(on_export_contacts, |c, password| c
-        .export_contacts(password.into()));
+        .export_contacts(secret(&password)));
     on!(on_import_bookmarks, |c| c.pick_bookmark_import());
     on!(on_import_notes, |c| c.pick_notes_import());
     on!(on_export_notes, |c, password, json| c
-        .export_notes(password.into(), json));
+        .export_notes(secret(&password), json));
     on!(on_export_bookmarks, |c, password, html| c
-        .export_bookmarks(password.into(), html));
+        .export_bookmarks(secret(&password), html));
     on!(on_export_tasks, |c, password| c
-        .export_tasks_from_settings(password.into()));
+        .export_tasks_from_settings(secret(&password)));
     on!(on_choose_task_export, |c, index| c
         .choose_task_export(index));
     on!(on_pick_task_file, |c| c.pick_task_file());
