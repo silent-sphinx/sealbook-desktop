@@ -58,6 +58,12 @@ struct TrustPrompt {
 const REGISTER_INTRO: &str = "Write these 24 words down, in order. They are the only way back into your account if you forget your password, and they are shown once.";
 const RECOVER_INTRO: &str = "Your account is recovered. The phrase you used no longer works, and this new one replaces it. Write these 24 words down, in order. They are shown once.";
 
+/// A plain http server waiting for a yes or a no.
+struct CleartextPrompt {
+    server: String,
+    back: AuthStep,
+}
+
 pub struct Auth {
     ui: slint::Weak<AppWindow>,
     vault: VaultHandle,
@@ -67,6 +73,9 @@ pub struct Auth {
     /// A certificate given on the command line, trusted for every server.
     flag_pin: Option<CertificateDer<'static>>,
     prompt: Option<TrustPrompt>,
+    cleartext_prompt: Option<CleartextPrompt>,
+    /// The plain http server accepted since launch.
+    cleartext_accepted: Option<String>,
     pending: Option<Pending>,
     joining: Option<Joining>,
 }
@@ -130,6 +139,8 @@ impl Auth {
             trust,
             flag_pin,
             prompt: None,
+            cleartext_prompt: None,
+            cleartext_accepted: None,
             pending: None,
             joining: None,
         }
@@ -163,6 +174,37 @@ impl Auth {
                 Standing::Pinned(cert) => Some(cert),
                 Standing::Unknown => self.flag_pin.clone(),
             });
+    }
+
+    /// Asks before an unencrypted connection leaves this computer. True while
+    /// the answer is awaited, so the caller must send nothing yet.
+    fn asks_about_cleartext(&mut self, server: &str) -> bool {
+        if !flows::is_exposed(server) || self.cleartext_accepted.as_deref() == Some(server) {
+            return false;
+        }
+        let Some(ui) = self.ui.upgrade() else {
+            return true;
+        };
+        let bridge = ui.global::<AuthBridge>();
+        self.cleartext_prompt = Some(CleartextPrompt {
+            server: server.to_string(),
+            back: bridge.get_step(),
+        });
+        bridge.set_error("".into());
+        bridge.set_cleartext_server(server.into());
+        bridge.set_step(AuthStep::Cleartext);
+        true
+    }
+
+    /// Goes back to the form. After a yes the screen submits it again.
+    fn answer_cleartext(&mut self, accepted: bool) {
+        let Some(prompt) = self.cleartext_prompt.take() else {
+            return;
+        };
+        if accepted {
+            self.cleartext_accepted = Some(prompt.server);
+        }
+        self.show_step(prompt.back);
     }
 
     /// Shows why when another account already holds this install.
@@ -385,6 +427,9 @@ fn register(auth: &Shared, server: &str, username: &str, password: &str, confirm
     {
         return;
     }
+    if auth.borrow_mut().asks_about_cleartext(&account.server) {
+        return;
+    }
     auth.borrow().start();
     auth.borrow().use_server(&account.server);
     let password = account.password.clone();
@@ -434,6 +479,9 @@ fn recover(
         .borrow()
         .refuses_another_account(&recovery.server, &recovery.username)
     {
+        return;
+    }
+    if auth.borrow_mut().asks_about_cleartext(&recovery.server) {
         return;
     }
     auth.borrow().start();
@@ -496,6 +544,9 @@ fn join(auth: &Shared, server: &str, username: &str) {
         return;
     }
     if auth.borrow().refuses_another_account(&server, &username) {
+        return;
+    }
+    if auth.borrow_mut().asks_about_cleartext(&server) {
         return;
     }
     auth.borrow().start();
@@ -805,6 +856,8 @@ pub fn wire(ui: &AppWindow, auth: &Shared) {
     bridge.on_accept_trust(move || trust_server(&shared));
     let shared = Rc::clone(auth);
     bridge.on_cancel_trust(move || cancel_trust(&shared));
+    let shared = Rc::clone(auth);
+    bridge.on_answer_cleartext(move |accepted| shared.borrow_mut().answer_cleartext(accepted));
     let shared = Rc::clone(auth);
     bridge.on_cancel_join(move || cancel_join(&shared));
     let shared = Rc::clone(auth);

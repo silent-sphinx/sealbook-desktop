@@ -114,6 +114,7 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
         auth.set_join_qr(qr);
     }
     auth.set_trust_server("sealbook.example.com:8443".into());
+    auth.set_cleartext_server("http://sealbook.example.com:8443".into());
     auth.set_trust_fingerprint(
         "4F:2A:9C:11:E0:7B:3D:58:C6:90:AB:12:7E:44:D1:0F:66:B8:2C:93:5A:E7:01:CD:48:F3:9E:20:BB:71:0A:D5".into(),
     );
@@ -128,6 +129,7 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
         ("joinwait", AuthStep::Joinwait, false),
         ("joinpassword", AuthStep::Joinpassword, false),
         ("trust", AuthStep::Trust, false),
+        ("cleartext", AuthStep::Cleartext, false),
         ("phrase", AuthStep::Phrase, false),
         ("check", AuthStep::Check, false),
     ];

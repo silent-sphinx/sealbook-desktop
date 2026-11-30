@@ -362,9 +362,9 @@ impl Controller {
                 }
                 Err(_) => None,
             };
+            let downloaded = bytes.is_some();
             let image = bytes
-                .as_deref()
-                .and_then(|bytes| images::decode(bytes, images::FULL).ok())
+                .and_then(|bytes| images::decode(&bytes, images::FULL).ok())
                 .map(images::to_slint);
             with_controller(|controller| {
                 // A lock since the request has dropped the entry.
@@ -373,13 +373,16 @@ impl Controller {
                 };
                 match image {
                     Some(image) => photo.image = Some(image),
-                    None => {
-                        photo.failed = photo.image.is_none();
-                        // Worth asking again, for instance once back online.
-                        controller.note_state.requested.remove(&entry.id);
-                    }
+                    None => photo.failed = photo.image.is_none(),
                 }
+                // This asks for every photo not marked as requested, so a
+                // failed one must stay marked until the redraw is over.
                 controller.show_open_note();
+                // A later redraw may try the download again, for instance once
+                // back online. A refused picture would only be refused again.
+                if !downloaded {
+                    controller.note_state.requested.remove(&entry.id);
+                }
             });
         });
     }

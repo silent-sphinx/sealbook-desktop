@@ -14,6 +14,7 @@ use sealbook_core::strength::password_strength;
 use sealbook_core::PairJoinPoll;
 use sealbook_vault::AccountEntry;
 use tokio::sync::oneshot;
+use url::{Host, Url};
 
 /// Runs `make()`'s future to completion on its own thread.
 pub fn run<T, Fut>(make: impl FnOnce() -> Fut + Send + 'static) -> oneshot::Receiver<T>
@@ -39,7 +40,7 @@ where
 
 /// The address as the client wants it: a scheme, no trailing slash. A bare host
 /// is taken to be https, and plain http is allowed so a server on the local
-/// network can be tried.
+/// network can be tried. See [`is_exposed`] for when that needs a yes first.
 pub fn normalise_server(input: &str) -> Result<String, &'static str> {
     let input = input.trim();
     if input.is_empty() {
@@ -61,6 +62,22 @@ pub fn normalise_server(input: &str) -> Result<String, &'static str> {
         return Err("Enter the server address.");
     }
     Ok(with_scheme.trim_end_matches('/').to_string())
+}
+
+/// Whether others on a network could read the session token sent to `server`:
+/// plain http to anywhere but this computer. The address is parsed as the HTTP
+/// client parses it, so a look-alike cannot pass as local.
+pub fn is_exposed(server: &str) -> bool {
+    let Ok(url) = Url::parse(server) else {
+        return true;
+    };
+    let local = match url.host() {
+        Some(Host::Domain(name)) => name == "localhost",
+        Some(Host::Ipv4(address)) => address.is_loopback(),
+        Some(Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    };
+    url.scheme() == "http" && !local
 }
 
 /// `pinned` is the certificate a self-hosted server presents, trusted instead of
@@ -318,6 +335,41 @@ mod tests {
         let refused = check_one_account(&here, "https://example.com", "grace").unwrap_err();
         assert!(refused.contains("ada on https://example.com"));
         assert!(check_one_account(&here, "https://other.example", "ada").is_err());
+    }
+
+    #[test]
+    fn plain_http_to_this_computer_is_not_exposed() {
+        for server in [
+            "https://sealbook.example.com",
+            "http://localhost",
+            "http://LOCALHOST:8443/sealbook",
+            "http://127.0.0.1:8443",
+            "http://127.8.9.10",
+            "http://[::1]:8443",
+        ] {
+            assert!(!is_exposed(server), "{server}");
+        }
+    }
+
+    #[test]
+    fn plain_http_to_anywhere_else_is_exposed() {
+        for server in [
+            "http://sealbook.example.com",
+            "http://192.168.1.20:8443",
+            "http://10.0.0.1",
+            "http://0.0.0.0:8443",
+            "http://nas.local",
+            "http://localhost.example.com",
+            "http://127.0.0.1.example.com",
+            "http://localhost@example.com",
+            "http://127.0.0.1:80@example.com",
+            "http://example.com\\@localhost",
+            "http://example.com#@localhost",
+            "http://[::ffff:192.168.1.20]",
+            "http://[not an address",
+        ] {
+            assert!(is_exposed(server), "{server}");
+        }
     }
 
     #[test]

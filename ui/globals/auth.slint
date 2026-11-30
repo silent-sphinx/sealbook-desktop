@@ -1,4 +1,4 @@
-export enum AuthStep { signin, unlock, register, recover, joinwait, joinpassword, trust, phrase, check, main }
+export enum AuthStep { signin, unlock, register, recover, joinwait, joinpassword, trust, cleartext, phrase, check, main }
 
 // Adding an account to this device (pair, create or recover), unlocking one already here. Signing in to an account is not the same as unlocking the vault. The host owns every decision; this carries what to show and what was asked.
 export global AuthBridge {
@@ -37,6 +37,9 @@ export global AuthBridge {
     in property <bool> trust-public;
     callback accept-trust();
     callback cancel-trust();
+    // A plain http server that is not this computer, shown for a yes or a no.
+    in property <string> cleartext-server;
+    callback answer-cleartext(bool);
     callback cancel-join();
     callback phrase-saved();
     callback confirm-words(string, string, string);

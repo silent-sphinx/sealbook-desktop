@@ -150,7 +150,7 @@ export component AuthScreen inherits Rectangle {
 
     // Where creating an account has got to: details, then the phrase, then the check.
     property <int> progress: AuthBridge.step == AuthStep.register ? 0 : AuthBridge.step == AuthStep.phrase ? 1 : AuthBridge.step == AuthStep.check ? 2 : -1;
-    property <bool> warning: AuthBridge.step == AuthStep.trust && AuthBridge.trust-changed;
+    property <bool> warning: AuthBridge.step == AuthStep.cleartext || (AuthBridge.step == AuthStep.trust && AuthBridge.trust-changed);
 
     function submit() {
         if AuthBridge.busy {
@@ -193,6 +193,9 @@ export component AuthScreen inherits Rectangle {
         if step == AuthStep.trust {
             return AuthBridge.trust-changed ? "This server's certificate has changed" : "Trust this server?";
         }
+        if step == AuthStep.cleartext {
+            return "Connect without encryption?";
+        }
         if step == AuthStep.phrase {
             return "Your recovery phrase";
         }
@@ -224,6 +227,9 @@ export component AuthScreen inherits Rectangle {
             }
             return AuthBridge.trust-changed ? AuthBridge.trust-server + " is not presenting the certificate you trusted before. That is normal if you renewed or replaced it yourself. If you did not, someone may be pretending to be your server." : AuthBridge.trust-server + " uses a certificate that is not from a public authority, which is usual for a server you run yourself. Compare this fingerprint with the one your server reports before you trust it.";
         }
+        if step == AuthStep.cleartext {
+            return AuthBridge.cleartext-server + " uses plain http. Your password and the contents of your vault stay protected, but others on the network can see account details and could copy your sign-in session and use it. Use https unless you trust every network between this computer and the server.";
+        }
         if step == AuthStep.phrase {
             return AuthBridge.phrase-intro;
         }
@@ -248,6 +254,9 @@ export component AuthScreen inherits Rectangle {
         }
         if step == AuthStep.trust {
             return AuthBridge.trust-changed ? @image-url("../../assets/icons/alert.svg") : @image-url("../../assets/icons/shield.svg");
+        }
+        if step == AuthStep.cleartext {
+            return @image-url("../../assets/icons/alert.svg");
         }
         return @image-url("../../assets/icons/check.svg");
     }
@@ -823,6 +832,28 @@ export component AuthScreen inherits Rectangle {
                                 text: AuthBridge.trust-changed ? "Trust the new certificate" : "Trust this server";
                                 clicked => {
                                     AuthBridge.accept-trust();
+                                }
+                            }
+                        }
+
+                        if step == AuthStep.cleartext: HorizontalLayout {
+                            spacing: 10px;
+
+                            AuthButton {
+                                horizontal-stretch: 1;
+                                kind: AuthButtonKind.secondary;
+                                text: "Cancel";
+                                clicked => {
+                                    AuthBridge.answer-cleartext(false);
+                                }
+                            }
+
+                            AuthButton {
+                                horizontal-stretch: 2;
+                                text: "Connect without encryption";
+                                clicked => {
+                                    AuthBridge.answer-cleartext(true);
+                                    root.submit();
                                 }
                             }
                         }
