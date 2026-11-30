@@ -1970,7 +1970,8 @@ fn rotate(controller: &Shared) {
 }
 
 /// Locks, then removes this device's saved copy of the account. The server
-/// keeps the data, so it can be joined or recovered again.
+/// keeps the data, so it can be joined or recovered again. The session is ended
+/// there too if it can be: signing out does not wait for it or depend on it.
 fn sign_out(controller: &Shared) {
     let (reply, account, root) = {
         let this = controller.borrow();
@@ -1980,6 +1981,9 @@ fn sign_out(controller: &Shared) {
             return;
         };
         this.dialog_working();
+        // Queued ahead of the lock. A server that cannot be told lets the
+        // session expire.
+        drop(vault.end_session());
         (vault.lock(), account, root)
     };
     let controller = Rc::clone(controller);
