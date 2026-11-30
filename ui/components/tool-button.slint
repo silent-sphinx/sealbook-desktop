@@ -1,0 +1,48 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+// A bordered button that opens a menu from the toolbar.
+export component ToolButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> active;
+    callback clicked();
+
+    // The padding, the icon and its gap, around the label.
+    width: min(label.preferred-width, 150px) + 40px;
+    height: 28px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent-line : Theme.line;
+    background: root.active ? Theme.accent-soft : touch.has-hover ? Theme.hover : Theme.bg;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+        Icon {
+            source: root.icon;
+            size: 14px;
+            tint: label.color;
+        }
+        label := Text {
+            text: root.text;
+            color: root.active || touch.has-hover ? Theme.text : Theme.mute;
+            font-size: Theme.text-xs;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
