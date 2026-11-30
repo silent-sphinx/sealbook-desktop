@@ -98,6 +98,8 @@ export component AppWindow inherits Window {
 
         HorizontalLayout {
         NavRail {
+            // Lets the tooltips paint over the screen beside the rail.
+            z: 1;
             account-initial: root.account-initial;
         }
 

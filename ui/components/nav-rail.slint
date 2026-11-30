@@ -4,7 +4,29 @@ import { VDivider } from "divider.slint";
 import { SettingsBridge } from "../globals/settings.slint";
 import { ShellBridge, DialogKind, Route } from "../globals/shell.slint";
 
+component RailTooltip inherits Rectangle {
+    in property <string> text;
+
+    width: label.preferred-width + 16px;
+    height: 26px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: Theme.line-light;
+    background: Theme.elevated;
+    drop-shadow-blur: 8px;
+    drop-shadow-color: #00000040;
+
+    label := Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.text-xs;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
 component RailButton inherits Rectangle {
+    in property <string> label;
     in property <image> icon;
     in property <bool> active;
     in property <bool> busy;
@@ -36,6 +58,12 @@ component RailButton inherits Rectangle {
             root.clicked();
         }
     }
+
+    if touch.has-hover: RailTooltip {
+        x: root.width + 14px;
+        y: (root.height - self.height) / 2;
+        text: root.label;
+    }
 }
 
 export component NavRail inherits Rectangle {
@@ -43,6 +71,11 @@ export component NavRail inherits Rectangle {
 
     width: Theme.rail-width;
     background: Theme.bg;
+
+    VDivider {
+        x: parent.width - 1px;
+        height: parent.height;
+    }
 
     VerticalLayout {
         padding-top: 12px;
@@ -63,6 +96,7 @@ export component NavRail inherits Rectangle {
         Rectangle { height: 8px; }
 
         RailButton {
+            label: "Overview";
             icon: @image-url("../../assets/icons/home.svg");
             active: ShellBridge.route == Route.overview;
             clicked => {
@@ -70,6 +104,7 @@ export component NavRail inherits Rectangle {
             }
         }
         if SettingsBridge.show-contacts: RailButton {
+            label: "Contacts";
             icon: @image-url("../../assets/icons/user.svg");
             active: ShellBridge.route == Route.contacts;
             clicked => {
@@ -77,6 +112,7 @@ export component NavRail inherits Rectangle {
             }
         }
         if SettingsBridge.show-calendar: RailButton {
+            label: "Calendar";
             icon: @image-url("../../assets/icons/calendar.svg");
             active: ShellBridge.route == Route.calendar;
             clicked => {
@@ -84,6 +120,7 @@ export component NavRail inherits Rectangle {
             }
         }
         if SettingsBridge.show-notes: RailButton {
+            label: "Notes";
             icon: @image-url("../../assets/icons/page.svg");
             active: ShellBridge.route == Route.notes;
             clicked => {
@@ -91,6 +128,7 @@ export component NavRail inherits Rectangle {
             }
         }
         if SettingsBridge.show-bookmarks: RailButton {
+            label: "Bookmarks";
             icon: @image-url("../../assets/icons/bookmark.svg");
             active: ShellBridge.route == Route.bookmarks;
             clicked => {
@@ -98,6 +136,7 @@ export component NavRail inherits Rectangle {
             }
         }
         if SettingsBridge.show-tasks: RailButton {
+            label: "Tasks";
             icon: @image-url("../../assets/icons/tasks.svg");
             active: ShellBridge.route == Route.tasks;
             clicked => {
@@ -108,14 +147,19 @@ export component NavRail inherits Rectangle {
         Rectangle { vertical-stretch: 1; }
 
         RailButton {
+            label: "Search";
             icon: @image-url("../../assets/icons/search.svg");
             active: ShellBridge.route == Route.search;
             clicked => {
                 ShellBridge.route = Route.search;
             }
         }
-        RailButton { icon: @image-url("../../assets/icons/device-plus.svg"); }
         RailButton {
+            label: "Add device";
+            icon: @image-url("../../assets/icons/device-plus.svg");
+        }
+        RailButton {
+            label: "Refresh";
             icon: @image-url("../../assets/icons/refresh.svg");
             active: ShellBridge.syncing;
             clicked => {
@@ -123,6 +167,7 @@ export component NavRail inherits Rectangle {
             }
         }
         RailButton {
+            label: "Settings";
             icon: @image-url("../../assets/icons/settings.svg");
             active: ShellBridge.route == Route.settings;
             clicked => {
@@ -131,6 +176,7 @@ export component NavRail inherits Rectangle {
             }
         }
         RailButton {
+            label: "Lock";
             icon: @image-url("../../assets/icons/lock.svg");
             clicked => {
                 ShellBridge.lock();
@@ -156,6 +202,11 @@ export component NavRail inherits Rectangle {
                     font-size: Theme.text-xs;
                     font-weight: Theme.weight-semibold;
                 }
+            }
+            if account-touch.has-hover: RailTooltip {
+                x: parent.width + 4px;
+                y: (parent.height - self.height) / 2;
+                text: "Account";
             }
         }
     }
@@ -209,10 +260,5 @@ export component NavRail inherits Rectangle {
                 }
             }
         }
-    }
-
-    VDivider {
-        x: parent.width - 1px;
-        height: parent.height;
     }
 }
