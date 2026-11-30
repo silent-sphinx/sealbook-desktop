@@ -85,8 +85,8 @@ fn demo_notebooks() -> Vec<CoreNotebook> {
 fn demo_notes() -> Vec<CoreNote> {
     let photo = CoreNoteAttachment {
         id: "demo-room".into(),
-        filename: "room.svg".into(),
-        mime_type: "image/svg+xml".into(),
+        filename: "room.png".into(),
+        mime_type: "image/png".into(),
         thumbnail: Some(Photo::Teal.uri()),
         display_width: Some(220),
         extra: "{}".into(),
@@ -157,15 +157,15 @@ enum Photo {
 
 impl Photo {
     fn uri(self) -> String {
-        let svg: &[u8] = match self {
-            Photo::Amber => include_bytes!("../assets/avatars/photo-amber.svg"),
-            Photo::Teal => include_bytes!("../assets/avatars/photo-teal.svg"),
-            Photo::Rose => include_bytes!("../assets/avatars/photo-rose.svg"),
-            Photo::Slate => include_bytes!("../assets/avatars/photo-slate.svg"),
+        let png: &[u8] = match self {
+            Photo::Amber => include_bytes!("../assets/avatars/photo-amber.png"),
+            Photo::Teal => include_bytes!("../assets/avatars/photo-teal.png"),
+            Photo::Rose => include_bytes!("../assets/avatars/photo-rose.png"),
+            Photo::Slate => include_bytes!("../assets/avatars/photo-slate.png"),
         };
         format!(
-            "data:image/svg+xml;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(svg)
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(png)
         )
     }
 }
@@ -884,6 +884,13 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+
+    #[test]
+    fn photos_decode() {
+        for photo in [Photo::Amber, Photo::Teal, Photo::Rose, Photo::Slate] {
+            assert!(crate::contacts::bridge::decode_photo(&photo.uri()).is_some());
+        }
+    }
 
     #[test]
     fn ids_are_unique_and_links_resolve() {

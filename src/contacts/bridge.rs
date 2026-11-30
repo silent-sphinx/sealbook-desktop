@@ -45,7 +45,8 @@ fn link_colour(kind: network::LinkKind, opacity: f64) -> Color {
     Color::from_argb_u8((opacity.clamp(0.0, 1.0) * 255.0).round() as u8, r, g, b)
 }
 
-/// Decodes a stored photo: a `data:` URI holding an SVG or a raster image.
+/// Decodes a stored photo: a `data:` URI holding a raster image. SVG is refused:
+/// it can name local files, which the renderer would read.
 pub fn decode_photo(uri: &str) -> Option<Image> {
     let rest = uri.strip_prefix("data:")?;
     let (header, data) = rest.split_once(',')?;
@@ -56,9 +57,6 @@ pub fn decode_photo(uri: &str) -> Option<Image> {
     } else {
         data.as_bytes().to_vec()
     };
-    if header.starts_with("image/svg") {
-        return Image::load_from_svg_data(&bytes).ok();
-    }
     let pixels = image::load_from_memory(&bytes).ok()?.into_rgba8();
     let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
         pixels.as_raw(),
@@ -687,15 +685,20 @@ mod tests {
 
     #[test]
     fn photos_stay_cached_only_while_a_card_holds_them() {
-        let svg = |fill: &str| {
-            // Alike at both ends and in length, so only a full comparison tells them apart.
-            let padding = " ".repeat(300);
-            let markup = format!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8">{padding}<rect width="8" height="8" fill="{fill}"/>{padding}</svg>"#
-            );
-            format!("data:image/svg+xml,{markup}")
+        let photo = |colour: [u8; 4]| {
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(1, 1, image::Rgba([0, 0, 0, 255]))
+                .write_to(&mut png, image::ImageFormat::Png)
+                .unwrap();
+            // The decoder ignores what follows the image, so these are alike at
+            // both ends and in length, and only a full comparison tells them apart.
+            let padding = [0; 300];
+            uri(
+                "image/png",
+                &[png.get_ref(), &padding[..], &colour, &padding].concat(),
+            )
         };
-        let (red, blue) = (svg("#ff0000"), svg("#0000ff"));
+        let (red, blue) = (photo([255, 0, 0, 255]), photo([0, 0, 255, 255]));
         assert_eq!(PhotoCache::key(&red), PhotoCache::key(&blue));
 
         let mut photos = PhotoCache::default();
@@ -717,16 +720,21 @@ mod tests {
     }
 
     #[test]
-    fn raster_and_svg_photos_decode() {
+    fn raster_photos_decode() {
         let mut png = std::io::Cursor::new(Vec::new());
         image::RgbaImage::from_pixel(4, 2, image::Rgba([255, 0, 0, 255]))
             .write_to(&mut png, image::ImageFormat::Png)
             .unwrap();
         let photo = decode_photo(&uri("image/png", png.get_ref())).unwrap();
         assert_eq!((photo.size().width, photo.size().height), (4, 2));
+    }
 
-        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="#123456"/></svg>"##;
-        assert!(decode_photo(&uri("image/svg+xml", svg)).is_some());
+    #[test]
+    fn svg_photos_are_refused() {
+        // An SVG can name a local file, which the renderer would then read.
+        let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><image href="/etc/hosts" width="8" height="8"/></svg>"#;
+        assert!(decode_photo(&uri("image/svg+xml", svg)).is_none());
+        assert!(decode_photo(&uri("image/png", svg)).is_none());
     }
 
     #[test]
