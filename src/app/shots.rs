@@ -620,3 +620,80 @@ pub fn notes(
     );
     ui.run()
 }
+
+/// `sealbook-desktop --search-shots <dir>` writes the search palette on the
+/// demo account in both themes at two sizes.
+pub fn search(
+    ui: &AppWindow,
+    dir: PathBuf,
+    controller: &Shared,
+) -> Result<(), slint::PlatformError> {
+    use crate::SearchBridge;
+
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
+    const VIEWS: [&str; 5] = ["empty", "results", "last", "snippet", "none"];
+    let mut list = Vec::new();
+    for dark in [true, false] {
+        for (size, width, height) in [("wide", 1470.0, 812.0), ("narrow", 1100.0, 640.0)] {
+            for view in VIEWS {
+                list.push((dark, size, width, height, view));
+            }
+        }
+    }
+    let weak = ui.as_weak();
+    let controller = controller.clone();
+    let mut steps = list.into_iter();
+    let mut pending: Option<String> = None;
+    let mut settled = 0;
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(200),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            // A few beats between a change and its shot, for layout and the scroll to follow.
+            if pending.is_some() && settled < 2 {
+                slint::platform::update_timers_and_animations();
+                let _ = ui.window().take_snapshot();
+                settled += 1;
+                return;
+            }
+            settled = 0;
+            if let Some(name) = pending.take() {
+                if let Err(error) = save(&ui, &dir, &name) {
+                    eprintln!("{error}");
+                }
+            }
+            let Some((dark, size, width, height, view)) = steps.next() else {
+                let _ = slint::quit_event_loop();
+                return;
+            };
+            ui.window().set_size(slint::LogicalSize::new(width, height));
+            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+            controller.borrow_mut().set_dark(dark);
+            let bridge = ui.global::<SearchBridge>();
+            bridge.invoke_close();
+            bridge.invoke_show();
+            let query = match view {
+                "results" | "last" => "e",
+                "snippet" => "tea",
+                "none" => "zzzz",
+                _ => "",
+            };
+            bridge.set_query(query.into());
+            bridge.invoke_edited(query.into());
+            let _ = ui.window().take_snapshot();
+            if view == "last" {
+                // The rows have to exist before the highlight moves onto the last.
+                slint::platform::update_timers_and_animations();
+                bridge.invoke_move_cursor(-1);
+            }
+            pending = Some(format!(
+                "{}-{size}-{view}",
+                if dark { "dark" } else { "light" }
+            ));
+        },
+    );
+    ui.run()
+}

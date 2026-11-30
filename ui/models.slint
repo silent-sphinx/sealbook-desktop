@@ -644,3 +644,15 @@ export struct OverviewRecent {
     detail: string,
     date: string,
 }
+
+export enum SearchKind { contact, event, note, bookmark, task }
+
+// One result in the search palette. `heading` is set on the first row of each group.
+export struct SearchRow {
+    kind: SearchKind,
+    id: string,
+    heading: string,
+    title: string,
+    snippet: string,
+    detail: string,
+}

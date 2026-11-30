@@ -263,7 +263,7 @@ fn pairs(collections: &[&CoreBookmarkCollection]) -> Vec<(String, Option<String>
 }
 
 /// The collections flagged by `flag`, and everything nested under one.
-fn flagged(
+pub(crate) fn flagged(
     collections: &[&CoreBookmarkCollection],
     flag: impl Fn(&CoreBookmarkCollection) -> bool,
 ) -> HashSet<String> {

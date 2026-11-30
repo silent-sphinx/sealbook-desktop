@@ -1,6 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
 import { VDivider } from "divider.slint";
+import { SearchBridge } from "../globals/search.slint";
 import { SettingsBridge } from "../globals/settings.slint";
 import { ShellBridge, DialogKind, Route } from "../globals/shell.slint";
 
@@ -147,11 +148,11 @@ export component NavRail inherits Rectangle {
         Rectangle { vertical-stretch: 1; }
 
         RailButton {
-            label: "Search";
+            label: "Search  " + SearchBridge.shortcut;
             icon: @image-url("../../assets/icons/search.svg");
-            active: ShellBridge.route == Route.search;
+            active: SearchBridge.open;
             clicked => {
-                ShellBridge.route = Route.search;
+                SearchBridge.show();
             }
         }
         RailButton {

@@ -28,6 +28,7 @@ mod network;
 pub(crate) mod notes;
 mod overview;
 mod reminders;
+mod search;
 pub(crate) mod settings;
 pub(crate) mod tasks;
 
@@ -70,6 +71,8 @@ enum Nav {
     ShowAllBooks,
     Home,
     Edit(String),
+    /// A card picked from search.
+    Found(String),
 }
 
 /// What a contact row's context menu can do.
@@ -115,6 +118,7 @@ pub struct Controller {
     notes: NotesViewModels,
     note_state: notes::NoteState,
     overview: OverviewView,
+    search: search::SearchState,
     /// Kept so it goes on ticking; set when the screen is wired.
     overview_clock: Option<slint::Timer>,
     calendar_view: CalendarView,
@@ -170,6 +174,7 @@ impl Controller {
             notes: NotesViewModels::new(ui),
             note_state: notes::NoteState::default(),
             overview: OverviewView::default(),
+            search: search::SearchState::default(),
             overview_clock: None,
             calendar_view: CalendarView::new(ui),
             reminders: reminders::Reminders::new(),
@@ -462,10 +467,12 @@ impl Controller {
                 }
                 // Nearly every kind of record is on it, and an unchanged summary is not redrawn.
                 self.refresh_overview();
+                self.refresh_search();
             }
             VaultEvent::Locked => {
                 // Before the model goes: the queue keeps firing without it.
                 self.reminders.locked();
+                self.close_search();
                 self.editing = None;
                 self.close_viewer();
                 self.network = network::NetworkState::default();
@@ -666,6 +673,7 @@ impl Controller {
             Nav::ShowAllBooks => self.show_all_books(),
             Nav::Home => self.go_home(),
             Nav::Edit(id) => self.edit_contact(&id),
+            Nav::Found(id) => self.open_found_contact(&id),
         }
     }
 
@@ -723,6 +731,15 @@ impl Controller {
         let Some(view) = view else { return };
         self.state.select_view(view);
         self.select_contact(id);
+    }
+
+    /// Opens a card picked from search, with the list's own search cleared.
+    fn open_found_contact(&mut self, id: &str) {
+        if self.editing_blocks(Nav::Found(id.to_string())) {
+            return;
+        }
+        self.clear_search();
+        self.open_linked(id);
     }
 
     fn select_contact(&mut self, id: &str) {
@@ -2069,6 +2086,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     reminders::wire(controller);
     network::wire(ui, controller);
     overview::wire(ui, controller);
+    search::wire(ui, controller);
     partial_date::wire(ui);
     let bridge = ui.global::<ContactsBridge>();
 

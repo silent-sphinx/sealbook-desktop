@@ -1,0 +1,21 @@
+import { SearchRow } from "../models.slint";
+
+// The search palette over the whole vault. The host builds the index while it is open and drops it on close.
+export global SearchBridge {
+    in property <bool> open;
+    in-out property <string> query;
+    in property <[SearchRow]> rows;
+    // The highlighted row, which Enter opens.
+    in property <int> cursor;
+    in property <string> empty-title;
+    in property <string> empty-detail;
+    // The key that opens the palette, as this platform writes it.
+    in property <string> shortcut;
+
+    callback show();
+    callback edited(string);
+    callback move-cursor(int);
+    callback point(int);
+    callback pick(int);
+    callback close();
+}

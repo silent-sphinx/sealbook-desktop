@@ -13,6 +13,7 @@ mod demo;
 mod display;
 mod notes;
 mod overview;
+mod search;
 mod settings;
 mod tasks;
 mod version;
@@ -77,6 +78,7 @@ fn main() -> Result<(), slint::PlatformError> {
             "--overview-shots",
             "--bookmarks-shots",
             "--tasks-shots",
+            "--search-shots",
         ]
         .iter()
         .any(|name| flag_value(name).is_some());
@@ -166,7 +168,7 @@ fn main() -> Result<(), slint::PlatformError> {
             .borrow_mut()
             .configure_device(prefs, system_dark, Some(idle));
     } else {
-        app::click_away::install(&ui);
+        app::click_away::install(&ui, &controller);
     }
     app::lifecycle::install(&ui, &controller, vault.clone());
     let result = if let Some(dir) = flag_value("--shots") {
@@ -181,6 +183,8 @@ fn main() -> Result<(), slint::PlatformError> {
         app::shots::bookmarks(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--tasks-shots") {
         app::shots::tasks(&ui, dir, &controller)
+    } else if let Some(dir) = flag_value("--search-shots") {
+        app::shots::search(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--overview-shots") {
         app::shots::overview(&ui, dir, &controller)
     } else {
@@ -223,6 +227,7 @@ fn drive_plan() -> Option<app::drive::Plan> {
             "notes" => app::drive::Mode::Notes,
             "notes-edit" => app::drive::Mode::NotesEdit,
             "overview" => app::drive::Mode::Overview,
+            "search" => app::drive::Mode::Search,
             _ => app::drive::Mode::SignIn,
         },
         server: server.clone(),

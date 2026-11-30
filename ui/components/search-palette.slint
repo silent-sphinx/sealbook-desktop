@@ -1,0 +1,236 @@
+import { Theme } from "../theme.slint";
+import { SearchRow, SearchKind } from "../models.slint";
+import { SearchBridge } from "../globals/search.slint";
+import { Modal } from "modal.slint";
+import { Icon } from "icon.slint";
+import { EmptyState } from "empty-state.slint";
+import { SectionLabel } from "section-label.slint";
+import { HDivider } from "divider.slint";
+
+component ResultRow inherits VerticalLayout {
+    in property <SearchRow> result;
+    in property <bool> current;
+    callback pointed();
+    callback picked();
+    callback reveal(length, length);
+
+    // Follows the arrow keys. A row under the pointer is in view already, and scrolling it would move it away.
+    changed current => {
+        if self.current && !touch.has-hover {
+            root.reveal(root.y, root.height);
+        }
+    }
+
+    if root.result.heading != "": HorizontalLayout {
+        height: 30px;
+        padding-left: 10px;
+        SectionLabel {
+            text: root.result.heading;
+        }
+    }
+
+    Rectangle {
+        height: root.result.snippet == "" ? 38px : 50px;
+        border-radius: Theme.radius-md;
+        background: root.current ? Theme.accent-soft : transparent;
+        accessible-role: button;
+        accessible-label: root.result.title;
+        accessible-description: root.result.detail;
+        accessible-action-default => {
+            root.picked();
+        }
+
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 10px;
+            Icon {
+                source: root.result.kind == SearchKind.contact ? @image-url("../../assets/icons/user.svg")
+                    : root.result.kind == SearchKind.event ? @image-url("../../assets/icons/calendar.svg")
+                    : root.result.kind == SearchKind.note ? @image-url("../../assets/icons/page.svg")
+                    : root.result.kind == SearchKind.bookmark ? @image-url("../../assets/icons/bookmark.svg")
+                    : @image-url("../../assets/icons/tasks.svg");
+                size: 16px;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: root.result.title;
+                    color: Theme.text;
+                    font-size: Theme.text-sm;
+                    font-weight: Theme.weight-medium;
+                    overflow: elide;
+                }
+                if root.result.snippet != "": Text {
+                    text: root.result.snippet;
+                    color: Theme.mute;
+                    font-size: Theme.text-xs;
+                    overflow: elide;
+                }
+            }
+            if root.result.detail != "": Text {
+                max-width: 180px;
+                text: root.result.detail;
+                color: Theme.mute;
+                font-size: Theme.text-2xs;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            // Only a moving pointer takes the highlight, so rows that arrive under a still one leave it alone.
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.move {
+                    root.pointed();
+                }
+            }
+            clicked => {
+                root.picked();
+            }
+        }
+    }
+}
+
+export component SearchPalette inherits Modal {
+    card-width: 600px;
+    dismiss => {
+        SearchBridge.close();
+    }
+
+    VerticalLayout {
+
+        HorizontalLayout {
+            height: 52px;
+            padding-left: 16px;
+            padding-right: 16px;
+            spacing: 10px;
+            Icon {
+                source: @image-url("../../assets/icons/search.svg");
+                size: 18px;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+                clip: true;
+                Text {
+                    width: 100%;
+                    height: 100%;
+                    visible: input.text == "";
+                    text: "Search contacts, events, notes, bookmarks and tasks";
+                    color: Theme.faint;
+                    font-size: Theme.text-base;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                FocusScope {
+                    capture-key-pressed(event) => {
+                        if event.text == Key.UpArrow {
+                            SearchBridge.move-cursor(-1);
+                            return accept;
+                        }
+                        if event.text == Key.DownArrow {
+                            SearchBridge.move-cursor(1);
+                            return accept;
+                        }
+                        reject
+                    }
+                    input := TextInput {
+                        width: 100%;
+                        height: 100%;
+                        text <=> SearchBridge.query;
+                        color: Theme.text;
+                        font-size: Theme.text-base;
+                        vertical-alignment: center;
+                        single-line: true;
+                        selection-background-color: Theme.accent-soft;
+                        selection-foreground-color: Theme.text;
+                        accessible-label: "Search everything";
+                        edited => {
+                            list.content-y = 0px;
+                            SearchBridge.edited(self.text);
+                        }
+                        accepted => {
+                            SearchBridge.pick(SearchBridge.cursor);
+                        }
+                    }
+                }
+            }
+            if SearchBridge.query != "": Rectangle {
+                width: 20px;
+                accessible-role: button;
+                accessible-label: "Clear the search";
+                accessible-action-default => {
+                    SearchBridge.query = "";
+                    SearchBridge.edited("");
+                }
+                Icon {
+                    source: @image-url("../../assets/icons/close.svg");
+                    size: 14px;
+                    tint: cross.has-hover ? Theme.text : Theme.mute;
+                }
+                cross := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        SearchBridge.query = "";
+                        SearchBridge.edited("");
+                        input.focus();
+                    }
+                }
+            }
+        }
+        // After the modal has taken focus for Escape, the field takes it back.
+        Timer {
+            interval: 20ms;
+            running: true;
+            triggered => {
+                self.running = false;
+                input.focus();
+            }
+        }
+
+        HDivider { }
+
+        // A fixed height, so the card does not jump as results come and go.
+        body := Rectangle {
+            height: min(520px, root.height - 80px) - 53px;
+
+            if SearchBridge.rows.length == 0: EmptyState {
+                icon: @image-url("../../assets/icons/search.svg");
+                title: SearchBridge.empty-title;
+                detail: SearchBridge.empty-detail;
+            }
+
+            list := Flickable {
+                content-height: results.preferred-height;
+
+                results := VerticalLayout {
+                    width: list.width;
+                    height: self.preferred-height;
+                    alignment: start;
+                    padding: 8px;
+                    spacing: 2px;
+
+                    for row[index] in SearchBridge.rows: ResultRow {
+                        result: row;
+                        current: index == SearchBridge.cursor;
+                        pointed => {
+                            SearchBridge.point(index);
+                        }
+                        picked => {
+                            SearchBridge.pick(index);
+                        }
+                        reveal(top, tall) => {
+                            // The first row goes right to the top, so its group's heading shows.
+                            list.content-y = index == 0 ? 0px
+                                : clamp(list.content-y, -top, list.height - top - tall - 8px);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

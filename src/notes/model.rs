@@ -282,7 +282,10 @@ fn pairs(notebooks: &[&CoreNotebook]) -> Vec<(String, Option<String>)> {
 }
 
 /// The notebooks flagged by `flag`, and everything nested under one.
-fn flagged(notebooks: &[&CoreNotebook], flag: impl Fn(&CoreNotebook) -> bool) -> HashSet<String> {
+pub(crate) fn flagged(
+    notebooks: &[&CoreNotebook],
+    flag: impl Fn(&CoreNotebook) -> bool,
+) -> HashSet<String> {
     let items: Vec<_> = notebooks
         .iter()
         .map(|book| (book.id.clone(), book.parent_id.clone(), flag(book)))

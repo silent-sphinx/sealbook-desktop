@@ -71,7 +71,8 @@ component BlockInput inherits VerticalLayout {
             if event.text == "e" {
                 return root.send(NoteKey.code, false, true);
             }
-            if event.text == "k" {
+            // Plain Ctrl/Cmd+K is the window's search.
+            if event.modifiers.shift && (event.text == "k" || event.text == "K") {
                 return root.send(NoteKey.link, false, true);
             }
             if event.modifiers.shift && (event.text == "x" || event.text == "X") {

@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use sealbook_core::{
     bookmark_collection_tone, default_bookmark_collection_id, is_web_url, normalize_url,
-    CoreBookmark, CoreBookmarkCollection, CoreBookmarkCollectionDraft, CoreBookmarkDraft,
-    CoreError, CorePayloadKind, PendingWrite, DEFAULT_BOOKMARK_COLLECTION_NAME,
+    resolve_collection_id, CoreBookmark, CoreBookmarkCollection, CoreBookmarkCollectionDraft,
+    CoreBookmarkDraft, CoreError, CorePayloadKind, PendingWrite, DEFAULT_BOOKMARK_COLLECTION_NAME,
 };
 use sealbook_vault::edits::new_id;
 use sealbook_vault::{trash, EditContext};
@@ -386,6 +386,30 @@ impl Controller {
         self.bookmark_state.pane = Pane::Open(id);
         self.bookmark_state.reload_detail = true;
         self.refresh_bookmarks();
+    }
+
+    /// Opens a bookmark from search in its own collection, unfiltered.
+    pub(super) fn focus_bookmark(&mut self, id: String) {
+        let data = self.source.bookmark_data();
+        let Some(bookmark) = data.bookmark(&id) else {
+            return;
+        };
+        let home = resolve_collection_id(Some(bookmark.collection_id.clone()));
+        // The default collection has a view whether or not it was ever written.
+        let view = if home == default_bookmark_collection_id() || data.collection(&home).is_some() {
+            BookmarkView::Collection(home)
+        } else {
+            BookmarkView::All
+        };
+        drop(data);
+        let state = &mut self.bookmark_state;
+        state.view = view;
+        state.query.clear();
+        state.scope = SearchScope::default();
+        state.tag = None;
+        state.picked.clear();
+        state.anchor = None;
+        self.select_bookmark(id);
     }
 
     fn close_bookmark_detail(&mut self) {

@@ -70,6 +70,9 @@ pub enum Mode {
     /// Signs in, makes one record of each kind, then reads the Overview and
     /// follows its rows to the screens they belong to.
     Overview,
+    /// Signs in, makes one record of each kind, then finds each in the search
+    /// palette and opens it, typing and pressing real keys.
+    Search,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -279,7 +282,9 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                     }
                 }
                 Phase::Scripting => {
-                    let finished = if plan.mode == Mode::Overview {
+                    let finished = if plan.mode == Mode::Search {
+                        search_step(&ui, &plan.dir, script)
+                    } else if plan.mode == Mode::Overview {
                         overview_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::NotesEdit {
                         notes_edit_step(&ui, &plan.dir, script)
@@ -352,6 +357,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                                 | Mode::Notes
                                 | Mode::NotesEdit
                                 | Mode::Overview
+                                | Mode::Search
                         ) {
                             phase = Phase::Scripting;
                         } else if plan.mode == Mode::Lifecycle && cycle == 0 {
@@ -2189,7 +2195,7 @@ fn notes_edit_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             stored("down then type");
         }
         15 => {
-            press_key(ui, &[Key::Control], "k");
+            press_key(ui, &[Key::Control, Key::Shift], "K");
             println!(
                 "drive: dialog {:?}",
                 bridge.get_dialog() == crate::NotesDialog::Link
@@ -3597,6 +3603,217 @@ fn overview_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 "drive: after lock the next screen is the overview: {}",
                 shell.get_route() == Route::Overview
             );
+            return true;
+        }
+        _ => {}
+    }
+    false
+}
+
+fn search_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    use crate::{BookmarksBridge, NotesBridge, SearchBridge};
+    use slint::platform::Key;
+
+    let shell = ui.global::<ShellBridge>();
+    let search = ui.global::<SearchBridge>();
+    let contacts = ui.global::<ContactsBridge>();
+    let calendar = ui.global::<CalendarBridge>();
+    let tasks = ui.global::<TasksBridge>();
+    let notes = ui.global::<NotesBridge>();
+    let bookmarks = ui.global::<BookmarksBridge>();
+    let today = jiff::Zoned::now().date().to_string();
+    let listed = || -> Vec<String> {
+        search
+            .get_rows()
+            .iter()
+            .map(|row| format!("{:?} {} [{}]", row.kind, row.title, row.detail))
+            .collect()
+    };
+    // Opens the palette from the Overview and types into it.
+    let find = |text: &str| {
+        shell.set_route(Route::Overview);
+        search.invoke_show();
+        type_keys(ui, text);
+    };
+
+    // Vault writes, and the palette taking focus, can take a few ticks.
+    if !step.is_multiple_of(2) {
+        return false;
+    }
+    match step / 2 {
+        0 => {
+            contacts.invoke_new_contact();
+            contacts.invoke_edit_text("name".into(), "Quartz Contact".into());
+            contacts.invoke_save_edit();
+        }
+        2 => {
+            calendar.invoke_new_event(today.as_str().into(), 12);
+            calendar.invoke_edit_field("title".into(), "Quartz meeting".into());
+            calendar.invoke_save_event();
+        }
+        4 => notes.invoke_new_note(),
+        6 => {
+            let id = notes.get_open_id();
+            notes.invoke_title_edited(id, "Quartz note".into());
+            notes.invoke_commit_title();
+        }
+        8 => {
+            bookmarks.invoke_new_bookmark();
+            bookmarks.invoke_save_bookmark(crate::BookmarkForm {
+                url: "example.com/quartz".into(),
+                title: "Quartz page".into(),
+                ..bookmarks.get_detail()
+            });
+        }
+        10 => {
+            shell.set_route(Route::Tasks);
+            tasks.invoke_select_view("all".into());
+            drive_new_task(&tasks, "Quartz errand");
+        }
+        12 => {
+            tasks.invoke_close_detail();
+            bookmarks.invoke_close_detail();
+            contacts.invoke_close_detail();
+            // Search has to clear this to show the card it opens.
+            ui.set_search_text("nobody".into());
+            contacts.invoke_search_edited("nobody".into());
+        }
+        // The field takes focus a moment after the palette appears.
+        14 => {
+            shell.set_route(Route::Overview);
+            search.invoke_show();
+        }
+        15 => {}
+        16 => type_keys(ui, "quartz"),
+        17 => {
+            println!(
+                "drive: typed {:?}, cursor {}: {:?}",
+                search.get_query(),
+                search.get_cursor(),
+                listed()
+            );
+            let _ = save(ui, dir, "s1-results");
+            press_key(ui, &[], Key::UpArrow);
+            println!("drive: up from the top: cursor {}", search.get_cursor());
+            press_key(ui, &[], Key::DownArrow);
+            println!("drive: down wraps: cursor {}", search.get_cursor());
+            press_key(ui, &[], Key::Escape);
+        }
+        18 => {
+            println!(
+                "drive: escape closed it: {} rows left {}",
+                !search.get_open(),
+                search.get_rows().row_count()
+            );
+            search.invoke_show();
+        }
+        20 => type_keys(ui, "quartz"),
+        // Enter opens the first result, the contact.
+        21 => press_key(ui, &[], Key::Return),
+        22 => {
+            println!(
+                "drive: contact: closed {} on Contacts {} detail {:?} list search {:?}",
+                !search.get_open(),
+                shell.get_route() == Route::Contacts,
+                contacts.get_detail().name,
+                ui.get_search_text()
+            );
+            let _ = save(ui, dir, "s2-contact");
+            find("");
+        }
+        24 => type_keys(ui, "quartz meeting"),
+        25 => press_key(ui, &[], Key::Return),
+        26 => {
+            println!(
+                "drive: event: on Calendar {} dialog open {} editing {}",
+                shell.get_route() == Route::Calendar,
+                calendar.get_dialog_open(),
+                calendar.get_dialog_editing()
+            );
+            let _ = save(ui, dir, "s3-event");
+            search.invoke_show();
+            println!("drive: refused over a dialog: {}", !search.get_open());
+            calendar.invoke_close_dialog();
+        }
+        28 => find(""),
+        30 => type_keys(ui, "quartz note"),
+        31 => press_key(ui, &[], Key::Return),
+        32 => {
+            println!(
+                "drive: note: on Notes {} title {:?}",
+                shell.get_route() == Route::Notes,
+                notes.get_note_title()
+            );
+            let _ = save(ui, dir, "s4-note");
+            find("");
+        }
+        34 => type_keys(ui, "quartz page"),
+        35 => press_key(ui, &[], Key::Return),
+        36 => {
+            println!(
+                "drive: bookmark: on Bookmarks {} detail {:?}",
+                shell.get_route() == Route::Bookmarks,
+                bookmarks.get_detail().title
+            );
+            let _ = save(ui, dir, "s5-bookmark");
+            find("");
+        }
+        38 => type_keys(ui, "quartz errand"),
+        39 => press_key(ui, &[], Key::Return),
+        40 => {
+            println!(
+                "drive: task: on Tasks {} detail {:?}",
+                shell.get_route() == Route::Tasks,
+                tasks.get_detail().title
+            );
+            let _ = save(ui, dir, "s6-task");
+            // A contact draft is open when search picks a contact.
+            shell.set_route(Route::Contacts);
+            contacts.invoke_new_contact();
+            contacts.invoke_edit_text("name".into(), "Unsaved draft".into());
+            search.invoke_show();
+        }
+        42 => type_keys(ui, "quartz contact"),
+        43 => press_key(ui, &[], Key::Return),
+        44 => {
+            println!(
+                "drive: over a draft: asks to discard {}",
+                shell.get_dialog() == DialogKind::DiscardEdit
+            );
+            shell.invoke_discard_edit();
+        }
+        46 => {
+            println!(
+                "drive: after discard: detail {:?}",
+                contacts.get_detail().name
+            );
+            find("");
+        }
+        48 => type_keys(ui, "quartz"),
+        49 => {
+            // A change arriving while the palette is open is searched too.
+            // On the last row, which the new task pushes down.
+            press_key(ui, &[], Key::UpArrow);
+            drive_new_task(&tasks, "Quartz later");
+        }
+        52 => {
+            let at = usize::try_from(search.get_cursor()).unwrap_or(0);
+            println!(
+                "drive: after a write: highlight on {:?} of {:?}",
+                listed().get(at),
+                listed()
+            );
+            shell.invoke_lock();
+        }
+        54 => {
+            println!(
+                "drive: after lock: open {} query {:?} rows {}",
+                search.get_open(),
+                search.get_query(),
+                search.get_rows().row_count()
+            );
+            search.invoke_show();
+            println!("drive: refused while locked: {}", !search.get_open());
             return true;
         }
         _ => {}

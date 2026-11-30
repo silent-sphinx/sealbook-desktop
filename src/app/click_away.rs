@@ -2,9 +2,13 @@
 //! elsewhere. Slint tells an element nothing about clicks outside it, so this
 //! reads winit's events.
 
-use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
+use std::rc::Rc;
+
+use slint::winit_030::{winit, WinitWindowAccessor};
 use slint::ComponentHandle;
 
+use super::controller::Shared;
+use super::shortcuts::Shortcuts;
 use crate::{AppWindow, ShellBridge};
 
 /// A click is reported on release: closing the box moves its neighbours, and doing
@@ -63,13 +67,14 @@ impl Clicks {
 }
 
 /// For a session with no idle lock. The window has one hook slot, so with an idle
-/// lock `idle::install` takes it and feeds [`Clicks`] itself.
-pub fn install(ui: &AppWindow) {
+/// lock `idle::install` takes it and feeds [`Clicks`] and [`Shortcuts`] itself.
+pub fn install(ui: &AppWindow, controller: &Shared) {
     let weak = ui.as_weak();
-    let mut clicks = Clicks::default();
+    let controller = Rc::clone(controller);
+    let (mut clicks, mut shortcuts) = (Clicks::default(), Shortcuts::default());
     ui.window().on_winit_window_event(move |window, event| {
         clicks.observe(&weak, window, event);
-        EventResult::Propagate
+        shortcuts.observe(&controller, event)
     });
 }
 

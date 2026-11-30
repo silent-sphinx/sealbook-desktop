@@ -6,11 +6,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
-use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
+use slint::winit_030::{winit, WinitWindowAccessor};
 use slint::ComponentHandle;
 
 use super::click_away::Clicks;
 use super::controller::Shared;
+use super::shortcuts::Shortcuts;
 use crate::{AppWindow, AuthBridge, AuthStep, ShellBridge};
 
 /// The warning starts this long before the lock, or at half the timeout if that is shorter.
@@ -150,6 +151,7 @@ pub fn install(ui: &AppWindow, controller: &Shared, timeout: Option<Duration>) -
     let os_theme = Rc::new(Cell::new(None));
     let (hook_clock, hook_theme) = (Rc::clone(&clock), Rc::clone(&os_theme));
     let (weak, mut clicks) = (ui.as_weak(), Clicks::default());
+    let (mut shortcuts, hook_controller) = (Shortcuts::default(), Rc::clone(controller));
     ui.window().on_winit_window_event(move |window, event| {
         clicks.observe(&weak, window, event);
         if is_activity(event) {
@@ -160,7 +162,7 @@ pub fn install(ui: &AppWindow, controller: &Shared, timeout: Option<Duration>) -
         if let winit::event::WindowEvent::ThemeChanged(theme) = event {
             hook_theme.set(Some(*theme == winit::window::Theme::Dark));
         }
-        EventResult::Propagate
+        shortcuts.observe(&hook_controller, event)
     });
 
     let ticker = slint::Timer::default();

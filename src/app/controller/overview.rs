@@ -86,7 +86,7 @@ impl Controller {
         self.overview.show(&ui, overview, self.dark);
     }
 
-    fn go_to(&self, route: Route) {
+    pub(super) fn go_to(&self, route: Route) {
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<ShellBridge>().set_route(route);
         }

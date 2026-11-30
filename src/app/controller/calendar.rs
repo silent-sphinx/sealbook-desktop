@@ -1,7 +1,7 @@
 //! The Calendar screen's half of the controller: what it shows, the event
 //! dialog, and the writes its actions make.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -12,7 +12,7 @@ use sealbook_core::{
     alert_label, alert_presets, default_calendar_id, CoreCalendar, CoreCalendarEvent, CoreTask,
     MAX_EVENT_ALERTS,
 };
-use sealbook_vault::calendar::{due_task_marks, search_events, TaskMark};
+use sealbook_vault::calendar::{due_task_marks, resolve_event, search_events, TaskMark};
 use sealbook_vault::edits::new_id;
 use sealbook_vault::trash;
 
@@ -107,7 +107,7 @@ fn clock(timezone: &str) -> (Date, i32) {
     )
 }
 
-fn short_date(day: &str) -> String {
+pub(super) fn short_date(day: &str) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
@@ -390,6 +390,37 @@ impl Controller {
         self.calendar.trash_open = false;
         self.calendar_cursor().select(day);
         self.refresh_calendar();
+    }
+
+    /// Opens an event from search: its next day from today, with the editor over it.
+    pub(super) fn focus_event(&mut self, id: &str) {
+        let Some(day) = self.event_search_days(&[id]).remove(id) else {
+            return;
+        };
+        self.calendar.query.clear();
+        self.calendar.hover = None;
+        self.with_calendar(|bridge| bridge.set_search_query("".into()));
+        self.select_calendar_day(&day);
+        self.open_calendar_event(id);
+    }
+
+    /// The day search shows each of these events on: its own, or for a repeating
+    /// one the next from today.
+    pub(super) fn event_search_days(&self, ids: &[&str]) -> HashMap<String, String> {
+        if ids.is_empty() {
+            return HashMap::new();
+        }
+        let timezone = self.calendar.prefs.zone();
+        let today = day_key(clock(&timezone).0);
+        let (events, calendars, _) = self.calendar_data();
+        events
+            .iter()
+            .filter(|event| ids.contains(&event.id.as_str()))
+            .map(|event| {
+                let found = resolve_event(event, &calendars, &today, &timezone);
+                (event.id.clone(), found.day)
+            })
+            .collect()
     }
 
     /// A year view day opens in the day view.

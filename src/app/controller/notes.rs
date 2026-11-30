@@ -440,6 +440,19 @@ impl Controller {
         self.refresh_notes();
     }
 
+    /// Opens a note from search, over the unfiltered overview.
+    pub(super) fn focus_note(&mut self, id: String) {
+        if self.source.note(&id).is_none() {
+            return;
+        }
+        self.note_state.view = NotesView::Overview;
+        self.note_state.query.clear();
+        self.note_state.opening = None;
+        // The page is rebuilt on arrival, and the title it would load predates any typing.
+        self.note_state.shown = None;
+        self.open_note(id);
+    }
+
     pub(super) fn open_note(&mut self, id: String) {
         self.save_open_note();
         self.note_state.picked.clear();
