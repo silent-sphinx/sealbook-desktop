@@ -1,0 +1,284 @@
+import { Theme } from "../theme.slint";
+import { AddDeviceBridge, AddDeviceStage } from "../globals/add-device.slint";
+import { Modal } from "modal.slint";
+import { TextField } from "text-field.slint";
+import { Spinner } from "spinner.slint";
+import { SettingsButton, ButtonKind, ActionRow, Callout, Prose } from "settings-kit.slint";
+
+component Step inherits HorizontalLayout {
+    in property <int> number;
+    in property <string> text;
+
+    spacing: 10px;
+
+    VerticalLayout {
+        alignment: start;
+        Rectangle {
+            width: 20px;
+            height: 20px;
+            border-radius: 10px;
+            background: Theme.accent-soft;
+            Text {
+                text: root.number;
+                color: Theme.accent;
+                font-size: Theme.text-2xs;
+                font-weight: Theme.weight-semibold;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+    }
+    Prose {
+        horizontal-stretch: 1;
+        text: root.text;
+        font-size: Theme.text-sm;
+        vertical-alignment: center;
+    }
+}
+
+component ErrorText inherits Text {
+    text: AddDeviceBridge.error;
+    color: Theme.danger;
+    font-size: Theme.text-sm;
+    wrap: word-wrap;
+}
+
+component CodeStage inherits VerticalLayout {
+    spacing: 14px;
+
+    function submit() {
+        if !AddDeviceBridge.busy && AddDeviceBridge.code != "" {
+            AddDeviceBridge.submit(AddDeviceBridge.code);
+        }
+    }
+
+    Step {
+        number: 1;
+        text: "On the new device, choose to pair it with a device you already use.";
+    }
+    Step {
+        number: 2;
+        text: AddDeviceBridge.camera-supported
+            ? "Type or paste the eight words it shows, or scan its QR code with the camera or from a picture."
+            : "Type or paste the eight words it shows, or choose a picture of its QR code.";
+    }
+    field := TextField {
+        label: "Pairing code";
+        placeholder: "The eight words on the new device";
+        text <=> AddDeviceBridge.code;
+        enabled: !AddDeviceBridge.busy;
+        accepted => {
+            root.submit();
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        spacing: 8px;
+        if AddDeviceBridge.camera-supported: SettingsButton {
+            text: "Scan with camera";
+            small: true;
+            enabled: !AddDeviceBridge.busy;
+            clicked => {
+                AddDeviceBridge.scan();
+            }
+        }
+        SettingsButton {
+            text: "Choose a QR image...";
+            small: true;
+            enabled: !AddDeviceBridge.busy;
+            clicked => {
+                AddDeviceBridge.pick-image();
+            }
+        }
+    }
+    if AddDeviceBridge.error != "": ErrorText { }
+    ActionRow {
+        SettingsButton {
+            text: "Cancel";
+            enabled: !AddDeviceBridge.busy;
+            clicked => {
+                AddDeviceBridge.close();
+            }
+        }
+        SettingsButton {
+            text: AddDeviceBridge.busy ? "Connecting..." : "Connect";
+            kind: ButtonKind.primary;
+            enabled: !AddDeviceBridge.busy && AddDeviceBridge.code != "";
+            clicked => {
+                root.submit();
+            }
+        }
+    }
+
+    // The modal takes focus after its children are built, so the field asks afterwards.
+    Timer {
+        interval: 20ms;
+        triggered => {
+            self.running = false;
+            field.focus-field();
+        }
+    }
+}
+
+component ScanStage inherits VerticalLayout {
+    private property <bool> showing: AddDeviceBridge.preview.width > 0;
+
+    spacing: 14px;
+
+    Rectangle {
+        height: 225px;
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.surface;
+        clip: true;
+
+        if root.showing: Image {
+            width: parent.width;
+            height: parent.height;
+            source: AddDeviceBridge.preview;
+            image-fit: contain;
+            accessible-role: image;
+            accessible-label: "Camera preview";
+        }
+        if !root.showing: HorizontalLayout {
+            alignment: center;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Spinner {
+                    tint: Theme.accent;
+                }
+            }
+            Text {
+                text: "Starting the camera...";
+                color: Theme.mute;
+                font-size: Theme.text-sm;
+                vertical-alignment: center;
+            }
+        }
+    }
+    Prose {
+        text: "Hold the new device's QR code up to the camera.";
+        font-size: Theme.text-sm;
+    }
+    ActionRow {
+        SettingsButton {
+            text: "Back";
+            clicked => {
+                AddDeviceBridge.back();
+            }
+        }
+    }
+}
+
+component WaitingStage inherits VerticalLayout {
+    spacing: 14px;
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 10px;
+        padding-top: 16px;
+        padding-bottom: 16px;
+        VerticalLayout {
+            alignment: center;
+            Spinner {
+                tint: Theme.accent;
+            }
+        }
+        Text {
+            text: "Waiting for the new device...";
+            color: Theme.mute;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+        }
+    }
+    if AddDeviceBridge.error != "": ErrorText { }
+    ActionRow {
+        SettingsButton {
+            text: "Back";
+            clicked => {
+                AddDeviceBridge.back();
+            }
+        }
+    }
+}
+
+component ApproveStage inherits VerticalLayout {
+    spacing: 14px;
+
+    Prose {
+        text: "The new device matched the code. It says it is:";
+        font-size: Theme.text-sm;
+    }
+    Rectangle {
+        border-radius: Theme.radius-lg;
+        border-width: 1px;
+        border-color: Theme.line;
+        background: Theme.surface;
+        VerticalLayout {
+            padding: 14px;
+            Text {
+                text: AddDeviceBridge.description != "" ? AddDeviceBridge.description : "A device that did not say what it is";
+                color: Theme.text;
+                font-size: Theme.text-base;
+                font-weight: Theme.weight-semibold;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+    Callout {
+        text: "Approving gives it your vault's encryption keys. Only approve if you are holding this device and started the pairing yourself.";
+    }
+    if AddDeviceBridge.error != "": ErrorText { }
+    ActionRow {
+        SettingsButton {
+            text: "Don't approve";
+            enabled: !AddDeviceBridge.busy;
+            clicked => {
+                AddDeviceBridge.back();
+            }
+        }
+        // Takes a click: Enter held over from the code field must not approve.
+        SettingsButton {
+            text: AddDeviceBridge.busy ? "Approving..." : "Approve device";
+            kind: ButtonKind.primary;
+            enabled: !AddDeviceBridge.busy;
+            clicked => {
+                AddDeviceBridge.approve();
+            }
+        }
+    }
+}
+
+export component AddDeviceModal inherits Modal {
+    private property <AddDeviceStage> stage: AddDeviceBridge.stage;
+    // The code field takes focus itself. The other stages have nothing to type in.
+    changed stage => {
+        if self.stage != AddDeviceStage.code {
+            self.take-focus();
+        }
+    }
+
+    dismissable: !AddDeviceBridge.busy;
+    dismiss => {
+        AddDeviceBridge.close();
+    }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+
+        Text {
+            text: AddDeviceBridge.stage == AddDeviceStage.approve ? "Approve device" : "Add a new device";
+            color: Theme.text;
+            font-size: Theme.text-base;
+            font-weight: Theme.weight-semibold;
+        }
+        if AddDeviceBridge.stage == AddDeviceStage.code: CodeStage { }
+        if AddDeviceBridge.stage == AddDeviceStage.scan: ScanStage { }
+        if AddDeviceBridge.stage == AddDeviceStage.waiting: WaitingStage { }
+        if AddDeviceBridge.stage == AddDeviceStage.approve: ApproveStage { }
+    }
+}

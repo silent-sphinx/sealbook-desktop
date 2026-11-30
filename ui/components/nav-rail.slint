@@ -2,8 +2,9 @@ import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
 import { VDivider } from "divider.slint";
 import { SearchBridge } from "../globals/search.slint";
+import { AddDeviceBridge } from "../globals/add-device.slint";
 import { SettingsBridge } from "../globals/settings.slint";
-import { ShellBridge, DialogKind, Route } from "../globals/shell.slint";
+import { ShellBridge, BannerKind, DialogKind, Route } from "../globals/shell.slint";
 
 component RailTooltip inherits Rectangle {
     in property <string> text;
@@ -31,17 +32,19 @@ component RailButton inherits Rectangle {
     in property <image> icon;
     in property <bool> active;
     in property <bool> busy;
+    in property <bool> enabled: true;
     callback clicked();
 
     width: 40px;
     height: 40px;
     border-radius: Theme.radius-lg;
-    background: root.active ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+    background: root.active ? Theme.accent-soft : touch.has-hover && root.enabled ? Theme.hover : transparent;
 
     Icon {
         source: root.icon;
         size: 20px;
-        tint: root.active ? Theme.accent : touch.has-hover ? Theme.text : Theme.mute;
+        tint: root.active ? Theme.accent : touch.has-hover && root.enabled ? Theme.text : Theme.mute;
+        opacity: root.enabled ? 1.0 : 0.4;
     }
 
     // The bar sits on the rail's left edge, 10px outside the button.
@@ -53,10 +56,13 @@ component RailButton inherits Rectangle {
         background: Theme.accent;
     }
 
+    // Stays live when disabled, so the tooltip can still say why.
     touch := TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => {
-            root.clicked();
+            if root.enabled {
+                root.clicked();
+            }
         }
     }
 
@@ -156,8 +162,13 @@ export component NavRail inherits Rectangle {
             }
         }
         RailButton {
-            label: "Add device";
+            label: self.enabled ? "Add device" : "Add device (needs a connection)";
             icon: @image-url("../../assets/icons/device-plus.svg");
+            enabled: ShellBridge.banner-kind == BannerKind.none;
+            active: AddDeviceBridge.open;
+            clicked => {
+                AddDeviceBridge.show();
+            }
         }
         RailButton {
             label: "Refresh";

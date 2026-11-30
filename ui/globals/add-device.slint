@@ -1,0 +1,26 @@
+export enum AddDeviceStage { code, scan, waiting, approve }
+
+// Approving a new device from this one. The host owns every decision, and the pairing's secrets stay in the vault.
+export global AddDeviceBridge {
+    in property <bool> open;
+    in property <AddDeviceStage> stage: AddDeviceStage.code;
+    in-out property <string> code;
+    in property <bool> busy;
+    in property <string> error;
+    // What the new device says it is, which may be empty.
+    in property <string> description;
+    in property <bool> camera-supported;
+    // What the camera sees while scanning, empty until the first frame.
+    in property <image> preview;
+
+    callback show();
+    callback submit(string);
+    // Reads the code from a picture of the new device's QR code.
+    callback pick-image();
+    // Reads it from the camera instead.
+    callback scan();
+    callback approve();
+    // Gives up on this attempt and returns to the code.
+    callback back();
+    callback close();
+}

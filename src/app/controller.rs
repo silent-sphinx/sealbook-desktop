@@ -21,6 +21,7 @@ use sealbook_vault::{
 use slint::ComponentHandle;
 use slint::{ModelRc, SharedString, VecModel};
 
+mod add_device;
 mod bookmarks;
 mod calendar;
 mod calendar_data;
@@ -119,6 +120,9 @@ pub struct Controller {
     note_state: notes::NoteState,
     overview: OverviewView,
     search: search::SearchState,
+    add_device: add_device::Flow,
+    /// Held only while the camera is on.
+    camera: Option<crate::auth::camera::Scanner>,
     /// Kept so it goes on ticking; set when the screen is wired.
     overview_clock: Option<slint::Timer>,
     calendar_view: CalendarView,
@@ -175,6 +179,8 @@ impl Controller {
             note_state: notes::NoteState::default(),
             overview: OverviewView::default(),
             search: search::SearchState::default(),
+            add_device: add_device::Flow::default(),
+            camera: None,
             overview_clock: None,
             calendar_view: CalendarView::new(ui),
             reminders: reminders::Reminders::new(),
@@ -477,6 +483,7 @@ impl Controller {
                 self.close_viewer();
                 self.network = network::NetworkState::default();
                 self.reset_settings();
+                self.reset_add_device();
                 self.source = Source::Live(Arc::default());
                 self.state = ViewState::default();
                 self.lock_tasks();
@@ -2087,6 +2094,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     network::wire(ui, controller);
     overview::wire(ui, controller);
     search::wire(ui, controller);
+    add_device::wire(ui, controller);
     partial_date::wire(ui);
     let bridge = ui.global::<ContactsBridge>();
 

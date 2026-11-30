@@ -36,7 +36,7 @@ const MAX_ACCOUNT_BYTES: u64 = 256 * 1024 * 1024;
 /// Core's own limit on a notes file.
 const MAX_NOTES_BYTES: u64 = 128 * 1024 * 1024;
 
-const DEMO: &str = "This is demo data, so there is no account to change.";
+pub(super) const DEMO: &str = "This is demo data, so there is no account to change.";
 
 #[derive(Default)]
 pub(super) struct SettingsState {
@@ -65,7 +65,7 @@ struct Document {
     done: String,
 }
 
-fn describe(error: &VaultError) -> String {
+pub(super) fn describe(error: &VaultError) -> String {
     match error {
         VaultError::Client(client) if client.is_wrong_password() => "Wrong password.".into(),
         VaultError::Client(client) if client.http_status() == Some(429) => {
@@ -528,7 +528,7 @@ impl Controller {
         });
     }
 
-    fn load_devices(&mut self) {
+    pub(super) fn load_devices(&mut self) {
         self.show_devices();
         let Some(vault) = &self.vault else { return };
         let reply = vault.devices();

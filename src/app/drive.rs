@@ -7,6 +7,8 @@
 //! another device to approve it; `--drive recover ...` recovers an account with
 //! the phrase in `SEALBOOK_DRIVE_PHRASE`, taking the password as the new one.
 //! With `SEALBOOK_DRIVE_WRONG_PASSWORD` set, `join` first offers that password.
+//! `--drive add-device ...` is the other end of `join`: it approves the code in
+//! `SEALBOOK_DRIVE_CODE`.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -15,8 +17,9 @@ use slint::{ComponentHandle, Model};
 
 use super::shots::save;
 use crate::{
-    AppWindow, AuthBridge, AuthStep, CalendarBridge, ContactsBridge, DialogKind, Route,
-    SettingsBridge, SettingsPage, ShellBridge, TasksBridge, Theme,
+    AddDeviceBridge, AddDeviceStage, AppWindow, AuthBridge, AuthStep, CalendarBridge,
+    ContactsBridge, DialogKind, Route, SettingsBridge, SettingsPage, ShellBridge, TasksBridge,
+    Theme,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -73,6 +76,9 @@ pub enum Mode {
     /// Signs in, makes one record of each kind, then finds each in the search
     /// palette and opens it, typing and pressing real keys.
     Search,
+    /// Signs in, then approves the device showing the code in
+    /// `SEALBOOK_DRIVE_CODE`, or turns it away when `SEALBOOK_DRIVE_REFUSE` is set.
+    AddDevice,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -133,6 +139,8 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
             let limit = match plan.mode {
                 Mode::Calendar => 300,
                 Mode::Settings => 240,
+                // Long enough to see a pairing expire.
+                Mode::AddDevice => 240,
                 Mode::Notes | Mode::NotesEdit => 220,
                 Mode::Tasks => 120,
                 _ => 60,
@@ -282,7 +290,9 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                     }
                 }
                 Phase::Scripting => {
-                    let finished = if plan.mode == Mode::Search {
+                    let finished = if plan.mode == Mode::AddDevice {
+                        add_device_step(&ui, &plan.dir, script)
+                    } else if plan.mode == Mode::Search {
                         search_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Overview {
                         overview_step(&ui, &plan.dir, script)
@@ -358,6 +368,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                                 | Mode::NotesEdit
                                 | Mode::Overview
                                 | Mode::Search
+                                | Mode::AddDevice
                         ) {
                             phase = Phase::Scripting;
                         } else if plan.mode == Mode::Lifecycle && cycle == 0 {
@@ -3817,6 +3828,73 @@ fn search_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             return true;
         }
         _ => {}
+    }
+    false
+}
+
+/// Follows the dialog's own state, since how long the new device takes to
+/// answer is not up to this one.
+fn add_device_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    let bridge = ui.global::<AddDeviceBridge>();
+    let settings = ui.global::<SettingsBridge>();
+    let shot = |name: &str| {
+        let _ = save(ui, dir, name);
+    };
+    match step {
+        // The first sync has to finish before the dialog can be asked for.
+        0..=4 => {}
+        5 => bridge.invoke_show(),
+        6 => {
+            shot("a1-code");
+            let code = std::env::var("SEALBOOK_DRIVE_CODE").unwrap_or_default();
+            bridge.set_code(code.as_str().into());
+            bridge.invoke_submit(code.into());
+        }
+        _ if !bridge.get_open() => {
+            // Closed by an approval, which reloads the device list.
+            let devices = settings.get_devices().row_count();
+            if devices == 0 {
+                return false;
+            }
+            println!(
+                "drive: toast {:?}; {devices} devices",
+                ui.global::<ShellBridge>().get_toast_text()
+            );
+            shot("a4-added");
+            return true;
+        }
+        _ if bridge.get_busy() => {}
+        _ if !bridge.get_error().is_empty() => {
+            println!(
+                "drive: add device refused at stage {}: {}",
+                bridge.get_stage() as i32,
+                bridge.get_error()
+            );
+            shot("a-error");
+            return true;
+        }
+        _ => match bridge.get_stage() {
+            AddDeviceStage::Waiting if step == 7 => shot("a2-waiting"),
+            AddDeviceStage::Approve => {
+                println!("drive: the new device says {:?}", bridge.get_description());
+                shot("a3-approve");
+                if std::env::var_os("SEALBOOK_DRIVE_REFUSE").is_some() {
+                    bridge.invoke_back();
+                    println!(
+                        "drive: turned away; stage {} code {:?}",
+                        bridge.get_stage() as i32,
+                        bridge.get_code()
+                    );
+                    shot("a4-turned-away");
+                    bridge.invoke_close();
+                    // Left running a moment so the cancel reaches the server.
+                    std::thread::sleep(Duration::from_secs(2));
+                    return true;
+                }
+                bridge.invoke_approve();
+            }
+            _ => {}
+        },
     }
     false
 }

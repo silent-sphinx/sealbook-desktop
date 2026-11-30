@@ -697,3 +697,69 @@ pub fn search(
     );
     ui.run()
 }
+
+/// `sealbook-desktop --add-device-shots <dir>` writes each stage of the Add
+/// device dialog, in dark and light. Nothing reaches a vault or a server.
+pub fn add_device(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
+    use crate::{AddDeviceBridge, AddDeviceStage};
+
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
+    const CODE: &str = "amber orbit velvet canyon lantern maple quartz harbor";
+    let steps: Vec<(&'static str, AddDeviceStage, &'static str, &'static str)> = vec![
+        ("code", AddDeviceStage::Code, "", ""),
+        (
+            "code-error",
+            AddDeviceStage::Code,
+            CODE,
+            "That code does not match the new device. Start again there for a new code.",
+        ),
+        ("scan-starting", AddDeviceStage::Scan, "", ""),
+        ("scan", AddDeviceStage::Scan, "", ""),
+        ("waiting", AddDeviceStage::Waiting, "", ""),
+        ("approve", AddDeviceStage::Approve, "Firefox on macOS", ""),
+        ("approve-unnamed", AddDeviceStage::Approve, "", ""),
+    ];
+    let shots: Vec<_> = [true, false]
+        .into_iter()
+        .flat_map(|dark| steps.iter().map(move |step| (dark, *step)))
+        .collect();
+    let weak = ui.as_weak();
+    let mut pending: Option<String> = None;
+    let mut shots = shots.into_iter();
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(600),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if let Some(name) = pending.take() {
+                slint::platform::update_timers_and_animations();
+                if let Err(error) = save(&ui, &dir, &name) {
+                    eprintln!("{error}");
+                }
+            }
+            let Some((dark, (name, stage, text, error))) = shots.next() else {
+                let _ = slint::quit_event_loop();
+                return;
+            };
+            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+            let bridge = ui.global::<AddDeviceBridge>();
+            // `text` is the typed code at the code stage, and the device's description after it.
+            let typing = stage == AddDeviceStage::Code;
+            bridge.set_code(if typing { text.into() } else { "".into() });
+            bridge.set_description(if typing { "".into() } else { text.into() });
+            bridge.set_error(error.into());
+            bridge.set_stage(stage);
+            // A drawn code stands in for what a camera would see.
+            bridge.set_preview(match name {
+                "scan" => crate::auth::qr::image("SEALBOOK-PAIR:EXAMPLE").unwrap_or_default(),
+                _ => slint::Image::default(),
+            });
+            bridge.set_open(true);
+            let _ = ui.window().take_snapshot();
+            pending = Some(format!("{}-{name}", if dark { "dark" } else { "light" }));
+        },
+    );
+    ui.run()
+}

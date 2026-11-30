@@ -79,6 +79,7 @@ fn main() -> Result<(), slint::PlatformError> {
             "--bookmarks-shots",
             "--tasks-shots",
             "--search-shots",
+            "--add-device-shots",
         ]
         .iter()
         .any(|name| flag_value(name).is_some());
@@ -185,6 +186,8 @@ fn main() -> Result<(), slint::PlatformError> {
         app::shots::tasks(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--search-shots") {
         app::shots::search(&ui, dir, &controller)
+    } else if let Some(dir) = flag_value("--add-device-shots") {
+        app::shots::add_device(&ui, dir)
     } else if let Some(dir) = flag_value("--overview-shots") {
         app::shots::overview(&ui, dir, &controller)
     } else {
@@ -228,6 +231,7 @@ fn drive_plan() -> Option<app::drive::Plan> {
             "notes-edit" => app::drive::Mode::NotesEdit,
             "overview" => app::drive::Mode::Overview,
             "search" => app::drive::Mode::Search,
+            "add-device" => app::drive::Mode::AddDevice,
             _ => app::drive::Mode::SignIn,
         },
         server: server.clone(),

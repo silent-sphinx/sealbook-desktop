@@ -9,6 +9,11 @@ export component Modal inherits Rectangle {
 
     background: black.with-alpha(0.5);
 
+    // For a card that destroys its focused field, which would leave Escape with nowhere to go.
+    public function take-focus() {
+        scope.focus();
+    }
+
     init => {
         scope.focus();
     }

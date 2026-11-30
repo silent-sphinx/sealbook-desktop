@@ -1,6 +1,7 @@
 import { Theme } from "../../theme.slint";
 import { ShellBridge, DialogKind } from "../../globals/shell.slint";
 import { SettingsBridge, DeviceRow } from "../../globals/settings.slint";
+import { AddDeviceBridge } from "../../globals/add-device.slint";
 import { SettingsGroup, SettingsList, SettingsRow, SettingsButton, ButtonKind, ActionRow, Callout, NoticeLine, PasswordField, Prose } from "../../components/settings-kit.slint";
 import { TextField } from "../../components/text-field.slint";
 import { Checkbox } from "../../components/checkbox.slint";
@@ -175,9 +176,18 @@ export component DevicesPage inherits SettingsGroup {
             first: index == 0;
         }
     }
-    if SettingsBridge.devices.length > 2: HorizontalLayout {
+    HorizontalLayout {
         alignment: start;
+        spacing: 8px;
         SettingsButton {
+            text: "Add device...";
+            kind: ButtonKind.primary;
+            enabled: !SettingsBridge.busy;
+            clicked => {
+                AddDeviceBridge.show();
+            }
+        }
+        if SettingsBridge.devices.length > 2: SettingsButton {
             text: "Revoke all other devices";
             enabled: !SettingsBridge.busy;
             clicked => {

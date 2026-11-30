@@ -16,6 +16,8 @@ jiff = "0.2"
 rustls-pki-types = "1"
 base64 = "0.22"
 qrcode = { version = "0.14", default-features = false }
+# Reads a pairing code from a picture of its QR code; qrcode only draws them.
+rqrr = { version = "0.11", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 rfd = "0.18"
 serde_json = "1"

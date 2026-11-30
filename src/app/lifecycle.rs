@@ -51,7 +51,11 @@ mod macos {
     fn hide_on_close(ui: &AppWindow, controller: &Shared) {
         let (weak, controller) = (ui.as_weak(), Rc::clone(controller));
         ui.window().on_close_requested(move || {
-            controller.borrow_mut().save_open_note();
+            {
+                let mut controller = controller.borrow_mut();
+                controller.save_open_note();
+                controller.stop_scanning();
+            }
             let was_fullscreen = weak.upgrade().and_then(|ui| {
                 ui.window().with_winit_window(|window| {
                     let fullscreen = window.fullscreen().is_some();
