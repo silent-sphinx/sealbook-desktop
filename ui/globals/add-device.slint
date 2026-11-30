@@ -19,7 +19,8 @@ export global AddDeviceBridge {
     callback pick-image();
     // Reads it from the camera instead.
     callback scan();
-    callback approve();
+    // With the account's password, so a session left open cannot add a device.
+    callback approve(string);
     // Gives up on this attempt and returns to the code.
     callback back();
     callback close();

@@ -252,7 +252,10 @@ impl Controller {
         }
     }
 
-    fn approve_device(&mut self) {
+    fn approve_device(&mut self, password: String) {
+        if password.is_empty() {
+            return;
+        }
         let Some(vault) = self.vault.clone() else {
             return;
         };
@@ -260,9 +263,27 @@ impl Controller {
             return;
         };
         self.show_add_device("");
-        let reply = vault.pair_approve(pair_id);
+        let check = vault.check_password(password);
         let _ = slint::spawn_local(async move {
-            let result = reply.await.unwrap_or(Err(VaultError::Gone));
+            let right = check.await.unwrap_or(false);
+            let mut go_ahead = false;
+            with_controller(|c| {
+                // Closed or locked while the password was being checked.
+                if !c.add_device.at(attempt, Step::Approving(pair_id)) {
+                    return;
+                }
+                go_ahead = right;
+                if !right && c.add_device.approval_failed(attempt, pair_id) {
+                    c.show_add_device("Wrong password.");
+                }
+            });
+            if !go_ahead {
+                return;
+            }
+            let result = vault
+                .pair_approve(pair_id)
+                .await
+                .unwrap_or(Err(VaultError::Gone));
             with_controller(|c| match result {
                 Ok(()) => {
                     if c.add_device.at(attempt, Step::Approving(pair_id)) {
@@ -442,7 +463,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     bridge.set_camera_supported(camera::SUPPORTED);
     on!(on_scan, |c| c.scan_device());
     on!(on_pick_image, |c| c.pick_pairing_image());
-    on!(on_approve, |c| c.approve_device());
+    on!(on_approve, |c, password| c.approve_device(password.into()));
     on!(on_back, |c| c.restart_add_device());
     on!(on_close, |c| c.close_add_device());
 }

@@ -207,6 +207,12 @@ component WaitingStage inherits VerticalLayout {
 component ApproveStage inherits VerticalLayout {
     spacing: 14px;
 
+    function submit() {
+        if !AddDeviceBridge.busy && secret.text != "" {
+            AddDeviceBridge.approve(secret.text);
+        }
+    }
+
     Prose {
         text: "The new device matched the code. It says it is:";
         font-size: Theme.text-sm;
@@ -231,6 +237,15 @@ component ApproveStage inherits VerticalLayout {
     Callout {
         text: "Approving gives it your vault's encryption keys. Only approve if you are holding this device and started the pairing yourself.";
     }
+    secret := TextField {
+        label: "Your password";
+        password: true;
+        enabled: !AddDeviceBridge.busy;
+        // Enter held over from the code field finds this one empty, which approves nothing.
+        accepted => {
+            root.submit();
+        }
+    }
     if AddDeviceBridge.error != "": ErrorText { }
     ActionRow {
         SettingsButton {
@@ -240,21 +255,29 @@ component ApproveStage inherits VerticalLayout {
                 AddDeviceBridge.back();
             }
         }
-        // Takes a click: Enter held over from the code field must not approve.
         SettingsButton {
             text: AddDeviceBridge.busy ? "Approving..." : "Approve device";
             kind: ButtonKind.primary;
-            enabled: !AddDeviceBridge.busy;
+            enabled: !AddDeviceBridge.busy && secret.text != "";
             clicked => {
-                AddDeviceBridge.approve();
+                root.submit();
             }
+        }
+    }
+
+    // The modal takes focus first, as for the code field.
+    Timer {
+        interval: 20ms;
+        triggered => {
+            self.running = false;
+            secret.focus-field();
         }
     }
 }
 
 export component AddDeviceModal inherits Modal {
     private property <AddDeviceStage> stage: AddDeviceBridge.stage;
-    // The code field takes focus itself. The other stages have nothing to type in.
+    // A stage with a field focuses it afterwards.
     changed stage => {
         if self.stage != AddDeviceStage.code {
             self.take-focus();

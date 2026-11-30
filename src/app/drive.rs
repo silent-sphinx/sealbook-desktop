@@ -8,7 +8,8 @@
 //! the phrase in `SEALBOOK_DRIVE_PHRASE`, taking the password as the new one.
 //! With `SEALBOOK_DRIVE_WRONG_PASSWORD` set, `join` first offers that password.
 //! `--drive add-device ...` is the other end of `join`: it approves the code in
-//! `SEALBOOK_DRIVE_CODE`.
+//! `SEALBOOK_DRIVE_CODE`, with `SEALBOOK_DRIVE_WRONG_PASSWORD` first when that
+//! is set.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -291,7 +292,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                 }
                 Phase::Scripting => {
                     let finished = if plan.mode == Mode::AddDevice {
-                        add_device_step(&ui, &plan.dir, script)
+                        add_device_step(&ui, &plan, &mut wrong_password, script)
                     } else if plan.mode == Mode::Search {
                         search_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Overview {
@@ -3834,11 +3835,16 @@ fn search_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
 
 /// Follows the dialog's own state, since how long the new device takes to
 /// answer is not up to this one.
-fn add_device_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+fn add_device_step(
+    ui: &AppWindow,
+    plan: &Plan,
+    wrong_password: &mut Option<String>,
+    step: usize,
+) -> bool {
     let bridge = ui.global::<AddDeviceBridge>();
     let settings = ui.global::<SettingsBridge>();
     let shot = |name: &str| {
-        let _ = save(ui, dir, name);
+        let _ = save(ui, &plan.dir, name);
     };
     match step {
         // The first sync has to finish before the dialog can be asked for.
@@ -3864,6 +3870,15 @@ fn add_device_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             return true;
         }
         _ if bridge.get_busy() => {}
+        _ if bridge.get_error() == "Wrong password." && wrong_password.is_none() => {
+            println!(
+                "drive: wrong password refused at stage {}; {} devices listed",
+                bridge.get_stage() as i32,
+                settings.get_devices().row_count()
+            );
+            shot("a3-wrong-password");
+            bridge.invoke_approve(plan.password.as_str().into());
+        }
         _ if !bridge.get_error().is_empty() => {
             println!(
                 "drive: add device refused at stage {}: {}",
@@ -3891,7 +3906,10 @@ fn add_device_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                     std::thread::sleep(Duration::from_secs(2));
                     return true;
                 }
-                bridge.invoke_approve();
+                let password = wrong_password
+                    .take()
+                    .unwrap_or_else(|| plan.password.clone());
+                bridge.invoke_approve(password.into());
             }
             _ => {}
         },
