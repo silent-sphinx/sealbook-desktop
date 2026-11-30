@@ -179,6 +179,7 @@ fn main() -> Result<(), slint::PlatformError> {
         controller
             .borrow_mut()
             .configure_device(prefs, system_dark, Some(idle));
+        app::system_lock::install(&ui, &controller);
     } else {
         app::click_away::install(&ui, &controller);
     }

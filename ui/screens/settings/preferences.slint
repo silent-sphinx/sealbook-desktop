@@ -163,13 +163,13 @@ export component LockPage inherits VerticalLayout {
 
     SettingsGroup {
         title: "Lock after inactivity";
-        description: "A warning shows shortly before the lock, and any click, key press or scroll starts the timer again. Locking ends the session; unlocking takes your password" + (SettingsBridge.touch-id-on ? " or Touch ID." : ".");
+        description: "A warning shows shortly before the lock, and any click, key press or scroll starts the timer again. Locking ends the session; unlocking takes your password" + (SettingsBridge.touch-id-on ? " or Touch ID." : ".") + (ShellBridge.locks-with-system ? " The vault also locks when this Mac sleeps, its screen locks or you switch users, whatever you choose here." : "");
 
         SettingsList {
             for label[index] in ShellBridge.auto-lock-labels: SettingsOption {
                 first: index == 0;
                 label: label;
-                description: label == "Never" ? "The vault stays open until you lock it or quit." : "";
+                description: label != "Never" ? "" : ShellBridge.locks-with-system ? "Being idle never locks the vault." : "The vault stays open until you lock it or quit.";
                 checked: index == ShellBridge.auto-lock-index;
                 selected => {
                     ShellBridge.set-auto-lock-index(index);

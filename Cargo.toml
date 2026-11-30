@@ -31,10 +31,10 @@ notify-rust = "4.19"
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# Closing to the Dock and saving on Quit. Slint's backend already builds all four.
+# Closing to the Dock, saving on Quit and locking with the Mac. Slint's backend already builds all four.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSNotification", "NSOperation", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSDistributedNotificationCenter", "NSNotification", "NSOperation", "NSString"] }
 block2 = "0.6"
 
 [build-dependencies]

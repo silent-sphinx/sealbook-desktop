@@ -12,6 +12,7 @@ pub mod prefs;
 pub mod shortcuts;
 pub mod shots;
 pub mod status;
+pub mod system_lock;
 pub mod theme;
 pub mod trash_list;
 pub mod trash_sweep;

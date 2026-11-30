@@ -26,6 +26,8 @@ export global ShellBridge {
 
     // Set in the last seconds before the idle timer locks the vault.
     in property <string> idle-warning;
+    // Whether sleep and a locked screen lock the vault too.
+    in property <bool> locks-with-system;
 
     // Device choices (theme, auto-lock) and the account's accent, as Settings shows them.
     in property <int> theme-index;
