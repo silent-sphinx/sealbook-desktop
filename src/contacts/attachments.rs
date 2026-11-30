@@ -14,6 +14,8 @@ use image::imageops::FilterType;
 use sealbook_client::UploadedAttachment;
 use sealbook_core::{attachment_limits, CoreContact, CoreContactDraft, CoreNoteAttachment};
 
+use crate::images;
+
 /// The web's `THUMBNAIL_EDGE`: the longer side of a preview.
 const THUMBNAIL_EDGE: u32 = 512;
 const THUMBNAIL_QUALITY: u8 = 70;
@@ -73,9 +75,9 @@ pub fn is_image(mime: &str) -> bool {
 }
 
 /// A preview of a picture: a JPEG data URI fitting 512 pixels, and the
-/// picture's own size. None for anything this build cannot decode.
+/// picture's own size. None for anything this build cannot or will not decode.
 pub fn preview(bytes: &[u8]) -> Option<(String, u32, u32)> {
-    let picture = image::load_from_memory(bytes).ok()?;
+    let picture = images::decode(bytes, images::FULL).ok()?;
     let (width, height) = (picture.width(), picture.height());
     let scale = (THUMBNAIL_EDGE as f64 / width.max(height) as f64).min(1.0);
     let small = picture
@@ -197,6 +199,11 @@ mod tests {
             .write_to(&mut Cursor::new(&mut bytes), ImageFormat::Png)
             .unwrap();
         bytes
+    }
+
+    #[test]
+    fn oversized_pictures_get_no_preview() {
+        assert!(preview(&crate::images::tests::png(20_001, 1)).is_none());
     }
 
     #[test]

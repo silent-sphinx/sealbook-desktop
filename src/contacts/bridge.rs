@@ -6,10 +6,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use base64::Engine;
-use slint::{
-    Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
-    VecModel,
-};
+use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 
 use sealbook_core::CoreContact;
 
@@ -21,6 +18,7 @@ use super::model::{
 use super::network::{self, Frame, Graph};
 use crate::app::keyed_model::{sync_rows, KeyedModel};
 use crate::display::{avatar_colours, tone_on_surface, Rgb};
+use crate::images;
 use crate::{
     AddressBookItem, AddressRow, AppWindow, AttachmentRow, AvatarData, ChannelRow, Choice,
     ContactDetail, ContactRow, ContactsBridge, CustomRow, DateRow, EventRow, LinkedPerson,
@@ -45,6 +43,8 @@ fn link_colour(kind: network::LinkKind, opacity: f64) -> Color {
     Color::from_argb_u8((opacity.clamp(0.0, 1.0) * 255.0).round() as u8, r, g, b)
 }
 
+const PHOTO_EDGE: u32 = 512;
+
 /// Decodes a stored photo: a `data:` URI holding a raster image. SVG is refused:
 /// it can name local files, which the renderer would read.
 pub fn decode_photo(uri: &str) -> Option<Image> {
@@ -57,13 +57,12 @@ pub fn decode_photo(uri: &str) -> Option<Image> {
     } else {
         data.as_bytes().to_vec()
     };
-    let pixels = image::load_from_memory(&bytes).ok()?.into_rgba8();
-    let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-        pixels.as_raw(),
-        pixels.width(),
-        pixels.height(),
-    );
-    Some(Image::from_rgba8(buffer))
+    let mut picture = images::decode(&bytes, images::SMALL).ok()?;
+    // The cache holds every card's photo, so none is kept larger than a preview.
+    if picture.width().max(picture.height()) > PHOTO_EDGE {
+        picture = picture.thumbnail(PHOTO_EDGE, PHOTO_EDGE);
+    }
+    Some(images::to_slint(picture))
 }
 
 /// Decoded photos by what they were decoded from. A photo stays while any card
@@ -735,6 +734,19 @@ mod tests {
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><image href="/etc/hosts" width="8" height="8"/></svg>"#;
         assert!(decode_photo(&uri("image/svg+xml", svg)).is_none());
         assert!(decode_photo(&uri("image/png", svg)).is_none());
+    }
+
+    #[test]
+    fn oversized_photos_are_refused() {
+        let wide = crate::images::tests::png(8_193, 1);
+        assert!(decode_photo(&uri("image/png", &wide)).is_none());
+    }
+
+    #[test]
+    fn large_photos_are_kept_small() {
+        let large = crate::images::tests::png(2_000, 1_000);
+        let photo = decode_photo(&uri("image/png", &large)).unwrap();
+        assert_eq!((photo.size().width, photo.size().height), (512, 256));
     }
 
     #[test]

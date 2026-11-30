@@ -824,7 +824,7 @@ impl Controller {
         let Some(preview) = attachments::preview(&bytes) else {
             toast(
                 &self.ui,
-                &format!("\"{name}\" is not a picture this app can read."),
+                &format!("\"{name}\" is too large, or is not a picture this app can read."),
                 true,
             );
             return;

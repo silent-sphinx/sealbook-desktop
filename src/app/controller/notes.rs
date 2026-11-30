@@ -23,6 +23,7 @@ use super::{report, toast, with_controller, Controller, Shared, Source};
 use crate::app::menu::sectioned;
 use crate::contacts::attachments;
 use crate::contacts::books;
+use crate::images;
 use crate::notes::bridge::{colour, menu, Photo};
 use crate::notes::editor::ops::Focus;
 use crate::notes::model::{self, Inputs, NoteSort, NotebookAction, NotesView, TrashItem, SORTS};
@@ -361,15 +362,10 @@ impl Controller {
                 }
                 Err(_) => None,
             };
-            let image = bytes.as_deref().and_then(|bytes| {
-                let pixels = image::load_from_memory(bytes).ok()?.into_rgba8();
-                let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-                    pixels.as_raw(),
-                    pixels.width(),
-                    pixels.height(),
-                );
-                Some(slint::Image::from_rgba8(buffer))
-            });
+            let image = bytes
+                .as_deref()
+                .and_then(|bytes| images::decode(bytes, images::FULL).ok())
+                .map(images::to_slint);
             with_controller(|controller| {
                 // A lock since the request has dropped the entry.
                 let Some(photo) = controller.note_state.photos.get_mut(&entry.id) else {

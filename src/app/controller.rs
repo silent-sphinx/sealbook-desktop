@@ -51,6 +51,7 @@ use crate::contacts::model::{self, View, ViewState};
 use crate::contacts::partial_date;
 use crate::contacts::photo;
 use crate::demo::DemoData;
+use crate::images;
 use crate::notes::bridge::NotesViewModels;
 use crate::overview::bridge::OverviewView;
 use crate::tasks::bridge::TasksView;
@@ -1160,16 +1161,8 @@ impl Controller {
                 let image = bytes
                     .as_deref()
                     .filter(|_| attachments::is_image(&entry.mime_type))
-                    .and_then(|bytes| {
-                        let pixels = image::load_from_memory(bytes).ok()?.into_rgba8();
-                        let buffer =
-                            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
-                                pixels.as_raw(),
-                                pixels.width(),
-                                pixels.height(),
-                            );
-                        Some(slint::Image::from_rgba8(buffer))
-                    });
+                    .and_then(|bytes| images::decode(bytes, images::FULL).ok())
+                    .map(images::to_slint);
                 controller.with_contacts(|bridge| {
                     bridge.set_viewer_loading(false);
                     bridge.set_viewer_failed(bytes.is_none());

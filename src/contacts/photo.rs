@@ -9,10 +9,11 @@ use base64::Engine;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 
+use crate::images::{self, Refusal};
+
 const SIZE: u32 = 256;
 const QUALITY: u8 = 82;
-/// Pictures larger than this are refused before decoding, so a huge file cannot
-/// exhaust memory.
+/// Files larger than this are refused before decoding.
 const MAX_BYTES: usize = 25 * 1024 * 1024;
 
 /// Centre-crops to a square, scales to 256 by 256 and encodes as a JPEG data URI.
@@ -20,8 +21,10 @@ pub fn avatar_uri(bytes: &[u8]) -> Result<String, String> {
     if bytes.len() > MAX_BYTES {
         return Err("That picture is too large. Choose one under 25 MB.".into());
     }
-    let picture = image::load_from_memory(bytes)
-        .map_err(|_| "That file isn't a picture Sealbook can read.".to_string())?;
+    let picture = images::decode(bytes, images::FULL).map_err(|refusal| match refusal {
+        Refusal::TooLarge => "That picture's dimensions are too large. Choose a smaller one.",
+        Refusal::Unreadable => "That file isn't a picture Sealbook can read.",
+    })?;
     let (width, height) = (picture.width(), picture.height());
     let side = width.min(height);
     let square = picture.crop_imm((width - side) / 2, (height - side) / 2, side, side);
@@ -82,6 +85,12 @@ mod tests {
     fn the_uri_has_the_prefix_the_core_requires() {
         let uri = avatar_uri(&png(10, 10)).unwrap();
         assert!(uri.starts_with("data:image/jpeg;base64,"));
+    }
+
+    #[test]
+    fn rejects_pictures_with_oversized_dimensions() {
+        let message = avatar_uri(&crate::images::tests::png(20_001, 1)).unwrap_err();
+        assert!(message.contains("dimensions"), "{message}");
     }
 
     #[test]
