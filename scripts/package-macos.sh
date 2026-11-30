@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds Sealbook.app and a .dmg for this Mac's architecture, ad-hoc signed.
+# Builds Sealbook.app and a .dmg for this Mac's architecture, ad-hoc signed with
+# the hardened runtime.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -59,8 +60,14 @@ PLIST
 plutil -lint "$APP/Contents/Info.plist"
 
 # "-" is an ad-hoc signature: it seals the bundle without needing a certificate.
-codesign --force --sign - "$APP"
+# The hardened runtime stops other code being injected into the app, which holds
+# vault keys. It also blocks the camera unless the entitlements ask for it.
+codesign --force --options runtime --entitlements packaging/macos/entitlements.plist --sign - "$APP"
 codesign --verify --deep --strict "$APP"
+if ! codesign --display --verbose "$APP" 2>&1 | grep 'flags=.*runtime' >/dev/null; then
+  echo "$APP was signed without the hardened runtime" >&2
+  exit 1
+fi
 
 STAGE="$OUT/dmg"
 mkdir "$STAGE"

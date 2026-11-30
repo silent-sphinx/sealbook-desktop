@@ -35,6 +35,9 @@ This makes a release build, then writes `target/package/Sealbook.app` and
 `target/package/Sealbook-<version>-macos-<arch>.dmg`. It uses only tools that come with macOS and the
 Command Line Tools. Each run replaces `target/package/`.
 
+The app is ad-hoc signed with the hardened runtime. If it needs another protected resource, such as the
+microphone, add the entitlement to `packaging/macos/entitlements.plist`, or macOS will refuse it.
+
 `scripts/package-linux.sh` (Debian or Ubuntu) and `scripts/package-windows.ps1` do the same for those
 platforms. All three use `SEALBOOK_VERSION` if set, otherwise the version in `Cargo.toml`.
 
