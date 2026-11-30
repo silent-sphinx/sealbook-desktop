@@ -25,6 +25,8 @@ mod add_device;
 mod bookmarks;
 mod calendar;
 mod calendar_data;
+#[cfg(test)]
+mod lock_tests;
 mod network;
 pub(crate) mod notes;
 mod overview;
@@ -56,8 +58,8 @@ use crate::notes::bridge::NotesViewModels;
 use crate::overview::bridge::OverviewView;
 use crate::tasks::bridge::TasksView;
 use crate::{
-    AccentOption, AppWindow, AuthBridge, CalendarBridge, ContactsBridge, DialogKind, MenuItem,
-    Route, SettingsBridge, ShellBridge,
+    AccentOption, AppWindow, AuthBridge, BookmarksBridge, CalendarBridge, ContactsBridge,
+    DialogKind, MenuItem, Route, SettingsBridge, ShellBridge,
 };
 
 /// Somewhere to go that would drop an open draft, held while the person is
@@ -482,6 +484,7 @@ impl Controller {
                 self.close_search();
                 self.editing = None;
                 self.close_viewer();
+                self.close_leftovers();
                 self.network = network::NetworkState::default();
                 self.reset_settings();
                 self.reset_add_device();
@@ -612,6 +615,35 @@ impl Controller {
             shell.set_dialog_error("".into());
             shell.set_dialog_busy(true);
         });
+    }
+
+    /// Closes what a lock would otherwise leave for the next unlock, which may
+    /// be of another account, and drops the text it was showing.
+    fn close_leftovers(&mut self) {
+        self.close_picker();
+        self.book_to_trash = None;
+        self.pending_trash = None;
+        self.pending_nav = None;
+        self.with_contacts(|bridge| {
+            bridge.set_picker_rows(ModelRc::default());
+            bridge.set_book_editor_open(false);
+            bridge.set_book_editor_id("".into());
+            bridge.set_book_editor_name("".into());
+            bridge.set_book_error("".into());
+            bridge.set_trash_book_name("".into());
+        });
+        let Some(ui) = self.ui.upgrade() else { return };
+        ui.set_search_text("".into());
+        let bookmarks = ui.global::<BookmarksBridge>();
+        bookmarks.set_confirm_open(false);
+        bookmarks.set_confirm_title("".into());
+        bookmarks.set_confirm_body("".into());
+        bookmarks.set_colour_open(false);
+        let calendar = ui.global::<CalendarBridge>();
+        calendar.set_editor_open(false);
+        calendar.set_editor_name("".into());
+        calendar.set_search_query("".into());
+        clear_toast(&ui);
     }
 
     pub(super) fn lock(&mut self) {
@@ -2043,10 +2075,9 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
     shell.on_open_dialog(move |kind| shared.borrow().open_dialog(kind));
     let shared = Rc::clone(controller);
     shell.on_dismiss_toast(move || {
-        TOAST_TIMER.with(|timer| timer.stop());
-        shared
-            .borrow()
-            .with_shell(|shell| shell.set_toast_text("".into()));
+        if let Some(ui) = shared.borrow().ui.upgrade() {
+            clear_toast(&ui);
+        }
     });
     let shared = Rc::clone(controller);
     shell.on_close_dialog(move || shared.borrow().close_dialog());
@@ -2397,6 +2428,13 @@ pub fn toast_with_action(ui: &slint::Weak<AppWindow>, text: &str, action: &str) 
         .global::<ShellBridge>()
         .set_toast_action_label(action.into());
     hide_toast_after(ui, Duration::from_secs(8));
+}
+
+fn clear_toast(window: &AppWindow) {
+    TOAST_TIMER.with(|timer| timer.stop());
+    let shell = window.global::<ShellBridge>();
+    shell.set_toast_action_label("".into());
+    shell.set_toast_text("".into());
 }
 
 fn hide_toast_after(ui: &slint::Weak<AppWindow>, lifetime: Duration) {

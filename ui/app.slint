@@ -494,7 +494,7 @@ export component AppWindow inherits Window {
         height: root.height;
     }
 
-    if ShellBridge.toast-text != "": Toast {
+    if AuthBridge.step == AuthStep.main && ShellBridge.toast-text != "": Toast {
         width: root.width;
         height: root.height;
     }

@@ -1,0 +1,108 @@
+//! What is left on screen once the vault locks. The next unlock may be of
+//! another account, so nothing may carry over.
+
+use std::rc::Rc;
+
+use sealbook_vault::VaultEvent;
+use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
+use slint::platform::{Platform, WindowAdapter};
+use slint::Rgb8Pixel;
+use slint::{ComponentHandle, ModelRc};
+
+use super::*;
+use crate::contacts::edit::Relation;
+use crate::{AuthStep, TasksBridge};
+
+/// A platform with no screen, so the real window can be built in a test.
+struct Headless(Rc<MinimalSoftwareWindow>);
+
+impl Platform for Headless {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+        Ok(self.0.clone())
+    }
+}
+
+fn headless_window() -> (Rc<MinimalSoftwareWindow>, AppWindow) {
+    let screen = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+    // Slint keeps the platform per thread, and each test has its own.
+    slint::platform::set_platform(Box::new(Headless(screen.clone()))).unwrap();
+    let ui = AppWindow::new().unwrap();
+    (screen, ui)
+}
+
+#[test]
+fn nothing_pops_up_over_the_lock_screen() {
+    const WIDTH: usize = 1200;
+    const HEIGHT: usize = 800;
+    let (screen, ui) = headless_window();
+    ui.show().unwrap();
+    screen.set_size(slint::PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
+    let picture = || {
+        let mut pixels = vec![Rgb8Pixel::default(); WIDTH * HEIGHT];
+        screen.request_redraw();
+        assert!(screen.draw_if_needed(|renderer| {
+            renderer.render(&mut pixels, WIDTH);
+        }));
+        pixels
+    };
+    ui.global::<AuthBridge>().set_step(AuthStep::Unlock);
+    let before = picture();
+
+    // A task that finishes after the lock still raises its message.
+    toast(&ui.as_weak(), "Saved passport.pdf", false);
+
+    assert!(picture() == before);
+}
+
+#[test]
+fn locking_leaves_nothing_open_for_the_next_unlock() {
+    let (_screen, ui) = headless_window();
+    let mut controller = Controller::new(
+        &ui,
+        Source::Live(Arc::default()),
+        None,
+        None,
+        ViewState::default(),
+        false,
+    );
+    let contacts = ui.global::<ContactsBridge>();
+    let bookmarks = ui.global::<BookmarksBridge>();
+    let calendar = ui.global::<CalendarBridge>();
+    let shell = ui.global::<ShellBridge>();
+
+    ui.set_search_text("Ada".into());
+    controller.picker = Some((Relation::Friends, "Ada".into()));
+    contacts.set_picker_open(true);
+    contacts.set_picker_rows(ModelRc::new(VecModel::from(vec![Default::default()])));
+    contacts.set_book_editor_open(true);
+    contacts.set_book_editor_name("Family".into());
+    contacts.set_trash_book_name("Family".into());
+    controller.book_to_trash = Some("book".into());
+    controller.pending_trash = Some("card".into());
+    controller.pending_nav = Some(Nav::Contact("card".into()));
+    bookmarks.set_confirm_open(true);
+    bookmarks.set_confirm_body("Delete \"Bank\" for good?".into());
+    bookmarks.set_colour_open(true);
+    calendar.set_editor_open(true);
+    calendar.set_editor_name("Health".into());
+    calendar.set_search_query("dentist".into());
+    ui.global::<TasksBridge>().set_confirm_open(true);
+    toast(&ui.as_weak(), "Saved passport.pdf", false);
+    assert!(ui.get_dialog_showing());
+
+    controller.on_vault_event(VaultEvent::Locked);
+
+    assert!(!ui.get_dialog_showing());
+    assert_eq!(ui.get_search_text(), "");
+    assert!(controller.picker.is_none());
+    assert_eq!(slint::Model::row_count(&contacts.get_picker_rows()), 0);
+    assert_eq!(contacts.get_book_editor_name(), "");
+    assert_eq!(contacts.get_trash_book_name(), "");
+    assert!(controller.book_to_trash.is_none());
+    assert!(controller.pending_trash.is_none());
+    assert!(controller.pending_nav.is_none());
+    assert_eq!(bookmarks.get_confirm_body(), "");
+    assert_eq!(calendar.get_editor_name(), "");
+    assert_eq!(calendar.get_search_query(), "");
+    assert_eq!(shell.get_toast_text(), "");
+}
