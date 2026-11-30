@@ -64,9 +64,21 @@ To run it by hand, use Actions > Release > Run workflow:
 - **Version only:** a test build. The files are kept as workflow artifacts and no release changes.
 - **Tag:** rebuilds that release and replaces its files. A version, if also given, overrides the tag's.
 
-Compiled dependencies are cached. GitHub lets a release read only the caches saved on `main`, so run
-a version-only build on `main` before releasing, especially after dependencies change. GitHub also
-removes caches that have not been used for a week.
+Test builds that attach nothing cache compiled dependencies. Builds for a release start from scratch,
+so they take longer, and a tampered cache cannot get into one.
+
+Actions in the workflow are pinned to commit SHAs. To update one, change both the SHA and the version
+comment beside it.
+
+While the repository is public, each release file, including `SHA256SUMS.txt`, also gets a signed
+record that the workflow produced it. To check a download:
+
+```sh
+gh attestation verify <file> --repo silent-sphinx/sealbook-desktop
+```
+
+A private repository needs GitHub Enterprise Cloud for this, so the step is skipped and the files and
+checksums are unsigned.
 
 A tag must include the workflow's scripts and `.sealbook-ref`, so older commits cannot be built.
 Nothing is attached unless every build passes. The builds have no publisher signature, so expect

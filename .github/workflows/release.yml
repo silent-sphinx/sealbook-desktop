@@ -17,6 +17,9 @@ on:
 permissions:
   contents: read
 
+# Actions are pinned to a commit, because whoever controls one can move its tags
+# to code that would run in a release.
+
 env:
   RUSTUP_TOOLCHAIN: "1.100.0"
   CARGO_TERM_COLOR: always
@@ -34,7 +37,7 @@ jobs:
       ref: ${{ steps.resolve.outputs.ref }}
       sealbook-ref: ${{ steps.sealbook.outputs.ref }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -55,7 +58,7 @@ jobs:
           fi
 
       # Read from the source being built, which may be an older tag.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.resolve.outputs.ref }}
           persist-credentials: false
@@ -100,13 +103,13 @@ jobs:
             files: sealbook-desktop/target/package/*.zip
     steps:
       # The app depends on ../sealbook, so the two sit side by side.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.ref }}
           path: sealbook-desktop
           persist-credentials: false
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: silent-sphinx/sealbook
           ref: ${{ needs.prepare.outputs.sealbook-ref }}
@@ -123,9 +126,10 @@ jobs:
         run: rustup toolchain install "$env:RUSTUP_TOOLCHAIN" --profile minimal
         shell: pwsh
 
-      # A release tag can only read caches saved on the default branch, so a manual
-      # run on main is what warms them.
-      - uses: Swatinem/rust-cache@v2
+      # Test builds only. Anything published is compiled from scratch, so a
+      # tampered cache cannot get into a release.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: needs.prepare.outputs.tag == ''
         with:
           workspaces: sealbook-desktop
           key: ${{ matrix.id }}
@@ -142,7 +146,7 @@ jobs:
           SEALBOOK_VERSION: ${{ needs.prepare.outputs.version }}
         run: ${{ matrix.package }}
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.id }}
           path: ${{ matrix.files }}
@@ -154,8 +158,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # For the attestation. Only this job has them: the build jobs run code from
+      # dependencies, which must not be able to sign anything.
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
@@ -163,6 +171,14 @@ jobs:
       - name: Write checksums
         working-directory: dist
         run: sha256sum Sealbook-* > SHA256SUMS.txt
+
+      # A signed record that this workflow run produced these files. GitHub only
+      # offers it to private repositories on Enterprise Cloud.
+      - name: Attest the files
+        if: ${{ !github.event.repository.private }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/*
 
       - name: Attach files to the release
         env:
