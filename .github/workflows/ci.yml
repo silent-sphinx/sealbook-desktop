@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Actions are pinned to a commit, as in release.yml.
+
+env:
+  RUSTUP_TOOLCHAIN: "1.100.0"
+  CARGO_TERM_COLOR: always
+  # Lets the TLS library build on Windows without NASM installed.
+  AWS_LC_SYS_PREBUILT_NASM: "1"
+  # Matches package-windows.ps1, so testing and packaging share compiled crates.
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+
+jobs:
+  check:
+    name: Check (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            id: macos
+            runner: macos-26
+          # The oldest Ubuntu image, as in the release.
+          - name: Linux
+            id: linux
+            runner: ubuntu-22.04
+            lint: true
+          - name: Windows
+            id: windows
+            runner: windows-2025
+    steps:
+      # The app depends on ../sealbook, so the two sit side by side.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: sealbook-desktop
+          persist-credentials: false
+
+      - id: sealbook
+        working-directory: sealbook-desktop
+        shell: bash
+        run: |
+          ref=$(tr -d '[:space:]' < .sealbook-ref)
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo ".sealbook-ref must hold a full commit SHA" >&2; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: silent-sphinx/sealbook
+          ref: ${{ steps.sealbook.outputs.ref }}
+          path: sealbook
+          persist-credentials: false
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
+
+      - name: Install Rust
+        run: rustup toolchain install "$env:RUSTUP_TOOLCHAIN" --profile minimal --component clippy --component rustfmt
+        shell: pwsh
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: sealbook-desktop
+          key: ${{ matrix.id }}
+          cache-on-failure: true
+
+      - name: Format
+        if: matrix.lint
+        working-directory: sealbook-desktop
+        run: cargo fmt --check
+
+      - name: Clippy
+        if: matrix.lint
+        working-directory: sealbook-desktop
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Test
+        working-directory: sealbook-desktop
+        run: cargo test --locked
