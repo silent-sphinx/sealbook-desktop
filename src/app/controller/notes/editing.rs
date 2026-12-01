@@ -634,7 +634,10 @@ impl Controller {
 
     fn type_title(&mut self, id: &str, text: String) {
         if let Some(draft) = self.draft_mut().filter(|draft| draft.id == id) {
-            draft.title = text;
+            draft.title = text.clone();
+            // The title field reloads from the bridge when the screen comes
+            // back, so it has to follow what was typed.
+            self.with_notes(|bridge| bridge.set_note_title(text.into()));
             self.touch_note();
         }
     }

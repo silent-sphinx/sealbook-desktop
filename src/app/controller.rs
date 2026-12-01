@@ -1270,13 +1270,16 @@ impl Controller {
                 }
             },
             move |error| {
-                with_controller(|controller| {
-                    if let Some(error) = error {
+                if let Some(error) = error {
+                    // The card still lists the file, so its bytes must stay.
+                    with_controller(|controller| {
                         controller.dialog_failed(&format!(
                             "The change could not be saved on this contact: {error}"
                         ));
-                        return;
-                    }
+                    });
+                    return;
+                }
+                with_controller(|controller| {
                     controller.with_shell(|shell| {
                         shell.set_dialog_busy(false);
                         shell.set_dialog(DialogKind::None);
@@ -1717,7 +1720,7 @@ impl Controller {
 
     fn purge_contact(&mut self, id: &str) {
         self.leave_card(id, "delete contact", |ctx, id| {
-            Ok(trash::purge(&ctx.editor, ctx.model, &[id.to_string()]))
+            trash::purge_unlinking(&ctx.editor, ctx.model, &[id.to_string()])
         });
     }
 

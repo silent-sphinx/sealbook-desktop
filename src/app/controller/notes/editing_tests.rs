@@ -242,3 +242,22 @@ fn a_dragged_column_line_is_saved_as_shares() {
     assert_eq!(editor.markdown(), TABLE);
     assert!(!menu_labels(&editor).contains(&"Even column widths"));
 }
+
+#[test]
+fn a_typed_title_is_what_the_field_reloads_with() {
+    let (_screen, ui) = crate::app::controller::lock_tests::headless_window();
+    let mut controller = Controller::new(
+        &ui,
+        crate::app::controller::Source::Live(std::sync::Arc::default()),
+        None,
+        None,
+        crate::contacts::model::ViewState::default(),
+        false,
+    );
+    controller.note_state.draft = Some(Draft::new(&note("Old", "a", "r1")));
+    ui.global::<NotesBridge>().set_note_title("Old".into());
+
+    controller.type_title("n", "New".into());
+
+    assert_eq!(ui.global::<NotesBridge>().get_note_title(), "New");
+}
