@@ -60,6 +60,7 @@ component SelectionBar inherits Rectangle {
         Centred {
             IconButton {
                 icon: @image-url("../../assets/icons/plus.svg");
+                label: "New notebook";
                 clicked => {
                     root.naming = !root.naming;
                 }
@@ -79,6 +80,7 @@ component SelectionBar inherits Rectangle {
         Centred {
             IconButton {
                 icon: @image-url("../../assets/icons/trash.svg");
+                label: "Move to trash";
                 tint: Theme.danger;
                 hover-tint: Theme.danger;
                 clicked => {
@@ -89,6 +91,7 @@ component SelectionBar inherits Rectangle {
         Centred {
             IconButton {
                 icon: @image-url("../../assets/icons/close.svg");
+                label: "Clear selection";
                 clicked => {
                     NotesBridge.clear-selection();
                 }
@@ -410,6 +413,7 @@ export component NotesScreen inherits Rectangle {
                 if root.in-notebook: Centred {
                     IconButton {
                         icon: @image-url("../../assets/icons/pencil.svg");
+                        label: "Edit notebook";
                         clicked => {
                             NotesBridge.edit-notebook(NotesBridge.view-key);
                         }

@@ -183,18 +183,21 @@ component DetailHeader inherits Rectangle {
                 }
                 if !ContactsBridge.editing && !root.detail.trashed && !root.detail.is-book: IconButton {
                     icon: @image-url("../../assets/icons/pencil.svg");
+                    label: "Edit contact";
                     clicked => {
                         ContactsBridge.begin-edit();
                     }
                 }
                 if !ContactsBridge.editing && !root.detail.trashed: IconButton {
                     icon: @image-url("../../assets/icons/archive.svg");
+                    label: "Archive";
                     clicked => {
                         root.archive();
                     }
                 }
                 if !ContactsBridge.editing && !root.detail.trashed: IconButton {
                     icon: @image-url("../../assets/icons/trash.svg");
+                    label: "Move to trash";
                     tint: Theme.danger;
                     hover-tint: Theme.danger.brighter(0.15);
                     clicked => {
@@ -203,12 +206,14 @@ component DetailHeader inherits Rectangle {
                 }
                 if !ContactsBridge.editing && root.detail.trashed: IconButton {
                     icon: @image-url("../../assets/icons/refresh.svg");
+                    label: "Restore";
                     clicked => {
                         root.restore();
                     }
                 }
                 if !ContactsBridge.editing && root.detail.trashed: IconButton {
                     icon: @image-url("../../assets/icons/trash.svg");
+                    label: "Delete for good";
                     tint: Theme.danger;
                     hover-tint: Theme.danger.brighter(0.15);
                     clicked => {
@@ -224,6 +229,7 @@ component DetailHeader inherits Rectangle {
                 }
                 if !ContactsBridge.editing: IconButton {
                     icon: @image-url("../../assets/icons/close.svg");
+                    label: "Close";
                     clicked => {
                         root.close();
                     }

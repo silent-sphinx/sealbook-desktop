@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
+import { Activate } from "activate.slint";
 
 // A round tick box. The host decides what a click means, so `checked` is one-way.
 export component Checkbox inherits Rectangle {
@@ -9,11 +10,23 @@ export component Checkbox inherits Rectangle {
     in property <bool> enabled: true;
     // The empty ring's colour, which a task's priority tints.
     in property <color> ring: Theme.line-light;
+    // What the box ticks, for a screen reader.
+    in property <string> label;
     callback toggled();
 
     width: 20px;
     height: 20px;
     border-radius: 10px;
+    accessible-role: checkbox;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.checked;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.toggled();
+        }
+    }
     border-width: root.checked || root.mixed ? 0px : 1.5px;
     border-color: touch.has-hover ? Theme.accent : root.ring;
     background: root.checked || root.mixed ? Theme.accent : transparent;
@@ -28,6 +41,13 @@ export component Checkbox inherits Rectangle {
         source: @image-url("../../assets/icons/minus.svg");
         size: 14px;
         tint: Theme.on-accent;
+    }
+
+    if root.enabled: Activate {
+        radius: 10px;
+        activated => {
+            root.toggled();
+        }
     }
 
     touch := TouchArea {

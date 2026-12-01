@@ -67,6 +67,7 @@ export component BookmarkDetail inherits Rectangle {
             title: BookmarksBridge.creating ? "New bookmark" : BookmarksBridge.detail-heading;
             IconButton {
                 icon: @image-url("../../assets/icons/close.svg");
+                label: "Close";
                 clicked => {
                     BookmarksBridge.close-detail();
                 }

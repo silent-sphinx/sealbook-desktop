@@ -105,6 +105,7 @@ export component CalendarScreen inherits Rectangle {
                     if !root.sidebar-open: Centred {
                         IconButton {
                             icon: @image-url("../../assets/icons/sidebar.svg");
+                            label: "Toggle sidebar";
                             clicked => {
                                 root.toggle-sidebar();
                             }

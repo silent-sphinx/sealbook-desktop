@@ -1,6 +1,7 @@
 import { Theme } from "../theme.slint";
 import { MenuItem } from "../models.slint";
 import { Icon } from "icon.slint";
+import { Activate } from "activate.slint";
 import { ContextMenu } from "context-menu.slint";
 
 // A plain navigation row: leading icon, label and an optional count.
@@ -19,6 +20,13 @@ export component SidebarRow inherits Rectangle {
     callback menu-chosen(int);
 
     height: 32px;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-checkable: true;
+    accessible-checked: root.active;
+    accessible-action-default => {
+        root.clicked();
+    }
     border-radius: Theme.radius-lg;
     background: root.active ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
 
@@ -65,6 +73,12 @@ export component SidebarRow inherits Rectangle {
             color: Theme.faint;
             font-size: Theme.text-2xs;
             vertical-alignment: center;
+        }
+    }
+
+    Activate {
+        activated => {
+            root.clicked();
         }
     }
 

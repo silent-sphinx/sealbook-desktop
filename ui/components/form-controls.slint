@@ -64,6 +64,7 @@ export component FormSection inherits Rectangle {
             }
             if root.removable: IconButton {
                 icon: @image-url("../../assets/icons/trash.svg");
+                label: "Remove";
                 tint: Theme.mute;
                 hover-tint: Theme.danger;
                 clicked => {
@@ -227,6 +228,7 @@ export component KindSelect inherits Rectangle {
 
 // The cross that removes one entry.
 export component RemoveButton inherits IconButton {
+    label: "Remove";
     icon: @image-url("../../assets/icons/close.svg");
     size: 32px;
     icon-size: 14px;
@@ -272,6 +274,7 @@ export component EntryCard inherits Rectangle {
             alignment: start;
             IconButton {
                 icon: @image-url("../../assets/icons/close.svg");
+                label: "Remove";
                 size: 26px;
                 icon-size: 13px;
                 tint: Theme.mute;

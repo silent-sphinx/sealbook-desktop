@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
+import { Activate } from "activate.slint";
 
 // Filled accent button with a leading icon.
 export component PrimaryButton inherits Rectangle {
@@ -36,6 +37,12 @@ export component PrimaryButton inherits Rectangle {
             font-size: Theme.text-sm;
             font-weight: Theme.weight-semibold;
             vertical-alignment: center;
+        }
+    }
+
+    Activate {
+        activated => {
+            root.clicked();
         }
     }
 

@@ -106,3 +106,39 @@ fn locking_leaves_nothing_open_for_the_next_unlock() {
     assert_eq!(calendar.get_search_query(), "");
     assert_eq!(shell.get_toast_text(), "");
 }
+
+#[test]
+fn the_rail_can_be_used_with_the_keyboard() {
+    use slint::platform::Key;
+    use slint::platform::WindowEvent;
+    use slint::SharedString;
+
+    let (screen, ui) = headless_window();
+    ui.show().unwrap();
+    screen.set_size(slint::PhysicalSize::new(1200, 800));
+    ui.global::<AuthBridge>().set_step(AuthStep::Main);
+    let shell = ui.global::<ShellBridge>();
+    shell.set_route(Route::Settings);
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    screen.draw_if_needed(|renderer| {
+        renderer.render(&mut vec![Rgb8Pixel::default(); 1200 * 800], 1200);
+    });
+    let press = |text: SharedString| {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    };
+
+    // Tab walks the screen's controls and then the rail's, and Space presses
+    // the one that has the keyboard. A few controls sit before the rail.
+    for _ in 0..10 {
+        press(Key::Tab.into());
+        press(" ".into());
+        if shell.get_route() == Route::Overview {
+            return;
+        }
+    }
+    panic!("the rail's Overview button was not reached with Tab");
+}

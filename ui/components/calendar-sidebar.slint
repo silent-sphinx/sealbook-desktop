@@ -89,6 +89,7 @@ export component CalendarSidebar inherits Rectangle {
                     if CalendarBridge.editable: Centred {
                         IconButton {
                             icon: @image-url("../../assets/icons/plus.svg");
+                            label: "New calendar";
                             size: 24px;
                             clicked => {
                                 CalendarBridge.new-calendar();

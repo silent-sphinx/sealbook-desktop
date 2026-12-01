@@ -38,6 +38,7 @@ export component NotePage inherits Rectangle {
                 Centred {
                     IconButton {
                         icon: @image-url("../../assets/icons/arrow-left.svg");
+                        label: "Back to notes";
                         clicked => {
                             NotesBridge.close-note();
                         }
@@ -65,6 +66,7 @@ export component NotePage inherits Rectangle {
                 if !NotesBridge.note-read-only: Centred {
                     IconButton {
                         icon: @image-url("../../assets/icons/image.svg");
+                        label: "Insert photo";
                         clicked => {
                             NotesBridge.insert-photo();
                         }
@@ -73,6 +75,7 @@ export component NotePage inherits Rectangle {
                 Centred {
                     IconButton {
                         icon: @image-url("../../assets/icons/download.svg");
+                        label: "Export note";
                         clicked => {
                             NotesBridge.export-open-note();
                         }
@@ -81,6 +84,7 @@ export component NotePage inherits Rectangle {
                 Centred {
                     IconButton {
                         icon: @image-url("../../assets/icons/trash.svg");
+                        label: "Move note to trash";
                         clicked => {
                             NotesBridge.delete-open-note();
                         }

@@ -116,6 +116,7 @@ export component BookmarkListRow inherits Rectangle {
         Centred {
             open-button := IconButton {
                 icon: @image-url("../../assets/icons/link.svg");
+                label: "Open link";
                 visible: root.bookmark.openable;
                 opacity: root.hovered ? 1 : 0;
                 clicked => {
@@ -140,6 +141,7 @@ export component BookmarkListRow inherits Rectangle {
             visible: !root.selecting;
             edit-button := IconButton {
                 icon: @image-url("../../assets/icons/pencil.svg");
+                label: "Edit bookmark";
                 opacity: root.hovered ? 1 : 0;
                 clicked => {
                     BookmarksBridge.open-detail(root.bookmark.id);
@@ -150,6 +152,7 @@ export component BookmarkListRow inherits Rectangle {
             visible: !root.selecting;
             trash-button := IconButton {
                 icon: @image-url("../../assets/icons/trash.svg");
+                label: "Move to trash";
                 opacity: root.hovered ? 1 : 0;
                 clicked => {
                     BookmarksBridge.trash-bookmark(root.bookmark.id);

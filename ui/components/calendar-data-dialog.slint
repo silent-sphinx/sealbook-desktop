@@ -403,6 +403,7 @@ export component CalendarDataDialog inherits Modal {
             }
             IconButton {
                 icon: @image-url("../../assets/icons/close.svg");
+                label: "Close";
                 clicked => {
                     CalendarBridge.close-data();
                 }

@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
+import { Activate } from "activate.slint";
 import { VDivider } from "divider.slint";
 import { SearchBridge } from "../globals/search.slint";
 import { AddDeviceBridge } from "../globals/add-device.slint";
@@ -38,6 +39,16 @@ component RailButton inherits Rectangle {
     width: 40px;
     height: 40px;
     border-radius: Theme.radius-lg;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-checkable: true;
+    accessible-checked: root.active;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
     background: root.active ? Theme.accent-soft : touch.has-hover && root.enabled ? Theme.hover : transparent;
 
     Icon {
@@ -54,6 +65,12 @@ component RailButton inherits Rectangle {
         height: 20px;
         border-radius: 1.5px;
         background: Theme.accent;
+    }
+
+    if root.enabled: Activate {
+        activated => {
+            root.clicked();
+        }
     }
 
     // Stays live when disabled, so the tooltip can still say why.
@@ -197,6 +214,16 @@ export component NavRail inherits Rectangle {
 
         Rectangle {
             height: 44px;
+            accessible-role: button;
+            accessible-label: "Account menu";
+            accessible-action-default => {
+                account-menu.show();
+            }
+            Activate {
+                activated => {
+                    account-menu.show();
+                }
+            }
             account-touch := TouchArea {
                 mouse-cursor: pointer;
                 clicked => {

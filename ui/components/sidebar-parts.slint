@@ -41,6 +41,7 @@ export component SidebarTitleBar inherits Rectangle {
         Centred {
             IconButton {
                 icon: @image-url("../../assets/icons/sidebar.svg");
+                label: "Toggle sidebar";
                 clicked => {
                     root.toggle-sidebar();
                 }

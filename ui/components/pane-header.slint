@@ -27,6 +27,7 @@ export component PaneHeader inherits Rectangle {
         if root.show-sidebar-toggle: Centred {
             IconButton {
                 icon: @image-url("../../assets/icons/sidebar.svg");
+                label: "Toggle sidebar";
                 clicked => {
                     root.toggle-sidebar();
                 }

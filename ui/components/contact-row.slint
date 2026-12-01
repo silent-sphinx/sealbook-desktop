@@ -19,6 +19,14 @@ export component ContactListRow inherits Rectangle {
     callback menu-chosen(int);
 
     height: 56px;
+    accessible-role: button;
+    accessible-label: root.contact.name;
+    accessible-description: root.contact.subtitle;
+    accessible-checkable: true;
+    accessible-checked: root.contact.selected;
+    accessible-action-default => {
+        root.clicked(false);
+    }
     background: root.contact.checked ? Theme.accent.with-alpha(0.12) : root.contact.selected ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
 
     // Under the row's content, so the avatar's own touch area, drawn later, takes its clicks.

@@ -16,6 +16,7 @@ export component ContactAttachments inherits VerticalLayout {
         title: "Photos & Attachments";
         if !ContactsBridge.attachments-readonly: IconButton {
             icon: @image-url("../../assets/icons/plus.svg");
+            label: "Add";
             size: 24px;
             clicked => {
                 if !ContactsBridge.attachments-busy {
@@ -186,6 +187,7 @@ export component AttachmentViewer inherits Rectangle {
             }
             IconButton {
                 icon: @image-url("../../assets/icons/download.svg");
+                label: "Download file";
                 tint: #ffffffb0;
                 hover-tint: #ffffff;
                 clicked => {
@@ -194,6 +196,7 @@ export component AttachmentViewer inherits Rectangle {
             }
             if !ContactsBridge.attachments-readonly: IconButton {
                 icon: @image-url("../../assets/icons/trash.svg");
+                label: "Delete file";
                 tint: Theme.danger;
                 hover-tint: Theme.danger.brighter(0.2);
                 clicked => {
@@ -202,6 +205,7 @@ export component AttachmentViewer inherits Rectangle {
             }
             IconButton {
                 icon: @image-url("../../assets/icons/close.svg");
+                label: "Close";
                 tint: #ffffffb0;
                 hover-tint: #ffffff;
                 clicked => {

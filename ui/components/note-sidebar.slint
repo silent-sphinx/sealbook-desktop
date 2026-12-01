@@ -95,6 +95,7 @@ component NotebookRow inherits Rectangle {
             x: parent.width - self.width - 4px;
             y: (parent.height - self.height) / 2;
             icon: @image-url("../../assets/icons/pencil.svg");
+            label: "Edit notebook";
             size: 24px;
             clicked => {
                 NotesBridge.edit-notebook(root.notebook.id);
@@ -141,6 +142,7 @@ export component NoteSidebar inherits Rectangle {
                     Centred {
                         IconButton {
                             icon: @image-url("../../assets/icons/plus.svg");
+                            label: "New notebook";
                             size: 24px;
                             clicked => {
                                 NotesBridge.new-notebook();

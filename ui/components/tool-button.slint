@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
+import { Activate } from "activate.slint";
 
 // A bordered button that opens a menu from the toolbar.
 export component ToolButton inherits Rectangle {
@@ -39,6 +40,12 @@ export component ToolButton inherits Rectangle {
             overflow: elide;
         }
     }
+    Activate {
+        activated => {
+            root.clicked();
+        }
+    }
+
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => {

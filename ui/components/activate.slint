@@ -1,0 +1,27 @@
+import { Theme } from "../theme.slint";
+
+// Makes the element it sits in reachable with Tab, shows a ring while it has the
+// keyboard, and reports Enter or Space as `activated`. Put it under the element's
+// TouchArea, so clicks reach that and never take focus from a text field.
+export component Activate inherits FocusScope {
+    in property <length> radius: Theme.radius-lg;
+    in property <color> ring: Theme.accent;
+    callback activated();
+
+    focus-on-click: false;
+    focus-on-tab-navigation: true;
+
+    key-pressed(event) => {
+        if event.text == " " || event.text == Key.Return {
+            root.activated();
+            return accept;
+        }
+        return reject;
+    }
+
+    Rectangle {
+        border-radius: root.radius;
+        border-width: root.has-focus ? 2px : 0px;
+        border-color: root.ring;
+    }
+}

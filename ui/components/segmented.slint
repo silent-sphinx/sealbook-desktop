@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { Activate } from "activate.slint";
 
 // One choice out of a few, as a row of equal buttons.
 export component Segmented inherits Rectangle {
@@ -17,6 +18,13 @@ export component Segmented inherits Rectangle {
         spacing: 2px;
         for label[index] in root.labels: Rectangle {
             border-radius: Theme.radius-md;
+            accessible-role: button;
+            accessible-label: label;
+            accessible-checkable: true;
+            accessible-checked: index == root.current;
+            accessible-action-default => {
+                root.picked(index);
+            }
             background: index == root.current ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
             Text {
                 text: label;
@@ -25,6 +33,12 @@ export component Segmented inherits Rectangle {
                 font-weight: index == root.current ? Theme.weight-semibold : Theme.weight-medium;
                 horizontal-alignment: center;
                 vertical-alignment: center;
+            }
+            Activate {
+                radius: Theme.radius-md;
+                activated => {
+                    root.picked(index);
+                }
             }
             touch := TouchArea {
                 mouse-cursor: pointer;

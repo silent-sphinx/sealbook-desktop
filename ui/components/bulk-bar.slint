@@ -246,6 +246,7 @@ export component BulkBar inherits Rectangle {
             alignment: center;
             IconButton {
                 icon: @image-url("../../assets/icons/close.svg");
+                label: "Clear selection";
                 clicked => {
                     root.clear();
                 }
