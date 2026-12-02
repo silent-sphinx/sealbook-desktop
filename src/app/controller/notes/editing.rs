@@ -530,6 +530,9 @@ impl Controller {
             return true;
         };
         editor.selected(caret, anchor);
+        if matches!(key, NoteKey::Copy | NoteKey::Cut) {
+            return self.copy_cells(key == NoteKey::Cut);
+        }
         let Some(press) = press_for(key, shift, command) else {
             self.open_link_box();
             return true;
@@ -547,6 +550,28 @@ impl Controller {
             self.edited();
         }
         handled
+    }
+
+    /// Copies the selected table cells as spreadsheet text. With fewer than two
+    /// cells selected the key is left to the text input.
+    fn copy_cells(&mut self, cut: bool) -> bool {
+        let Some(editor) = self.draft_mut().map(|draft| &mut draft.editor) else {
+            return false;
+        };
+        let Some(text) = editor.cell_range_text() else {
+            return false;
+        };
+        if cut {
+            editor.press(Press::Delete, 0, 0);
+        }
+        self.with_notes(|bridge| {
+            bridge.set_copy_text(text.into());
+            bridge.set_copy_request(bridge.get_copy_request() + 1);
+        });
+        if cut {
+            self.edited();
+        }
+        true
     }
 
     /// A key pressed with whole blocks selected, when no block has the caret.

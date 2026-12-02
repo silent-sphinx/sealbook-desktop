@@ -874,3 +874,24 @@ fn a_move_that_would_tear_a_merged_cell_changes_nothing() {
     editor.table_action(TableAction::MoveRowUp);
     assert_eq!(editor.markdown(), merged);
 }
+
+#[test]
+fn selected_cells_copy_as_spreadsheet_text() {
+    let mut editor = in_cell(GRID, 0, 1);
+    assert_eq!(editor.cell_range_text(), None);
+    assert!(editor.press(Press::Extend(Side::Right), 1, 1));
+    assert!(editor.press(Press::Extend(Side::Down), 0, 0));
+    assert_eq!(editor.cell_range_text().as_deref(), Some("b\tc\n2\t3"));
+}
+
+#[test]
+fn spreadsheet_text_pasted_into_a_cell_fills_the_cells_from_there() {
+    let mut editor = in_cell(GRID, 1, 1);
+    let id = table_id(&editor);
+    editor.typed(id, "2x\ty\nz\tw\nq\tr\n", 12, Instant::now());
+    assert_eq!(
+        editor.markdown().trim(),
+        "| a | b | c |\n| --- | --- | --- |\n| 1 | x | y |\n| 4 | z | w |\n|  | q | r |"
+    );
+    assert_eq!(cell_of(&editor), (1, 1));
+}

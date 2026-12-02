@@ -662,6 +662,10 @@ impl NoteEditor {
         });
         self.reach = None;
         if cell.is_some() {
+            if inserted.contains('\t') {
+                self.paste_cells(index, cell, inserted);
+                return;
+            }
             // A cell is one line of markdown.
             if text.contains('\n') {
                 let line = text.replace("\r\n", " ").replace('\n', " ");
@@ -854,6 +858,26 @@ impl NoteEditor {
             | Press::Undo
             | Press::Redo => false,
         }
+    }
+
+    /// The selected cells as spreadsheet text, when more than one is selected.
+    pub fn cell_range_text(&self) -> Option<String> {
+        self.reach?;
+        let area = self.cell_area()?;
+        self.grid(self.focus?.block)
+            .map(|grid| grid.area_text(area))
+    }
+
+    /// Spreadsheet text pasted into a cell fills the cells from there on.
+    fn paste_cells(&mut self, index: usize, cell: Option<Spot>, text: &str) {
+        let Some(spot) = cell else { return };
+        let id = self.blocks[index].id;
+        if let BlockKind::Table(grid) = &mut self.blocks[index].kind {
+            grid.paste_text(spot, text);
+        }
+        let end = self.blocks[index].field(cell).len();
+        self.place_cell(id, spot, end);
+        self.generation += 1;
     }
 
     /// Empties the selected cells and keeps them selected.

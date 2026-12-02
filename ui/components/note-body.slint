@@ -65,6 +65,12 @@ component BlockInput inherits VerticalLayout {
             if event.text == "a" {
                 return root.send(NoteKey.select-all, false, true);
             }
+            if !event.modifiers.shift && event.text == "c" {
+                return root.send(NoteKey.copy, false, true);
+            }
+            if !event.modifiers.shift && event.text == "x" {
+                return root.send(NoteKey.cut, false, true);
+            }
             if event.text == "b" {
                 return root.send(NoteKey.bold, false, true);
             }

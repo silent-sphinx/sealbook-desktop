@@ -622,6 +622,43 @@ impl Grid {
         }
     }
 
+    /// The area as tab and newline separated text, as a spreadsheet copies it.
+    /// A merged cell gives its text once and empty cells for the rest.
+    pub fn area_text(&self, area: Area) -> String {
+        (area.top..area.bottom)
+            .map(|row| {
+                (area.left..area.right)
+                    .map(|column| match self.at(row, column) {
+                        Some(cell) if cell.spot() == (row, column) => cell.text.as_str(),
+                        _ => "",
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\t")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Writes tab and newline separated values from `from`, adding rows to fit
+    /// and dropping what falls past the last column.
+    pub fn paste_text(&mut self, from: Spot, text: &str) {
+        let lines: Vec<&str> = text.trim_end_matches(['\r', '\n']).lines().collect();
+        while from.0 + lines.len() > self.rows() {
+            self.insert_row(self.rows());
+        }
+        for (row, line) in lines.iter().enumerate() {
+            for (column, value) in line.split('\t').enumerate() {
+                let Some(cell) = self.at(from.0 + row, from.1 + column) else {
+                    continue;
+                };
+                let spot = cell.spot();
+                if let Some(cell) = self.cell_mut(spot) {
+                    cell.text = value.trim().replace('\n', " ");
+                }
+            }
+        }
+    }
+
     /// Empties the text of every cell in the area.
     pub fn clear(&mut self, area: Area) {
         for cell in &mut self.cells {
