@@ -540,6 +540,47 @@ impl Controller {
         self.show_event_dialog(true);
     }
 
+    /// The open event dialog, when it holds something typed that was not saved.
+    pub(super) fn unsaved_event_form(&self) -> Option<Editing> {
+        let editing = self.calendar.editing.as_ref()?;
+        let form = &editing.form;
+        let changed = match &editing.source {
+            Some(source) => {
+                let (_, calendars, _) = self.calendar_data();
+                let fallback = model::first_active(&calendars).unwrap_or_else(default_calendar_id);
+                let opened = model::open_event(source, &self.calendar.prefs.zone(), &fallback);
+                opened.form != *form
+            }
+            // A new event starts with times and a calendar, so only typing counts.
+            None => {
+                !form.title.trim().is_empty()
+                    || !form.location.trim().is_empty()
+                    || !form.notes.trim().is_empty()
+                    || !form.participants.is_empty()
+                    || !form.alerts.is_empty()
+            }
+        };
+        changed.then(|| editing.clone())
+    }
+
+    /// Opens the dialog on an event kept from an earlier session, unless the
+    /// event it edits is gone or a dialog is open. Whether it opened.
+    pub(super) fn restore_event_form(&mut self, editing: Editing) -> bool {
+        if self.calendar.editing.is_some() {
+            return false;
+        }
+        if let Some(source) = &editing.source {
+            let (events, _, _) = self.calendar_data();
+            if !events.iter().any(|event| event.id == source.id) {
+                return false;
+            }
+        }
+        self.calendar.editing = Some(editing);
+        self.show_event_dialog(true);
+        self.refresh_calendar();
+        true
+    }
+
     fn close_event_dialog(&mut self) {
         if self.calendar.saving {
             return;

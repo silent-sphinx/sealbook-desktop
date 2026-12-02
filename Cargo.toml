@@ -20,6 +20,7 @@ qrcode = { version = "0.14", default-features = false }
 rqrr = { version = "0.11", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = "1"
 # Reads a server address as the HTTP client does, to tell whether plain http stays on this computer. reqwest already depends on it.

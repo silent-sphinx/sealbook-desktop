@@ -26,6 +26,7 @@ mod add_device;
 mod bookmarks;
 mod calendar;
 mod calendar_data;
+mod drafts;
 #[cfg(test)]
 mod lock_tests;
 mod network;
@@ -155,6 +156,8 @@ pub struct Controller {
     system_dark: bool,
     accent: String,
     idle: Option<Idle>,
+    /// Kept forms have been asked for since the last unlock.
+    drafts_checked: bool,
 }
 
 pub type Shared = Rc<RefCell<Controller>>;
@@ -205,6 +208,7 @@ impl Controller {
             system_dark: dark,
             accent: DEFAULT_ACCENT.to_string(),
             idle: None,
+            drafts_checked: false,
         }
     }
 
@@ -427,6 +431,7 @@ impl Controller {
                     self.show_prefs();
                 }
                 self.source = Source::Live(model);
+                self.recover_drafts();
                 self.reminders.unlocked();
                 self.refill_reminders();
                 if let Some(accent) = accent {
@@ -483,6 +488,7 @@ impl Controller {
             VaultEvent::Locked => {
                 // Before the model goes: the queue keeps firing without it.
                 self.reminders.locked();
+                self.drafts_checked = false;
                 self.close_search();
                 self.editing = None;
                 self.close_viewer();
@@ -651,6 +657,7 @@ impl Controller {
     pub(super) fn lock(&mut self) {
         // Queued ahead of the lock, so the vault still takes it.
         self.save_open_note();
+        self.keep_drafts();
         if let Some(vault) = &self.vault {
             drop(vault.lock());
         }

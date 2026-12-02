@@ -9,7 +9,10 @@ use super::controller::Shared;
 pub fn finish(controller: &Shared, vault: Option<&VaultHandle>) {
     let Some(vault) = vault else { return };
     match controller.try_borrow_mut() {
-        Ok(mut controller) => controller.save_open_note(),
+        Ok(mut controller) => {
+            controller.save_open_note();
+            controller.keep_drafts();
+        }
         Err(_) => eprintln!("could not save the open note: the app was busy"),
     }
     vault.shutdown();

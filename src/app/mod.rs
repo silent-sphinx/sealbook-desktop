@@ -2,6 +2,7 @@ pub mod accents;
 pub mod choices;
 pub mod click_away;
 pub mod controller;
+pub mod drafts;
 #[cfg(debug_assertions)]
 pub mod drive;
 pub mod idle;

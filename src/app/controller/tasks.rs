@@ -327,6 +327,29 @@ impl Controller {
         });
     }
 
+    /// The open form, when it holds something typed that was not saved.
+    pub(super) fn unsaved_task_form(&self) -> Option<Editing> {
+        match &self.task_state.pane {
+            Pane::Form(editing) if editing.dirty() => Some((**editing).clone()),
+            _ => None,
+        }
+    }
+
+    /// Opens a form kept from an earlier session, unless the task it edits is
+    /// gone or another form is open. Whether it opened.
+    pub(super) fn restore_task_form(&mut self, editing: Editing) -> bool {
+        if matches!(self.task_state.pane, Pane::Form(_)) {
+            return false;
+        }
+        if let Some(id) = &editing.task_id {
+            if self.source.task_data().task(id).is_none() {
+                return false;
+            }
+        }
+        self.open_form(editing);
+        true
+    }
+
     /// Opens the form on `editing`, rebuilding its fields.
     fn open_form(&mut self, editing: Editing) {
         let form = form_of(&editing.values);

@@ -22,7 +22,7 @@ pub const WEEKLY: i32 = 2;
 const MAX_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 
 /// What the fields hold, as typed.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Values {
     pub title: String,
     pub list_id: String,
@@ -229,7 +229,7 @@ fn rule_value(task: Option<&CoreTask>, values: &Values, has_due: bool) -> Result
 }
 
 /// One open form. `task_id` is `None` for a task not made yet.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Editing {
     pub task_id: Option<String>,
     pub values: Values,

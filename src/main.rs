@@ -244,6 +244,7 @@ fn drive_plan() -> Option<app::drive::Plan> {
             "overview" => app::drive::Mode::Overview,
             "search" => app::drive::Mode::Search,
             "add-device" => app::drive::Mode::AddDevice,
+            "drafts" => app::drive::Mode::Drafts,
             _ => app::drive::Mode::SignIn,
         },
         server: server.clone(),

@@ -813,6 +813,11 @@ impl Editing {
         Self::from_draft(&card.id, false, card.draft())
     }
 
+    /// A draft kept from an earlier session, as it was typed.
+    pub fn restore(id: &str, is_new: bool, draft: CoreContactDraft) -> Self {
+        Self::from_draft(id, is_new, draft)
+    }
+
     /// Makes a new card in `book_id`.
     pub fn create(id: &str, book_id: &str) -> Self {
         let draft = CoreContactDraft {

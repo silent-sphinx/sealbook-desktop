@@ -747,7 +747,7 @@ pub fn day_entries(
 // The event form.
 
 /// The repeat menu, in menu order.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Repeat {
     #[default]
     None,
@@ -816,7 +816,7 @@ pub const FREQUENCIES: [CoreRecurrenceFrequency; 4] = [
 ];
 pub const FREQUENCY_LABELS: [&str; 4] = ["day(s)", "week(s)", "month(s)", "year(s)"];
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RepeatEnd {
     #[default]
     Never,
@@ -842,7 +842,7 @@ impl RepeatEnd {
 
 /// The event dialog's fields. `start` and `end` are local: `YYYY-MM-DDTHH:MM`,
 /// or `YYYY-MM-DD` when all day.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Form {
     pub title: String,
     pub all_day: bool,
@@ -886,7 +886,7 @@ impl Default for Form {
 /// An open event dialog: the stored event it edits (none for a new one), the
 /// day it opened on and whether the repeat controls were touched, which decide
 /// whether the stored rule is written back as it was.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Editing {
     pub source: Option<CoreCalendarEvent>,
     pub opened_day: String,

@@ -80,6 +80,11 @@ pub enum Mode {
     /// Signs in, then approves the device showing the code in
     /// `SEALBOOK_DRIVE_CODE`, or turns it away when `SEALBOOK_DRIVE_REFUSE` is set.
     AddDevice,
+    /// Signs in and leaves a contact form and a task form half filled. With
+    /// `SEALBOOK_DRIVE_DRAFTS` unset it then locks, signs in again and reports
+    /// what came back; `leave` quits with the forms open, and `check` only
+    /// reports, for a run after that.
+    Drafts,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -350,7 +355,28 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                         if plan.mode != Mode::Overview {
                             shell.set_route(Route::Contacts);
                         }
-                        if matches!(
+                        if plan.mode == Mode::Drafts {
+                            let step = std::env::var("SEALBOOK_DRIVE_DRAFTS").unwrap_or_default();
+                            if step != "check" && cycle == 0 {
+                                cycle = 1;
+                                leave_forms_open(&ui);
+                                let _ = save(&ui, &plan.dir, "d1-forms");
+                                if step == "leave" {
+                                    let _ = slint::quit_event_loop();
+                                } else {
+                                    shell.invoke_lock();
+                                    phase = Phase::Locking;
+                                }
+                            } else {
+                                report_forms(&ui);
+                                if std::env::var("SEALBOOK_DRIVE_DISCARD").is_ok() {
+                                    ui.global::<ContactsBridge>().invoke_cancel_edit();
+                                    ui.global::<TasksBridge>().invoke_cancel_form();
+                                }
+                                let _ = save(&ui, &plan.dir, "d2-back");
+                                let _ = slint::quit_event_loop();
+                            }
+                        } else if matches!(
                             plan.mode,
                             Mode::Contacts
                                 | Mode::Linking
@@ -394,6 +420,37 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
         },
     );
     ui.run()
+}
+
+/// Starts a new contact and a new task and types into each without saving.
+fn leave_forms_open(ui: &AppWindow) {
+    let shell = ui.global::<ShellBridge>();
+    shell.set_route(Route::Tasks);
+    let tasks = ui.global::<TasksBridge>();
+    tasks.invoke_new_task();
+    let mut form = tasks.get_form();
+    form.title = "Draft task".into();
+    tasks.set_form(form);
+    tasks.invoke_form_changed();
+    shell.set_route(Route::Contacts);
+    let contacts = ui.global::<ContactsBridge>();
+    contacts.invoke_new_contact();
+    contacts.invoke_edit_text("name".into(), "Draft Dora".into());
+    println!("drive: forms left open");
+}
+
+fn report_forms(ui: &AppWindow) {
+    let contacts = ui.global::<ContactsBridge>();
+    let tasks = ui.global::<TasksBridge>();
+    println!(
+        "drive: back: route {:?}; contact editing {} new {} name {:?}; task form title {:?}; toast {:?}",
+        ui.global::<ShellBridge>().get_route() as i32,
+        contacts.get_editing(),
+        contacts.get_editing_new(),
+        contacts.get_detail().name,
+        tasks.get_form().title,
+        ui.global::<ShellBridge>().get_toast_text(),
+    );
 }
 
 fn report_inline(ui: &AppWindow, label: &str) {

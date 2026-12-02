@@ -142,3 +142,77 @@ fn the_rail_can_be_used_with_the_keyboard() {
     }
     panic!("the rail's Overview button was not reached with Tab");
 }
+
+fn bare_controller(ui: &AppWindow) -> Controller {
+    Controller::new(
+        ui,
+        Source::Live(Arc::default()),
+        None,
+        None,
+        ViewState::default(),
+        false,
+    )
+}
+
+#[test]
+fn only_forms_with_something_typed_are_kept() {
+    use crate::contacts::edit::Editing as ContactForm;
+    use crate::tasks::form::{Editing as TaskForm, Values};
+
+    let (_screen, ui) = headless_window();
+    let mut controller = bare_controller(&ui);
+
+    controller.editing = Some(ContactForm::create("card", "book"));
+    assert!(controller.unsaved_drafts().is_empty(), "a blank card");
+
+    controller.editing.as_mut().unwrap().draft.name = "Ada".into();
+    assert_eq!(
+        controller.unsaved_drafts().contact.unwrap().draft.name,
+        "Ada"
+    );
+
+    controller.restore_task_form(TaskForm::new(Values::default()));
+    assert!(
+        controller.unsaved_drafts().task.is_none(),
+        "an untouched form"
+    );
+}
+
+#[test]
+fn kept_forms_open_again_and_say_so() {
+    use crate::app::drafts::{ContactDraft, Drafts};
+
+    let (_screen, ui) = headless_window();
+    let mut controller = bare_controller(&ui);
+    ui.global::<ShellBridge>().set_route(Route::Overview);
+
+    controller.restore_drafts(Drafts {
+        contact: Some(ContactDraft {
+            id: "card".into(),
+            is_new: true,
+            draft: sealbook_core::CoreContactDraft {
+                name: "Ada".into(),
+                ..Default::default()
+            },
+        }),
+        ..Default::default()
+    });
+
+    assert_eq!(controller.editing.as_ref().unwrap().draft.name, "Ada");
+    assert_eq!(ui.global::<ShellBridge>().get_route(), Route::Contacts);
+    assert_eq!(
+        ui.global::<ShellBridge>().get_toast_text(),
+        "Restored a form you had not saved."
+    );
+}
+
+#[test]
+fn locking_asks_again_for_kept_forms_at_the_next_unlock() {
+    let (_screen, ui) = headless_window();
+    let mut controller = bare_controller(&ui);
+    controller.drafts_checked = true;
+
+    controller.on_vault_event(VaultEvent::Locked);
+
+    assert!(!controller.drafts_checked);
+}
