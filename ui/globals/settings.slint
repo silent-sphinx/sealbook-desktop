@@ -65,6 +65,12 @@ export global SettingsBridge {
     in property <bool> contact-import-picked;
     in property <string> contact-import-summary;
     in property <[string]> contact-import-preview;
+    in property <bool> notes-import-picked;
+    in property <string> notes-import-summary;
+    in property <[string]> notes-import-preview;
+    in property <[MenuItem]> notes-import-targets;
+    in property <string> notes-import-target-label;
+    in property <bool> notes-import-new;
     in property <bool> bookmark-import-picked;
     in property <string> bookmark-import-summary;
     in property <[string]> bookmark-import-preview;
@@ -121,6 +127,9 @@ export global SettingsBridge {
     callback run-bookmark-import(string);
     callback choose-bookmark-import-folders(int);
     callback choose-bookmark-import-target(int);
+    callback run-notes-import(string);
+    callback cancel-notes-import();
+    callback choose-notes-import-target(int);
     callback cancel-bookmark-import();
     // The flag asks for the browser's HTML format instead of JSON.
     callback export-bookmarks(string, bool);

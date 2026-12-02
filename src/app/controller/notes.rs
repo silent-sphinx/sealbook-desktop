@@ -200,6 +200,31 @@ fn word_meta(body: &str, updated_at: Option<&str>) -> String {
     meta
 }
 
+/// The notebooks a note can be filed in, `(id, name indented by depth)` in sidebar order.
+fn notebook_targets(data: &NoteData<'_>) -> Vec<(String, String)> {
+    let books: Vec<&CoreNotebook> = data
+        .notebooks
+        .iter()
+        .copied()
+        .filter(|book| !data.hidden.contains(&book.id))
+        .collect();
+    let mut targets: Vec<(String, String)> = model::tree_order(&books)
+        .into_iter()
+        .filter(|(id, _, _)| !books.iter().any(|b| b.id == *id && b.archived))
+        .map(|(id, name, depth)| (id, format!("{}{name}", "  ".repeat(depth as usize))))
+        .collect();
+    if !targets.iter().any(|(id, _)| *id == default_notebook_id()) {
+        targets.insert(
+            0,
+            (
+                default_notebook_id(),
+                sealbook_core::DEFAULT_NOTEBOOK_NAME.into(),
+            ),
+        );
+    }
+    targets
+}
+
 impl Controller {
     fn with_notes(&self, apply: impl FnOnce(&NotesBridge<'_>)) {
         if let Some(ui) = self.ui.upgrade() {
@@ -250,20 +275,7 @@ impl Controller {
             .copied()
             .filter(|book| !data.hidden.contains(&book.id))
             .collect();
-        let mut targets: Vec<(String, String)> = model::tree_order(&books)
-            .into_iter()
-            .filter(|(id, _, _)| !books.iter().any(|b| b.id == *id && b.archived))
-            .map(|(id, name, depth)| (id, format!("{}{name}", "  ".repeat(depth as usize))))
-            .collect();
-        if !targets.iter().any(|(id, _)| *id == default_notebook_id()) {
-            targets.insert(
-                0,
-                (
-                    default_notebook_id(),
-                    sealbook_core::DEFAULT_NOTEBOOK_NAME.into(),
-                ),
-            );
-        }
+        let targets = notebook_targets(&data);
         state.move_targets = targets.iter().map(|(id, _)| id.clone()).collect();
 
         self.notes
@@ -1089,6 +1101,10 @@ impl Controller {
     }
 
     /// The notebook an import lands in: the one open on the Notes screen.
+    pub(super) fn note_import_targets(&self) -> Vec<(String, String)> {
+        notebook_targets(&self.source.note_data())
+    }
+
     pub(super) fn note_import_target(&self) -> (String, String) {
         let id = match &self.note_state.view {
             NotesView::Notebook(id) => id.clone(),

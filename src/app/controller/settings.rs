@@ -13,10 +13,10 @@ use sealbook_core::{
     notes_import, notes_write_json, notes_write_markdown, settings_parse, settings_with_feature,
     stale_device_labels, CoreAccountImport, CoreAccountSettings, CoreBookmarkCollectionDraft,
     CoreBookmarkImport, CoreBookmarkImportOptions, CoreContactFile, CoreDeviceEntry,
-    CoreDeviceLabelObject, CoreNoteDraft, CoreNoteFileEntry, CorePayloadKind, CoreTaskImport,
-    CoreTaskListDraft, DEVICE_LABEL_CONTENT_TYPE,
+    CoreDeviceLabelObject, CoreNoteDraft, CoreNoteFile, CoreNoteFileEntry, CorePayloadKind,
+    CoreTaskImport, CoreTaskListDraft, DEVICE_LABEL_CONTENT_TYPE,
 };
-use sealbook_vault::edits::new_id;
+use sealbook_vault::edits::{new_id, NotebookEdit};
 use sealbook_vault::{store, trash, DeviceRoster, KeyChange, KeyChanged, VaultError, VaultModel};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use uuid::Uuid;
@@ -58,6 +58,10 @@ pub(super) struct SettingsState {
     task_list_ids: Vec<String>,
     task_import: Option<(String, CoreTaskImport)>,
     contact_import: Option<CoreContactFile>,
+    notes_import: Option<CoreNoteFile>,
+    /// `None` makes a new notebook.
+    note_target: Option<String>,
+    note_target_ids: Vec<String>,
     bookmark_import: Option<CoreBookmarkImport>,
     /// What a bookmark import does with the file's folders.
     bookmark_folders: model::FolderHandling,
@@ -219,6 +223,7 @@ impl Controller {
                 self.show_settings_books();
             }
             SettingsPage::Bookmarks => self.cancel_bookmark_import(),
+            SettingsPage::Notes => self.cancel_notes_import(),
             SettingsPage::Tasks => {
                 self.cancel_task_import();
                 self.show_settings_task_lists();
@@ -367,6 +372,7 @@ impl Controller {
             bridge.set_task_import_preview(ModelRc::default());
             bridge.set_contact_import_picked(false);
             bridge.set_bookmark_import_picked(false);
+            bridge.set_notes_import_picked(false);
         });
     }
 
@@ -1436,14 +1442,15 @@ impl Controller {
             &["md", "markdown", "txt", "json"],
             MAX_NOTES_BYTES,
             SettingsPage::Notes,
-            |c, name, text| c.import_notes(&name, &text),
+            |c, name, text| c.review_notes_import(&name, &text),
         );
     }
 
-    fn import_notes(&mut self, name: &str, text: &str) {
+    /// Shows what a picked file holds before anything is written.
+    fn review_notes_import(&mut self, name: &str, text: &str) {
         let page = SettingsPage::Notes;
-        let (target, target_name) = self.note_import_target();
-        let file = match notes_import(name, text, &target) {
+        let (open_notebook, _) = self.note_import_target();
+        let file = match notes_import(name, text, &open_notebook) {
             Ok(file) => file,
             Err(error) => return self.settings_notice(page, NoticeTone::Error, &error.to_string()),
         };
@@ -1455,6 +1462,94 @@ impl Controller {
             };
             return self.settings_notice(page, NoticeTone::Error, message);
         }
+        let mut summary = format!("{} in {name}.", model::count(file.notes.len(), "note"));
+        if !file.skipped.is_empty() {
+            summary.push_str(&format!(
+                " {} too large to store and skipped.",
+                file.skipped.len()
+            ));
+        }
+        let preview = preview_rows(
+            file.notes.iter().map(|note| note.title.as_str()),
+            file.notes.len(),
+        );
+        self.settings.notes_import = Some(file);
+        self.settings.note_target = Some(open_notebook);
+        self.show_notes_import_choices();
+        self.with_settings(|bridge| {
+            bridge.set_notice_text("".into());
+            bridge.set_notes_import_summary(summary.into());
+            bridge.set_notes_import_preview(ModelRc::new(VecModel::from(preview)));
+            bridge.set_notes_import_picked(true);
+        });
+    }
+
+    fn show_notes_import_choices(&mut self) {
+        let targets = self.note_import_targets();
+        let state = &mut self.settings;
+        let known = |id: &String| targets.iter().any(|(target, _)| target == id);
+        state.note_target = state.note_target.take().filter(known);
+        let new_notebook = "New notebook\u{2026}".to_string();
+        let label = state
+            .note_target
+            .as_ref()
+            .and_then(|id| targets.iter().find(|(target, _)| target == id))
+            .map_or_else(|| new_notebook.clone(), |(_, name)| name.trim().to_string());
+        let making = state.note_target.is_none();
+        let menu = strings_to_menu(
+            targets
+                .iter()
+                .map(|(_, name)| name.clone())
+                .chain(std::iter::once(new_notebook)),
+        );
+        state.note_target_ids = targets.into_iter().map(|(id, _)| id).collect();
+        self.with_settings(|bridge| {
+            bridge.set_notes_import_targets(menu);
+            bridge.set_notes_import_target_label(label.into());
+            bridge.set_notes_import_new(making);
+        });
+    }
+
+    /// The index past the last notebook is a new one.
+    fn choose_notes_import_target(&mut self, index: i32) {
+        if self.settings.notes_import.is_none() {
+            return;
+        }
+        self.settings.note_target = usize::try_from(index)
+            .ok()
+            .and_then(|at| self.settings.note_target_ids.get(at).cloned());
+        self.show_notes_import_choices();
+    }
+
+    fn cancel_notes_import(&mut self) {
+        self.settings.notes_import = None;
+        self.with_settings(|bridge| {
+            bridge.set_notes_import_picked(false);
+            bridge.set_notes_import_preview(ModelRc::default());
+        });
+    }
+
+    fn run_notes_import(&mut self, new_name: &str) {
+        let page = SettingsPage::Notes;
+        if self.settings_busy() {
+            return;
+        }
+        let new_name = new_name.trim().to_string();
+        if self.settings.note_target.is_none() && new_name.is_empty() {
+            return self.settings_notice(page, NoticeTone::Error, "Name the new notebook.");
+        }
+        let Some(file) = self.settings.notes_import.take() else {
+            return;
+        };
+        let existing = self.settings.note_target.clone();
+        let target_name = match &existing {
+            Some(id) => self
+                .note_import_targets()
+                .into_iter()
+                .find(|(target, _)| target == id)
+                .map_or_else(String::new, |(_, name)| name.trim().to_string()),
+            None => new_name.clone(),
+        };
         let mut done = format!(
             "Imported {} into \"{target_name}\".",
             model::count(file.notes.len(), "note")
@@ -1465,26 +1560,34 @@ impl Controller {
                 file.skipped.len()
             ));
         }
+        self.cancel_notes_import();
         self.set_settings_busy(true);
         self.write(
             "import notes",
             move |ctx| {
-                file.notes
-                    .into_iter()
-                    .map(|entry| {
-                        // As on the web, everything lands in the one target
-                        // notebook, whatever the file filed it under.
-                        let draft = CoreNoteDraft {
-                            title: entry.title,
-                            body: entry.body,
-                            notebook_id: target.clone(),
-                            created_at: entry.created_at,
-                            pinned: entry.pinned,
-                            ..Default::default()
-                        };
-                        ctx.editor.note(&new_id(), &draft)
-                    })
-                    .collect()
+                let mut writes = Vec::new();
+                let target = match existing {
+                    Some(id) => id,
+                    None => {
+                        let id = new_id();
+                        writes.push(ctx.editor.notebook(&id, &NotebookEdit::named(&new_name))?);
+                        id
+                    }
+                };
+                for entry in file.notes {
+                    // As on the web, everything lands in the one target
+                    // notebook, whatever the file filed it under.
+                    let draft = CoreNoteDraft {
+                        title: entry.title,
+                        body: entry.body,
+                        notebook_id: target.clone(),
+                        created_at: entry.created_at,
+                        pinned: entry.pinned,
+                        ..Default::default()
+                    };
+                    writes.push(ctx.editor.note(&new_id(), &draft)?);
+                }
+                Ok(writes)
             },
             move |error| {
                 with_controller(|c| {
@@ -1772,7 +1875,10 @@ pub fn drive_note_export(json: bool) -> Result<String, String> {
 
 #[cfg(debug_assertions)]
 pub fn drive_note_import(name: &str, text: &str) {
-    with_controller(|controller| controller.import_notes(name, text));
+    with_controller(|controller| {
+        controller.review_notes_import(name, text);
+        controller.run_notes_import("");
+    });
 }
 
 /// For the debug driver, which has no file picker or save panel to press.
@@ -1797,6 +1903,11 @@ pub fn drive_task_file(name: &str, bytes: &[u8]) {
 #[cfg(debug_assertions)]
 pub fn drive_imports(vcard: &str) {
     with_controller(|controller| controller.review_contact_import("drive.vcf", vcard));
+}
+
+#[cfg(debug_assertions)]
+pub fn drive_notes_review(name: &str, text: &str) {
+    with_controller(|controller| controller.review_notes_import(name, text));
 }
 
 #[cfg(debug_assertions)]
@@ -1878,6 +1989,10 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_forget_pinned_certificate, |c| c
         .forget_pinned_certificate());
     on!(on_import_notes, |c| c.pick_notes_import());
+    on!(on_run_notes_import, |c, name| c.run_notes_import(&name));
+    on!(on_cancel_notes_import, |c| c.cancel_notes_import());
+    on!(on_choose_notes_import_target, |c, index| c
+        .choose_notes_import_target(index));
     on!(on_export_notes, |c, password, json| c
         .export_notes(secret(&password), json));
     on!(on_export_bookmarks, |c, password, html| c

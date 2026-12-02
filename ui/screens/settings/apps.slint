@@ -246,13 +246,63 @@ export component NotesPage inherits VerticalLayout {
     SettingsGroup {
         title: "Import notes";
         meta: ".md .txt .json";
-        description: "A Markdown file becomes one note, and a Sealbook export restores its notes with their timestamps. They are added to the notebook open on the Notes screen, or to the default notebook.";
-        ActionRow {
+        divided: true;
+        description: "A Markdown file becomes one note, and a Sealbook export restores its notes with their timestamps. You choose the notebook, and see what is in the file first.";
+        if !SettingsBridge.notes-import-picked: ActionRow {
             SettingsButton {
                 text: "Choose a file...";
                 enabled: !SettingsBridge.busy;
                 clicked => {
                     SettingsBridge.import-notes();
+                }
+            }
+        }
+        if SettingsBridge.notes-import-picked: VerticalLayout {
+            spacing: 12px;
+            Prose {
+                text: SettingsBridge.notes-import-summary;
+            }
+            VerticalLayout {
+                spacing: 4px;
+                for title in SettingsBridge.notes-import-preview: Text {
+                    text: title;
+                    color: Theme.mute;
+                    font-size: Theme.text-sm;
+                    overflow: elide;
+                }
+            }
+            FieldLabel {
+                text: "Import into";
+            }
+            Picker {
+                text: SettingsBridge.notes-import-target-label;
+                items: SettingsBridge.notes-import-targets;
+                chosen(index) => {
+                    SettingsBridge.choose-notes-import-target(index);
+                }
+            }
+            notebook-name := TextField {
+                visible: SettingsBridge.notes-import-new;
+                height: SettingsBridge.notes-import-new ? self.preferred-height : 0px;
+                label: "Name of the new notebook";
+                placeholder: "Notebook name";
+            }
+            ActionRow {
+                SettingsButton {
+                    text: "Cancel";
+                    kind: ButtonKind.secondary;
+                    enabled: !SettingsBridge.busy;
+                    clicked => {
+                        SettingsBridge.cancel-notes-import();
+                    }
+                }
+                SettingsButton {
+                    text: "Import";
+                    kind: ButtonKind.primary;
+                    enabled: !SettingsBridge.busy && (!SettingsBridge.notes-import-new || notebook-name.text != "");
+                    clicked => {
+                        SettingsBridge.run-notes-import(SettingsBridge.notes-import-new ? notebook-name.text : "");
+                    }
                 }
             }
         }

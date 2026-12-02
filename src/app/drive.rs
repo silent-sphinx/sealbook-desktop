@@ -1600,9 +1600,19 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
         36 => {
             shot("s09-bookmarks");
             settings.invoke_run_bookmark_import("Imported set".into());
-            settings.invoke_open_page(SettingsPage::Tasks);
+            settings.invoke_open_page(SettingsPage::Notes);
+        }
+        37 => {
+            crate::app::controller::settings::drive_notes_review(
+                "brought.md",
+                "# Brought in\n\nWith **text**.",
+            );
+            let targets = settings.get_notes_import_targets().row_count();
+            settings.invoke_choose_notes_import_target(targets as i32 - 1);
         }
         38 => {
+            shot("s09b-notes-review");
+            settings.invoke_run_notes_import("Imported notebook".into());
             println!(
                 "drive: bookmark rows after import {}, collections {}",
                 ui.global::<crate::BookmarksBridge>().get_rows().row_count(),
@@ -1613,10 +1623,16 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
                     .collect::<Vec<_>>()
                     .join(", ")
             );
+        }
+        39 => {
+            report("notes import");
+            settings.invoke_open_page(SettingsPage::Tasks);
+        }
+        40 => {
             shot("s10-tasks");
             settings.invoke_open_page(SettingsPage::Data);
         }
-        40 => {
+        41 => {
             shot("s11-data");
             settings.invoke_open_page(SettingsPage::Password);
         }
