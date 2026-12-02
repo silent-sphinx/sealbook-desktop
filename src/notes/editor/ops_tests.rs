@@ -895,3 +895,21 @@ fn spreadsheet_text_pasted_into_a_cell_fills_the_cells_from_there() {
     );
     assert_eq!(cell_of(&editor), (1, 1));
 }
+
+#[test]
+fn dragging_across_blocks_selects_them_from_where_it_began() {
+    let mut editor = NoteEditor::load("one\n\ntwo\n\nthree");
+    let ids: Vec<u64> = editor.blocks().iter().map(|block| block.id).collect();
+
+    editor.select_block_range(ids[0], ids[0]);
+    assert!(!editor.blocks_selected(), "staying put selects nothing");
+
+    editor.select_block_range(ids[0], ids[2]);
+    assert_eq!(
+        editor.selected_markdown().unwrap().trim(),
+        "one\n\ntwo\n\nthree"
+    );
+
+    editor.select_block_range(ids[0], ids[1]);
+    assert_eq!(editor.selected_markdown().unwrap().trim(), "one\n\ntwo");
+}

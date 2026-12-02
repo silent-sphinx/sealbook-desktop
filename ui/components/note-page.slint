@@ -254,9 +254,9 @@ export component NotePage inherits Rectangle {
                 }
             }
             EdgeScroll {
-                dragging: NotesBridge.dragging != 0;
+                dragging: NotesBridge.dragging != 0 || NotesBridge.block-drag != 0;
                 pointer-x: self.absolute-position.x + self.width / 2;
-                pointer-y: NotesBridge.drag-y;
+                pointer-y: NotesBridge.block-drag != 0 ? NotesBridge.block-drag-y : NotesBridge.drag-y;
                 content-y <=> page.content-y;
                 limit: min(0px, page.visible-height - page.content-height);
             }

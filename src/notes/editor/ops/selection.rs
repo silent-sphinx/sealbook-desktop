@@ -49,6 +49,16 @@ impl NoteEditor {
         self.blur();
     }
 
+    /// Selects the blocks from `anchor` to `head`, as a drag of the pointer
+    /// across them does. Staying on the first block selects nothing.
+    pub fn select_block_range(&mut self, anchor: u64, head: u64) {
+        if anchor == head || self.index(anchor).is_none() || self.index(head).is_none() {
+            return;
+        }
+        self.span = Some((anchor, head));
+        self.blur();
+    }
+
     pub fn clear_block_selection(&mut self) {
         self.span = None;
     }

@@ -1058,6 +1058,9 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
             c.change_note(|editor| editor.table_action(action));
         }
     });
+    on!(on_drag_blocks, |c, anchor, head| c.change_note(|editor| {
+        editor.select_block_range(anchor as u64, head as u64)
+    }));
     on!(on_drag_cells, |c,
                         id,
                         from_row,

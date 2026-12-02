@@ -161,6 +161,14 @@ export global NotesBridge {
     in-out property <length> cell-drag-x;
     in-out property <length> cell-drag-y;
     callback drag-cells(int, int, int, int, int);
+    // A drag from one block's text across others selects whole blocks. The block
+    // it began on (0 for none), where the pointer is, and whether it has left
+    // that block yet.
+    in-out property <int> block-drag;
+    in-out property <bool> blocks-dragged;
+    in-out property <length> block-drag-x;
+    in-out property <length> block-drag-y;
+    callback drag-blocks(int, int);
     // A cell right clicked, or a row or column grip pressed: each selects, then
     // lists what the menu offers.
     callback cell-menu(int, int, int) -> [MenuItem];

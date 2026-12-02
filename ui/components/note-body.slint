@@ -626,6 +626,16 @@ export component NoteBlockView inherits Rectangle {
             NotesBridge.drag-target = root.block.id;
         }
     }
+    property <bool> under-block-drag: NotesBridge.block-drag != 0
+        && NotesBridge.block-drag-y >= self.absolute-position.y
+        && NotesBridge.block-drag-y < self.absolute-position.y + self.height;
+    changed under-block-drag => {
+        // Nothing is selected until the pointer leaves the block it began on.
+        if self.under-block-drag && (NotesBridge.blocks-dragged || root.block.id != NotesBridge.block-drag) {
+            NotesBridge.blocks-dragged = true;
+            NotesBridge.drag-blocks(NotesBridge.block-drag, root.block.id);
+        }
+    }
 
     background: root.block.selected ? Theme.accent-soft
         : NotesBridge.dragging != 0 && NotesBridge.drag-target == root.block.id && NotesBridge.dragging != root.block.id
@@ -827,9 +837,29 @@ export component NoteBlockView inherits Rectangle {
         height: self.active ? parent.height : 0px;
         enabled: self.active;
         mouse-cursor: text;
+        moved => {
+            if self.pressed {
+                if NotesBridge.block-drag == 0 {
+                    NotesBridge.blocks-dragged = false;
+                    NotesBridge.block-drag = root.block.id;
+                }
+                NotesBridge.block-drag-x = self.absolute-position.x + self.mouse-x;
+                NotesBridge.block-drag-y = self.absolute-position.y + self.mouse-y;
+            }
+        }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down {
+                NotesBridge.blocks-dragged = false;
+            }
+            if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+                NotesBridge.block-drag = 0;
+            }
+        }
         clicked => {
-            NotesBridge.focus-block(root.block.id,
-                self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            if !NotesBridge.blocks-dragged {
+                NotesBridge.focus-block(root.block.id,
+                    self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
         }
     }
 }
