@@ -23,7 +23,7 @@ use zeroize::Zeroizing;
 
 use super::tasks::{read_import, MAX_IMPORT_BYTES};
 use super::{sign_out, toast, with_controller, Controller, Shared, Source, CURRENT};
-use crate::auth::{flows, hand_over, secret, touch_id};
+use crate::auth::{flows, hand_over, secret, touch_id, trust};
 use crate::settings::model;
 use crate::{
     AppWindow, DeviceRow, FeatureRow, MenuItem, NoticeTone, Route, SettingsBridge, SettingsModal,
@@ -216,6 +216,7 @@ impl Controller {
             }
             SettingsPage::Data => self.cancel_account_import(),
             SettingsPage::Lock => self.show_touch_id(),
+            SettingsPage::About => self.show_server_trust(),
             _ => {}
         }
         if page == SettingsPage::Calendar {
@@ -233,6 +234,45 @@ impl Controller {
             bridge.set_touch_id_available(available);
             bridge.set_touch_id_on(on);
         });
+    }
+
+    fn show_server_trust(&self) {
+        let (address, pinned) = match (&self.data_root, &self.account) {
+            (Some(root), Some(account)) => (
+                account.server.clone(),
+                matches!(
+                    trust::standing(root, &account.server),
+                    trust::Standing::Pinned(_)
+                ),
+            ),
+            _ => (String::new(), false),
+        };
+        self.with_settings(|bridge| {
+            bridge.set_server_address(address.into());
+            bridge.set_server_pinned(pinned);
+        });
+    }
+
+    /// Only the saved pin goes: the running session keeps the certificate it
+    /// connected with, and the next unlock uses the public roots.
+    fn forget_pinned_certificate(&mut self) {
+        let page = SettingsPage::About;
+        let (Some(root), Some(account)) = (&self.data_root, &self.account) else {
+            return;
+        };
+        match trust::forget(root, &account.server) {
+            Ok(()) => self.settings_notice(
+                page,
+                NoticeTone::Success,
+                "Forgotten. It takes effect the next time Sealbook unlocks this account.",
+            ),
+            Err(error) => self.settings_notice(
+                page,
+                NoticeTone::Error,
+                &format!("Could not forget the certificate: {error}"),
+            ),
+        }
+        self.show_server_trust();
     }
 
     fn turn_on_touch_id(&mut self, password: Zeroizing<String>) {
@@ -1705,6 +1745,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_import_bookmarks, |c| c.pick_bookmark_import());
     on!(on_run_bookmark_import, |c| c.run_bookmark_import());
     on!(on_cancel_bookmark_import, |c| c.cancel_bookmark_import());
+    on!(on_forget_pinned_certificate, |c| c
+        .forget_pinned_certificate());
     on!(on_import_notes, |c| c.pick_notes_import());
     on!(on_export_notes, |c, password, json| c
         .export_notes(secret(&password), json));

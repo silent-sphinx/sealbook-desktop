@@ -68,6 +68,10 @@ export global SettingsBridge {
     in property <string> bookmark-import-summary;
     in property <[string]> bookmark-import-preview;
 
+    // The server this account uses, empty for demo data, and whether a certificate is pinned for it.
+    in property <string> server-address;
+    in property <bool> server-pinned;
+
     // The screen was opened from the rail.
     callback opened();
     callback open-page(SettingsPage);
@@ -117,6 +121,7 @@ export global SettingsBridge {
     // The name is for a new list, and ignored otherwise.
     callback run-task-import(string);
     callback cancel-task-import();
+    callback forget-pinned-certificate();
     callback import-notes();
     // The password, and whether to write the JSON backup rather than markdown.
     callback export-notes(string, bool);

@@ -1,7 +1,8 @@
 import { AboutSlint } from "std-widgets.slint";
 import { Theme } from "../../theme.slint";
 import { AppInfo } from "../../globals/app-info.slint";
-import { SettingsGroup, Prose } from "../../components/settings-kit.slint";
+import { SettingsBridge } from "../../globals/settings.slint";
+import { SettingsGroup, SettingsButton, ButtonKind, ActionRow, NoticeLine, Prose } from "../../components/settings-kit.slint";
 
 export component AboutPage inherits VerticalLayout {
     spacing: 28px;
@@ -53,4 +54,23 @@ export component AboutPage inherits VerticalLayout {
             }
         }
     }
+
+    if SettingsBridge.server-address != "": SettingsGroup {
+        title: "Server certificate";
+        meta: SettingsBridge.server-address;
+        divided: true;
+        description: SettingsBridge.server-pinned ? "This computer trusts the certificate you accepted for this server. Forget it if the server now has a certificate from a public authority. If it does not, Sealbook cannot connect until you sign in again and accept its certificate. This session is not interrupted." : "No certificate is pinned. This server uses one from a public authority, or one given on the command line.";
+        if SettingsBridge.server-pinned: ActionRow {
+            SettingsButton {
+                text: "Forget pinned certificate";
+                kind: ButtonKind.secondary;
+                enabled: !SettingsBridge.busy;
+                clicked => {
+                    SettingsBridge.forget-pinned-certificate();
+                }
+            }
+        }
+    }
+
+    NoticeLine { }
 }
