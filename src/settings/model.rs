@@ -263,11 +263,73 @@ fn contacts_json(cards: &[&CoreContact], books: &[CoreAddressBook], now: &str) -
     serde_json::to_string_pretty(&file).unwrap_or_default()
 }
 
+/// What a bookmark import does with the folders of its file.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum FolderHandling {
+    #[default]
+    Keep,
+    TopLevel,
+    Ignore,
+}
+
+impl FolderHandling {
+    pub const ALL: [FolderHandling; 3] = [Self::Keep, Self::TopLevel, Self::Ignore];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Keep => "Keep every folder",
+            Self::TopLevel => "Top-level folders only",
+            Self::Ignore => "Ignore folders",
+        }
+    }
+
+    /// How many levels of folders become collections.
+    pub fn depth(self) -> u32 {
+        match self {
+            Self::Keep => u32::MAX,
+            Self::TopLevel => 1,
+            Self::Ignore => 0,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use sealbook_core::{contact_parse, contact_write, default_address_book_id, settings_parse};
 
     use super::*;
+
+    #[test]
+    fn folder_handling_sets_how_many_levels_become_collections() {
+        use sealbook_core::{
+            bookmark_import_plan, CoreBookmarkDraft, CoreBookmarkImport, CoreBookmarkImportOptions,
+            CoreImportedBookmark,
+        };
+
+        let import = CoreBookmarkImport {
+            bookmarks: vec![CoreImportedBookmark {
+                draft: CoreBookmarkDraft {
+                    url: "https://example.com".into(),
+                    ..Default::default()
+                },
+                folder: vec!["News".into(), "Local".into()],
+            }],
+            skipped: 0,
+        };
+        let made = |handling: FolderHandling| {
+            let options = CoreBookmarkImportOptions {
+                depth: handling.depth(),
+                ..Default::default()
+            };
+            bookmark_import_plan(&import, &[], None, &options)
+                .collections
+                .len()
+        };
+
+        assert_eq!(made(FolderHandling::Keep), 2);
+        assert_eq!(made(FolderHandling::TopLevel), 1);
+        assert_eq!(made(FolderHandling::Ignore), 0);
+    }
 
     #[test]
     fn a_new_username_is_tidied_and_checked() {

@@ -285,7 +285,7 @@ export component BookmarksPage inherits VerticalLayout {
     SettingsGroup {
         title: "Import bookmarks";
         meta: ".json .html";
-        description: "A Sealbook backup, or the HTML file a browser exports. Folders become collections; one with the same name is reused. You see what is in the file first.";
+        description: "A Sealbook backup, or the HTML file a browser exports. Folders become collections, and one with the same name is reused. You see what is in the file first.";
         if !SettingsBridge.bookmark-import-picked: ActionRow {
             SettingsButton {
                 text: "Choose a file...";
@@ -309,6 +309,35 @@ export component BookmarksPage inherits VerticalLayout {
                     overflow: elide;
                 }
             }
+            if SettingsBridge.bookmark-import-has-folders: VerticalLayout {
+                spacing: 6px;
+                FieldLabel {
+                    text: "Folders";
+                }
+                Picker {
+                    text: SettingsBridge.bookmark-import-folder-label;
+                    items: SettingsBridge.bookmark-import-folder-choices;
+                    chosen(index) => {
+                        SettingsBridge.choose-bookmark-import-folders(index);
+                    }
+                }
+            }
+            FieldLabel {
+                text: SettingsBridge.bookmark-import-has-folders ? "Put them in" : "Import into";
+            }
+            Picker {
+                text: SettingsBridge.bookmark-import-target-label;
+                items: SettingsBridge.bookmark-import-targets;
+                chosen(index) => {
+                    SettingsBridge.choose-bookmark-import-target(index);
+                }
+            }
+            bookmark-name := TextField {
+                visible: SettingsBridge.bookmark-import-new;
+                height: SettingsBridge.bookmark-import-new ? self.preferred-height : 0px;
+                label: "Name of the new collection";
+                placeholder: "Collection name";
+            }
             ActionRow {
                 SettingsButton {
                     text: "Cancel";
@@ -321,9 +350,9 @@ export component BookmarksPage inherits VerticalLayout {
                 SettingsButton {
                     text: "Import";
                     kind: ButtonKind.primary;
-                    enabled: !SettingsBridge.busy;
+                    enabled: !SettingsBridge.busy && (!SettingsBridge.bookmark-import-new || bookmark-name.text != "");
                     clicked => {
-                        SettingsBridge.run-bookmark-import();
+                        SettingsBridge.run-bookmark-import(SettingsBridge.bookmark-import-new ? bookmark-name.text : "");
                     }
                 }
             }

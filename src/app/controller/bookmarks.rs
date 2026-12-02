@@ -382,6 +382,12 @@ impl Controller {
         self.refresh_bookmarks();
     }
 
+    /// The collections a bookmark can be filed in, in tree order.
+    pub(super) fn bookmark_targets(&self) -> Vec<model::Target> {
+        let data = self.source.bookmark_data();
+        model::targets(&data.collections, &data.hidden)
+    }
+
     /// The pane's fields, when they hold something typed that was not saved.
     pub(super) fn unsaved_bookmark_form(&self) -> Option<BookmarkDraft> {
         let ui = self.ui.upgrade()?;

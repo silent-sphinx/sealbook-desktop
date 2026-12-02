@@ -1583,18 +1583,28 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
             shot("s08-calendar");
             settings.invoke_open_page(SettingsPage::Bookmarks);
         }
-        35 => crate::app::controller::settings::drive_bookmark_review(
-            "[{\"url\":\"https://example.org\",\"title\":\"Imported page\"}]",
-        ),
+        35 => {
+            crate::app::controller::settings::drive_bookmark_review(
+                "<DL><DT><H3>News</H3><DL><DT><A HREF=\"https://example.org\">Imported page</A></DL></DL>",
+            );
+            let targets = settings.get_bookmark_import_targets().row_count();
+            settings.invoke_choose_bookmark_import_target(targets as i32 - 1);
+        }
         36 => {
             shot("s09-bookmarks");
-            settings.invoke_run_bookmark_import();
+            settings.invoke_run_bookmark_import("Imported set".into());
             settings.invoke_open_page(SettingsPage::Tasks);
         }
         38 => {
             println!(
-                "drive: bookmark rows after import {}",
-                ui.global::<crate::BookmarksBridge>().get_rows().row_count()
+                "drive: bookmark rows after import {}, collections {}",
+                ui.global::<crate::BookmarksBridge>().get_rows().row_count(),
+                ui.global::<crate::BookmarksBridge>()
+                    .get_targets()
+                    .iter()
+                    .map(|target| target.label.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             );
             shot("s10-tasks");
             settings.invoke_open_page(SettingsPage::Data);

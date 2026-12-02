@@ -67,6 +67,13 @@ export global SettingsBridge {
     in property <bool> bookmark-import-picked;
     in property <string> bookmark-import-summary;
     in property <[string]> bookmark-import-preview;
+    // Where the bookmarks go and what happens to the file's folders. The last target is a new collection.
+    in property <bool> bookmark-import-has-folders;
+    in property <[MenuItem]> bookmark-import-folder-choices;
+    in property <string> bookmark-import-folder-label;
+    in property <[MenuItem]> bookmark-import-targets;
+    in property <string> bookmark-import-target-label;
+    in property <bool> bookmark-import-new;
 
     // The server this account uses, empty for demo data, and whether a certificate is pinned for it.
     in property <string> server-address;
@@ -110,7 +117,9 @@ export global SettingsBridge {
     // The password, and "vcf", "csv" or "json".
     callback export-contacts(string, string);
     callback import-bookmarks();
-    callback run-bookmark-import();
+    callback run-bookmark-import(string);
+    callback choose-bookmark-import-folders(int);
+    callback choose-bookmark-import-target(int);
     callback cancel-bookmark-import();
     // The flag asks for the browser's HTML format instead of JSON.
     callback export-bookmarks(string, bool);

@@ -9,11 +9,12 @@ use std::time::Duration;
 use sealbook_core::{
     account_export_filename, account_export_parse, account_export_write, bookmark_export,
     bookmark_export_html, bookmark_import, bookmark_import_plan, default_address_book_id,
-    default_task_list_id, device_entries, device_label_rename, notes_import, notes_write_json,
-    notes_write_markdown, settings_parse, settings_with_feature, stale_device_labels,
-    CoreAccountImport, CoreAccountSettings, CoreBookmarkImport, CoreBookmarkImportOptions,
-    CoreContactFile, CoreDeviceEntry, CoreDeviceLabelObject, CoreNoteDraft, CoreNoteFileEntry,
-    CorePayloadKind, CoreTaskImport, CoreTaskListDraft, DEVICE_LABEL_CONTENT_TYPE,
+    default_bookmark_collection_id, default_task_list_id, device_entries, device_label_rename,
+    notes_import, notes_write_json, notes_write_markdown, settings_parse, settings_with_feature,
+    stale_device_labels, CoreAccountImport, CoreAccountSettings, CoreBookmarkCollectionDraft,
+    CoreBookmarkImport, CoreBookmarkImportOptions, CoreContactFile, CoreDeviceEntry,
+    CoreDeviceLabelObject, CoreNoteDraft, CoreNoteFileEntry, CorePayloadKind, CoreTaskImport,
+    CoreTaskListDraft, DEVICE_LABEL_CONTENT_TYPE,
 };
 use sealbook_vault::edits::new_id;
 use sealbook_vault::{store, trash, DeviceRoster, KeyChange, KeyChanged, VaultError, VaultModel};
@@ -55,6 +56,11 @@ pub(super) struct SettingsState {
     task_import: Option<(String, CoreTaskImport)>,
     contact_import: Option<CoreContactFile>,
     bookmark_import: Option<CoreBookmarkImport>,
+    /// What a bookmark import does with the file's folders.
+    bookmark_folders: model::FolderHandling,
+    /// `None` makes a new collection.
+    bookmark_target: Option<String>,
+    bookmark_target_ids: Vec<String>,
     /// `None` makes a new list.
     task_target: Option<String>,
     /// The demo account's switches, which have no vault to live in.
@@ -1212,13 +1218,86 @@ impl Controller {
             }),
             import.bookmarks.len(),
         );
+        let has_folders = !folders.is_empty();
         self.settings.bookmark_import = Some(import);
+        self.settings.bookmark_folders = model::FolderHandling::default();
+        self.settings.bookmark_target = Some(default_bookmark_collection_id());
+        self.show_bookmark_import_choices(has_folders);
         self.with_settings(|bridge| {
             bridge.set_notice_text("".into());
             bridge.set_bookmark_import_summary(summary.into());
             bridge.set_bookmark_import_preview(ModelRc::new(VecModel::from(preview)));
             bridge.set_bookmark_import_picked(true);
         });
+    }
+
+    /// The pickers of a bookmark import: what becomes of the folders and where the bookmarks go.
+    fn show_bookmark_import_choices(&mut self, has_folders: bool) {
+        let targets = self.bookmark_targets();
+        let state = &mut self.settings;
+        let known = |id: &String| targets.iter().any(|target| target.id == *id);
+        state.bookmark_target = state.bookmark_target.take().filter(known);
+        let new_collection = "New collection\u{2026}".to_string();
+        let label = state
+            .bookmark_target
+            .as_ref()
+            .and_then(|id| targets.iter().find(|target| target.id == *id))
+            .map_or_else(|| new_collection.clone(), |target| target.name.clone());
+        let making = state.bookmark_target.is_none();
+        let names = targets.iter().map(|target| {
+            format!(
+                "{}{}",
+                "    ".repeat(usize::try_from(target.depth).unwrap_or(0)),
+                target.name
+            )
+        });
+        let menu = strings_to_menu(names.chain(std::iter::once(new_collection)));
+        state.bookmark_target_ids = targets.into_iter().map(|target| target.id).collect();
+        let folders = state.bookmark_folders;
+        self.with_settings(|bridge| {
+            bridge.set_bookmark_import_has_folders(has_folders);
+            bridge.set_bookmark_import_folder_choices(strings_to_menu(
+                model::FolderHandling::ALL
+                    .iter()
+                    .map(|choice| choice.label().to_string()),
+            ));
+            bridge.set_bookmark_import_folder_label(folders.label().into());
+            bridge.set_bookmark_import_targets(menu);
+            bridge.set_bookmark_import_target_label(label.trim_start().into());
+            bridge.set_bookmark_import_new(making);
+        });
+    }
+
+    fn choose_bookmark_import_folders(&mut self, index: i32) {
+        let Some(import) = &self.settings.bookmark_import else {
+            return;
+        };
+        let has_folders = import
+            .bookmarks
+            .iter()
+            .any(|found| !found.folder.is_empty());
+        if let Some(choice) = usize::try_from(index)
+            .ok()
+            .and_then(|at| model::FolderHandling::ALL.get(at))
+        {
+            self.settings.bookmark_folders = *choice;
+        }
+        self.show_bookmark_import_choices(has_folders);
+    }
+
+    /// The index past the last collection is a new one.
+    fn choose_bookmark_import_target(&mut self, index: i32) {
+        let Some(import) = &self.settings.bookmark_import else {
+            return;
+        };
+        let has_folders = import
+            .bookmarks
+            .iter()
+            .any(|found| !found.folder.is_empty());
+        self.settings.bookmark_target = usize::try_from(index)
+            .ok()
+            .and_then(|at| self.settings.bookmark_target_ids.get(at).cloned());
+        self.show_bookmark_import_choices(has_folders);
     }
 
     fn cancel_bookmark_import(&mut self) {
@@ -1229,14 +1308,20 @@ impl Controller {
         });
     }
 
-    fn run_bookmark_import(&mut self) {
+    fn run_bookmark_import(&mut self, new_name: &str) {
         let page = SettingsPage::Bookmarks;
         if self.settings_busy() {
             return;
         }
+        let new_name = new_name.trim().to_string();
+        if self.settings.bookmark_target.is_none() && new_name.is_empty() {
+            return self.settings_notice(page, NoticeTone::Error, "Name the new collection.");
+        }
         let Some(import) = self.settings.bookmark_import.take() else {
             return;
         };
+        let target = self.settings.bookmark_target.clone();
+        let depth = self.settings.bookmark_folders.depth();
         let mut done = format!(
             "Imported {}.",
             model::count(import.bookmarks.len(), "bookmark")
@@ -1251,11 +1336,23 @@ impl Controller {
             move |ctx| {
                 let collections: Vec<_> = ctx.model.bookmark_collections().cloned().collect();
                 let options = CoreBookmarkImportOptions {
-                    depth: u32::MAX,
+                    depth,
                     ..Default::default()
                 };
-                let plan = bookmark_import_plan(&import, &collections, None, &options);
                 let mut writes = Vec::new();
+                let target = match target {
+                    Some(id) => id,
+                    None => {
+                        let id = new_id();
+                        let draft = CoreBookmarkCollectionDraft {
+                            name: new_name,
+                            ..Default::default()
+                        };
+                        writes.push(ctx.editor.bookmark_collection(&id, &draft)?);
+                        id
+                    }
+                };
+                let plan = bookmark_import_plan(&import, &collections, Some(&target), &options);
                 for made in &plan.collections {
                     writes.push(ctx.editor.bookmark_collection(&made.id, &made.draft)?);
                 }
@@ -1743,7 +1840,12 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_run_contact_import, |c| c.run_contact_import());
     on!(on_cancel_contact_import, |c| c.cancel_contact_import());
     on!(on_import_bookmarks, |c| c.pick_bookmark_import());
-    on!(on_run_bookmark_import, |c| c.run_bookmark_import());
+    on!(on_run_bookmark_import, |c, name| c
+        .run_bookmark_import(&name));
+    on!(on_choose_bookmark_import_folders, |c, index| c
+        .choose_bookmark_import_folders(index));
+    on!(on_choose_bookmark_import_target, |c, index| c
+        .choose_bookmark_import_target(index));
     on!(on_cancel_bookmark_import, |c| c.cancel_bookmark_import());
     on!(on_forget_pinned_certificate, |c| c
         .forget_pinned_certificate());
