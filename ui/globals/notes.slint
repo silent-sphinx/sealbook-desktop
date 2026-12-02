@@ -106,6 +106,7 @@ export global NotesBridge {
     callback block-key(int, int, NoteKey, bool, bool, int, int) -> bool;
     // A key pressed while whole blocks are selected, so no block has the caret.
     callback selection-key(NoteKey, bool, bool) -> bool;
+    callback selection-typed(string) -> bool;
     callback block-edited(int, int, string, int);
     callback caret-moved(int, int, int, int);
     // A block clicked, with where in the window, so the caret can follow.

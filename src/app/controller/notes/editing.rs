@@ -555,6 +555,18 @@ impl Controller {
         handled
     }
 
+    fn selection_typed(&mut self, text: &str) -> bool {
+        let Some(editor) = self.draft_mut().map(|draft| &mut draft.editor) else {
+            return false;
+        };
+        if !editor.blocks_selected() || text.is_empty() || text.chars().any(char::is_control) {
+            return false;
+        }
+        editor.type_over_blocks(text);
+        self.edited();
+        true
+    }
+
     fn block_edited(&mut self, id: i32, generation: i32, text: &str, caret: usize) {
         if let Some(editor) = self.speaking(id, generation) {
             let block = editor.focus().map_or(0, |focus| focus.block);
@@ -969,6 +981,9 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     bridge.on_selection_key(move |key, shift, command| {
         shared.borrow_mut().selection_key(key, shift, command)
     });
+
+    let shared = std::rc::Rc::clone(controller);
+    bridge.on_selection_typed(move |text| shared.borrow_mut().selection_typed(&text));
 
     let shared = std::rc::Rc::clone(controller);
     bridge.on_block_key(move |id, generation, key, shift, command, caret, anchor| {

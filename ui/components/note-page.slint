@@ -161,6 +161,9 @@ export component NotePage inherits Rectangle {
                     if event.text == Key.Return {
                         return NotesBridge.selection-key(NoteKey.enter, false, false) ? accept : reject;
                     }
+                    if !event.modifiers.meta && event.text != "" {
+                        return NotesBridge.selection-typed(event.text) ? accept : reject;
+                    }
                     return reject;
                 }
             }

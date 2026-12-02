@@ -1,7 +1,7 @@
 //! A selection of whole blocks, which the text input of one block cannot hold.
 //! While it exists nothing is being typed in, so the keys go here instead.
 
-use super::{doc, Block, NoteEditor, Press, Side};
+use super::{doc, Block, BlockKind, NoteEditor, Press, Side};
 
 impl NoteEditor {
     pub fn blocks_selected(&self) -> bool {
@@ -71,6 +71,25 @@ impl NoteEditor {
         self.normalise();
         let near = first.min(self.blocks.len() - 1);
         self.caret_near(near);
+        self.generation += 1;
+    }
+
+    /// Replaces the selected blocks with one paragraph of `text`, as typing over
+    /// a selection does in a text field.
+    pub fn type_over_blocks(&mut self, text: &str) {
+        let Some((first, last)) = self.selected_indices() else {
+            return;
+        };
+        self.record();
+        let id = self.ids.next();
+        self.blocks.splice(
+            first..=last,
+            [Block::new(id, BlockKind::Paragraph, text.to_string())],
+        );
+        self.span = None;
+        self.slash = None;
+        self.normalise();
+        self.move_focus(id, text.len());
         self.generation += 1;
     }
 

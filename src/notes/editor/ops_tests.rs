@@ -772,3 +772,18 @@ fn focusing_a_block_drops_the_selection() {
     editor.focus_block(id, None);
     assert!(!editor.blocks_selected());
 }
+
+#[test]
+fn typing_over_selected_blocks_replaces_them_and_can_be_undone() {
+    let mut editor = editing("one\n\n|two\n\nthree\n\nfour");
+    assert!(editor.press(Press::Extend(Side::Down), 3, 3));
+    assert!(editor.press(Press::Extend(Side::Down), 0, 0));
+
+    editor.type_over_blocks("x");
+    assert_eq!(editor.markdown().trim(), "one\n\nx");
+    assert!(!editor.blocks_selected());
+    assert_eq!(editor.focus.unwrap().caret, 1);
+
+    assert!(editor.press(Press::Undo, 0, 0));
+    assert_eq!(editor.markdown().trim(), "one\n\ntwo\n\nthree\n\nfour");
+}
