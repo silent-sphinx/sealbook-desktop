@@ -26,7 +26,7 @@ use crate::contacts::books;
 use crate::images;
 use crate::notes::bridge::{colour, menu, Photo};
 use crate::notes::editor::ops::Focus;
-use crate::notes::model::{self, Inputs, NoteSort, NotebookAction, NotesView, TrashItem, SORTS};
+use crate::notes::model::{self, Inputs, NotebookAction, NotesView, TrashItem, SORTS};
 use crate::{AccentOption, AppWindow, MenuItem, NotesBridge, NotesDialog};
 
 /// What a confirmation is about to do.
@@ -57,8 +57,6 @@ enum Dialog {
 pub struct NoteState {
     pub(super) view: NotesView,
     query: String,
-    sort: NoteSort,
-    table: bool,
     picked: HashSet<String>,
     /// Where a Shift-click selects from.
     anchor: Option<String>,
@@ -250,7 +248,7 @@ impl Controller {
             trash: &data.trash,
             view: &state.view,
             query: &state.query,
-            sort: state.sort,
+            sort: self.prefs.note_sort,
         });
         state.listed = snapshot.rows.iter().map(|row| row.id.clone()).collect();
         let listed: HashSet<&String> = state.listed.iter().collect();
@@ -282,10 +280,10 @@ impl Controller {
             .show(&ui, &state.view.key(), &snapshot, &state.picked);
         let bridge = ui.global::<NotesBridge>();
         bridge.set_query(state.query.as_str().into());
-        bridge.set_table_view(state.table);
+        bridge.set_table_view(self.prefs.note_table);
         let current = SORTS
             .iter()
-            .position(|(sort, _)| *sort == state.sort)
+            .position(|(sort, _)| *sort == self.prefs.note_sort)
             .unwrap_or(0);
         bridge.set_sort_label(SORTS[current].1.into());
         bridge.set_sort_items(menu(SORTS.iter().enumerate().map(|(index, (_, label))| {
@@ -449,13 +447,15 @@ impl Controller {
 
     fn pick_note_sort(&mut self, index: usize) {
         if let Some((sort, _)) = SORTS.get(index) {
-            self.note_state.sort = *sort;
+            self.prefs.note_sort = *sort;
+            self.save_prefs();
             self.refresh_notes();
         }
     }
 
     fn set_note_table_view(&mut self, table: bool) {
-        self.note_state.table = table;
+        self.prefs.note_table = table;
+        self.save_prefs();
         self.refresh_notes();
     }
 

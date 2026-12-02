@@ -14,7 +14,7 @@ use sealbook_vault::edits::new_id;
 use sealbook_vault::{trash, EditContext};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use super::{report, toast, Controller, Shared, Source};
+use super::{report, toast, with_controller, Controller, Shared, Source};
 use crate::app::drafts::BookmarkDraft;
 use crate::app::menu::sectioned;
 use crate::bookmarks::bridge::{menu, model as list, tag_choices, target_choice};
@@ -145,6 +145,21 @@ impl Source {
                     .collect(),
             },
         }
+    }
+}
+
+/// Like `report`, and a failure also puts `ids` back in the selection, which
+/// the edit cleared when it started.
+fn report_keeping(
+    ui: &slint::Weak<AppWindow>,
+    what: &'static str,
+    ids: Vec<String>,
+) -> impl FnOnce(Option<String>) + 'static {
+    let ui = ui.clone();
+    move |error| {
+        let Some(error) = error else { return };
+        toast(&ui, &format!("Could not {what}: {error}"), true);
+        with_controller(|c| c.reselect_bookmarks(ids));
     }
 }
 
@@ -632,8 +647,11 @@ impl Controller {
         };
         self.write(
             "edit bookmarks",
-            move |ctx| bulk_writes(ctx, &ids, &edit),
-            report(&self.ui, failure),
+            {
+                let ids = ids.clone();
+                move |ctx| bulk_writes(ctx, &ids, &edit)
+            },
+            report_keeping(&self.ui, failure, ids),
         );
         self.refresh_bookmarks();
     }
@@ -645,6 +663,7 @@ impl Controller {
             return;
         }
         let collection = new_id();
+        let reselect = ids.clone();
         self.write(
             "move to a new collection",
             move |ctx| {
@@ -656,8 +675,14 @@ impl Controller {
                 )?);
                 Ok(writes)
             },
-            report(&self.ui, "move to the new collection"),
+            report_keeping(&self.ui, "move to the new collection", reselect),
         );
+    }
+
+    /// Puts `ids` back in the selection after an edit that cleared it failed.
+    pub(super) fn reselect_bookmarks(&mut self, ids: Vec<String>) {
+        self.bookmark_state.picked.extend(ids);
+        self.refresh_bookmarks();
     }
 
     fn move_picked(&mut self, target: String) {
@@ -805,6 +830,7 @@ impl Controller {
         match pending {
             Some(Pending::TrashBookmarks(ids)) => {
                 self.bookmark_state.picked.retain(|id| !ids.contains(id));
+                let reselect = ids.clone();
                 self.write(
                     "trash bookmarks",
                     move |ctx| {
@@ -814,7 +840,7 @@ impl Controller {
                         }
                         Ok(writes)
                     },
-                    report(&self.ui, "delete the bookmark"),
+                    report_keeping(&self.ui, "delete the bookmark", reselect),
                 );
             }
             Some(Pending::TrashCollection(id)) => {
@@ -1271,4 +1297,40 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
             .try_borrow()
             .is_ok_and(|controller| controller.can_drop_bookmarks(&key))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::lock_tests::headless_window;
+    use super::super::*;
+
+    #[test]
+    fn a_failed_bookmark_edit_puts_the_selection_back() {
+        let (_screen, ui) = headless_window();
+        let mut controller = Controller::new(
+            &ui,
+            Source::Demo(Box::new(crate::demo::data())),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        controller.refresh_bookmarks();
+        let mut ids: Vec<String> = controller
+            .bookmark_state
+            .listed
+            .iter()
+            .take(2)
+            .cloned()
+            .collect();
+        assert_eq!(ids.len(), 2, "the demo has bookmarks to pick");
+        assert!(controller.bookmark_state.picked.is_empty());
+
+        controller.reselect_bookmarks(ids.clone());
+
+        let mut picked: Vec<_> = controller.bookmark_state.picked.iter().cloned().collect();
+        picked.sort();
+        ids.sort();
+        assert_eq!(picked, ids);
+    }
 }

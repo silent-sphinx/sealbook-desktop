@@ -2102,6 +2102,13 @@ fn notes_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         }
         22 => {
             report("export imported back");
+            println!(
+                "drive: notes sort {:?} table {}",
+                bridge.get_sort_label(),
+                bridge.get_table_view()
+            );
+            bridge.invoke_pick_sort(3);
+            bridge.invoke_set_table_view(true);
             bridge.invoke_select_view("overview".into());
             // A refused scheme only raises a toast; nothing is opened.
             bridge.invoke_link_clicked("javascript:alert(1)".into());

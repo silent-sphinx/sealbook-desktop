@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use super::idle::{CHOICES_MINUTES, DEFAULT_MINUTES};
 use super::theme::ThemeMode;
 use crate::bookmarks::model::{sort_from_key, sort_key};
+use crate::notes::model::NoteSort;
 
 const FILE_NAME: &str = "device-prefs.json";
 
@@ -22,6 +23,9 @@ pub struct DevicePrefs {
     /// Minutes of no input before locking; `None` never locks.
     pub auto_lock_minutes: Option<u64>,
     pub bookmark_sort: CoreBookmarkSort,
+    pub note_sort: NoteSort,
+    /// Notes shown as a table rather than cards.
+    pub note_table: bool,
 }
 
 impl Default for DevicePrefs {
@@ -30,6 +34,8 @@ impl Default for DevicePrefs {
             theme: ThemeMode::default(),
             auto_lock_minutes: Some(DEFAULT_MINUTES),
             bookmark_sort: CoreBookmarkSort::default(),
+            note_sort: NoteSort::default(),
+            note_table: false,
         }
     }
 }
@@ -63,10 +69,20 @@ impl DevicePrefs {
             .get("bookmarkSort")
             .and_then(Value::as_str)
             .map_or(defaults.bookmark_sort, sort_from_key);
+        let note_sort = object
+            .get("noteSort")
+            .and_then(Value::as_str)
+            .map_or(defaults.note_sort, NoteSort::from_key);
+        let note_table = object
+            .get("noteTable")
+            .and_then(Value::as_bool)
+            .unwrap_or(defaults.note_table);
         Self {
             theme,
             auto_lock_minutes,
             bookmark_sort,
+            note_sort,
+            note_table,
         }
     }
 
@@ -81,6 +97,8 @@ impl DevicePrefs {
             "theme": self.theme.as_str(),
             "autoLockMinutes": self.auto_lock_minutes,
             "bookmarkSort": sort_key(self.bookmark_sort),
+            "noteSort": self.note_sort.key(),
+            "noteTable": self.note_table,
         })
         .to_string()
     }
@@ -107,6 +125,8 @@ mod tests {
                     theme,
                     auto_lock_minutes,
                     bookmark_sort: CoreBookmarkSort::Site,
+                    note_sort: NoteSort::TitleDescending,
+                    note_table: true,
                 };
                 assert_eq!(DevicePrefs::parse(&prefs.to_json()), prefs);
             }
@@ -123,6 +143,13 @@ mod tests {
         let partly = DevicePrefs::parse(r#"{"theme":"dark","autoLockMinutes":"soon"}"#);
         assert_eq!(partly.theme, ThemeMode::Dark);
         assert_eq!(partly.auto_lock_minutes, defaults.auto_lock_minutes);
+    }
+
+    #[test]
+    fn an_unknown_note_sort_or_view_reads_as_the_default() {
+        let odd = DevicePrefs::parse(r#"{"noteSort":"sideways","noteTable":"yes"}"#);
+        assert_eq!(odd.note_sort, NoteSort::Updated);
+        assert!(!odd.note_table);
     }
 
     #[test]
@@ -146,6 +173,8 @@ mod tests {
             theme: ThemeMode::Light,
             auto_lock_minutes: None,
             bookmark_sort: CoreBookmarkSort::TitleAsc,
+            note_sort: NoteSort::CreatedOldest,
+            note_table: true,
         };
         prefs.save(&dir).unwrap();
         assert_eq!(DevicePrefs::load(&dir), prefs);

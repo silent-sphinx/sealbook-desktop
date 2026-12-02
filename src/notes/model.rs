@@ -61,6 +61,28 @@ pub enum NoteSort {
     TitleDescending,
 }
 
+impl NoteSort {
+    /// What device prefs store, so a rename of a label never loses a choice.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Updated => "updated",
+            Self::CreatedNewest => "createdNewest",
+            Self::CreatedOldest => "createdOldest",
+            Self::TitleAscending => "titleAsc",
+            Self::TitleDescending => "titleDesc",
+        }
+    }
+
+    /// An unknown key reads as the default.
+    pub fn from_key(key: &str) -> Self {
+        SORTS
+            .iter()
+            .map(|(sort, _)| *sort)
+            .find(|sort| sort.key() == key)
+            .unwrap_or_default()
+    }
+}
+
 pub const SORTS: [(NoteSort, &str); 5] = [
     (NoteSort::Updated, "Recently updated"),
     (NoteSort::CreatedNewest, "Newest created"),
@@ -677,6 +699,14 @@ mod tests {
     use sealbook_core::{note_parse, note_write, notebook_parse, notebook_write};
 
     const NOW: &str = "2026-10-01T10:00:00Z";
+
+    #[test]
+    fn every_sort_survives_its_stored_key() {
+        for (sort, _) in SORTS {
+            assert_eq!(NoteSort::from_key(sort.key()), sort);
+        }
+        assert_eq!(NoteSort::from_key("nonsense"), NoteSort::Updated);
+    }
 
     fn note(id: &str, title: &str, body: &str, book: &str, updated: &str) -> CoreNote {
         let draft = CoreNoteDraft {
