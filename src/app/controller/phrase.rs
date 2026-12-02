@@ -10,7 +10,7 @@ use slint::{ModelRc, SharedString, VecModel};
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
-use super::{toast, with_controller, Controller};
+use super::{phrase_print, toast, with_controller, Controller};
 use crate::{DialogKind, ShellBridge};
 
 pub(super) struct PhraseCheck {
@@ -58,6 +58,7 @@ impl Controller {
             .enumerate()
             .map(|(index, word)| format!("{}. {word}", index + 1).into())
             .collect();
+        let plain = phrase.split_whitespace().collect::<Vec<_>>().join(" ");
         check.phrase = phrase;
         // A password dialog that asked for this has done its part.
         self.set_settings_busy(false);
@@ -67,8 +68,21 @@ impl Controller {
             shell.set_dialog_error("".into());
             shell.set_phrase_checking(false);
             shell.set_new_phrase_words(ModelRc::new(VecModel::from(words)));
+            shell.set_new_phrase_plain(plain.into());
             shell.set_dialog(DialogKind::Phrase);
         });
+    }
+
+    fn print_phrase(&mut self) {
+        let Some(check) = &self.phrase_check else {
+            return;
+        };
+        let words: Vec<&str> = check.phrase.split_whitespace().collect();
+        if let Err(error) = phrase_print::open_for_printing(&words) {
+            self.with_shell(|shell| {
+                shell.set_dialog_error(format!("Could not open the print page: {error}").into());
+            });
+        }
     }
 
     fn phrase_written(&mut self) {
@@ -135,6 +149,7 @@ impl Controller {
             shell.set_dialog_error("".into());
             shell.set_phrase_checking(false);
             shell.set_new_phrase_words(ModelRc::default());
+            shell.set_new_phrase_plain("".into());
             shell.set_dialog(DialogKind::None);
         });
     }
@@ -172,6 +187,8 @@ pub(super) fn wire(ui: &crate::AppWindow, controller: &super::Shared) {
     });
     let shared = std::rc::Rc::clone(controller);
     shell.on_abandon_phrase(move || shared.borrow_mut().abandon_phrase());
+    let shared = std::rc::Rc::clone(controller);
+    shell.on_print_phrase(move || shared.borrow_mut().print_phrase());
 }
 
 #[cfg(test)]

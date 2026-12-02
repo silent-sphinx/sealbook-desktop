@@ -10,6 +10,23 @@ import { ConfirmDialog } from "confirm-dialog.slint";
 // signing out, deleting for good, trashing a selection and choosing a book to move one to.
 export component DialogHost inherits Rectangle {
     in-out property <string> password;
+    in-out property <bool> copied;
+    // Forgets that the last phrase was copied once a new one is shown.
+    property <string> shown-phrase: ShellBridge.new-phrase-plain;
+    changed shown-phrase => {
+        root.copied = false;
+    }
+    // Slint's own copy puts the text on the system clipboard, so no clipboard crate is needed.
+    // It is sized to nothing and sits outside every layout, which would give its long text a long width.
+    phrase-text := TextInput {
+        x: 0px;
+        y: 0px;
+        width: 0px;
+        height: 0px;
+        visible: false;
+        read-only: true;
+        text: ShellBridge.new-phrase-plain;
+    }
     in-out property <string> check-a;
     in-out property <string> check-b;
     in-out property <string> check-c;
@@ -145,6 +162,31 @@ export component DialogHost inherits Rectangle {
                     color: Theme.text;
                     font-size: Theme.text-sm;
                     vertical-alignment: center;
+                }
+            }
+
+            if ShellBridge.dialog == DialogKind.phrase && !ShellBridge.phrase-checking: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+
+                FormButton {
+                    width: 96px;
+                    text: root.copied ? "Copied" : "Copy";
+                    secondary: true;
+                    clicked => {
+                        phrase-text.select-all();
+                        phrase-text.copy();
+                        phrase-text.clear-selection();
+                        root.copied = true;
+                    }
+                }
+                FormButton {
+                    width: 96px;
+                    text: "Print";
+                    secondary: true;
+                    clicked => {
+                        ShellBridge.print-phrase();
+                    }
                 }
             }
 
