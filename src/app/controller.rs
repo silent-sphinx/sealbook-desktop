@@ -242,6 +242,15 @@ impl Controller {
         self.show_prefs();
     }
 
+    /// Shows an accent without choosing it, while the pointer is over it. An
+    /// empty key puts the chosen accent back.
+    fn preview_accent(&self, key: &str) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let dark = self.prefs.theme.resolve(self.system_dark);
+        let key = if key.is_empty() { &self.accent } else { key };
+        theme::apply(&ui, dark, key);
+    }
+
     fn show_prefs(&self) {
         let options: Vec<AccentOption> = if self.dark {
             &ACCENTS_DARK
@@ -2139,6 +2148,8 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
     shell.on_set_theme_index(move |index| shared.borrow_mut().choose_theme(index));
     let shared = Rc::clone(controller);
     shell.on_set_auto_lock_index(move |index| shared.borrow_mut().choose_auto_lock(index));
+    let shared = Rc::clone(controller);
+    shell.on_preview_accent(move |key| shared.borrow().preview_accent(&key));
     let shared = Rc::clone(controller);
     shell.on_set_accent(move |key| shared.borrow_mut().choose_accent(&key));
     let shared = Rc::clone(controller);

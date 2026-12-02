@@ -62,6 +62,8 @@ export global ShellBridge {
     callback set-theme-index(int);
     callback set-auto-lock-index(int);
     callback set-accent(string);
+    // The accent under the pointer in Settings, or "" when it leaves.
+    callback preview-accent(string);
     callback set-contacts-detailed(bool);
     callback lock();
     callback sign-out();

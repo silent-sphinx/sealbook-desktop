@@ -211,6 +211,7 @@ impl Controller {
     }
 
     fn open_settings_page(&mut self, page: SettingsPage) {
+        self.preview_accent("");
         self.with_settings(|bridge| {
             bridge.set_page(page);
             bridge.set_notice_text("".into());

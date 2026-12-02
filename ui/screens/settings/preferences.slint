@@ -93,6 +93,9 @@ export component AppearancePage inherits VerticalLayout {
                 }
                 pick := TouchArea {
                     mouse-cursor: pointer;
+                    changed has-hover => {
+                        ShellBridge.preview-accent(self.has-hover ? option.key : "");
+                    }
                     clicked => {
                         ShellBridge.set-accent(option.key);
                     }

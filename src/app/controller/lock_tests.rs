@@ -437,3 +437,32 @@ fn dragging_near_the_bottom_edge_scrolls_the_task_list() {
     std::thread::sleep(std::time::Duration::from_millis(200));
     assert!(picture() != top, "the list should have scrolled");
 }
+
+#[test]
+fn previewing_an_accent_shows_it_until_the_pointer_leaves() {
+    use crate::Theme;
+
+    let (_screen, ui) = headless_window();
+    let controller = Controller::new(
+        &ui,
+        Source::Demo(Box::new(crate::demo::data())),
+        None,
+        None,
+        ViewState::default(),
+        false,
+    );
+    let theme = ui.global::<Theme>();
+    controller.preview_accent("");
+    let chosen = theme.get_accent();
+    let other = ["rose", "green", "amber"]
+        .into_iter()
+        .find(|key| {
+            controller.preview_accent(key);
+            theme.get_accent() != chosen
+        })
+        .expect("an accent that differs from the chosen one");
+    controller.preview_accent(other);
+    assert_ne!(theme.get_accent(), chosen);
+    controller.preview_accent("");
+    assert_eq!(theme.get_accent(), chosen);
+}
