@@ -45,7 +45,7 @@ export component ContactsPage inherits VerticalLayout {
         title: "Import contacts";
         meta: ".vcf .csv .json";
         divided: true;
-        description: "Adds the contacts in a file to the address book chosen here. You see what is in the file first.";
+        description: "Adds the contacts in a file to the address book chosen here, or to a new one. You see what is in the file first.";
         FieldLabel {
             text: "Import into";
         }
@@ -55,6 +55,12 @@ export component ContactsPage inherits VerticalLayout {
             chosen(index) => {
                 SettingsBridge.choose-import-book(index);
             }
+        }
+        book-name := TextField {
+            visible: SettingsBridge.import-book-new;
+            height: SettingsBridge.import-book-new ? self.preferred-height : 0px;
+            label: "Name of the new address book";
+            placeholder: "Address book name";
         }
         if !SettingsBridge.contact-import-picked: ActionRow {
             SettingsButton {
@@ -91,9 +97,9 @@ export component ContactsPage inherits VerticalLayout {
                 SettingsButton {
                     text: "Import";
                     kind: ButtonKind.primary;
-                    enabled: !SettingsBridge.busy;
+                    enabled: !SettingsBridge.busy && (!SettingsBridge.import-book-new || book-name.text != "");
                     clicked => {
-                        SettingsBridge.run-contact-import();
+                        SettingsBridge.run-contact-import(SettingsBridge.import-book-new ? book-name.text : "");
                     }
                 }
             }

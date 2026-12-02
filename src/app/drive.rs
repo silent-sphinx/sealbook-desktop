@@ -1567,11 +1567,17 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
         }
         26 => {
             shot("s06b-contact-review");
-            settings.invoke_run_contact_import();
+            let books = settings.get_import_books().row_count();
+            settings.invoke_choose_import_book(books as i32 - 1);
+        }
+        27 => {
+            shot("s06c-contact-new-book");
+            settings.invoke_run_contact_import("Imported people".into());
         }
         30 => {
             let rows = ui.global::<ContactsBridge>().get_contacts().row_count();
             println!("drive: contacts after import {rows}");
+            report_books(ui);
             report("imports");
             settings.invoke_open_page(SettingsPage::Lock);
         }

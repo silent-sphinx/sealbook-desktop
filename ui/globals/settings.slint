@@ -46,6 +46,7 @@ export global SettingsBridge {
     // Where imported contacts go, and which book an export covers.
     in property <[MenuItem]> import-books;
     in property <string> import-book-label;
+    in property <bool> import-book-new;
     in property <[MenuItem]> export-books;
     in property <string> export-book-label;
 
@@ -112,7 +113,7 @@ export global SettingsBridge {
     callback choose-import-book(int);
     callback choose-export-book(int);
     callback import-contacts();
-    callback run-contact-import();
+    callback run-contact-import(string);
     callback cancel-contact-import();
     // The password, and "vcf", "csv" or "json".
     callback export-contacts(string, string);

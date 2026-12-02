@@ -25,6 +25,7 @@ use zeroize::Zeroizing;
 use super::tasks::{read_import, MAX_IMPORT_BYTES};
 use super::{sign_out, toast, with_controller, Controller, Shared, Source, CURRENT};
 use crate::auth::{flows, hand_over, secret, touch_id, trust};
+use crate::contacts::books;
 use crate::settings::model;
 use crate::{
     AppWindow, DeviceRow, FeatureRow, MenuItem, NoticeTone, Route, SettingsBridge, SettingsModal,
@@ -47,6 +48,8 @@ pub(super) struct SettingsState {
     import: Option<CoreAccountImport>,
     /// `None` is the default book.
     import_book: Option<String>,
+    /// Import into a book made for it; `import_book` is ignored while set.
+    import_new_book: bool,
     /// `None` is every book.
     export_book: Option<String>,
     book_ids: Vec<String>,
@@ -1018,13 +1021,19 @@ impl Controller {
                 |(_, name)| name.clone(),
             )
         };
-        let import_label = name_of(
-            &self
-                .settings
-                .import_book
-                .clone()
-                .unwrap_or_else(default_address_book_id),
-        );
+        let new_book = "New address book\u{2026}".to_string();
+        let making = self.settings.import_new_book;
+        let import_label = if making {
+            new_book.clone()
+        } else {
+            name_of(
+                &self
+                    .settings
+                    .import_book
+                    .clone()
+                    .unwrap_or_else(default_address_book_id),
+            )
+        };
         let export_label = self
             .settings
             .export_book
@@ -1033,7 +1042,10 @@ impl Controller {
         let names: Vec<String> = books.iter().map(|(_, name)| name.clone()).collect();
         self.settings.book_ids = books.into_iter().map(|(id, _)| id).collect();
         self.with_settings(|bridge| {
-            bridge.set_import_books(strings_to_menu(names.clone()));
+            bridge.set_import_books(strings_to_menu(
+                names.iter().cloned().chain(std::iter::once(new_book)),
+            ));
+            bridge.set_import_book_new(making);
             bridge.set_export_books(strings_to_menu(
                 std::iter::once("All address books".to_string()).chain(names),
             ));
@@ -1042,10 +1054,11 @@ impl Controller {
         });
     }
 
+    /// The index past the last book is a new one.
     fn choose_import_book(&mut self, index: i32) {
-        self.settings.import_book = usize::try_from(index)
-            .ok()
-            .and_then(|i| self.settings.book_ids.get(i).cloned());
+        let chosen = usize::try_from(index).ok();
+        self.settings.import_new_book = chosen == Some(self.settings.book_ids.len());
+        self.settings.import_book = chosen.and_then(|i| self.settings.book_ids.get(i).cloned());
         self.show_settings_books();
     }
 
@@ -1106,19 +1119,29 @@ impl Controller {
 
     /// One vault edit, so a failure leaves nothing behind. The book is the one
     /// chosen now, so it can still be changed after the file is read.
-    fn run_contact_import(&mut self) {
+    fn run_contact_import(&mut self, new_name: &str) {
         let page = SettingsPage::Contacts;
         if self.settings_busy() {
             return;
         }
+        let new_name = new_name.trim().to_string();
+        if self.settings.import_new_book {
+            if let Err(message) = books::validate_name(&new_name) {
+                return self.settings_notice(page, NoticeTone::Error, message);
+            }
+        }
         let Some(file) = self.settings.contact_import.take() else {
             return;
         };
-        let book = self
-            .settings
-            .import_book
-            .clone()
-            .unwrap_or_else(default_address_book_id);
+        let making = self.settings.import_new_book;
+        let book = if making {
+            new_id()
+        } else {
+            self.settings
+                .import_book
+                .clone()
+                .unwrap_or_else(default_address_book_id)
+        };
         let mut done = format!("Imported {}.", model::count(file.contacts.len(), "contact"));
         if !file.skipped.is_empty() {
             done.push_str(&format!(" {} could not be read.", file.skipped.len()));
@@ -1132,10 +1155,15 @@ impl Controller {
         self.write(
             "import contacts",
             move |ctx| {
-                drafts
-                    .iter()
-                    .map(|draft| ctx.editor.contact(&new_id(), draft))
-                    .collect()
+                let mut writes = Vec::new();
+                if making {
+                    let draft = books::draft(None, None, &new_name, false);
+                    writes.push(ctx.editor.address_book(&book, &draft)?);
+                }
+                for draft in &drafts {
+                    writes.push(ctx.editor.contact(&new_id(), draft)?);
+                }
+                Ok(writes)
             },
             move |error| {
                 with_controller(|c| {
@@ -1837,7 +1865,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         secret(&password),
         model::ContactFormat::from_key(&format)
     ));
-    on!(on_run_contact_import, |c| c.run_contact_import());
+    on!(on_run_contact_import, |c, name| c.run_contact_import(&name));
     on!(on_cancel_contact_import, |c| c.cancel_contact_import());
     on!(on_import_bookmarks, |c| c.pick_bookmark_import());
     on!(on_run_bookmark_import, |c, name| c
