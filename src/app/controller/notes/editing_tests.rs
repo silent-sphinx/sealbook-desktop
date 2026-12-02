@@ -200,7 +200,9 @@ fn the_cell_menu_lists_only_what_the_selection_allows() {
     assert_eq!(
         menu_labels(&editor),
         [
+            "Insert row above",
             "Insert row below",
+            "Insert column left",
             "Insert column right",
             "Select row",
             "Select column",
@@ -213,7 +215,9 @@ fn the_cell_menu_lists_only_what_the_selection_allows() {
     assert_eq!(
         menu_labels(&editor),
         [
+            "Insert row above",
             "Insert row below",
+            "Insert column left",
             "Insert column right",
             "Merge cells",
             "Select rows",

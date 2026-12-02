@@ -811,3 +811,25 @@ fn backspace_in_one_cell_is_left_to_the_input() {
     assert!(!editor.press(Press::Backspace, 1, 1));
     assert_eq!(editor.markdown().trim(), GRID);
 }
+
+#[test]
+fn rows_and_columns_insert_above_and_left_keeping_the_caret_cell() {
+    let mut editor = in_cell(TABLE, 1, 1);
+    editor.table_action(TableAction::InsertRowAbove);
+    assert_eq!(
+        editor.markdown(),
+        "| a | b |\n| --- | --- |\n|  |  |\n| 1 | 2 |"
+    );
+    assert_eq!(cell_of(&editor), (2, 1));
+
+    editor.table_action(TableAction::InsertColumnLeft);
+    assert_eq!(
+        editor.markdown(),
+        "| a |  | b |\n| --- | --- | --- |\n|  |  |  |\n| 1 |  | 2 |"
+    );
+    assert_eq!(cell_of(&editor), (2, 2));
+
+    press(&mut editor, Press::Undo);
+    press(&mut editor, Press::Undo);
+    assert_eq!(editor.markdown(), TABLE);
+}

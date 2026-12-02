@@ -79,8 +79,10 @@ pub enum Side {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableAction {
     InsertRow,
+    InsertRowAbove,
     DeleteRow,
     InsertColumn,
+    InsertColumnLeft,
     DeleteColumn,
     Merge,
     Split,
@@ -505,6 +507,15 @@ impl NoteEditor {
                 grid.insert_column(area.right);
                 Some(spot)
             }
+            // The caret's cell moves down or right with everything after the new line.
+            TableAction::InsertRowAbove => {
+                grid.insert_row(area.top);
+                Some((spot.0 + 1, spot.1))
+            }
+            TableAction::InsertColumnLeft => {
+                grid.insert_column(area.left);
+                Some((spot.0, spot.1 + 1))
+            }
             TableAction::DeleteRow => {
                 grid.delete_rows(area.top, area.bottom);
                 grid.at(area.top.min(grid.rows() - 1), area.left)
@@ -548,7 +559,11 @@ impl NoteEditor {
             return;
         };
         // A merged cell holds new text; otherwise the caret's cell reads as before.
-        let keeps_caret = next == spot && action != TableAction::Merge;
+        let keeps_caret = (next == spot && action != TableAction::Merge)
+            || matches!(
+                action,
+                TableAction::InsertRowAbove | TableAction::InsertColumnLeft
+            );
         let end = self.blocks[index].field(Some(next)).len();
         let caret = if keeps_caret {
             focus.caret.min(end)

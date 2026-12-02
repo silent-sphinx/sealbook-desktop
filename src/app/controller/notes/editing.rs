@@ -219,7 +219,13 @@ fn table_menu(state: TableState) -> Vec<(&'static str, MenuAction)> {
     let several_rows = state.area.bottom - state.area.top > 1;
     let several_columns = state.area.right - state.area.left > 1;
     [
+        (true, "Insert row above", Act(TableAction::InsertRowAbove)),
         (true, "Insert row below", Act(TableAction::InsertRow)),
+        (
+            true,
+            "Insert column left",
+            Act(TableAction::InsertColumnLeft),
+        ),
         (true, "Insert column right", Act(TableAction::InsertColumn)),
         (state.can_merge, "Merge cells", Act(TableAction::Merge)),
         (state.can_split, "Split cell", Act(TableAction::Split)),
