@@ -6,7 +6,7 @@ import { Icon } from "../components/icon.slint";
 import { PaneHeader } from "../components/pane-header.slint";
 import { VDivider, HDivider } from "../components/divider.slint";
 import { SidebarHeading } from "../components/sidebar-parts.slint";
-import { Callout, Prose } from "../components/settings-kit.slint";
+import { Callout, NoticeLine, Prose } from "../components/settings-kit.slint";
 import { UsernamePage, PasswordPage, DevicesPage, RecoveryPage, DataPage, SignOutPage, DeletePage } from "settings/account.slint";
 import { FeaturesPage, AppearancePage, LockPage } from "settings/preferences.slint";
 import { AboutPage } from "settings/about.slint";
@@ -178,6 +178,14 @@ export component SettingsScreen inherits Rectangle {
 
             PaneHeader {
                 title: root.title;
+            }
+
+            // Above the scroll area so the outcome of an action is never off screen.
+            if SettingsBridge.notice-text != "": HorizontalLayout {
+                padding-left: 32px;
+                padding-right: 32px;
+                padding-top: 12px;
+                NoticeLine { }
             }
 
             // Rebuilt per page, so each one starts scrolled to the top with empty fields.

@@ -2,7 +2,7 @@ import { Theme } from "../../theme.slint";
 import { ShellBridge } from "../../globals/shell.slint";
 import { CalendarBridge } from "../../globals/calendar.slint";
 import { SettingsBridge } from "../../globals/settings.slint";
-import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, SettingsButton, ButtonKind, Switch, ActionRow, Callout, NoticeLine, PasswordField, Prose } from "../../components/settings-kit.slint";
+import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, SettingsButton, ButtonKind, Switch, ActionRow, Callout, PasswordField, Prose } from "../../components/settings-kit.slint";
 import { Segmented } from "../../components/segmented.slint";
 import { TextField } from "../../components/text-field.slint";
 import { Picker } from "../../components/picker.slint";
@@ -151,7 +151,6 @@ export component ContactsPage inherits VerticalLayout {
         }
     }
 
-    NoticeLine { }
 }
 
 export component CalendarPage inherits VerticalLayout {
@@ -282,7 +281,6 @@ export component NotesPage inherits VerticalLayout {
         }
     }
 
-    NoticeLine { }
 }
 
 export component BookmarksPage inherits VerticalLayout {
@@ -388,7 +386,6 @@ export component BookmarksPage inherits VerticalLayout {
         }
     }
 
-    NoticeLine { }
 }
 
 export component TasksPage inherits VerticalLayout {
@@ -489,5 +486,4 @@ export component TasksPage inherits VerticalLayout {
         }
     }
 
-    NoticeLine { }
 }

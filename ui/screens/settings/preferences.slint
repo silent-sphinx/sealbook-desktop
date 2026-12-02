@@ -1,7 +1,7 @@
 import { Theme } from "../../theme.slint";
 import { ShellBridge } from "../../globals/shell.slint";
 import { SettingsBridge } from "../../globals/settings.slint";
-import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, SettingsButton, ButtonKind, ActionRow, PasswordField, Switch, NoticeLine } from "../../components/settings-kit.slint";
+import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, SettingsButton, ButtonKind, ActionRow, PasswordField, Switch } from "../../components/settings-kit.slint";
 import { Segmented } from "../../components/segmented.slint";
 import { Icon } from "../../components/icon.slint";
 import { Centred } from "../../components/centred.slint";
@@ -27,7 +27,6 @@ export component FeaturesPage inherits SettingsGroup {
             }
         }
     }
-    NoticeLine { }
 }
 
 export component AppearancePage inherits VerticalLayout {
@@ -155,7 +154,6 @@ component TouchIdGroup inherits SettingsGroup {
         }
     }
 
-    NoticeLine { }
 }
 
 export component LockPage inherits VerticalLayout {

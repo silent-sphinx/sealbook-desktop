@@ -2,7 +2,7 @@ import { Theme } from "../../theme.slint";
 import { ShellBridge, DialogKind } from "../../globals/shell.slint";
 import { SettingsBridge, DeviceRow } from "../../globals/settings.slint";
 import { AddDeviceBridge } from "../../globals/add-device.slint";
-import { SettingsGroup, SettingsList, SettingsRow, SettingsButton, ButtonKind, ActionRow, Callout, NoticeLine, PasswordField, Prose } from "../../components/settings-kit.slint";
+import { SettingsGroup, SettingsList, SettingsRow, SettingsButton, ButtonKind, ActionRow, Callout, PasswordField, Prose } from "../../components/settings-kit.slint";
 import { TextField } from "../../components/text-field.slint";
 import { Checkbox } from "../../components/checkbox.slint";
 import { Centred } from "../../components/centred.slint";
@@ -37,7 +37,6 @@ export component UsernamePage inherits SettingsGroup {
                     root.submit();
                 }
             }
-            NoticeLine { }
             ActionRow {
                 SettingsButton {
                     text: SettingsBridge.busy ? "Updating..." : "Update username";
@@ -88,7 +87,6 @@ export component PasswordPage inherits SettingsGroup {
                     root.submit();
                 }
             }
-            NoticeLine { }
             ActionRow {
                 SettingsButton {
                     text: SettingsBridge.busy ? "Updating..." : "Change password";
@@ -195,7 +193,6 @@ export component DevicesPage inherits SettingsGroup {
             }
         }
     }
-    NoticeLine { }
 }
 
 export component RecoveryPage inherits SettingsGroup {
@@ -205,7 +202,6 @@ export component RecoveryPage inherits SettingsGroup {
     Callout {
         text: "Your previously saved words stop working as soon as the new ones are made. Have somewhere ready to write them down.";
     }
-    NoticeLine { }
     ActionRow {
         SettingsButton {
             text: "Generate new phrase...";
@@ -313,7 +309,6 @@ export component DataPage inherits VerticalLayout {
         }
     }
 
-    NoticeLine { }
 }
 
 export component SignOutPage inherits SettingsGroup {
@@ -339,7 +334,6 @@ export component DeletePage inherits SettingsGroup {
     danger: true;
     description: "Permanently erases your account, everything in your vault, your paired devices and your sessions from this server. This cannot be undone.";
 
-    NoticeLine { }
     ActionRow {
         SettingsButton {
             text: "Delete account...";

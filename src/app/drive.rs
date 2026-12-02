@@ -1578,6 +1578,7 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
             let rows = ui.global::<ContactsBridge>().get_contacts().row_count();
             println!("drive: contacts after import {rows}");
             report_books(ui);
+            shot("s06d-contact-done");
             report("imports");
             settings.invoke_open_page(SettingsPage::Lock);
         }
