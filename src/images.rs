@@ -63,13 +63,30 @@ pub fn decode(bytes: &[u8], limit: Limit) -> Result<DynamicImage, Refusal> {
     Ok(DynamicImage::from_decoder(decoder)?)
 }
 
-pub fn to_slint(picture: DynamicImage) -> Image {
+/// The picture as pixels Slint can show. Unlike an [`Image`], the buffer can
+/// be made on another thread and handed to the window.
+pub fn to_pixels(picture: DynamicImage) -> SharedPixelBuffer<Rgba8Pixel> {
     let pixels = picture.into_rgba8();
-    Image::from_rgba8(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+    SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
         pixels.as_raw(),
         pixels.width(),
         pixels.height(),
-    ))
+    )
+}
+
+pub fn to_slint(picture: DynamicImage) -> Image {
+    Image::from_rgba8(to_pixels(picture))
+}
+
+/// Runs `work` on a thread of its own and waits for it without holding up the
+/// window, for decoding and file reads that can take seconds on a large picture.
+/// `None` if the thread died.
+pub async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(work());
+    });
+    receiver.await.ok()
 }
 
 #[cfg(test)]
@@ -120,5 +137,20 @@ pub(crate) mod tests {
         let wide = png(8_193, 1);
         assert_eq!(refusal(&wide, SMALL), Some(Refusal::TooLarge));
         assert_eq!(refusal(&wide, FULL), None);
+    }
+}
+
+#[cfg(test)]
+mod off_thread_tests {
+    use super::off_thread;
+
+    #[test]
+    fn work_runs_on_another_thread_and_its_result_comes_back() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let here = std::thread::current().id();
+        let result = runtime.block_on(off_thread(move || std::thread::current().id()));
+        assert!(result.is_some_and(|there| there != here));
     }
 }

@@ -363,9 +363,17 @@ impl Controller {
                 Err(_) => None,
             };
             let downloaded = bytes.is_some();
-            let image = bytes
-                .and_then(|bytes| images::decode(&bytes, images::FULL).ok())
-                .map(images::to_slint);
+            let pixels = match bytes {
+                Some(bytes) => images::off_thread(move || {
+                    images::decode(&bytes, images::FULL)
+                        .ok()
+                        .map(images::to_pixels)
+                })
+                .await
+                .flatten(),
+                None => None,
+            };
+            let image = pixels.map(slint::Image::from_rgba8);
             with_controller(|controller| {
                 // A lock since the request has dropped the entry.
                 let Some(photo) = controller.note_state.photos.get_mut(&entry.id) else {

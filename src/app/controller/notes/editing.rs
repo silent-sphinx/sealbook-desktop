@@ -824,20 +824,21 @@ impl Controller {
         let Some(vault) = self.vault.clone() else {
             return;
         };
-        let Some(preview) = attachments::preview(&bytes) else {
-            toast(
-                &self.ui,
-                &format!("\"{name}\" is too large, or is not a picture this app can read."),
-                true,
-            );
-            return;
-        };
         let mime = attachments::mime_for(std::path::Path::new(&name));
-        toast(&self.ui, &format!("Uploading \"{name}\"..."), false);
-        let reply = vault.upload_attachment(bytes);
         let ui = self.ui.clone();
         let _ = slint::spawn_local(async move {
-            let uploaded = match reply.await {
+            let prepared =
+                crate::images::off_thread(move || (attachments::preview(&bytes), bytes)).await;
+            let Some((Some(preview), bytes)) = prepared else {
+                toast(
+                    &ui,
+                    &format!("\"{name}\" is too large, or is not a picture this app can read."),
+                    true,
+                );
+                return;
+            };
+            toast(&ui, &format!("Uploading \"{name}\"..."), false);
+            let uploaded = match vault.upload_attachment(bytes).await {
                 Ok(Ok(uploaded)) => uploaded,
                 Ok(Err(error)) => {
                     toast(&ui, &format!("Could not upload \"{name}\": {error}"), true);

@@ -1075,17 +1075,30 @@ impl Controller {
                     oversized.push(name);
                     continue;
                 }
-                let bytes = match std::fs::read(&path) {
-                    Ok(bytes) => bytes,
-                    Err(error) => {
+                let mime = attachments::mime_for(&path);
+                let wants_preview = attachments::is_image(mime);
+                let read = images::off_thread({
+                    let path = path.clone();
+                    move || {
+                        let bytes = std::fs::read(&path)?;
+                        let preview = wants_preview
+                            .then(|| attachments::preview(&bytes))
+                            .flatten();
+                        Ok::<_, std::io::Error>((bytes, preview))
+                    }
+                })
+                .await;
+                let (bytes, preview) = match read {
+                    Some(Ok(read)) => read,
+                    Some(Err(error)) => {
                         failure = Some(format!("Could not read \"{name}\": {error}"));
                         break;
                     }
+                    None => {
+                        failure = Some(format!("Could not read \"{name}\"."));
+                        break;
+                    }
                 };
-                let mime = attachments::mime_for(&path);
-                let preview = attachments::is_image(mime)
-                    .then(|| attachments::preview(&bytes))
-                    .flatten();
                 let uploaded = match vault.upload_attachment(bytes).await {
                     Ok(Ok(uploaded)) => uploaded,
                     Ok(Err(error)) => {
@@ -1195,18 +1208,27 @@ impl Controller {
                 }
                 Err(_) => None,
             };
+            let found = bytes.is_some();
+            let pixels = match bytes {
+                Some(bytes) if attachments::is_image(&entry.mime_type) => {
+                    images::off_thread(move || {
+                        images::decode(&bytes, images::FULL)
+                            .ok()
+                            .map(images::to_pixels)
+                    })
+                    .await
+                    .flatten()
+                }
+                _ => None,
+            };
             with_controller(|controller| {
                 if controller.viewer.as_ref().map(|(_, id)| id) != Some(&entry.id) {
                     return;
                 }
-                let image = bytes
-                    .as_deref()
-                    .filter(|_| attachments::is_image(&entry.mime_type))
-                    .and_then(|bytes| images::decode(bytes, images::FULL).ok())
-                    .map(images::to_slint);
+                let image = pixels.map(slint::Image::from_rgba8);
                 controller.with_contacts(|bridge| {
                     bridge.set_viewer_loading(false);
-                    bridge.set_viewer_failed(bytes.is_none());
+                    bridge.set_viewer_failed(!found);
                     bridge.set_viewer_has_image(image.is_some());
                     bridge.set_viewer_image(image.unwrap_or_default());
                 });
@@ -1677,12 +1699,22 @@ impl Controller {
                 return;
             };
             let bytes = file.read().await;
-            with_controller(|controller| controller.set_photo(&bytes));
+            let prepared = images::off_thread(move || photo::avatar_uri(&bytes)).await;
+            with_controller(|controller| {
+                controller.photo_prepared(
+                    prepared.unwrap_or_else(|| Err("Could not prepare the picture.".into())),
+                );
+            });
         });
     }
 
+    #[cfg(debug_assertions)]
     fn set_photo(&mut self, bytes: &[u8]) {
-        match photo::avatar_uri(bytes) {
+        self.photo_prepared(photo::avatar_uri(bytes));
+    }
+
+    fn photo_prepared(&mut self, prepared: Result<String, String>) {
+        match prepared {
             Ok(uri) => self.change_card(Change::Avatar(Some(uri))),
             Err(message) => {
                 eprintln!("set photo: {message}");
