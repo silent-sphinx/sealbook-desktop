@@ -587,6 +587,15 @@ impl Grid {
         }
     }
 
+    /// Empties the text of every cell in the area.
+    pub fn clear(&mut self, area: Area) {
+        for cell in &mut self.cells {
+            if area.holds(cell) {
+                cell.text.clear();
+            }
+        }
+    }
+
     pub fn set_height(&mut self, area: Area, height: Option<u32>) {
         let height = height.map(|height| height.clamp(1, MAX_HEIGHT));
         for row in area.top..area.bottom.min(self.rows()) {

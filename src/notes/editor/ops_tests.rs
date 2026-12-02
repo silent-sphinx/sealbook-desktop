@@ -787,3 +787,27 @@ fn typing_over_selected_blocks_replaces_them_and_can_be_undone() {
     assert!(editor.press(Press::Undo, 0, 0));
     assert_eq!(editor.markdown().trim(), "one\n\ntwo\n\nthree\n\nfour");
 }
+
+#[test]
+fn backspace_with_several_cells_selected_clears_them_and_can_be_undone() {
+    let mut editor = in_cell(GRID, 0, 0);
+    assert!(editor.press(Press::Extend(Side::Right), 1, 1));
+    assert!(editor.press(Press::Extend(Side::Down), 0, 0));
+
+    assert!(editor.press(Press::Backspace, 0, 0));
+    assert_eq!(
+        editor.markdown().trim(),
+        "|  |  | c |\n| --- | --- | --- |\n|  |  | 3 |\n| 4 | 5 | 6 |"
+    );
+    assert!(editor.cell_area().is_some_and(|area| area.right == 2));
+
+    assert!(editor.press(Press::Undo, 0, 0));
+    assert_eq!(editor.markdown().trim(), GRID);
+}
+
+#[test]
+fn backspace_in_one_cell_is_left_to_the_input() {
+    let mut editor = in_cell(GRID, 1, 1);
+    assert!(!editor.press(Press::Backspace, 1, 1));
+    assert_eq!(editor.markdown().trim(), GRID);
+}

@@ -818,6 +818,20 @@ impl NoteEditor {
         }
     }
 
+    /// Empties the selected cells and keeps them selected.
+    fn clear_cells(&mut self, index: usize) -> bool {
+        let Some(area) = self.cell_area() else {
+            return false;
+        };
+        self.record();
+        if let BlockKind::Table(grid) = &mut self.blocks[index].kind {
+            grid.clear(area);
+        }
+        self.selected(0, 0);
+        self.generation += 1;
+        true
+    }
+
     fn press_cell(
         &mut self,
         index: usize,
@@ -893,6 +907,7 @@ impl NoteEditor {
                 }
                 true
             }
+            Press::Backspace | Press::Delete if self.reach.is_some() => self.clear_cells(index),
             // Nothing joins across cells.
             Press::Backspace => collapsed && caret == 0,
             Press::Delete => collapsed && caret == length,
