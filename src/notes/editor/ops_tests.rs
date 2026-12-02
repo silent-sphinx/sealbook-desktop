@@ -833,3 +833,44 @@ fn rows_and_columns_insert_above_and_left_keeping_the_caret_cell() {
     press(&mut editor, Press::Undo);
     assert_eq!(editor.markdown(), TABLE);
 }
+
+#[test]
+fn rows_and_columns_move_with_the_caret_and_stop_at_the_edges() {
+    let mut editor = in_cell(GRID, 1, 0);
+    editor.table_action(TableAction::MoveRowDown);
+    assert_eq!(
+        editor.markdown().trim(),
+        "| a | b | c |\n| --- | --- | --- |\n| 4 | 5 | 6 |\n| 1 | 2 | 3 |"
+    );
+    assert_eq!(cell_of(&editor), (2, 0));
+    editor.table_action(TableAction::MoveRowDown);
+    assert_eq!(cell_of(&editor), (2, 0));
+
+    editor.table_action(TableAction::MoveColumnRight);
+    assert_eq!(
+        editor.markdown().trim(),
+        "| a | b | c |\n| --- | --- | --- |\n| 4 | 5 | 6 |\n| 1 | 2 | 3 |"
+            .replace("| 1 | 2 | 3 |", "| 2 | 1 | 3 |")
+            .replace("| 4 | 5 | 6 |", "| 5 | 4 | 6 |")
+            .replace("| a | b | c |", "| b | a | c |")
+    );
+    assert_eq!(cell_of(&editor), (2, 1));
+
+    for _ in 0..2 {
+        press(&mut editor, Press::Undo);
+    }
+    assert_eq!(editor.markdown().trim(), GRID);
+}
+
+#[test]
+fn a_move_that_would_tear_a_merged_cell_changes_nothing() {
+    let mut editor = in_cell(GRID, 0, 0);
+    editor.press(Press::Extend(Side::Down), 1, 1);
+    editor.table_action(TableAction::Merge);
+    let id = editor.focus.unwrap().block;
+    editor.focus_cell(id, (2, 0), false);
+    let merged = editor.markdown();
+    assert_ne!(merged.trim(), GRID);
+    editor.table_action(TableAction::MoveRowUp);
+    assert_eq!(editor.markdown(), merged);
+}

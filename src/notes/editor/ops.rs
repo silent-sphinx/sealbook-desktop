@@ -81,6 +81,10 @@ pub enum TableAction {
     InsertRow,
     InsertRowAbove,
     DeleteRow,
+    MoveRowUp,
+    MoveRowDown,
+    MoveColumnLeft,
+    MoveColumnRight,
     InsertColumn,
     InsertColumnLeft,
     DeleteColumn,
@@ -98,6 +102,9 @@ pub enum TableAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TableState {
     pub area: Area,
+    /// The table's size, for the moves that stop at its edges.
+    pub rows: usize,
+    pub columns: usize,
     pub can_delete_row: bool,
     pub can_delete_column: bool,
     pub can_merge: bool,
@@ -458,6 +465,8 @@ impl NoteEditor {
         let align = shared((area.left..area.right).map(|column| grid.align(column)));
         Some(TableState {
             area,
+            rows: grid.rows(),
+            columns: grid.columns(),
             fill,
             height,
             align,
@@ -483,6 +492,16 @@ impl NoteEditor {
             return;
         }
         let area = state.area;
+        if let Some((rows, forward)) = match action {
+            TableAction::MoveRowUp => Some((true, false)),
+            TableAction::MoveRowDown => Some((true, true)),
+            TableAction::MoveColumnLeft => Some((false, false)),
+            TableAction::MoveColumnRight => Some((false, true)),
+            _ => None,
+        } {
+            self.move_cells(index, focus, area, rows, forward);
+            return;
+        }
         let refused = match action {
             TableAction::DeleteRow => !state.can_delete_row,
             TableAction::DeleteColumn => !state.can_delete_column,
@@ -550,7 +569,11 @@ impl NoteEditor {
                 grid.set_shares(None);
                 None
             }
-            TableAction::Delete => None,
+            TableAction::Delete
+            | TableAction::MoveRowUp
+            | TableAction::MoveRowDown
+            | TableAction::MoveColumnLeft
+            | TableAction::MoveColumnRight => None,
         };
         let Some(next) = next else {
             // The menu took the keyboard, so the input is made again. The
@@ -845,6 +868,40 @@ impl NoteEditor {
         self.selected(0, 0);
         self.generation += 1;
         true
+    }
+
+    /// Moves the selected rows or columns one place, with the caret and the
+    /// selection going along. A move that cannot be made changes nothing.
+    fn move_cells(&mut self, index: usize, focus: Focus, area: Area, rows: bool, forward: bool) {
+        let apply = |grid: &mut Grid| {
+            if rows {
+                grid.move_rows(area.top, area.bottom, forward)
+            } else {
+                grid.move_columns(area.left, area.right, forward)
+            }
+        };
+        let BlockKind::Table(grid) = &self.blocks[index].kind else {
+            return;
+        };
+        if !apply(&mut grid.clone()) {
+            return;
+        }
+        self.record();
+        if let BlockKind::Table(grid) = &mut self.blocks[index].kind {
+            apply(grid);
+        }
+        let shift = |(row, column): Spot| match (rows, forward) {
+            (true, true) => (row + 1, column),
+            (true, false) => (row - 1, column),
+            (false, true) => (row, column + 1),
+            (false, false) => (row, column - 1),
+        };
+        let reach = self.reach.map(shift);
+        if let Some(spot) = focus.cell {
+            self.place_cell(focus.block, shift(spot), focus.caret);
+        }
+        self.reach = reach;
+        self.generation += 1;
     }
 
     fn press_cell(

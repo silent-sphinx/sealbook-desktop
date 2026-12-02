@@ -227,6 +227,26 @@ fn table_menu(state: TableState) -> Vec<(&'static str, MenuAction)> {
             Act(TableAction::InsertColumnLeft),
         ),
         (true, "Insert column right", Act(TableAction::InsertColumn)),
+        (
+            state.area.top > 0,
+            "Move row up",
+            Act(TableAction::MoveRowUp),
+        ),
+        (
+            state.area.bottom < state.rows,
+            "Move row down",
+            Act(TableAction::MoveRowDown),
+        ),
+        (
+            state.area.left > 0,
+            "Move column left",
+            Act(TableAction::MoveColumnLeft),
+        ),
+        (
+            state.area.right < state.columns,
+            "Move column right",
+            Act(TableAction::MoveColumnRight),
+        ),
         (state.can_merge, "Merge cells", Act(TableAction::Merge)),
         (state.can_split, "Split cell", Act(TableAction::Split)),
         (

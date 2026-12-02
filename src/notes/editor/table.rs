@@ -514,6 +514,41 @@ impl Grid {
         true
     }
 
+    /// Moves rows `top..bottom` one place, swapping them with the row beside
+    /// them. Refused at the edge, or where a merged cell would be torn apart.
+    pub fn move_rows(&mut self, top: usize, bottom: usize, down: bool) -> bool {
+        let Some(order) = swapped(self.rows(), top, bottom, down) else {
+            return false;
+        };
+        let spans = |cell: &Cell| (cell.row, cell.rows);
+        let Some(moved) = remapped(&self.cells, &order, spans) else {
+            return false;
+        };
+        for (cell, row) in self.cells.iter_mut().zip(moved) {
+            cell.row = row;
+        }
+        reorder(&mut self.heights, &order);
+        self.sort();
+        true
+    }
+
+    pub fn move_columns(&mut self, left: usize, right: usize, forward: bool) -> bool {
+        let Some(order) = swapped(self.columns(), left, right, forward) else {
+            return false;
+        };
+        let spans = |cell: &Cell| (cell.column, cell.columns);
+        let Some(moved) = remapped(&self.cells, &order, spans) else {
+            return false;
+        };
+        for (cell, column) in self.cells.iter_mut().zip(moved) {
+            cell.column = column;
+        }
+        reorder(&mut self.align, &order);
+        reorder(&mut self.widths, &order);
+        self.sort();
+        true
+    }
+
     pub fn delete_columns(&mut self, left: usize, right: usize) -> bool {
         let right = right.min(self.columns());
         if left >= right || right - left == self.columns() {
@@ -634,3 +669,48 @@ fn shrink(start: usize, length: usize, from: usize, to: usize) -> (usize, usize)
 #[cfg(test)]
 #[path = "table_tests.rs"]
 mod tests;
+
+/// Where each line goes when `start..end` swaps places with the line after it
+/// (or before it, when not `forward`).
+fn swapped(length: usize, start: usize, end: usize, forward: bool) -> Option<Vec<usize>> {
+    if start >= end || end > length || (forward && end == length) || (!forward && start == 0) {
+        return None;
+    }
+    let mut order: Vec<usize> = (0..length).collect();
+    if forward {
+        order[end] = start;
+        order[start..end].iter_mut().for_each(|at| *at += 1);
+    } else {
+        order[start - 1] = end - 1;
+        order[start..end].iter_mut().for_each(|at| *at -= 1);
+    }
+    Some(order)
+}
+
+/// Each cell's new start along an axis, or `None` if its span would be split.
+fn remapped(
+    cells: &[Cell],
+    order: &[usize],
+    span: impl Fn(&Cell) -> (usize, usize),
+) -> Option<Vec<usize>> {
+    cells
+        .iter()
+        .map(|cell| {
+            let (start, length) = span(cell);
+            let new = *order.get(start)?;
+            (0..length)
+                .all(|step| order.get(start + step) == Some(&(new + step)))
+                .then_some(new)
+        })
+        .collect()
+}
+
+/// Moves each entry to the place `order` gives it.
+fn reorder<T: Clone>(items: &mut [T], order: &[usize]) {
+    let before = items.to_vec();
+    for (old, new) in order.iter().enumerate() {
+        if let Some(item) = before.get(old) {
+            items[*new] = item.clone();
+        }
+    }
+}
