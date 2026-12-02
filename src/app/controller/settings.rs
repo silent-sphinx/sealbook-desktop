@@ -11,9 +11,9 @@ use sealbook_core::{
     bookmark_export_html, bookmark_import, bookmark_import_plan, default_address_book_id,
     default_task_list_id, device_entries, device_label_rename, notes_import, notes_write_json,
     notes_write_markdown, settings_parse, settings_with_feature, stale_device_labels,
-    CoreAccountImport, CoreAccountSettings, CoreBookmarkImportOptions, CoreDeviceEntry,
-    CoreDeviceLabelObject, CoreNoteDraft, CoreNoteFileEntry, CorePayloadKind, CoreTaskImport,
-    CoreTaskListDraft, DEVICE_LABEL_CONTENT_TYPE,
+    CoreAccountImport, CoreAccountSettings, CoreBookmarkImport, CoreBookmarkImportOptions,
+    CoreContactFile, CoreDeviceEntry, CoreDeviceLabelObject, CoreNoteDraft, CoreNoteFileEntry,
+    CorePayloadKind, CoreTaskImport, CoreTaskListDraft, DEVICE_LABEL_CONTENT_TYPE,
 };
 use sealbook_vault::edits::new_id;
 use sealbook_vault::{store, trash, DeviceRoster, KeyChange, KeyChanged, VaultError, VaultModel};
@@ -53,6 +53,8 @@ pub(super) struct SettingsState {
     task_export: Option<String>,
     task_list_ids: Vec<String>,
     task_import: Option<(String, CoreTaskImport)>,
+    contact_import: Option<CoreContactFile>,
+    bookmark_import: Option<CoreBookmarkImport>,
     /// `None` makes a new list.
     task_target: Option<String>,
     /// The demo account's switches, which have no vault to live in.
@@ -107,6 +109,15 @@ fn when_replied<T: 'static, E: 'static>(
         let result = reply.await.unwrap_or(Err(VaultError::Gone));
         with_controller(|controller| done(controller, result));
     });
+}
+
+/// The first few names in a file, then how many more there are.
+fn preview_rows<'a>(names: impl Iterator<Item = &'a str>, total: usize) -> Vec<SharedString> {
+    let mut rows: Vec<SharedString> = names.take(3).map(SharedString::from).collect();
+    if total > rows.len() {
+        rows.push(format!("and {} more", total - rows.len()).into());
+    }
+    rows
 }
 
 /// Asks for a file no larger than `limit` and hands over its name and text.
@@ -194,7 +205,11 @@ impl Controller {
         });
         match page {
             SettingsPage::Devices | SettingsPage::Signout => self.load_devices(),
-            SettingsPage::Contacts => self.show_settings_books(),
+            SettingsPage::Contacts => {
+                self.cancel_contact_import();
+                self.show_settings_books();
+            }
+            SettingsPage::Bookmarks => self.cancel_bookmark_import(),
             SettingsPage::Tasks => {
                 self.cancel_task_import();
                 self.show_settings_task_lists();
@@ -301,6 +316,8 @@ impl Controller {
             bridge.set_import_picked(false);
             bridge.set_task_import_picked(false);
             bridge.set_task_import_preview(ModelRc::default());
+            bridge.set_contact_import_picked(false);
+            bridge.set_bookmark_import_picked(false);
         });
     }
 
@@ -1001,27 +1018,70 @@ impl Controller {
             &["vcf", "csv", "json"],
             MAX_CONTACT_BYTES,
             SettingsPage::Contacts,
-            |c, name, text| c.import_contacts(&name, &text),
+            |c, name, text| c.review_contact_import(&name, &text),
         );
     }
 
-    /// One vault edit, so a failure leaves nothing behind.
-    fn import_contacts(&mut self, name: &str, text: &str) {
+    /// Shows what a picked file holds before anything is written.
+    fn review_contact_import(&mut self, name: &str, text: &str) {
         let page = SettingsPage::Contacts;
+        let book = default_address_book_id();
+        let file = match model::read_contacts(name, text, &book) {
+            Ok(file) => file,
+            Err(message) => return self.settings_notice(page, NoticeTone::Error, &message),
+        };
+        let mut summary = format!(
+            "{} in {name}.",
+            model::count(file.contacts.len(), "contact")
+        );
+        if !file.skipped.is_empty() {
+            summary.push_str(&format!(" {} could not be read.", file.skipped.len()));
+        }
+        let preview = preview_rows(
+            file.contacts.iter().map(|draft| draft.name.as_str()),
+            file.contacts.len(),
+        );
+        self.settings.contact_import = Some(file);
+        self.with_settings(|bridge| {
+            bridge.set_notice_text("".into());
+            bridge.set_contact_import_summary(summary.into());
+            bridge.set_contact_import_preview(ModelRc::new(VecModel::from(preview)));
+            bridge.set_contact_import_picked(true);
+        });
+    }
+
+    fn cancel_contact_import(&mut self) {
+        self.settings.contact_import = None;
+        self.with_settings(|bridge| {
+            bridge.set_contact_import_picked(false);
+            bridge.set_contact_import_preview(ModelRc::default());
+        });
+    }
+
+    /// One vault edit, so a failure leaves nothing behind. The book is the one
+    /// chosen now, so it can still be changed after the file is read.
+    fn run_contact_import(&mut self) {
+        let page = SettingsPage::Contacts;
+        if self.settings_busy() {
+            return;
+        }
+        let Some(file) = self.settings.contact_import.take() else {
+            return;
+        };
         let book = self
             .settings
             .import_book
             .clone()
             .unwrap_or_else(default_address_book_id);
-        let file = match model::read_contacts(name, text, &book) {
-            Ok(file) => file,
-            Err(message) => return self.settings_notice(page, NoticeTone::Error, &message),
-        };
         let mut done = format!("Imported {}.", model::count(file.contacts.len(), "contact"));
         if !file.skipped.is_empty() {
             done.push_str(&format!(" {} could not be read.", file.skipped.len()));
         }
-        let drafts = file.contacts;
+        let mut drafts = file.contacts;
+        for draft in &mut drafts {
+            draft.address_book_id.clone_from(&book);
+        }
+        self.cancel_contact_import();
         self.set_settings_busy(true);
         self.write(
             "import contacts",
@@ -1067,11 +1127,12 @@ impl Controller {
             &["json", "html", "htm"],
             MAX_BOOKMARK_BYTES,
             SettingsPage::Bookmarks,
-            |c, _, text| c.import_bookmarks(&text),
+            |c, _, text| c.review_bookmark_import(&text),
         );
     }
 
-    fn import_bookmarks(&mut self, text: &str) {
+    /// Shows what a picked file holds before anything is written.
+    fn review_bookmark_import(&mut self, text: &str) {
         let page = SettingsPage::Bookmarks;
         let import = match bookmark_import(text) {
             Ok(import) if !import.bookmarks.is_empty() => import,
@@ -1084,6 +1145,53 @@ impl Controller {
             }
             Err(error) => return self.settings_notice(page, NoticeTone::Error, &error.to_string()),
         };
+        let folders: HashSet<&[String]> = import
+            .bookmarks
+            .iter()
+            .filter(|found| !found.folder.is_empty())
+            .map(|found| found.folder.as_slice())
+            .collect();
+        let mut summary = model::count(import.bookmarks.len(), "bookmark");
+        if !folders.is_empty() {
+            summary.push_str(&format!(" in {}", model::count(folders.len(), "folder")));
+        }
+        summary.push('.');
+        if import.skipped > 0 {
+            summary.push_str(&format!(" {} could not be read.", import.skipped));
+        }
+        let preview = preview_rows(
+            import.bookmarks.iter().map(|found| {
+                Some(found.draft.title.as_str())
+                    .filter(|title| !title.is_empty())
+                    .unwrap_or(found.draft.url.as_str())
+            }),
+            import.bookmarks.len(),
+        );
+        self.settings.bookmark_import = Some(import);
+        self.with_settings(|bridge| {
+            bridge.set_notice_text("".into());
+            bridge.set_bookmark_import_summary(summary.into());
+            bridge.set_bookmark_import_preview(ModelRc::new(VecModel::from(preview)));
+            bridge.set_bookmark_import_picked(true);
+        });
+    }
+
+    fn cancel_bookmark_import(&mut self) {
+        self.settings.bookmark_import = None;
+        self.with_settings(|bridge| {
+            bridge.set_bookmark_import_picked(false);
+            bridge.set_bookmark_import_preview(ModelRc::default());
+        });
+    }
+
+    fn run_bookmark_import(&mut self) {
+        let page = SettingsPage::Bookmarks;
+        if self.settings_busy() {
+            return;
+        }
+        let Some(import) = self.settings.bookmark_import.take() else {
+            return;
+        };
         let mut done = format!(
             "Imported {}.",
             model::count(import.bookmarks.len(), "bookmark")
@@ -1091,6 +1199,7 @@ impl Controller {
         if import.skipped > 0 {
             done.push_str(&format!(" {} could not be read.", import.skipped));
         }
+        self.cancel_bookmark_import();
         self.set_settings_busy(true);
         self.write(
             "import bookmarks",
@@ -1376,15 +1485,10 @@ impl Controller {
         if import.skipped > 0 {
             summary.push_str(&format!(" {} without a title skipped.", import.skipped));
         }
-        let mut preview: Vec<SharedString> = import
-            .tasks
-            .iter()
-            .take(3)
-            .map(|task| task.draft.title.as_str().into())
-            .collect();
-        if import.tasks.len() > preview.len() {
-            preview.push(format!("and {} more", import.tasks.len() - preview.len()).into());
-        }
+        let preview = preview_rows(
+            import.tasks.iter().map(|task| task.draft.title.as_str()),
+            import.tasks.len(),
+        );
         self.settings.task_import = Some((name.to_string(), import));
         self.settings.task_target = Some(default_task_list_id());
         self.show_settings_task_lists();
@@ -1521,11 +1625,13 @@ pub fn drive_task_file(name: &str, bytes: &[u8]) {
 
 /// For the debug driver, which has no file picker to press.
 #[cfg(debug_assertions)]
-pub fn drive_imports(vcard: &str, bookmarks: &str) {
-    with_controller(|controller| {
-        controller.import_contacts("drive.vcf", vcard);
-        controller.import_bookmarks(bookmarks);
-    });
+pub fn drive_imports(vcard: &str) {
+    with_controller(|controller| controller.review_contact_import("drive.vcf", vcard));
+}
+
+#[cfg(debug_assertions)]
+pub fn drive_bookmark_review(bookmarks: &str) {
+    with_controller(|controller| controller.review_bookmark_import(bookmarks));
 }
 
 pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
@@ -1587,7 +1693,11 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_import_contacts, |c| c.pick_contact_import());
     on!(on_export_contacts, |c, password| c
         .export_contacts(secret(&password)));
+    on!(on_run_contact_import, |c| c.run_contact_import());
+    on!(on_cancel_contact_import, |c| c.cancel_contact_import());
     on!(on_import_bookmarks, |c| c.pick_bookmark_import());
+    on!(on_run_bookmark_import, |c| c.run_bookmark_import());
+    on!(on_cancel_bookmark_import, |c| c.cancel_bookmark_import());
     on!(on_import_notes, |c| c.pick_notes_import());
     on!(on_export_notes, |c, password, json| c
         .export_notes(secret(&password), json));
@@ -1602,4 +1712,29 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         .choose_task_import(index));
     on!(on_run_task_import, |c, name| c.run_task_import(&name));
     on!(on_cancel_task_import, |c| c.cancel_task_import());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::preview_rows;
+
+    fn rows(names: &[&str]) -> Vec<String> {
+        preview_rows(names.iter().copied(), names.len())
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn a_short_file_is_listed_in_full() {
+        assert_eq!(rows(&["Ada", "Grace"]), ["Ada", "Grace"]);
+    }
+
+    #[test]
+    fn a_long_file_stops_at_three_and_counts_the_rest() {
+        assert_eq!(
+            rows(&["a", "b", "c", "d", "e"]),
+            ["a", "b", "c", "and 2 more"]
+        );
+    }
 }

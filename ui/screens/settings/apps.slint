@@ -45,7 +45,7 @@ export component ContactsPage inherits VerticalLayout {
         title: "Import contacts";
         meta: ".vcf .csv .json";
         divided: true;
-        description: "Adds the contacts in a file to the address book chosen here.";
+        description: "Adds the contacts in a file to the address book chosen here. You see what is in the file first.";
         FieldLabel {
             text: "Import into";
         }
@@ -56,12 +56,45 @@ export component ContactsPage inherits VerticalLayout {
                 SettingsBridge.choose-import-book(index);
             }
         }
-        ActionRow {
+        if !SettingsBridge.contact-import-picked: ActionRow {
             SettingsButton {
                 text: "Choose a file...";
                 enabled: !SettingsBridge.busy;
                 clicked => {
                     SettingsBridge.import-contacts();
+                }
+            }
+        }
+        if SettingsBridge.contact-import-picked: VerticalLayout {
+            spacing: 12px;
+            Prose {
+                text: SettingsBridge.contact-import-summary;
+            }
+            VerticalLayout {
+                spacing: 4px;
+                for title in SettingsBridge.contact-import-preview: Text {
+                    text: title;
+                    color: Theme.mute;
+                    font-size: Theme.text-sm;
+                    overflow: elide;
+                }
+            }
+            ActionRow {
+                SettingsButton {
+                    text: "Cancel";
+                    kind: ButtonKind.secondary;
+                    enabled: !SettingsBridge.busy;
+                    clicked => {
+                        SettingsBridge.cancel-contact-import();
+                    }
+                }
+                SettingsButton {
+                    text: "Import";
+                    kind: ButtonKind.primary;
+                    enabled: !SettingsBridge.busy;
+                    clicked => {
+                        SettingsBridge.run-contact-import();
+                    }
                 }
             }
         }
@@ -238,13 +271,46 @@ export component BookmarksPage inherits VerticalLayout {
     SettingsGroup {
         title: "Import bookmarks";
         meta: ".json .html";
-        description: "A Sealbook backup, or the HTML file a browser exports. Folders become collections; one with the same name is reused.";
-        ActionRow {
+        description: "A Sealbook backup, or the HTML file a browser exports. Folders become collections; one with the same name is reused. You see what is in the file first.";
+        if !SettingsBridge.bookmark-import-picked: ActionRow {
             SettingsButton {
                 text: "Choose a file...";
                 enabled: !SettingsBridge.busy;
                 clicked => {
                     SettingsBridge.import-bookmarks();
+                }
+            }
+        }
+        if SettingsBridge.bookmark-import-picked: VerticalLayout {
+            spacing: 12px;
+            Prose {
+                text: SettingsBridge.bookmark-import-summary;
+            }
+            VerticalLayout {
+                spacing: 4px;
+                for title in SettingsBridge.bookmark-import-preview: Text {
+                    text: title;
+                    color: Theme.mute;
+                    font-size: Theme.text-sm;
+                    overflow: elide;
+                }
+            }
+            ActionRow {
+                SettingsButton {
+                    text: "Cancel";
+                    kind: ButtonKind.secondary;
+                    enabled: !SettingsBridge.busy;
+                    clicked => {
+                        SettingsBridge.cancel-bookmark-import();
+                    }
+                }
+                SettingsButton {
+                    text: "Import";
+                    kind: ButtonKind.primary;
+                    enabled: !SettingsBridge.busy;
+                    clicked => {
+                        SettingsBridge.run-bookmark-import();
+                    }
                 }
             }
         }

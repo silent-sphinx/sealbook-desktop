@@ -1563,8 +1563,11 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
             shot("s06-contacts");
             crate::app::controller::settings::drive_imports(
                 "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Imported Person\r\nEND:VCARD\r\n",
-                "[{\"url\":\"https://example.org\",\"title\":\"Imported page\"}]",
             );
+        }
+        26 => {
+            shot("s06b-contact-review");
+            settings.invoke_run_contact_import();
         }
         30 => {
             let rows = ui.global::<ContactsBridge>().get_contacts().row_count();
@@ -1580,11 +1583,19 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
             shot("s08-calendar");
             settings.invoke_open_page(SettingsPage::Bookmarks);
         }
+        35 => crate::app::controller::settings::drive_bookmark_review(
+            "[{\"url\":\"https://example.org\",\"title\":\"Imported page\"}]",
+        ),
         36 => {
             shot("s09-bookmarks");
+            settings.invoke_run_bookmark_import();
             settings.invoke_open_page(SettingsPage::Tasks);
         }
         38 => {
+            println!(
+                "drive: bookmark rows after import {}",
+                ui.global::<crate::BookmarksBridge>().get_rows().row_count()
+            );
             shot("s10-tasks");
             settings.invoke_open_page(SettingsPage::Data);
         }

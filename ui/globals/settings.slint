@@ -60,6 +60,14 @@ export global SettingsBridge {
     in property <string> task-import-label;
     in property <bool> task-import-new;
 
+    // The contacts and bookmarks files picked for import, shown before anything is written.
+    in property <bool> contact-import-picked;
+    in property <string> contact-import-summary;
+    in property <[string]> contact-import-preview;
+    in property <bool> bookmark-import-picked;
+    in property <string> bookmark-import-summary;
+    in property <[string]> bookmark-import-preview;
+
     // The screen was opened from the rail.
     callback opened();
     callback open-page(SettingsPage);
@@ -93,8 +101,12 @@ export global SettingsBridge {
     callback choose-import-book(int);
     callback choose-export-book(int);
     callback import-contacts();
+    callback run-contact-import();
+    callback cancel-contact-import();
     callback export-contacts(string);
     callback import-bookmarks();
+    callback run-bookmark-import();
+    callback cancel-bookmark-import();
     // The flag asks for the browser's HTML format instead of JSON.
     callback export-bookmarks(string, bool);
     callback export-tasks(string);
