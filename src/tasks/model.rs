@@ -3,7 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use std::sync::RwLock;
+
 use jiff::tz::TimeZone;
+use jiff::Zoned;
 use sealbook_core::{
     default_task_list_id, flagged_with_descendants, name_key, order_tasks, task_agenda,
     task_complete, task_export, task_list_can_move, task_list_tone, CorePayloadKind,
@@ -330,10 +333,33 @@ fn long_moment(value: &str) -> String {
     }
 }
 
+/// The zone due times are read and written in: the one set for the calendar,
+/// so a time means the same in Tasks and Calendar. Until one is set, the system's.
+static ZONE: RwLock<Option<TimeZone>> = RwLock::new(None);
+
+/// Sets the zone by name. A name this machine does not know leaves the system's.
+pub fn set_zone(name: &str) {
+    if let Ok(mut slot) = ZONE.write() {
+        *slot = TimeZone::get(name).ok();
+    }
+}
+
+pub fn zone() -> TimeZone {
+    ZONE.read()
+        .ok()
+        .and_then(|slot| slot.clone())
+        .unwrap_or_else(TimeZone::system)
+}
+
+/// The time now in the tasks' zone.
+pub fn now() -> Zoned {
+    Zoned::now().with_time_zone(zone())
+}
+
 /// A stored due value in the local wall clock, as the recurrence rules want it:
 /// a day stays a day, and a timed value is converted from its offset.
 pub fn due_local(due: &str) -> Option<String> {
-    due_local_in(due, &TimeZone::system())
+    due_local_in(due, &zone())
 }
 
 fn due_local_in(due: &str, zone: &TimeZone) -> Option<String> {
@@ -592,7 +618,7 @@ pub fn tag_counts<'a>(tasks: impl IntoIterator<Item = &'a CoreTask>) -> Vec<(Str
 
 /// The ids of `tasks` in list order.
 fn ordered(tasks: &[&CoreTask]) -> Vec<String> {
-    let zone = TimeZone::system();
+    let zone = zone();
     order_tasks(
         &tasks
             .iter()
@@ -1195,3 +1221,14 @@ pub fn detail(
 #[cfg(test)]
 #[path = "model_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod zone_tests {
+    use super::*;
+
+    #[test]
+    fn a_name_this_machine_does_not_know_leaves_the_system_zone() {
+        set_zone("Not/A_Zone");
+        assert_eq!(zone().iana_name(), TimeZone::system().iana_name());
+    }
+}

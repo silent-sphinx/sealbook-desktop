@@ -1,6 +1,5 @@
 //! The New task and Edit form: what its fields hold, and the task they save as.
 
-use jiff::tz::TimeZone;
 use sealbook_core::{
     default_task_list_id, normalize_due_date, normalize_tags, resolve_task_list_id, task_can_move,
     task_write, CoreRecurrence, CoreRecurrenceFrequency, CoreTask, CoreTaskDraft,
@@ -161,7 +160,7 @@ fn due_value(values: &Values) -> Result<Option<String>, String> {
         return Ok(Some(day));
     }
     let time = clock_time(time).ok_or("The due time must look like 09:30.")?;
-    local_to_utc(&format!("{day}T{time}"), &TimeZone::system())
+    local_to_utc(&format!("{day}T{time}"), &super::model::zone())
         .map(Some)
         .ok_or_else(|| "That due time can't be read.".into())
 }

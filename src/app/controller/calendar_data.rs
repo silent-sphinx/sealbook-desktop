@@ -106,6 +106,11 @@ impl Controller {
         self.with_calendar(|bridge| bridge.set_zone_matches(strings(&labels)));
     }
 
+    /// Tasks read their due times in the calendar's zone.
+    pub(super) fn sync_task_zone(&self) {
+        crate::tasks::model::set_zone(&self.calendar.prefs.zone());
+    }
+
     fn pick_zone(&mut self, index: i32) {
         let Some(name) = usize::try_from(index)
             .ok()
@@ -114,12 +119,14 @@ impl Controller {
             return;
         };
         self.calendar.prefs.timezone = Some(name);
+        self.sync_task_zone();
         self.search_zone("");
         self.changed_calendar_prefs();
     }
 
     fn use_system_zone(&mut self) {
         self.calendar.prefs.timezone = None;
+        self.sync_task_zone();
         self.search_zone("");
         self.changed_calendar_prefs();
     }

@@ -6,7 +6,6 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use jiff::tz::TimeZone;
 use sealbook_core::{
     default_task_list_id, task_import, task_list_move_plan, task_move_plan, task_relist_plan,
     task_reopen, CoreTask, CoreTaskDraft, CoreTaskImport, CoreTaskList, CoreTaskListDraft,
@@ -134,7 +133,7 @@ impl Source {
 }
 
 fn now_local() -> String {
-    jiff::Zoned::now().strftime("%Y-%m-%dT%H:%M").to_string()
+    model::now().strftime("%Y-%m-%dT%H:%M").to_string()
 }
 
 fn menu_model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
@@ -539,7 +538,7 @@ impl Controller {
     }
 
     fn new_task_in_section(&mut self, header: &str) {
-        let today = jiff::Zoned::now().date();
+        let today = model::now().date();
         let day = match header {
             "header:tomorrow" => today.tomorrow().unwrap_or(today),
             _ => today,
@@ -724,7 +723,7 @@ impl Controller {
         let mut rolled = None;
         if !task.done {
             let all = data.owned();
-            let writes = model::complete_writes(task, &all, &now, &TimeZone::system());
+            let writes = model::complete_writes(task, &all, &now, &model::zone());
             let next = writes.first().filter(|(_, draft)| !draft.done);
             if let Some(due) = next.and_then(|(_, draft)| draft.due_date.clone()) {
                 let label = model::due_label(&due, &now_local()[..10]);
@@ -750,7 +749,7 @@ impl Controller {
                     return Ok(vec![ctx.editor.task(&id, &task_reopen(task))?]);
                 }
                 let all: Vec<CoreTask> = ctx.model.tasks().cloned().collect();
-                model::complete_writes(task, &all, ctx.now, &TimeZone::system())
+                model::complete_writes(task, &all, ctx.now, &model::zone())
                     .iter()
                     .map(|(id, draft)| ctx.editor.task(id, draft))
                     .collect()
@@ -880,7 +879,7 @@ impl Controller {
                 if let (Some(draft), BulkEdit::MoveTo(id)) = (&list, &edit) {
                     writes.push(ctx.editor.task_list(id, draft)?);
                 }
-                for (id, draft) in &bulk::plan(&all, &ids, &edit, ctx.now, &TimeZone::system()) {
+                for (id, draft) in &bulk::plan(&all, &ids, &edit, ctx.now, &model::zone()) {
                     writes.push(ctx.editor.task(id, draft)?);
                 }
                 Ok(writes)

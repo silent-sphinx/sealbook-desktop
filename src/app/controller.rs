@@ -217,6 +217,7 @@ impl Controller {
         self.prefs = prefs;
         self.system_dark = system_dark;
         self.idle = idle;
+        self.sync_task_zone();
         self.show_prefs();
     }
 

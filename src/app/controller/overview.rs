@@ -77,7 +77,7 @@ impl Controller {
         let mut overview = model::build(
             &self.overview_inputs(),
             features,
-            &jiff::Zoned::now(),
+            &crate::tasks::model::now(),
             &self.calendar.prefs.zone(),
         );
         if let Some(account) = &self.account {
