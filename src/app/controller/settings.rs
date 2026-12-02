@@ -1099,22 +1099,27 @@ impl Controller {
         );
     }
 
-    fn export_contacts(&mut self, password: Zeroizing<String>) {
+    fn export_contacts(&mut self, password: Zeroizing<String>, format: model::ContactFormat) {
         let book = self.settings.export_book.clone();
         self.export_with_password(SettingsPage::Contacts, password, move |c| {
             let Source::Live(vault) = &c.source else {
                 return Err(DEMO.into());
             };
             let hidden = trash::hidden(vault);
-            let (text, written) = model::contacts_vcard(
+            let books: Vec<_> = vault.address_books().cloned().collect();
+            let now = jiff::Timestamp::now().to_string();
+            let (text, written) = model::contacts_export(
                 vault.contacts().filter(|card| !hidden.contains(&card.id)),
+                &books,
                 book.as_deref(),
+                format,
+                &now,
             );
             if written == 0 {
                 return Err("There are no contacts to export.".into());
             }
             Ok(Document {
-                name: format!("sealbook-contacts-{}.vcf", today()),
+                name: format.file_name(&today()),
                 text,
                 done: format!("Exported {}", model::count(written, "contact")),
             })
@@ -1691,8 +1696,10 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_choose_export_book, |c, index| c
         .choose_export_book(index));
     on!(on_import_contacts, |c| c.pick_contact_import());
-    on!(on_export_contacts, |c, password| c
-        .export_contacts(secret(&password)));
+    on!(on_export_contacts, |c, password, format| c.export_contacts(
+        secret(&password),
+        model::ContactFormat::from_key(&format)
+    ));
     on!(on_run_contact_import, |c| c.run_contact_import());
     on!(on_cancel_contact_import, |c| c.cancel_contact_import());
     on!(on_import_bookmarks, |c| c.pick_bookmark_import());

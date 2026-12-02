@@ -102,9 +102,9 @@ export component ContactsPage inherits VerticalLayout {
 
     SettingsGroup {
         title: "Export contacts";
-        meta: ".vcf";
+        meta: ".vcf .csv .json";
         divided: true;
-        description: "A vCard file that other address books can read. The file is not encrypted.";
+        description: "vCard and CSV are read by other address books. JSON is a backup that keeps everything. The file is not encrypted.";
         FieldLabel {
             text: "Address book";
         }
@@ -117,15 +117,29 @@ export component ContactsPage inherits VerticalLayout {
         }
         secret := PasswordField {
             accepted => {
-                SettingsBridge.export-contacts(self.text);
+                SettingsBridge.export-contacts(self.text, "vcf");
             }
         }
         ActionRow {
             SettingsButton {
-                text: "Export...";
+                text: "Export vCard...";
                 enabled: !SettingsBridge.busy && secret.text != "";
                 clicked => {
-                    SettingsBridge.export-contacts(secret.text);
+                    SettingsBridge.export-contacts(secret.text, "vcf");
+                }
+            }
+            SettingsButton {
+                text: "Export CSV...";
+                enabled: !SettingsBridge.busy && secret.text != "";
+                clicked => {
+                    SettingsBridge.export-contacts(secret.text, "csv");
+                }
+            }
+            SettingsButton {
+                text: "Export JSON...";
+                enabled: !SettingsBridge.busy && secret.text != "";
+                clicked => {
+                    SettingsBridge.export-contacts(secret.text, "json");
                 }
             }
         }

@@ -1,8 +1,9 @@
 use sealbook_client::ExportedObject;
 use sealbook_core::strength::password_strength;
 use sealbook_core::{
-    can_disable_feature, contacts_import, normalize_username, resolve_address_book_id, vcard_write,
-    CoreAccountImport, CoreAccountSettings, CoreContact, CoreContactFile, CoreDeviceEntry,
+    can_disable_feature, contacts_import, csv_write, normalize_username, resolve_address_book_id,
+    vcard_write, CoreAccountImport, CoreAccountSettings, CoreAddressBook, CoreContact,
+    CoreContactFile, CoreDeviceEntry,
 };
 use uuid::Uuid;
 
@@ -170,20 +171,96 @@ pub fn read_contacts(name: &str, text: &str, book: &str) -> Result<CoreContactFi
     Ok(file)
 }
 
-/// The cards of `book`, or of every book, as one vCard file, with their count.
-pub fn contacts_vcard<'a>(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContactFormat {
+    Vcard,
+    Csv,
+    Json,
+}
+
+impl ContactFormat {
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "csv" => Self::Csv,
+            "json" => Self::Json,
+            _ => Self::Vcard,
+        }
+    }
+
+    /// The extension, and the file's name part: the JSON file is a backup.
+    pub fn file_name(self, date: &str) -> String {
+        match self {
+            Self::Vcard => format!("sealbook-contacts-{date}.vcf"),
+            Self::Csv => format!("sealbook-contacts-{date}.csv"),
+            Self::Json => format!("sealbook-contacts-backup-{date}.json"),
+        }
+    }
+}
+
+/// The cards of `book`, or of every book, as one file, with their count. The
+/// JSON file has the web's layout, so either app reads the other's.
+pub fn contacts_export<'a>(
     contacts: impl Iterator<Item = &'a CoreContact>,
+    books: &[CoreAddressBook],
     book: Option<&str>,
+    format: ContactFormat,
+    now: &str,
 ) -> (String, usize) {
-    let drafts: Vec<_> = contacts
+    let cards: Vec<&CoreContact> = contacts
         .filter(|card| {
             book.is_none_or(|book| {
                 resolve_address_book_id(Some(card.address_book_id.clone())) == book
             })
         })
-        .map(CoreContact::draft)
         .collect();
-    (vcard_write(&drafts), drafts.len())
+    let count = cards.len();
+    let text = match format {
+        ContactFormat::Vcard => {
+            vcard_write(&cards.iter().map(|card| card.draft()).collect::<Vec<_>>())
+        }
+        ContactFormat::Csv => csv_write(
+            &cards.iter().map(|card| card.draft()).collect::<Vec<_>>(),
+            books,
+        ),
+        ContactFormat::Json => contacts_json(&cards, books, now),
+    };
+    (text, count)
+}
+
+fn contacts_json(cards: &[&CoreContact], books: &[CoreAddressBook], now: &str) -> String {
+    use serde_json::{json, to_value};
+    let contacts: Vec<_> = cards
+        .iter()
+        .map(|card| {
+            json!({
+                "name": card.name,
+                "nickname": card.nickname,
+                "pronouns": card.pronouns,
+                "emails": to_value(&card.emails).unwrap_or_default(),
+                "phones": to_value(&card.phones).unwrap_or_default(),
+                "addresses": to_value(&card.addresses).unwrap_or_default(),
+                "work": to_value(&card.work).unwrap_or_default(),
+                "dates": to_value(&card.dates).unwrap_or_default(),
+                "socials": to_value(&card.socials).unwrap_or_default(),
+                "notes": card.notes,
+                "avatar": card.avatar,
+                "addressBookId": card.address_book_id,
+                "createdAt": card.created_at,
+                "updatedAt": card.updated_at,
+            })
+        })
+        .collect();
+    let books: Vec<_> = books
+        .iter()
+        .map(|book| json!({ "id": book.id, "name": book.name }))
+        .collect();
+    let file = json!({
+        "version": "1.0",
+        "exportedAt": now,
+        "addressBooks": books,
+        "contacts": contacts,
+    });
+    serde_json::to_string_pretty(&file).unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -248,7 +325,7 @@ mod tests {
     #[test]
     fn a_vcard_export_holds_the_chosen_book_and_reads_back() {
         let book = default_address_book_id();
-        let (text, written) = contacts_vcard(std::iter::empty(), None);
+        let (text, written) = contacts_vcf(std::iter::empty(), None);
         assert_eq!((text.as_str(), written), ("", 0));
 
         let file = read_contacts(
@@ -259,10 +336,46 @@ mod tests {
         .unwrap();
         let raw = contact_write(&file.contacts[0], "2026-01-01T00:00:00Z").unwrap();
         let card = contact_parse("one", &raw);
-        let (text, written) = contacts_vcard(std::iter::once(&card), Some(&book));
+        let (text, written) = contacts_vcf(std::iter::once(&card), Some(&book));
         assert_eq!(written, 1);
         assert!(text.contains("Ada Lovelace"));
-        assert_eq!(contacts_vcard(std::iter::once(&card), Some("other")).1, 0);
+        assert_eq!(contacts_vcf(std::iter::once(&card), Some("other")).1, 0);
         assert!(read_contacts("empty.vcf", "", &book).is_err());
+    }
+
+    fn contacts_vcf<'a>(
+        cards: impl Iterator<Item = &'a CoreContact>,
+        book: Option<&str>,
+    ) -> (String, usize) {
+        contacts_export(cards, &[], book, ContactFormat::Vcard, "")
+    }
+
+    #[test]
+    fn csv_and_json_exports_read_back_through_the_importer() {
+        let book = default_address_book_id();
+        let file = read_contacts(
+            "cards.vcf",
+            "BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Ada Lovelace\r\nEMAIL:ada@example.org\r\nEND:VCARD\r\n",
+            &book,
+        )
+        .unwrap();
+        let raw = contact_write(&file.contacts[0], "2026-01-01T00:00:00Z").unwrap();
+        let card = contact_parse("one", &raw);
+        for (format, name) in [
+            (ContactFormat::Csv, "back.csv"),
+            (ContactFormat::Json, "back.json"),
+        ] {
+            let (text, written) = contacts_export(
+                std::iter::once(&card),
+                &[],
+                None,
+                format,
+                "2026-01-02T00:00:00Z",
+            );
+            assert_eq!(written, 1);
+            let back = read_contacts(name, &text, &book).unwrap();
+            assert_eq!(back.contacts[0].name, "Ada Lovelace");
+            assert_eq!(back.contacts[0].emails[0].value, "ada@example.org");
+        }
     }
 }

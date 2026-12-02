@@ -103,7 +103,8 @@ export global SettingsBridge {
     callback import-contacts();
     callback run-contact-import();
     callback cancel-contact-import();
-    callback export-contacts(string);
+    // The password, and "vcf", "csv" or "json".
+    callback export-contacts(string, string);
     callback import-bookmarks();
     callback run-bookmark-import();
     callback cancel-bookmark-import();
