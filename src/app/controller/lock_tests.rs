@@ -216,3 +216,81 @@ fn locking_asks_again_for_kept_forms_at_the_next_unlock() {
 
     assert!(!controller.drafts_checked);
 }
+
+#[test]
+fn a_bookmark_pane_is_kept_only_with_something_typed_and_opens_again() {
+    use crate::app::drafts::{BookmarkDraft, Drafts};
+    use crate::bookmarks::model::Form;
+    use crate::{BookmarkForm, BookmarksBridge};
+
+    let (_screen, ui) = headless_window();
+    let mut controller = bare_controller(&ui);
+    ui.global::<ShellBridge>().set_route(Route::Overview);
+    let bridge = ui.global::<BookmarksBridge>();
+
+    controller.new_bookmark();
+    assert!(controller.unsaved_bookmark_form().is_none(), "a blank pane");
+
+    bridge.set_typing(BookmarkForm {
+        url: "https://example.com".into(),
+        ..Default::default()
+    });
+    assert_eq!(
+        controller.unsaved_bookmark_form().unwrap().form.url,
+        "https://example.com"
+    );
+
+    controller.close_bookmark_detail();
+    assert!(
+        controller.unsaved_bookmark_form().is_none(),
+        "a closed pane"
+    );
+
+    controller.restore_drafts(Drafts {
+        bookmark: Some(BookmarkDraft {
+            id: String::new(),
+            form: Form {
+                url: "https://kept.example".into(),
+                collection_id: "default".into(),
+                ..Default::default()
+            },
+        }),
+        ..Default::default()
+    });
+    assert_eq!(bridge.get_detail().url, "https://kept.example");
+    assert!(bridge.get_creating());
+    assert_eq!(ui.global::<ShellBridge>().get_route(), Route::Bookmarks);
+}
+
+#[test]
+fn the_bookmark_pane_mirrors_its_fields_to_the_bridge() {
+    use crate::{BookmarkForm, BookmarksBridge};
+
+    let (screen, ui) = headless_window();
+    ui.show().unwrap();
+    screen.set_size(slint::PhysicalSize::new(1200, 800));
+    ui.global::<AuthBridge>().set_step(AuthStep::Main);
+    let mut controller = bare_controller(&ui);
+    ui.global::<ShellBridge>().set_route(Route::Bookmarks);
+    controller.new_bookmark();
+    let bridge = ui.global::<BookmarksBridge>();
+    let mut pixels = vec![Rgb8Pixel::default(); 1200 * 800];
+    let mut draw = || {
+        for _ in 0..3 {
+            screen.request_redraw();
+            screen.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, 1200);
+            });
+        }
+    };
+    // The pane has mounted before its fields change, as it has when someone types.
+    draw();
+    bridge.set_detail(BookmarkForm {
+        url: "https://loaded.example".into(),
+        ..Default::default()
+    });
+    bridge.set_detail_revision(bridge.get_detail_revision() + 1);
+    draw();
+
+    assert_eq!(bridge.get_typing().url, "https://loaded.example");
+}

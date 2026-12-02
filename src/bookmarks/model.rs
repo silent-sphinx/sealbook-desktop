@@ -759,7 +759,7 @@ pub struct DetailData {
 }
 
 /// What the detail pane's fields hold when the person saves.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Form {
     pub title: String,
     pub url: String,

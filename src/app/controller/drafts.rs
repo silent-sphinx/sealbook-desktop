@@ -23,6 +23,7 @@ impl Controller {
             contact: contact.map(ContactDraft::of),
             task: self.unsaved_task_form(),
             event: self.unsaved_event_form(),
+            bookmark: self.unsaved_bookmark_form(),
         }
     }
 
@@ -71,6 +72,12 @@ impl Controller {
         if let Some(kept) = drafts.event {
             if self.restore_event_form(kept) {
                 route.get_or_insert(Route::Calendar);
+                restored += 1;
+            }
+        }
+        if let Some(kept) = drafts.bookmark {
+            if self.restore_bookmark_form(kept) {
+                route.get_or_insert(Route::Bookmarks);
                 restored += 1;
             }
         }

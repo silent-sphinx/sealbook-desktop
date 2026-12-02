@@ -37,6 +37,7 @@ export component BookmarkDetail inherits Rectangle {
         tags.tags = BookmarksBridge.detail.tags;
         tags.reset();
         root.collection-id = BookmarksBridge.detail.collection-id;
+        root.sync();
         if BookmarksBridge.creating {
             address.focus-field();
         }
@@ -54,8 +55,36 @@ export component BookmarkDetail inherits Rectangle {
         });
     }
 
+    // Mirrors the fields to the bridge, so a lock can keep what was typed.
+    function sync() {
+        BookmarksBridge.typing = {
+            id: BookmarksBridge.detail.id,
+            title: root.title,
+            url: root.url,
+            notes: root.notes,
+            tags: BookmarksBridge.add-tags(tags.tags, tags.typed),
+            collection-id: root.collection-id,
+        };
+    }
+
     init => {
         root.load();
+    }
+
+    changed title => {
+        root.sync();
+    }
+
+    changed url => {
+        root.sync();
+    }
+
+    changed notes => {
+        root.sync();
+    }
+
+    changed collection-id => {
+        root.sync();
     }
 
     changed revision => {
@@ -170,6 +199,12 @@ export component BookmarkDetail inherits Rectangle {
                         text: "Tags";
                     }
                     tags := TagsInput {
+                        changed tags => {
+                            root.sync();
+                        }
+                        changed typed => {
+                            root.sync();
+                        }
                         submitted => {
                             root.save();
                         }

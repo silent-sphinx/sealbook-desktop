@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::bookmarks::model::Form as BookmarkForm;
 use crate::calendar::model::Editing as EventForm;
 use crate::contacts::edit::Editing as ContactForm;
 use crate::tasks::form::Editing as TaskForm;
@@ -17,6 +18,15 @@ pub struct Drafts {
     pub task: Option<TaskForm>,
     #[serde(default)]
     pub event: Option<EventForm>,
+    #[serde(default)]
+    pub bookmark: Option<BookmarkDraft>,
+}
+
+/// The bookmark pane's fields. An empty `id` is a bookmark not made yet.
+#[derive(Serialize, Deserialize)]
+pub struct BookmarkDraft {
+    pub id: String,
+    pub form: BookmarkForm,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -28,7 +38,10 @@ pub struct ContactDraft {
 
 impl Drafts {
     pub fn is_empty(&self) -> bool {
-        self.contact.is_none() && self.task.is_none() && self.event.is_none()
+        self.contact.is_none()
+            && self.task.is_none()
+            && self.event.is_none()
+            && self.bookmark.is_none()
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -72,11 +85,19 @@ mod tests {
                 ..Default::default()
             })),
             event: Some(EventForm::default()),
+            bookmark: Some(BookmarkDraft {
+                id: String::new(),
+                form: BookmarkForm {
+                    url: "https://example.com".into(),
+                    ..Default::default()
+                },
+            }),
         };
         let back = Drafts::from_bytes(&kept.to_bytes());
         assert_eq!(back.contact.unwrap().draft.name, "Ada");
         assert_eq!(back.task.unwrap().values.title, "Pay rent");
         assert!(back.event.is_some());
+        assert_eq!(back.bookmark.unwrap().form.url, "https://example.com");
     }
 
     #[test]

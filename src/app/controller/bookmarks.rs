@@ -15,6 +15,7 @@ use sealbook_vault::{trash, EditContext};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::{report, toast, Controller, Shared, Source};
+use crate::app::drafts::BookmarkDraft;
 use crate::app::menu::sectioned;
 use crate::bookmarks::bridge::{menu, model as list, tag_choices, target_choice};
 use crate::bookmarks::model::{
@@ -63,6 +64,8 @@ pub struct BookmarkState {
     listed: Vec<String>,
     pane: Pane,
     reload_detail: bool,
+    /// Fields kept from an earlier session, put in the pane the next time it reloads.
+    restored: Option<model::Form>,
     renaming: String,
     adding_under: String,
     colouring: Option<String>,
@@ -273,7 +276,7 @@ impl Controller {
         state.picked.retain(|id| listed.contains(id));
         *state.history.borrow_mut() = snapshot.tags.iter().map(|(name, _)| name.clone()).collect();
 
-        let detail = match &state.pane {
+        let mut detail = match &state.pane {
             Pane::Closed => None,
             Pane::New(collection_id) => Some(DetailData {
                 collection_id: collection_id.clone(),
@@ -286,6 +289,13 @@ impl Controller {
             state.pane = Pane::Closed;
         }
         let reload = std::mem::take(&mut state.reload_detail);
+        if let (true, Some(form), Some(detail)) = (reload, state.restored.take(), detail.as_mut()) {
+            detail.title = form.title;
+            detail.url = form.url;
+            detail.notes = form.notes;
+            detail.tags = form.tags;
+            detail.collection_id = form.collection_id;
+        }
 
         let targets: Vec<Choice> = model::targets(&data.collections, &data.hidden)
             .iter()
@@ -372,7 +382,72 @@ impl Controller {
         self.refresh_bookmarks();
     }
 
-    fn new_bookmark(&mut self) {
+    /// The pane's fields, when they hold something typed that was not saved.
+    pub(super) fn unsaved_bookmark_form(&self) -> Option<BookmarkDraft> {
+        let ui = self.ui.upgrade()?;
+        let bridge = ui.global::<BookmarksBridge>();
+        if !bridge.get_pane_open() {
+            return None;
+        }
+        let typing = bridge.get_typing();
+        let form = model::Form {
+            title: typing.title.into(),
+            url: typing.url.into(),
+            notes: typing.notes.into(),
+            tags: typing.tags.iter().map(String::from).collect(),
+            collection_id: typing.collection_id.into(),
+        };
+        let id = typing.id.to_string();
+        let changed = match &self.bookmark_state.pane {
+            Pane::Closed => return None,
+            Pane::New(_) => {
+                // Fields from the pane before this one, not yet replaced.
+                if !id.is_empty() {
+                    return None;
+                }
+                !form.title.trim().is_empty()
+                    || !form.url.trim().is_empty()
+                    || !form.notes.trim().is_empty()
+                    || !form.tags.is_empty()
+            }
+            Pane::Open(open) => {
+                if id != *open {
+                    return None;
+                }
+                let data = self.source.bookmark_data();
+                let saved = model::detail(data.bookmark(open)?);
+                form != model::Form {
+                    title: saved.title,
+                    url: saved.url,
+                    notes: saved.notes,
+                    tags: saved.tags,
+                    collection_id: saved.collection_id,
+                }
+            }
+        };
+        changed.then_some(BookmarkDraft { id, form })
+    }
+
+    /// Opens the pane on fields kept from an earlier session, unless the
+    /// bookmark they edit is gone or the pane is in use. Whether it opened.
+    pub(super) fn restore_bookmark_form(&mut self, kept: BookmarkDraft) -> bool {
+        if self.bookmark_state.pane != Pane::Closed {
+            return false;
+        }
+        self.bookmark_state.pane = if kept.id.is_empty() {
+            Pane::New(kept.form.collection_id.clone())
+        } else if self.source.bookmark_data().bookmark(&kept.id).is_some() {
+            Pane::Open(kept.id)
+        } else {
+            return false;
+        };
+        self.bookmark_state.restored = Some(kept.form);
+        self.bookmark_state.reload_detail = true;
+        self.refresh_bookmarks();
+        true
+    }
+
+    pub(super) fn new_bookmark(&mut self) {
         let collection = match &self.bookmark_state.view {
             BookmarkView::Collection(id) => id.clone(),
             BookmarkView::All | BookmarkView::Trash => default_bookmark_collection_id(),
@@ -412,7 +487,7 @@ impl Controller {
         self.select_bookmark(id);
     }
 
-    fn close_bookmark_detail(&mut self) {
+    pub(super) fn close_bookmark_detail(&mut self) {
         self.bookmark_state.pane = Pane::Closed;
         self.refresh_bookmarks();
     }

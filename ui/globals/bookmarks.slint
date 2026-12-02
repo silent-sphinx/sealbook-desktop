@@ -44,6 +44,8 @@ export global BookmarksBridge {
     in property <bool> creating;
     in property <string> open-id;
     in property <BookmarkForm> detail;
+    // What the pane's fields hold now, saved or not, for the controller to keep across a lock.
+    in-out property <BookmarkForm> typing;
     in property <int> detail-revision;
     in property <string> detail-heading;
     in property <bool> detail-openable;
