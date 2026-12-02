@@ -516,6 +516,7 @@ impl Controller {
                 // Nearly every kind of record is on it, and an unchanged summary is not redrawn.
                 self.refresh_overview();
                 self.refresh_search();
+                self.open_pending_reminder();
             }
             VaultEvent::Locked => {
                 // Before the model goes: the queue keeps firing without it.
@@ -2573,6 +2574,12 @@ pub fn drive_calendar_export() -> (String, String) {
         }
     });
     document
+}
+
+/// A reminder notification was clicked: brings the window forward and opens
+/// its event, once the vault is unlocked if it is not.
+pub fn reminder_clicked(event_id: String) {
+    with_controller(|controller| controller.reminder_clicked(event_id));
 }
 
 /// Drops queued reminders when the account is removed from the lock screen.

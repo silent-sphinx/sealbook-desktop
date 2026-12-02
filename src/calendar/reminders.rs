@@ -161,18 +161,65 @@ impl Scheduler {
     }
 }
 
-/// Raises a system notification, off the UI thread since the platform call can block.
-pub fn notify(title: String, body: String) {
+#[cfg(target_os = "windows")]
+const APP_ID: &str = "app.sealbook.desktop";
+
+/// Raises a system notification, off the UI thread since the platform call
+/// can block. Clicking it opens the event; the thread waits for that click, or
+/// for the notification to go away.
+pub fn notify(title: String, body: String, event_id: String) {
     std::thread::spawn(move || {
-        let result = notify_rust::Notification::new()
-            .appname("Sealbook")
-            .summary(&title)
-            .body(&body)
-            .show();
-        if let Err(error) = result {
-            eprintln!("could not show a reminder: {error}");
+        #[cfg(target_os = "macos")]
+        if !allowed_on_macos() {
+            return;
+        }
+        let mut notification = notify_rust::Notification::new();
+        notification.appname("Sealbook").summary(&title).body(&body);
+        // Windows shows a toast only for an id it knows, which a Start menu shortcut carries.
+        #[cfg(target_os = "windows")]
+        notification.app_id(APP_ID);
+        // Linux takes the icon and name from the desktop entry.
+        #[cfg(all(unix, not(target_os = "macos")))]
+        notification
+            .icon("sealbook")
+            .hint(notify_rust::Hint::DesktopEntry("sealbook".into()));
+        let shown = notification.show();
+        match shown {
+            Ok(handle) => handle.wait_for_action(|action| {
+                if action == "default" {
+                    let _ = slint::invoke_from_event_loop(move || {
+                        crate::app::controller::reminder_clicked(event_id);
+                    });
+                }
+            }),
+            Err(error) => eprintln!("could not show a reminder: {error}"),
         }
     });
+}
+
+/// macOS shows a notification only for a bundled app that has been allowed to,
+/// and asks the person the first time. Whether it may show this one.
+#[cfg(target_os = "macos")]
+fn allowed_on_macos() -> bool {
+    static ALLOWED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ALLOWED.get_or_init(|| {
+        if let Err(error) = notify_rust::check_bundle() {
+            eprintln!("reminders need the packaged app: {error}");
+            return false;
+        }
+        match notify_rust::request_auth_blocking() {
+            Ok(allowed) => {
+                if !allowed {
+                    eprintln!("notifications are not allowed for Sealbook");
+                }
+                allowed
+            }
+            Err(error) => {
+                eprintln!("could not ask to show notifications: {error}");
+                false
+            }
+        }
+    })
 }
 
 #[cfg(test)]

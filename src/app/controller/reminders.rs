@@ -3,7 +3,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use slint::ComponentHandle;
@@ -15,11 +15,17 @@ use crate::{Route, ShellBridge};
 /// How often due reminders are looked for.
 const TICK: Duration = Duration::from_secs(10);
 
+/// How long a click made on the lock screen stays good for. A later unlock is
+/// not the person coming back for that reminder.
+const CLICK_LIFE: Duration = Duration::from_secs(10 * 60);
+
 pub struct Reminders {
     scheduler: Scheduler,
     /// False while locked, when the model is empty and must not refill the queue.
     unlocked: bool,
     timer: slint::Timer,
+    /// The event of a reminder clicked while locked, and when.
+    pub(super) clicked: Option<(String, Instant)>,
 }
 
 impl Reminders {
@@ -27,6 +33,7 @@ impl Reminders {
         Self {
             scheduler: Scheduler::new(Timestamp::now()),
             unlocked: false,
+            clicked: None,
             timer: slint::Timer::default(),
         }
     }
@@ -41,10 +48,40 @@ impl Reminders {
 
     pub fn clear(&mut self) {
         self.scheduler.clear();
+        self.clicked = None;
     }
 }
 
 impl Controller {
+    pub(super) fn reminder_clicked(&mut self, event_id: String) {
+        if let Some(ui) = self.ui.upgrade() {
+            raise(&ui);
+        }
+        if self.reminders.unlocked {
+            self.show_reminder_event(&event_id);
+        } else {
+            self.reminders.clicked = Some((event_id, Instant::now()));
+        }
+    }
+
+    /// Opens the event of a reminder clicked while locked, now that the model is back.
+    pub(super) fn open_pending_reminder(&mut self) {
+        if !self.reminders.unlocked {
+            return;
+        }
+        let Some((event_id, at)) = self.reminders.clicked.take() else {
+            return;
+        };
+        if at.elapsed() <= CLICK_LIFE {
+            self.show_reminder_event(&event_id);
+        }
+    }
+
+    fn show_reminder_event(&mut self, event_id: &str) {
+        self.with_shell(|shell| shell.set_route(Route::Calendar));
+        self.focus_event(event_id);
+    }
+
     pub(super) fn refill_reminders(&mut self) {
         if !self.reminders.unlocked {
             return;
@@ -80,7 +117,7 @@ impl Controller {
                         " while locked"
                     }
                 );
-                notify(alert.title, alert.body);
+                notify(alert.title, alert.body, alert.key.0);
             }
         }
         // The queue reaches a week ahead, so it rolls forward as time passes.
@@ -111,4 +148,13 @@ pub(super) fn wire(controller: &Shared) {
                 controller.reminder_tick();
             }
         });
+}
+
+/// Un-minimises the window and asks for the keyboard focus.
+fn raise(ui: &crate::AppWindow) {
+    use slint::winit_030::WinitWindowAccessor;
+    ui.window().with_winit_window(|window| {
+        window.set_minimized(false);
+        window.focus_window();
+    });
 }

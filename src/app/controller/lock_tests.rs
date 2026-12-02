@@ -294,3 +294,40 @@ fn the_bookmark_pane_mirrors_its_fields_to_the_bridge() {
 
     assert_eq!(bridge.get_typing().url, "https://loaded.example");
 }
+
+#[test]
+fn a_reminder_clicked_while_locked_opens_after_the_unlock() {
+    let (_screen, ui) = headless_window();
+    let mut controller = bare_controller(&ui);
+    let shell = ui.global::<ShellBridge>();
+    shell.set_route(Route::Overview);
+
+    controller.reminder_clicked("event".into());
+    assert_eq!(shell.get_route(), Route::Overview, "nothing opens locked");
+
+    controller.reminders.unlocked();
+    controller.open_pending_reminder();
+    assert_eq!(shell.get_route(), Route::Calendar);
+
+    shell.set_route(Route::Overview);
+    controller.open_pending_reminder();
+    assert_eq!(shell.get_route(), Route::Overview, "a click is used once");
+}
+
+#[test]
+fn a_reminder_clicked_long_ago_is_not_opened_at_the_next_unlock() {
+    let (_screen, ui) = headless_window();
+    let mut controller = bare_controller(&ui);
+    let shell = ui.global::<ShellBridge>();
+    shell.set_route(Route::Overview);
+
+    controller.reminder_clicked("event".into());
+    let Some((_, at)) = controller.reminders.clicked.as_mut() else {
+        panic!("the click was not kept");
+    };
+    *at -= std::time::Duration::from_secs(11 * 60);
+    controller.reminders.unlocked();
+    controller.open_pending_reminder();
+
+    assert_eq!(shell.get_route(), Route::Overview);
+}
