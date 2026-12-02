@@ -143,7 +143,7 @@ fn the_rail_can_be_used_with_the_keyboard() {
     panic!("the rail's Overview button was not reached with Tab");
 }
 
-fn bare_controller(ui: &AppWindow) -> Controller {
+pub(super) fn bare_controller(ui: &AppWindow) -> Controller {
     Controller::new(
         ui,
         Source::Live(Arc::default()),

@@ -20,6 +20,10 @@ export global ShellBridge {
     in property <string> dialog-error;
     // The recovery phrase a key rotation issued, one "n. word" per entry.
     in property <[string]> new-phrase-words;
+    // False while the words are shown; true once the person is typing some back.
+    in property <bool> phrase-checking;
+    // "Word 7" and so on, one for each word the person types back.
+    in property <[string]> phrase-check-labels;
 
     // What signing out of this device would lose, shown before it is confirmed.
     in property <string> sign-out-text;
@@ -65,4 +69,9 @@ export global ShellBridge {
     callback confirm-delete-attachment();
     callback open-dialog(DialogKind);
     callback close-dialog();
+    // The words are written down; asks for some back.
+    callback phrase-written();
+    callback confirm-phrase(string, string, string);
+    // Closes the phrase without confirming it: nothing has been changed.
+    callback abandon-phrase();
 }

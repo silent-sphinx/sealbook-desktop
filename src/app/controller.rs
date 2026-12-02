@@ -16,7 +16,7 @@ use sealbook_core::{
 use sealbook_vault::edits::new_id;
 use sealbook_vault::{trash, EditContext};
 use sealbook_vault::{
-    AccountEntry, EventSink, KeyChange, SyncStatus, VaultError, VaultEvent, VaultHandle, VaultModel,
+    AccountEntry, EventSink, SyncStatus, VaultError, VaultEvent, VaultHandle, VaultModel,
 };
 use slint::ComponentHandle;
 use slint::{ModelRc, SharedString, VecModel};
@@ -32,6 +32,7 @@ mod lock_tests;
 mod network;
 pub(crate) mod notes;
 mod overview;
+mod phrase;
 mod reminders;
 mod search;
 pub(crate) mod settings;
@@ -158,6 +159,8 @@ pub struct Controller {
     idle: Option<Idle>,
     /// Kept forms have been asked for since the last unlock.
     drafts_checked: bool,
+    /// The new recovery phrase waiting to be written down and checked.
+    phrase_check: Option<phrase::PhraseCheck>,
 }
 
 pub type Shared = Rc<RefCell<Controller>>;
@@ -209,6 +212,7 @@ impl Controller {
             accent: DEFAULT_ACCENT.to_string(),
             idle: None,
             drafts_checked: false,
+            phrase_check: None,
         }
     }
 
@@ -490,6 +494,8 @@ impl Controller {
                 // Before the model goes: the queue keeps firing without it.
                 self.reminders.locked();
                 self.drafts_checked = false;
+                // Dropping the answer declines a rotation that was waiting for it.
+                self.phrase_check = None;
                 self.close_search();
                 self.editing = None;
                 self.close_viewer();
@@ -662,28 +668,6 @@ impl Controller {
         if let Some(vault) = &self.vault {
             drop(vault.lock());
         }
-    }
-
-    /// Shows the recovery phrase a key rotation issued, or closes the dialog if it issued none.
-    fn show_new_phrase(&self, phrase: Option<String>) {
-        let words = phrase.map(|phrase| {
-            phrase
-                .split_whitespace()
-                .enumerate()
-                .map(|(index, word)| SharedString::from(format!("{}. {word}", index + 1)))
-                .collect::<Vec<_>>()
-        });
-        self.with_shell(|shell| {
-            shell.set_dialog_busy(false);
-            shell.set_dialog_error("".into());
-            match words {
-                Some(words) => {
-                    shell.set_new_phrase_words(ModelRc::new(VecModel::from(words)));
-                    shell.set_dialog(DialogKind::Phrase);
-                }
-                None => shell.set_dialog(DialogKind::None),
-            }
-        });
     }
 
     fn sync_now(&self) {
@@ -2025,23 +2009,38 @@ fn reconnect(controller: &Shared, password: Zeroizing<String>) {
 
 fn rotate(controller: &Shared) {
     let reply = {
-        let this = controller.borrow();
-        let Some(vault) = &this.vault else { return };
+        let mut this = controller.borrow_mut();
+        let Some(vault) = this.vault.clone() else {
+            return;
+        };
         this.dialog_working();
-        vault.key_change(KeyChange::Rotate { revoke: Vec::new() })
+        let change = this.confirmed_rotation(Vec::new());
+        vault.key_change(change)
     };
     let controller = Rc::clone(controller);
     let _ = slint::spawn_local(async move {
         let result = reply.await;
         let mut this = controller.borrow_mut();
         match result {
-            Ok(Ok(changed)) => {
+            Ok(Ok(_)) => {
                 this.status.clear_rotation_owed();
                 this.show_status();
-                this.show_new_phrase(changed.recovery_phrase);
+                this.finish_phrase();
+                toast(
+                    &this.ui,
+                    "The key was rotated and your new recovery phrase is in use.",
+                    false,
+                );
             }
-            Ok(Err(error)) => this.dialog_failed(&error.to_string()),
-            Err(_) => this.dialog_failed("The vault stopped before it could rotate the key."),
+            Ok(Err(error)) => {
+                if !this.rotation_refused(&error) {
+                    this.dialog_failed(&error.to_string());
+                }
+            }
+            Err(_) => {
+                this.phrase_check = None;
+                this.dialog_failed("The vault stopped before it could rotate the key.");
+            }
         }
     });
 }
@@ -2164,6 +2163,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     calendar::wire(ui, controller);
     calendar_data::wire(ui, controller);
     settings::wire(ui, controller);
+    phrase::wire(ui, controller);
     reminders::wire(controller);
     network::wire(ui, controller);
     overview::wire(ui, controller);

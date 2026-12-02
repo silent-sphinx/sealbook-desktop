@@ -10,6 +10,9 @@ import { ConfirmDialog } from "confirm-dialog.slint";
 // signing out, deleting for good, trashing a selection and choosing a book to move one to.
 export component DialogHost inherits Rectangle {
     in-out property <string> password;
+    in-out property <string> check-a;
+    in-out property <string> check-b;
+    in-out property <string> check-c;
 
     property <DialogKind> kind: ShellBridge.dialog;
     property <bool> confirms: kind == DialogKind.sign-out || kind == DialogKind.purge-contact || kind == DialogKind.trash-contacts || kind == DialogKind.trash-contact || kind == DialogKind.discard-edit || kind == DialogKind.delete-attachment || kind == DialogKind.trash-book;
@@ -62,10 +65,13 @@ export component DialogHost inherits Rectangle {
     }
 
     if !root.confirms: Modal {
-        // The phrase is shown once, so it can only be closed by saying it has been written down.
-        dismissable: !ShellBridge.dialog-busy && ShellBridge.dialog != DialogKind.phrase;
+        dismissable: !ShellBridge.dialog-busy;
         dismiss => {
-            ShellBridge.close-dialog();
+            if ShellBridge.dialog == DialogKind.phrase {
+                ShellBridge.abandon-phrase();
+            } else {
+                ShellBridge.close-dialog();
+            }
         }
 
         VerticalLayout {
@@ -80,7 +86,7 @@ export component DialogHost inherits Rectangle {
             }
 
             Text {
-                text: ShellBridge.dialog == DialogKind.reconnect ? "Your session ended. Enter your password to carry on syncing. Your saved data is still here." : ShellBridge.dialog == DialogKind.rotation ? "This replaces the key that protects your data and issues a new recovery phrase. Your other devices pick it up on their own. It can take a moment." : ShellBridge.dialog == DialogKind.phrase ? "The old phrase no longer works. Write these 24 words down, in order. They are shown once." : "Choose where the selected contacts should go.";
+                text: ShellBridge.dialog == DialogKind.reconnect ? "Your session ended. Enter your password to carry on syncing. Your saved data is still here." : ShellBridge.dialog == DialogKind.rotation ? "This replaces the key that protects your data and issues a new recovery phrase. Your other devices pick it up on their own. It can take a moment." : ShellBridge.dialog == DialogKind.phrase ? (ShellBridge.phrase-checking ? "Type these words from the list you wrote down. If you cancel now, nothing is changed and your old phrase keeps working." : "Write these 24 words down, in order. They replace your old phrase, which stops working once you confirm them on the next step. They are shown once.") : "Choose where the selected contacts should go.";
                 color: Theme.mute;
                 font-size: Theme.text-sm;
                 wrap: word-wrap;
@@ -96,7 +102,35 @@ export component DialogHost inherits Rectangle {
                 }
             }
 
-            if ShellBridge.dialog == DialogKind.phrase: Rectangle {
+            if ShellBridge.dialog == DialogKind.phrase && ShellBridge.phrase-checking: VerticalLayout {
+                spacing: 8px;
+                TextField {
+                    label: ShellBridge.phrase-check-labels[0];
+                    text <=> root.check-a;
+                    enabled: !ShellBridge.dialog-busy;
+                    accepted => {
+                        ShellBridge.confirm-phrase(root.check-a, root.check-b, root.check-c);
+                    }
+                }
+                TextField {
+                    label: ShellBridge.phrase-check-labels[1];
+                    text <=> root.check-b;
+                    enabled: !ShellBridge.dialog-busy;
+                    accepted => {
+                        ShellBridge.confirm-phrase(root.check-a, root.check-b, root.check-c);
+                    }
+                }
+                TextField {
+                    label: ShellBridge.phrase-check-labels[2];
+                    text <=> root.check-c;
+                    enabled: !ShellBridge.dialog-busy;
+                    accepted => {
+                        ShellBridge.confirm-phrase(root.check-a, root.check-b, root.check-c);
+                    }
+                }
+            }
+
+            if ShellBridge.dialog == DialogKind.phrase && !ShellBridge.phrase-checking: Rectangle {
                 height: 6 * 30px + 24px;
                 border-radius: Theme.radius-lg;
                 border-width: 1px;
@@ -125,26 +159,32 @@ export component DialogHost inherits Rectangle {
                 spacing: 8px;
                 alignment: end;
 
-                if ShellBridge.dialog != DialogKind.phrase: FormButton {
+                FormButton {
                     width: 96px;
                     text: "Cancel";
                     secondary: true;
                     enabled: !ShellBridge.dialog-busy;
                     clicked => {
-                        ShellBridge.close-dialog();
+                        if ShellBridge.dialog == DialogKind.phrase {
+                            ShellBridge.abandon-phrase();
+                        } else {
+                            ShellBridge.close-dialog();
+                        }
                     }
                 }
                 FormButton {
                     width: ShellBridge.dialog == DialogKind.phrase ? 200px : 140px;
-                    text: ShellBridge.dialog == DialogKind.reconnect ? (ShellBridge.dialog-busy ? "Signing in..." : "Sign in") : ShellBridge.dialog == DialogKind.rotation ? (ShellBridge.dialog-busy ? "Rotating..." : "Rotate key") : "I have written it down";
+                    text: ShellBridge.dialog == DialogKind.reconnect ? (ShellBridge.dialog-busy ? "Signing in..." : "Sign in") : ShellBridge.dialog == DialogKind.rotation ? (ShellBridge.dialog-busy ? "Rotating..." : "Rotate key") : ShellBridge.phrase-checking ? (ShellBridge.dialog-busy ? "Rotating..." : "Confirm and rotate") : "I have written it down";
                     enabled: !ShellBridge.dialog-busy;
                     clicked => {
                         if ShellBridge.dialog == DialogKind.reconnect {
                             ShellBridge.reconnect(root.password);
                         } else if ShellBridge.dialog == DialogKind.rotation {
                             ShellBridge.rotate();
+                        } else if ShellBridge.phrase-checking {
+                            ShellBridge.confirm-phrase(root.check-a, root.check-b, root.check-c);
                         } else {
-                            ShellBridge.close-dialog();
+                            ShellBridge.phrase-written();
                         }
                     }
                 }

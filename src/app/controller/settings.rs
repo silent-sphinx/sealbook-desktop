@@ -156,7 +156,7 @@ impl Controller {
             .is_some_and(|ui| ui.global::<SettingsBridge>().get_busy())
     }
 
-    fn set_settings_busy(&self, busy: bool) {
+    pub(super) fn set_settings_busy(&self, busy: bool) {
         self.with_settings(|bridge| bridge.set_busy(busy));
     }
 
@@ -609,7 +609,7 @@ impl Controller {
         self.open_settings_modal(SettingsModal::Revoke);
     }
 
-    fn close_settings_modal(&self) {
+    pub(super) fn close_settings_modal(&self) {
         if !self.settings_busy() {
             self.with_settings(|bridge| bridge.set_modal(SettingsModal::None));
         }
@@ -626,7 +626,7 @@ impl Controller {
     fn rotate_with_password(
         &mut self,
         password: Zeroizing<String>,
-        change: KeyChange,
+        revoke: Vec<Uuid>,
         done: impl FnOnce(&mut Controller, KeyChanged) + 'static,
     ) {
         if password.is_empty() || self.settings_busy() {
@@ -636,33 +636,41 @@ impl Controller {
             return self.modal_failed(DEMO);
         };
         let check = vault.check_password(hand_over(password));
+        let change = self.confirmed_rotation(revoke);
         self.set_settings_busy(true);
         self.with_settings(|bridge| bridge.set_modal_error("".into()));
         let _ = slint::spawn_local(async move {
             if !check.await.unwrap_or(false) {
-                with_controller(|c| c.modal_failed("Wrong password."));
+                with_controller(|c| {
+                    c.phrase_check = None;
+                    c.modal_failed("Wrong password.");
+                });
                 return;
             }
             when_replied(vault.key_change(change), |c, result| match result {
                 Ok(changed) => {
+                    c.finish_phrase();
                     c.set_settings_busy(false);
                     c.close_settings_modal();
                     done(c, changed);
                 }
-                Err(error) => c.modal_failed(&describe(&error)),
+                Err(error) => {
+                    if !c.rotation_refused(&error) {
+                        c.modal_failed(&describe(&error));
+                    }
+                }
             });
         });
     }
 
     fn revoke(&mut self, password: Zeroizing<String>) {
         let revoke = self.settings.revoking.clone();
-        self.rotate_with_password(password, KeyChange::Rotate { revoke }, |c, changed| {
+        self.rotate_with_password(password, revoke, |c, _| {
             c.settings_notice(
                 SettingsPage::Devices,
                 NoticeTone::Success,
                 "Access revoked and the vault key rotated. Your previous recovery phrase no longer works.",
             );
-            c.show_new_phrase(changed.recovery_phrase);
             c.forget_revoked_labels();
         });
     }
@@ -690,13 +698,12 @@ impl Controller {
     }
 
     fn generate_phrase(&mut self, password: Zeroizing<String>) {
-        self.rotate_with_password(password, KeyChange::ChangePhrase, |c, changed| {
+        self.rotate_with_password(password, Vec::new(), |c, _| {
             c.settings_notice(
                 SettingsPage::Recovery,
                 NoticeTone::Success,
                 "New recovery phrase generated and the vault key rotated. Your previous words no longer work.",
             );
-            c.show_new_phrase(changed.recovery_phrase);
         });
     }
 

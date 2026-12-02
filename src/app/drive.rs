@@ -1631,7 +1631,35 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
                 shell.get_new_phrase_words().row_count()
             );
             shot("s17-phrase");
-            shell.invoke_close_dialog();
+            // Nothing has been posted yet: the phrase waits for three of its words.
+            shell.invoke_phrase_written();
+            let labels: Vec<String> = shell
+                .get_phrase_check_labels()
+                .iter()
+                .map(Into::into)
+                .collect();
+            println!("drive: asked for {labels:?}");
+            shell.invoke_confirm_phrase("wrong".into(), "wrong".into(), "wrong".into());
+            println!("drive: after wrong words: {:?}", shell.get_dialog_error());
+            let words: Vec<String> = shell
+                .get_new_phrase_words()
+                .iter()
+                .map(Into::into)
+                .collect();
+            let typed: Vec<slint::SharedString> = labels
+                .iter()
+                .map(|label| word_at(&words, label).into())
+                .collect();
+            shot("s17b-phrase-check");
+            shell.invoke_confirm_phrase(typed[0].clone(), typed[1].clone(), typed[2].clone());
+        }
+        278 => {
+            println!(
+                "drive: after the right words: dialog closed {} busy {}",
+                shell.get_dialog() == DialogKind::None,
+                shell.get_dialog_busy()
+            );
+            report("phrase confirmed");
         }
         276 => settings.invoke_open_page(SettingsPage::Signout),
         280 => {
