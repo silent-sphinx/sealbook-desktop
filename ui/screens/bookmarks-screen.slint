@@ -3,6 +3,7 @@ import { Theme } from "../theme.slint";
 import { BookmarksBridge } from "../globals/bookmarks.slint";
 import { BookmarkSidebar } from "../components/bookmark-sidebar.slint";
 import { BookmarkListRow, CollectionCard } from "../components/bookmark-items.slint";
+import { EdgeScroll } from "../components/bookmark-drag.slint";
 import { BookmarkDetail } from "../components/bookmark-detail.slint";
 import { BulkBar } from "../components/bulk-bar.slint";
 import { ChoiceMenu } from "../components/choice-menu.slint";
@@ -74,44 +75,50 @@ component CardGrid inherits Rectangle {
 component ListPane inherits Rectangle {
     callback pressed();
 
-    if BookmarksBridge.rows.length > 0 || BookmarksBridge.cards.length > 0: ScrollView {
-        mouse-drag-pan-enabled: false;
+    if BookmarksBridge.rows.length > 0 || BookmarksBridge.cards.length > 0: Rectangle {
+        list := ScrollView {
+            mouse-drag-pan-enabled: false;
 
-        VerticalLayout {
-            alignment: start;
+            VerticalLayout {
+                alignment: start;
 
-            if BookmarksBridge.cards.length > 0: VerticalLayout {
-                padding: Theme.gutter;
-                padding-top: 12px;
-                padding-bottom: 4px;
-                spacing: 8px;
-                SectionLabel {
-                    text: "COLLECTIONS";
+                if BookmarksBridge.cards.length > 0: VerticalLayout {
+                    padding: Theme.gutter;
+                    padding-top: 12px;
+                    padding-bottom: 4px;
+                    spacing: 8px;
+                    SectionLabel {
+                        text: "COLLECTIONS";
+                    }
+                    CardGrid { }
+                    Rectangle {
+                        height: 8px;
+                    }
+                    SectionLabel {
+                        text: "BOOKMARKS";
+                    }
                 }
-                CardGrid { }
-                Rectangle {
-                    height: 8px;
+
+                for bookmark in BookmarksBridge.rows: BookmarkListRow {
+                    bookmark: bookmark;
+                    pressed => {
+                        root.pressed();
+                    }
                 }
-                SectionLabel {
-                    text: "BOOKMARKS";
+
+                if BookmarksBridge.rows.length == 0: Text {
+                    height: 64px;
+                    text: BookmarksBridge.empty-text;
+                    color: Theme.mute;
+                    font-size: Theme.text-sm;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
             }
-
-            for bookmark in BookmarksBridge.rows: BookmarkListRow {
-                bookmark: bookmark;
-                pressed => {
-                    root.pressed();
-                }
-            }
-
-            if BookmarksBridge.rows.length == 0: Text {
-                height: 64px;
-                text: BookmarksBridge.empty-text;
-                color: Theme.mute;
-                font-size: Theme.text-sm;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
+        }
+        EdgeScroll {
+            content-y <=> list.content-y;
+            limit: min(0px, list.visible-height - list.content-height);
         }
     }
 

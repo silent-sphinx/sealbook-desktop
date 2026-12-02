@@ -331,3 +331,59 @@ fn a_reminder_clicked_long_ago_is_not_opened_at_the_next_unlock() {
 
     assert_eq!(shell.get_route(), Route::Overview);
 }
+
+#[test]
+fn dragging_near_the_bottom_edge_scrolls_the_bookmark_list() {
+    use crate::BookmarkRow;
+
+    const WIDTH: usize = 1200;
+    const HEIGHT: usize = 800;
+    let (screen, ui) = headless_window();
+    ui.show().unwrap();
+    screen.set_size(slint::PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
+    ui.global::<AuthBridge>().set_step(AuthStep::Main);
+    ui.global::<ShellBridge>().set_route(Route::Bookmarks);
+    let bridge = ui.global::<BookmarksBridge>();
+    let rows: Vec<BookmarkRow> = (0..60)
+        .map(|n| BookmarkRow {
+            title: format!("Bookmark {n}").into(),
+            ..Default::default()
+        })
+        .collect();
+    bridge.set_rows(ModelRc::new(VecModel::from(rows)));
+
+    let mut pixels = vec![Rgb8Pixel::default(); WIDTH * HEIGHT];
+    let mut picture = || {
+        for _ in 0..3 {
+            slint::platform::update_timers_and_animations();
+            screen.request_redraw();
+            screen.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, WIDTH);
+            });
+        }
+        // The columns left of the pointer, clear of the label that follows it.
+        pixels
+            .chunks(WIDTH)
+            .flat_map(|line| line[..650].to_vec())
+            .collect::<Vec<_>>()
+    };
+    let top = picture();
+
+    // Held in the middle of the list, nothing moves.
+    bridge.set_drag_x(700.0);
+    bridge.set_drag_y(400.0);
+    bridge.set_drag_id("row".into());
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(picture() == top, "the middle is not an edge");
+
+    // Held at the bottom edge, the list moves.
+    bridge.set_drag_y(HEIGHT as f32 - 4.0);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(picture() != top, "the list should have scrolled");
+
+    // Dropped, it stays where it is.
+    bridge.set_drag_id("".into());
+    let stopped = picture();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(picture() == stopped, "scrolling stops with the drag");
+}

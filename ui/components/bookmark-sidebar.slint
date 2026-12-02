@@ -9,7 +9,7 @@ import { IconButton } from "icon-button.slint";
 import { HDivider, VDivider } from "divider.slint";
 import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
-import { DragTouch, DropProbe } from "bookmark-drag.slint";
+import { DragTouch, DropProbe, EdgeScroll } from "bookmark-drag.slint";
 
 component CollectionRow inherits VerticalLayout {
     in property <BookmarkCollectionItem> collection;
@@ -168,97 +168,104 @@ export component BookmarkSidebar inherits Rectangle {
             }
         }
 
-        ScrollView {
-            mouse-drag-pan-enabled: false;
+        Rectangle {
+            vertical-stretch: 1;
+            list := ScrollView {
+                mouse-drag-pan-enabled: false;
 
-            VerticalLayout {
-                padding: 8px;
-                padding-top: 12px;
-                spacing: 2px;
-                alignment: start;
+                VerticalLayout {
+                    padding: 8px;
+                    padding-top: 12px;
+                    spacing: 2px;
+                    alignment: start;
 
-                HorizontalLayout {
-                    height: 28px;
-                    padding-left: 8px;
-                    padding-right: 4px;
-                    spacing: 4px;
-                    SidebarHeading {
-                        text: "Collections";
-                        horizontal-stretch: 1;
+                    HorizontalLayout {
+                        height: 28px;
+                        padding-left: 8px;
+                        padding-right: 4px;
+                        spacing: 4px;
+                        SidebarHeading {
+                            text: "Collections";
+                            horizontal-stretch: 1;
+                        }
+                        Centred {
+                            IconButton {
+                                icon: @image-url("../../assets/icons/plus.svg");
+                                label: "New bookmark";
+                                size: 24px;
+                                clicked => {
+                                    BookmarksBridge.start-add("top");
+                                }
+                            }
+                        }
                     }
-                    Centred {
-                        IconButton {
-                            icon: @image-url("../../assets/icons/plus.svg");
-                            label: "New bookmark";
-                            size: 24px;
-                            clicked => {
-                                BookmarksBridge.start-add("top");
+
+                    SidebarRow {
+                        icon: @image-url("../../assets/icons/bookmark.svg");
+                        label: "All bookmarks";
+                        count: BookmarksBridge.all-count;
+                        active: BookmarksBridge.view-key == "all";
+                        clicked => {
+                            BookmarksBridge.select-view("all");
+                        }
+                    }
+
+                    for collection in BookmarksBridge.collections: CollectionRow {
+                        collection: collection;
+                    }
+
+                    if BookmarksBridge.adding-under == "top": NameInput {
+                        placeholder: "Collection name";
+                        commit(name) => {
+                            BookmarksBridge.commit-add(name);
+                        }
+                        cancel => {
+                            BookmarksBridge.cancel-naming();
+                        }
+                    }
+
+                    if BookmarksBridge.drag-id != "" && BookmarksBridge.drag-is-collection: Rectangle {
+                        height: 34px;
+                        border-radius: Theme.radius-lg;
+                        border-width: 1px;
+                        border-color: Theme.line-light;
+                        Text {
+                            text: "Move to top level";
+                            color: Theme.mute;
+                            font-size: Theme.text-xs;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        DropProbe {
+                            key: "top";
+                        }
+                    }
+
+                    if BookmarksBridge.archived-collections.length > 0: VerticalLayout {
+                        padding-top: 10px;
+                        spacing: 2px;
+
+                        ArchivedHeading {
+                            description: "Archived collections";
+                            count: BookmarksBridge.archived-collections.length;
+                            expanded: root.archived-expanded || BookmarksBridge.collection-archived;
+                            toggle => {
+                                root.toggle-archived();
+                            }
+                        }
+                        if root.archived-expanded || BookmarksBridge.collection-archived: VerticalLayout {
+                            spacing: 2px;
+                            for collection in BookmarksBridge.archived-collections: CollectionRow {
+                                collection: collection;
+                                archived: true;
                             }
                         }
                     }
                 }
-
-                SidebarRow {
-                    icon: @image-url("../../assets/icons/bookmark.svg");
-                    label: "All bookmarks";
-                    count: BookmarksBridge.all-count;
-                    active: BookmarksBridge.view-key == "all";
-                    clicked => {
-                        BookmarksBridge.select-view("all");
-                    }
-                }
-
-                for collection in BookmarksBridge.collections: CollectionRow {
-                    collection: collection;
-                }
-
-                if BookmarksBridge.adding-under == "top": NameInput {
-                    placeholder: "Collection name";
-                    commit(name) => {
-                        BookmarksBridge.commit-add(name);
-                    }
-                    cancel => {
-                        BookmarksBridge.cancel-naming();
-                    }
-                }
-
-                if BookmarksBridge.drag-id != "" && BookmarksBridge.drag-is-collection: Rectangle {
-                    height: 34px;
-                    border-radius: Theme.radius-lg;
-                    border-width: 1px;
-                    border-color: Theme.line-light;
-                    Text {
-                        text: "Move to top level";
-                        color: Theme.mute;
-                        font-size: Theme.text-xs;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    DropProbe {
-                        key: "top";
-                    }
-                }
-
-                if BookmarksBridge.archived-collections.length > 0: VerticalLayout {
-                    padding-top: 10px;
-                    spacing: 2px;
-
-                    ArchivedHeading {
-                        description: "Archived collections";
-                        count: BookmarksBridge.archived-collections.length;
-                        expanded: root.archived-expanded || BookmarksBridge.collection-archived;
-                        toggle => {
-                            root.toggle-archived();
-                        }
-                    }
-                    if root.archived-expanded || BookmarksBridge.collection-archived: VerticalLayout {
-                        spacing: 2px;
-                        for collection in BookmarksBridge.archived-collections: CollectionRow {
-                            collection: collection;
-                            archived: true;
-                        }
-                    }
-                }
+            }
+            EdgeScroll {
+                content-y <=> list.content-y;
+                limit: min(0px, list.visible-height - list.content-height);
             }
         }
 
