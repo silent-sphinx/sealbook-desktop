@@ -322,6 +322,7 @@ export component DateRangeFields inherits VerticalLayout {
                         width: 14px;
                         height: 14px;
                         checked: root.current;
+                        label: root.current-label;
                         toggled => {
                             ContactsBridge.toggle-current(root.section, root.index);
                         }

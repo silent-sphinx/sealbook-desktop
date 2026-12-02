@@ -73,6 +73,7 @@ export component NoteDialog inherits Modal {
                 alignment: start;
                 Checkbox {
                     checked: NotesBridge.dialog-hidden;
+                    label: "Hide from the overview";
                     toggled => {
                         NotesBridge.dialog-hidden = !NotesBridge.dialog-hidden;
                     }

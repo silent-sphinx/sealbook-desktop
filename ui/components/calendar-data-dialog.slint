@@ -80,6 +80,7 @@ component BulkTab inherits VerticalLayout {
         Centred {
             Checkbox {
                 checked: CalendarBridge.bulk.case-sensitive;
+                label: "Match case";
                 toggled => {
                     CalendarBridge.bulk-toggle-case();
                 }
@@ -131,6 +132,7 @@ component BulkTab inherits VerticalLayout {
         Centred {
             Checkbox {
                 checked: CalendarBridge.bulk-all-selected;
+                label: "Select all events";
                 mixed: CalendarBridge.bulk-some-selected;
                 toggled => {
                     CalendarBridge.bulk-toggle-all();
@@ -158,6 +160,7 @@ component BulkTab inherits VerticalLayout {
                     x: 10px;
                     y: 10px;
                     checked: row.selected;
+                    label: "Select " + row.title;
                     toggled => {
                         CalendarBridge.bulk-toggle(row.id);
                     }

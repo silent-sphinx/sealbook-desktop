@@ -110,6 +110,7 @@ export component BulkBar inherits Rectangle {
             alignment: center;
             Checkbox {
                 checked: root.total > 0 && root.count == root.total;
+                label: "Select all";
                 mixed: root.count > 0 && root.count < root.total;
                 toggled => {
                     root.toggle-all();

@@ -150,6 +150,7 @@ export component CalendarEventDialog inherits Modal {
                     Centred {
                         Checkbox {
                             checked: CalendarBridge.form.all-day;
+                            label: "All day";
                             toggled => {
                                 CalendarBridge.set-all-day(!CalendarBridge.form.all-day);
                             }

@@ -71,6 +71,7 @@ component SubtaskRow inherits Rectangle {
         Centred {
             Checkbox {
                 checked: root.task.done;
+                label: "Mark done: " + root.task.title;
                 toggled => {
                     TasksBridge.toggle(root.task.id);
                 }

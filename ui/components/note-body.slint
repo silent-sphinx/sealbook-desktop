@@ -677,6 +677,7 @@ export component NoteBlockView inherits Rectangle {
                     padding-top: 1px;
                     Checkbox {
                         checked: root.block.checked;
+                        label: "Task done";
                         enabled: root.block.editable;
                         toggled => {
                             NotesBridge.toggle-task(root.block.id);

@@ -81,6 +81,7 @@ export component CalendarEditor inherits Modal {
             alignment: start;
             Checkbox {
                 checked: CalendarBridge.editor-favourite;
+                label: "Show in favourites";
                 toggled => {
                     CalendarBridge.editor-favourite = !CalendarBridge.editor-favourite;
                 }

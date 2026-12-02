@@ -38,6 +38,7 @@ component PickBox inherits Rectangle {
     height: 20px;
     Checkbox {
         checked: root.note.picked;
+        label: "Select " + root.note.title;
         toggled => {
             NotesBridge.pick-note(root.note.id, false);
         }

@@ -273,6 +273,7 @@ export component DataPage inherits VerticalLayout {
             spacing: 10px;
             Checkbox {
                 checked: SettingsBridge.import-overwrite;
+                label: "Replace items this vault already holds";
                 enabled: !SettingsBridge.busy;
                 toggled => {
                     SettingsBridge.import-overwrite = !SettingsBridge.import-overwrite;

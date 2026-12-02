@@ -32,6 +32,7 @@ component SelectionBar inherits Rectangle {
         Centred {
             Checkbox {
                 checked: NotesBridge.selected-count == NotesBridge.rows.length;
+                label: "Select all notes";
                 mixed: true;
                 toggled => {
                     NotesBridge.select-all();
