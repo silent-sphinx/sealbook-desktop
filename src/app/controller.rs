@@ -404,6 +404,32 @@ impl Controller {
         self.contacts
             .show(&ui, &snapshot, self.dark, contacts.iter().copied());
         self.refresh_network();
+        self.fetch_photos();
+    }
+
+    /// Decodes the contact photos a draw asked for on another thread, then
+    /// redraws with them. Until then their cards show initials.
+    fn fetch_photos(&mut self) {
+        let uris = self.contacts.take_wanted_photos();
+        if uris.is_empty() {
+            return;
+        }
+        let _ = slint::spawn_local(async move {
+            let decoded = images::off_thread({
+                let uris = uris.clone();
+                move || {
+                    uris.iter()
+                        .map(|uri| crate::contacts::bridge::decode_photo_pixels(uri))
+                        .collect::<Vec<_>>()
+                }
+            })
+            .await
+            .unwrap_or_default();
+            with_controller(|controller| {
+                controller.contacts.store_photos(uris, decoded);
+                controller.refresh();
+            });
+        });
     }
 
     /// Redraws every screen, for changes that reach them all: the theme, a
@@ -1827,6 +1853,7 @@ impl Controller {
             false,
         );
         self.contacts.show_detail(&ui, Some(&detail), self.dark);
+        self.fetch_photos();
     }
 
     /// Writes the draft to the vault and shows the saved card.
@@ -1904,6 +1931,7 @@ impl Controller {
         };
         let candidates = edit::link_candidates(card, relation, &all, &search);
         self.contacts.show_picker(&ui, &candidates, self.dark);
+        self.fetch_photos();
     }
 
     fn close_picker(&mut self) {

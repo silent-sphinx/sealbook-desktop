@@ -1,12 +1,15 @@
 //! Puts a [`Snapshot`] on the screen: the Slint row structs, the photo decoding
 //! and the keyed models that redraw only the rows that changed.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use base64::Engine;
-use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
+use slint::{
+    Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString,
+    VecModel,
+};
 
 use sealbook_core::CoreContact;
 
@@ -48,6 +51,11 @@ const PHOTO_EDGE: u32 = 512;
 /// Decodes a stored photo: a `data:` URI holding a raster image. SVG is refused:
 /// it can name local files, which the renderer would read.
 pub fn decode_photo(uri: &str) -> Option<Image> {
+    decode_photo_pixels(uri).map(Image::from_rgba8)
+}
+
+/// [`decode_photo`] as pixels, which unlike an [`Image`] can cross threads.
+pub fn decode_photo_pixels(uri: &str) -> Option<SharedPixelBuffer<Rgba8Pixel>> {
     let rest = uri.strip_prefix("data:")?;
     let (header, data) = rest.split_once(',')?;
     let bytes = if header.ends_with(";base64") {
@@ -62,17 +70,24 @@ pub fn decode_photo(uri: &str) -> Option<Image> {
     if picture.width().max(picture.height()) > PHOTO_EDGE {
         picture = picture.thumbnail(PHOTO_EDGE, PHOTO_EDGE);
     }
-    Some(images::to_slint(picture))
+    Some(images::to_pixels(picture))
 }
 
 /// Decoded photos by what they were decoded from. A photo stays while any card
 /// still holds it, not only while a row shows it, so narrowing the list with a
 /// search and widening it again decodes nothing.
+///
+/// A photo not held yet is not decoded here: it reads as absent, so the card
+/// shows its initials, and is queued for [`PhotoCache::take_wanted`] to be
+/// decoded off the UI thread and handed back to [`PhotoCache::store`].
 #[derive(Default)]
 pub(crate) struct PhotoCache {
     /// Buckets by [`PhotoCache::key`]; a bucket holds every URI sharing that key.
     images: HashMap<u64, Vec<CachedPhoto>>,
     generation: u64,
+    wanted: Vec<String>,
+    /// Everything in `wanted` or out being decoded, so each is asked for once.
+    requested: HashSet<String>,
 }
 
 struct CachedPhoto {
@@ -94,31 +109,47 @@ impl PhotoCache {
         hasher.finish()
     }
 
-    fn entry(&mut self, uri: &str) -> &mut CachedPhoto {
+    fn get(&mut self, uri: &str) -> Option<Image> {
         let generation = self.generation;
-        let bucket = self.images.entry(Self::key(uri)).or_default();
-        let index = match bucket.iter().position(|cached| cached.uri == uri) {
-            Some(index) => index,
-            None => {
-                let image = decode_photo(uri);
-                if image.is_none() {
-                    eprintln!("a contact photo could not be read");
-                }
-                bucket.push(CachedPhoto {
-                    uri: uri.to_string(),
-                    image,
-                    generation,
-                });
-                bucket.len() - 1
+        let held = self
+            .images
+            .get_mut(&Self::key(uri))
+            .and_then(|bucket| bucket.iter_mut().find(|cached| cached.uri == uri));
+        match held {
+            Some(cached) => {
+                cached.generation = generation;
+                cached.image.clone()
             }
-        };
-        let cached = &mut bucket[index];
-        cached.generation = generation;
-        cached
+            None => {
+                if self.requested.insert(uri.to_string()) {
+                    self.wanted.push(uri.to_string());
+                }
+                None
+            }
+        }
     }
 
-    fn get(&mut self, uri: &str) -> Option<Image> {
-        self.entry(uri).image.clone()
+    /// The photos drawn since the last call that are not decoded yet.
+    pub(crate) fn take_wanted(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.wanted)
+    }
+
+    /// Holds a decoded photo, or the fact that it cannot be read, so it is not
+    /// asked for again.
+    pub(crate) fn store(&mut self, uri: String, pixels: Option<SharedPixelBuffer<Rgba8Pixel>>) {
+        self.requested.remove(&uri);
+        if pixels.is_none() {
+            eprintln!("a contact photo could not be read");
+        }
+        let generation = self.generation;
+        self.images
+            .entry(Self::key(&uri))
+            .or_default()
+            .push(CachedPhoto {
+                uri,
+                image: pixels.map(Image::from_rgba8),
+                generation,
+            });
     }
 
     /// Keeps a photo through the next sweep without decoding it if it is not
@@ -312,6 +343,22 @@ impl ContactsView {
         bridge.set_network_nodes(ModelRc::from(view.network_nodes.clone()));
         bridge.set_network_paths(ModelRc::from(view.network_paths.clone()));
         view
+    }
+
+    /// The photos the last draw needed that are not decoded yet.
+    pub fn take_wanted_photos(&mut self) -> Vec<String> {
+        self.photos.take_wanted()
+    }
+
+    pub fn store_photos(
+        &mut self,
+        uris: Vec<String>,
+        decoded: Vec<Option<SharedPixelBuffer<Rgba8Pixel>>>,
+    ) {
+        let mut decoded = decoded.into_iter();
+        for uri in uris {
+            self.photos.store(uri, decoded.next().flatten());
+        }
     }
 
     /// The map's contacts, legend and notes, set when the graph changes. Avatars
@@ -701,8 +748,19 @@ mod tests {
         assert_eq!(PhotoCache::key(&red), PhotoCache::key(&blue));
 
         let mut photos = PhotoCache::default();
+        assert!(photos.get(&red).is_none());
+        assert!(photos.get(&blue).is_none());
+        assert!(photos.get(&red).is_none());
+        let wanted = photos.take_wanted();
+        assert_eq!(wanted, [red.clone(), blue.clone()]);
+        assert!(photos.take_wanted().is_empty());
+        for uri in wanted {
+            let pixels = decode_photo_pixels(&uri);
+            photos.store(uri, pixels);
+        }
         assert!(photos.get(&red).is_some());
         assert!(photos.get(&blue).is_some());
+        assert!(photos.take_wanted().is_empty());
         let held = |photos: &PhotoCache| photos.images.values().map(Vec::len).sum::<usize>();
         assert_eq!(held(&photos), 2);
         photos.sweep();

@@ -4,7 +4,7 @@
 use std::io::Cursor;
 
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
-use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
+use slint::{Rgba8Pixel, SharedPixelBuffer};
 
 #[derive(Clone, Copy)]
 pub struct Limit {
@@ -72,10 +72,6 @@ pub fn to_pixels(picture: DynamicImage) -> SharedPixelBuffer<Rgba8Pixel> {
         pixels.width(),
         pixels.height(),
     )
-}
-
-pub fn to_slint(picture: DynamicImage) -> Image {
-    Image::from_rgba8(to_pixels(picture))
 }
 
 /// Runs `work` on a thread of its own and waits for it without holding up the
