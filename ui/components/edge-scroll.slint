@@ -1,0 +1,31 @@
+// Scrolls a list while something is dragged near its top or bottom edge. It
+// fills the list, passes every pointer event through, and drives the list's
+// `content-y`. `limit` is the furthest the list can scroll, zero or below.
+// `pointer-x` and `pointer-y` are the window position of the drag.
+export component EdgeScroll inherits Rectangle {
+    in-out property <length> content-y;
+    in property <length> limit;
+    in property <bool> dragging;
+    in property <length> pointer-x;
+    in property <length> pointer-y;
+
+    private property <length> zone: 48px;
+    private property <length> top-speed: 14px;
+
+    Timer {
+        interval: 16ms;
+        running: root.dragging;
+        triggered => {
+            if root.pointer-x < root.absolute-position.x || root.pointer-x > root.absolute-position.x + root.width {
+                return;
+            }
+            let above = root.absolute-position.y + root.zone - root.pointer-y;
+            let below = root.pointer-y - (root.absolute-position.y + root.height - root.zone);
+            if above > 0px {
+                root.content-y = min(0px, root.content-y + root.top-speed * min(1, above / root.zone));
+            } else if below > 0px {
+                root.content-y = max(root.limit, root.content-y - root.top-speed * min(1, below / root.zone));
+            }
+        }
+    }
+}

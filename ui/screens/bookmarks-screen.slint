@@ -3,7 +3,7 @@ import { Theme } from "../theme.slint";
 import { BookmarksBridge } from "../globals/bookmarks.slint";
 import { BookmarkSidebar } from "../components/bookmark-sidebar.slint";
 import { BookmarkListRow, CollectionCard } from "../components/bookmark-items.slint";
-import { EdgeScroll } from "../components/bookmark-drag.slint";
+import { EdgeScroll } from "../components/edge-scroll.slint";
 import { BookmarkDetail } from "../components/bookmark-detail.slint";
 import { BulkBar } from "../components/bulk-bar.slint";
 import { ChoiceMenu } from "../components/choice-menu.slint";
@@ -117,6 +117,9 @@ component ListPane inherits Rectangle {
             }
         }
         EdgeScroll {
+            dragging: BookmarksBridge.drag-id != "";
+            pointer-x: BookmarksBridge.drag-x;
+            pointer-y: BookmarksBridge.drag-y;
             content-y <=> list.content-y;
             limit: min(0px, list.visible-height - list.content-height);
         }

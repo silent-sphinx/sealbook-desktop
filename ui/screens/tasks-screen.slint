@@ -6,6 +6,7 @@ import { TaskListRow } from "../components/task-row.slint";
 import { TaskDetail } from "../components/task-detail.slint";
 import { TaskFormPane } from "../components/task-form.slint";
 import { TaskTopZone } from "../components/task-drag.slint";
+import { EdgeScroll } from "../components/edge-scroll.slint";
 import { BulkBar } from "../components/bulk-bar.slint";
 import { ChoiceMenu } from "../components/choice-menu.slint";
 import { EmptyState } from "../components/empty-state.slint";
@@ -283,6 +284,13 @@ export component TasksScreen inherits Rectangle {
                                         keys.focus();
                                     }
                                 }
+                            }
+                            EdgeScroll {
+                                dragging: TasksBridge.drag-id != "" && !TasksBridge.drag-is-list;
+                                pointer-x: TasksBridge.drag-x;
+                                pointer-y: TasksBridge.drag-y;
+                                content-y <=> list-view.content-y;
+                                limit: min(0px, list-view.visible-height - list-view.content-height);
                             }
 
                             if root.in-trash: TrashPane {

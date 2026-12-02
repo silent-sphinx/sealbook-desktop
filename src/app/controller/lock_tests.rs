@@ -387,3 +387,53 @@ fn dragging_near_the_bottom_edge_scrolls_the_bookmark_list() {
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(picture() == stopped, "scrolling stops with the drag");
 }
+
+#[test]
+fn dragging_near_the_bottom_edge_scrolls_the_task_list() {
+    use crate::{TaskRow, TasksBridge};
+
+    const WIDTH: usize = 1200;
+    const HEIGHT: usize = 800;
+    let (screen, ui) = headless_window();
+    ui.show().unwrap();
+    screen.set_size(slint::PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
+    ui.global::<AuthBridge>().set_step(AuthStep::Main);
+    ui.global::<ShellBridge>().set_route(Route::Tasks);
+    let bridge = ui.global::<TasksBridge>();
+    let rows: Vec<TaskRow> = (0..60)
+        .map(|n| TaskRow {
+            title: format!("Task {n}").into(),
+            ..Default::default()
+        })
+        .collect();
+    bridge.set_rows(ModelRc::new(VecModel::from(rows)));
+
+    let mut pixels = vec![Rgb8Pixel::default(); WIDTH * HEIGHT];
+    let mut picture = || {
+        for _ in 0..3 {
+            slint::platform::update_timers_and_animations();
+            screen.request_redraw();
+            screen.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, WIDTH);
+            });
+        }
+        pixels
+            .chunks(WIDTH)
+            .flat_map(|line| line[..650].to_vec())
+            .collect::<Vec<_>>()
+    };
+    picture();
+
+    // A drop strip opens above the list, so the held picture is the baseline.
+    bridge.set_drag_x(700.0);
+    bridge.set_drag_y(400.0);
+    bridge.set_drag_id("task".into());
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    let top = picture();
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(picture() == top, "the middle is not an edge");
+
+    bridge.set_drag_y(HEIGHT as f32 - 4.0);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    assert!(picture() != top, "the list should have scrolled");
+}

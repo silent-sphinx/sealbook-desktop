@@ -9,7 +9,8 @@ import { IconButton } from "icon-button.slint";
 import { HDivider, VDivider } from "divider.slint";
 import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
-import { DragTouch, DropProbe, EdgeScroll } from "bookmark-drag.slint";
+import { DragTouch, DropProbe } from "bookmark-drag.slint";
+import { EdgeScroll } from "edge-scroll.slint";
 
 component CollectionRow inherits VerticalLayout {
     in property <BookmarkCollectionItem> collection;
@@ -264,6 +265,9 @@ export component BookmarkSidebar inherits Rectangle {
                 }
             }
             EdgeScroll {
+                dragging: BookmarksBridge.drag-id != "";
+                pointer-x: BookmarksBridge.drag-x;
+                pointer-y: BookmarksBridge.drag-y;
                 content-y <=> list.content-y;
                 limit: min(0px, list.visible-height - list.content-height);
             }

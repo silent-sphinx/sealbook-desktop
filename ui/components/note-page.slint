@@ -2,6 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { NotesBridge } from "../globals/notes.slint";
 import { NoteBlockView } from "note-body.slint";
+import { EdgeScroll } from "edge-scroll.slint";
 import { NoteBlockKind, NoteKey } from "../models.slint";
 import { NoteCommandMenu } from "note-command-menu.slint";
 import { TableToolbar } from "table-toolbar.slint";
@@ -185,7 +186,7 @@ export component NotePage inherits Rectangle {
             // A reading column, centred in whatever the pane has.
             property <length> column: max(200px, min(760px, self.width - 48px - self.gutter));
 
-            ScrollView {
+            page := ScrollView {
                 // A drag selects text or moves a block; it must not pan the page.
                 mouse-drag-pan-enabled: false;
                 content-width: self.visible-width;
@@ -251,6 +252,13 @@ export component NotePage inherits Rectangle {
                         }
                     }
                 }
+            }
+            EdgeScroll {
+                dragging: NotesBridge.dragging != 0;
+                pointer-x: self.absolute-position.x + self.width / 2;
+                pointer-y: NotesBridge.drag-y;
+                content-y <=> page.content-y;
+                limit: min(0px, page.visible-height - page.content-height);
             }
 
             // Out of the way while cells are dragged across, and gone once the
