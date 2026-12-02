@@ -62,6 +62,9 @@ component BlockInput inherits VerticalLayout {
             if event.text == "y" {
                 return root.send(NoteKey.redo, false, true);
             }
+            if event.text == "a" {
+                return root.send(NoteKey.select-all, false, true);
+            }
             if event.text == "b" {
                 return root.send(NoteKey.bold, false, true);
             }
@@ -109,6 +112,15 @@ component BlockInput inherits VerticalLayout {
                 return root.send(NoteKey.select-up, true, false);
             }
             if event.text == Key.DownArrow && (NotesBridge.cells-selected || root.caret-y > input.height - root.line * 1.6) {
+                return root.send(NoteKey.select-down, true, false);
+            }
+        }
+        // Past the first or last line the editor starts selecting whole blocks.
+        if !root.in-cell && event.modifiers.shift {
+            if event.text == Key.UpArrow && root.caret-y < root.line * 0.6 {
+                return root.send(NoteKey.select-up, true, false);
+            }
+            if event.text == Key.DownArrow && root.caret-y > input.height - root.line * 1.6 {
                 return root.send(NoteKey.select-down, true, false);
             }
         }
@@ -609,7 +621,8 @@ export component NoteBlockView inherits Rectangle {
         }
     }
 
-    background: NotesBridge.dragging != 0 && NotesBridge.drag-target == root.block.id && NotesBridge.dragging != root.block.id
+    background: root.block.selected ? Theme.accent-soft
+        : NotesBridge.dragging != 0 && NotesBridge.drag-target == root.block.id && NotesBridge.dragging != root.block.id
         ? Theme.accent-faint : transparent;
 
     // For the handle, over the parts of the row nothing else covers.

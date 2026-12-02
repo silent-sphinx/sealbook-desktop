@@ -147,7 +147,8 @@ fn press_for(key: NoteKey, shift: bool, command: bool) -> Option<Press> {
         NoteKey::SelectDown => Press::Extend(Side::Down),
         NoteKey::SelectLeft => Press::Extend(Side::Left),
         NoteKey::SelectRight => Press::Extend(Side::Right),
-        NoteKey::Link => return None,
+        NoteKey::SelectAll => Press::SelectAll,
+        NoteKey::Link | NoteKey::Copy | NoteKey::Cut => return None,
     })
 }
 
@@ -522,6 +523,38 @@ impl Controller {
         handled
     }
 
+    /// A key pressed with whole blocks selected, when no block has the caret.
+    fn selection_key(&mut self, key: NoteKey, shift: bool, command: bool) -> bool {
+        let Some(editor) = self.draft_mut().map(|draft| &mut draft.editor) else {
+            return false;
+        };
+        if !editor.blocks_selected() {
+            return false;
+        }
+        if matches!(key, NoteKey::Copy | NoteKey::Cut) {
+            let Some(text) = editor.selected_markdown() else {
+                return false;
+            };
+            if key == NoteKey::Cut {
+                editor.delete_selected_blocks();
+            }
+            self.with_notes(|bridge| {
+                bridge.set_copy_text(text.into());
+                bridge.set_copy_request(bridge.get_copy_request() + 1);
+            });
+            self.edited();
+            return true;
+        }
+        let Some(press) = press_for(key, shift, command) else {
+            return false;
+        };
+        let handled = editor.press(press, 0, 0);
+        if handled {
+            self.edited();
+        }
+        handled
+    }
+
     fn block_edited(&mut self, id: i32, generation: i32, text: &str, caret: usize) {
         if let Some(editor) = self.speaking(id, generation) {
             let block = editor.focus().map_or(0, |focus| focus.block);
@@ -644,7 +677,9 @@ impl Controller {
 
     fn leave_body(&mut self) {
         if let Some(draft) = self.draft_mut() {
-            if draft.editor.focus().is_some() {
+            let selected = draft.editor.blocks_selected();
+            if draft.editor.focus().is_some() || selected {
+                draft.editor.clear_block_selection();
                 draft.editor.blur();
                 self.show_open_note();
             }
@@ -929,6 +964,11 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         }};
     }
     let at = |value: i32| usize::try_from(value).unwrap_or(0);
+
+    let shared = std::rc::Rc::clone(controller);
+    bridge.on_selection_key(move |key, shift, command| {
+        shared.borrow_mut().selection_key(key, shift, command)
+    });
 
     let shared = std::rc::Rc::clone(controller);
     bridge.on_block_key(move |id, generation, key, shift, command, caret, anchor| {

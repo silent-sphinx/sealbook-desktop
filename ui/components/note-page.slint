@@ -2,7 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { NotesBridge } from "../globals/notes.slint";
 import { NoteBlockView } from "note-body.slint";
-import { NoteBlockKind } from "../models.slint";
+import { NoteBlockKind, NoteKey } from "../models.slint";
 import { NoteCommandMenu } from "note-command-menu.slint";
 import { TableToolbar } from "table-toolbar.slint";
 import { IconButton } from "icon-button.slint";
@@ -110,6 +110,73 @@ export component NotePage inherits Rectangle {
 
         body := Rectangle {
             vertical-stretch: 1;
+            // Slint's own copy puts the text on the system clipboard. Sized to nothing,
+            // and outside every layout, as a long text would otherwise give it a long width.
+            copier := TextInput {
+                x: 0px;
+                y: 0px;
+                width: 0px;
+                height: 0px;
+                visible: false;
+                read-only: true;
+            }
+            // Takes the keys while whole blocks are selected, as no block has the caret.
+            keys := FocusScope {
+                width: 0px;
+                height: 0px;
+                key-pressed(event) => {
+                    if !NotesBridge.blocks-selected {
+                        return reject;
+                    }
+                    if event.modifiers.control {
+                        if event.text == "a" {
+                            return NotesBridge.selection-key(NoteKey.select-all, false, true) ? accept : reject;
+                        }
+                        if event.text == "c" {
+                            return NotesBridge.selection-key(NoteKey.copy, false, true) ? accept : reject;
+                        }
+                        if event.text == "x" {
+                            return NotesBridge.selection-key(NoteKey.cut, false, true) ? accept : reject;
+                        }
+                        if event.text == "z" || event.text == "Z" {
+                            return NotesBridge.selection-key(NoteKey.undo, false, true) ? accept : reject;
+                        }
+                        return reject;
+                    }
+                    if event.text == Key.UpArrow {
+                        return NotesBridge.selection-key(event.modifiers.shift ? NoteKey.select-up : NoteKey.up, event.modifiers.shift, false) ? accept : reject;
+                    }
+                    if event.text == Key.DownArrow {
+                        return NotesBridge.selection-key(event.modifiers.shift ? NoteKey.select-down : NoteKey.down, event.modifiers.shift, false) ? accept : reject;
+                    }
+                    if event.text == Key.Backspace {
+                        return NotesBridge.selection-key(NoteKey.backspace, false, false) ? accept : reject;
+                    }
+                    if event.text == Key.Delete {
+                        return NotesBridge.selection-key(NoteKey.delete, false, false) ? accept : reject;
+                    }
+                    if event.text == Key.Escape {
+                        return NotesBridge.selection-key(NoteKey.escape, false, false) ? accept : reject;
+                    }
+                    if event.text == Key.Return {
+                        return NotesBridge.selection-key(NoteKey.enter, false, false) ? accept : reject;
+                    }
+                    return reject;
+                }
+            }
+            property <bool> selected: NotesBridge.blocks-selected;
+            changed selected => {
+                if self.selected {
+                    keys.focus();
+                }
+            }
+            property <int> copy-request: NotesBridge.copy-request;
+            changed copy-request => {
+                copier.text = NotesBridge.copy-text;
+                copier.select-all();
+                copier.copy();
+                copier.clear-selection();
+            }
             // The room beside the text that block handles sit in.
             property <length> gutter: NotesBridge.note-read-only ? 0px : 24px;
             // A reading column, centred in whatever the pane has.

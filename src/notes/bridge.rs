@@ -431,6 +431,7 @@ impl NotesViewModels {
                 row.id = id;
                 row.piece = piece as i32;
                 row.editable = true;
+                row.selected = editor.block_selected(source.id);
                 row.typable = source.kind.is_text();
                 if shape.kind == Kind::Code {
                     row.marker = shape.language.as_str().into();
@@ -465,6 +466,7 @@ impl NotesViewModels {
         }
         self.blocks.apply(rows);
         let bridge = ui.global::<NotesBridge>();
+        bridge.set_blocks_selected(editor.blocks_selected());
         let table = editor.table_state();
         bridge.set_table_can_delete_row(table.is_some_and(|t| t.can_delete_row));
         bridge.set_table_can_delete_column(table.is_some_and(|t| t.can_delete_column));

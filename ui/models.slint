@@ -576,12 +576,15 @@ export struct NoteBlock {
     caret: int,
     anchor: int,
     placeholder: string,
+    // Part of a selection of whole blocks.
+    selected: bool,
 }
 
 export enum NoteKey {
     enter, backspace, delete, up, down, tab, move-up, move-down,
     bold, italic, strike, code, link, undo, redo, escape,
     select-up, select-down, select-left, select-right,
+    select-all, copy, cut,
 }
 
 export struct NoteCommand {

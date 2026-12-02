@@ -261,3 +261,55 @@ fn a_typed_title_is_what_the_field_reloads_with() {
 
     assert_eq!(ui.global::<NotesBridge>().get_note_title(), "New");
 }
+
+#[test]
+fn select_all_then_copy_and_cut_work_on_whole_blocks() {
+    let (_screen, ui) = crate::app::controller::lock_tests::headless_window();
+    let mut controller = Controller::new(
+        &ui,
+        crate::app::controller::Source::Live(std::sync::Arc::default()),
+        None,
+        None,
+        crate::contacts::model::ViewState::default(),
+        false,
+    );
+    controller.note_state.draft = Some(Draft::new(&note("T", "one\n\ntwo\n\nthree", "r1")));
+    let bridge = ui.global::<NotesBridge>();
+    let editor = &mut controller.note_state.draft.as_mut().unwrap().editor;
+    let two = editor.blocks()[1].id;
+    editor.focus_block(two, None);
+    let generation = editor.generation() as i32;
+
+    // The block's own text is all selected, so the next select-all is the note's.
+    assert!(controller.block_key(
+        two as i32,
+        generation,
+        NoteKey::SelectAll,
+        (false, true),
+        (3, 0)
+    ));
+    let editor = &controller.note_state.draft.as_ref().unwrap().editor;
+    assert!(editor.blocks_selected());
+
+    assert!(controller.selection_key(NoteKey::Copy, false, true));
+    assert_eq!(bridge.get_copy_text(), "one\n\ntwo\n\nthree");
+    assert_eq!(bridge.get_copy_request(), 1);
+    assert!(controller
+        .note_state
+        .draft
+        .as_ref()
+        .unwrap()
+        .editor
+        .blocks_selected());
+
+    assert!(controller.selection_key(NoteKey::Cut, false, true));
+    assert_eq!(bridge.get_copy_request(), 2);
+    let editor = &controller.note_state.draft.as_ref().unwrap().editor;
+    assert!(!editor.blocks_selected());
+    assert_eq!(editor.markdown().trim(), "");
+
+    assert!(
+        !controller.selection_key(NoteKey::Copy, false, true),
+        "nothing selected, nothing to copy"
+    );
+}

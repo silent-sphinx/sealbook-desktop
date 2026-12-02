@@ -671,3 +671,104 @@ fn the_toolbar_is_told_only_what_the_selected_cells_share() {
     let state = editor.table_state().unwrap();
     assert_eq!((state.fill, state.height), (None, None));
 }
+
+#[test]
+fn a_second_select_all_takes_every_block() {
+    let mut editor = editing("# Title\n\nfirst |line\n\nsecond");
+    // Only part of the block's text is selected: the input's own select-all.
+    assert!(!editor.press(Press::SelectAll, 6, 6));
+    assert!(!editor.blocks_selected());
+
+    let length = editor.blocks[1].text.len();
+    assert!(editor.press(Press::SelectAll, length, 0));
+    assert!(editor.blocks_selected());
+    assert!(editor.focus.is_none(), "nothing is being typed in");
+    assert!(editor
+        .blocks
+        .iter()
+        .all(|block| editor.block_selected(block.id)));
+    assert_eq!(
+        editor.selected_markdown().unwrap().trim_end(),
+        editor.markdown().trim_end()
+    );
+}
+
+#[test]
+fn shift_up_and_down_at_a_block_edge_grow_a_selection_of_blocks() {
+    let mut editor = editing("one\n\n|two\n\nthree\n\nfour");
+    // Mid-text, the input moves its own selection.
+    let two = editor.focus.unwrap().block;
+    assert!(!editor.press(Press::Extend(Side::Up), 1, 1));
+
+    assert!(editor.press(Press::Extend(Side::Up), 0, 0));
+    assert_eq!(editor.selected_markdown().unwrap().trim(), "one\n\ntwo");
+    assert!(editor.block_selected(two));
+
+    // One end stays where it began, the other follows.
+    assert!(editor.press(Press::Extend(Side::Down), 0, 0));
+    assert_eq!(editor.selected_markdown().unwrap().trim(), "two");
+    assert!(editor.press(Press::Extend(Side::Down), 0, 0));
+    assert!(editor.press(Press::Extend(Side::Down), 0, 0));
+    assert_eq!(
+        editor.selected_markdown().unwrap().trim(),
+        "two\n\nthree\n\nfour"
+    );
+}
+
+#[test]
+fn deleting_selected_blocks_leaves_the_caret_and_can_be_undone() {
+    let mut editor = editing("one\n\n|two\n\nthree\n\nfour");
+    assert!(editor.press(Press::Extend(Side::Down), 3, 3));
+    assert!(editor.press(Press::Extend(Side::Down), 0, 0));
+    assert_eq!(
+        editor.selected_markdown().unwrap().trim(),
+        "two\n\nthree\n\nfour"
+    );
+
+    assert!(editor.press(Press::Backspace, 0, 0));
+    assert_eq!(editor.markdown().trim(), "one");
+    assert!(!editor.blocks_selected());
+    assert_eq!(editor.focus.unwrap().block, editor.blocks[0].id);
+
+    assert!(editor.press(Press::Undo, 0, 0));
+    assert_eq!(editor.markdown().trim(), "one\n\ntwo\n\nthree\n\nfour");
+}
+
+#[test]
+fn deleting_every_block_leaves_one_empty_paragraph_to_type_in() {
+    let mut editor = editing("one\n\ntwo|");
+    let length = editor.blocks[1].text.len();
+    assert!(editor.press(Press::SelectAll, length, 0));
+    assert!(editor.press(Press::Delete, 0, 0));
+    assert_eq!(editor.blocks.len(), 1);
+    assert!(editor.blocks[0].is_empty());
+    assert!(editor.focus.is_some());
+}
+
+#[test]
+fn escape_and_the_arrows_hand_the_caret_back() {
+    let mut editor = editing("one\n\n|two\n\nthree");
+    assert!(editor.press(Press::Extend(Side::Up), 0, 0));
+    assert!(editor.press(Press::Escape, 0, 0));
+    assert!(!editor.blocks_selected());
+    assert_eq!(editor.markdown().trim(), "one\n\ntwo\n\nthree");
+    assert!(editor.focus.is_some());
+
+    let mut editor = editing("one\n\n|two\n\nthree");
+    assert!(editor.press(Press::Extend(Side::Down), 3, 3));
+    assert!(editor.press(Press::Up, 0, 0));
+    let focus = editor.focus.unwrap();
+    assert_eq!(
+        editor.blocks[editor.index(focus.block).unwrap()].text,
+        "two"
+    );
+}
+
+#[test]
+fn focusing_a_block_drops_the_selection() {
+    let mut editor = editing("one\n\n|two");
+    assert!(editor.press(Press::Extend(Side::Up), 0, 0));
+    let id = editor.blocks[0].id;
+    editor.focus_block(id, None);
+    assert!(!editor.blocks_selected());
+}

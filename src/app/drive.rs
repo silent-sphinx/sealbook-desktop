@@ -2543,9 +2543,51 @@ fn notes_edit_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         45 => {
             let _ = save(ui, dir, "t6-drawn");
             stored("table final");
-            ui.global::<ShellBridge>().invoke_lock();
+            bridge.invoke_close_note();
+            bridge.invoke_new_note();
+        }
+        46 => {
+            bridge.invoke_title_edited(bridge.get_open_id(), "Blocks".into());
+            bridge.invoke_title_accepted();
         }
         47 => {
+            type_keys(ui, "alpha\nbeta\ngamma");
+            // The first select-all is the input's own; the second takes every block.
+            press_key(ui, &[Key::Control], "a");
+            println!(
+                "drive: after one select-all: blocks selected {}",
+                bridge.get_blocks_selected()
+            );
+            press_key(ui, &[Key::Control], "a");
+            println!(
+                "drive: after two: blocks selected {}, rows lit {}",
+                bridge.get_blocks_selected(),
+                bridge
+                    .get_note_blocks()
+                    .iter()
+                    .filter(|block| block.selected)
+                    .count()
+            );
+        }
+        48 => {
+            let _ = save(ui, dir, "b1-blocks-selected");
+            press_key(ui, &[Key::Control], "c");
+            println!(
+                "drive: copy request {} text {:?}",
+                bridge.get_copy_request(),
+                bridge.get_copy_text()
+            );
+            press_key(ui, &[], Key::Backspace);
+            stored("after delete");
+            println!("drive: blocks selected {}", bridge.get_blocks_selected());
+        }
+        49 => {
+            press_key(ui, &[Key::Control], "z");
+            stored("after undo");
+            let _ = save(ui, dir, "b2-undone");
+            ui.global::<ShellBridge>().invoke_lock();
+        }
+        51 => {
             println!(
                 "drive: locked: open {:?} blocks {} commands {}",
                 bridge.get_open_id(),

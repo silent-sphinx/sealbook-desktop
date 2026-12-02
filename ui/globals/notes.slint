@@ -40,6 +40,11 @@ export global NotesBridge {
     in property <string> note-meta;
     in property <bool> note-read-only;
     in property <[NoteBlock]> note-blocks;
+    // Whole blocks are selected, which the body's key handler then takes the keys for.
+    in property <bool> blocks-selected;
+    // Text for the system clipboard, and a count that goes up each time it is to be copied.
+    in property <string> copy-text;
+    in property <int> copy-request;
 
     // The slash menu, open while this has rows.
     in property <[NoteCommand]> commands;
@@ -99,6 +104,8 @@ export global NotesBridge {
 
     // Typing. `generation` says which input is speaking, so one already replaced is ignored.
     callback block-key(int, int, NoteKey, bool, bool, int, int) -> bool;
+    // A key pressed while whole blocks are selected, so no block has the caret.
+    callback selection-key(NoteKey, bool, bool) -> bool;
     callback block-edited(int, int, string, int);
     callback caret-moved(int, int, int, int);
     // A block clicked, with where in the window, so the caret can follow.

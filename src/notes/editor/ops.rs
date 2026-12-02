@@ -10,6 +10,8 @@ use super::marks::{self, boundary, Mark};
 use super::rules::{self, Command, Entry, Shape};
 use super::table::{Area, Grid, Spot};
 
+mod selection;
+
 /// The block being typed in. Offsets are UTF-8 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Focus {
@@ -61,6 +63,8 @@ pub enum Press {
     Escape,
     /// Grows or shrinks a selection of cells.
     Extend(Side),
+    /// Select all, which takes in every block once the block's own text is all selected.
+    SelectAll,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +140,8 @@ pub struct NoteEditor {
     generation: u32,
     history: History<Snapshot>,
     slash: Option<Slash>,
+    /// The first and last block of a selection of whole blocks, by id.
+    span: Option<(u64, u64)>,
 }
 
 fn shared_quotes(a: &[u64], b: &[u64]) -> Vec<u64> {
@@ -162,6 +168,7 @@ impl NoteEditor {
         self.focus = None;
         self.reach = None;
         self.slash = None;
+        self.span = None;
         self.history = History::default();
         self.generation += 1;
     }
@@ -207,10 +214,12 @@ impl NoteEditor {
         self.focus = snapshot.focus;
         self.reach = None;
         self.slash = None;
+        self.span = None;
         self.generation += 1;
     }
 
     fn place(&mut self, id: u64, caret: usize) {
+        self.span = None;
         self.focus = Some(Focus::at(id, caret));
         self.reach = None;
         self.generation += 1;
@@ -758,6 +767,9 @@ impl NoteEditor {
             Press::Redo => return self.redo(),
             _ => {}
         }
+        if self.span.is_some() {
+            return self.press_blocks(press);
+        }
         let Some(index) = self.focused_index() else {
             return false;
         };
@@ -785,9 +797,24 @@ impl NoteEditor {
                 self.blur();
                 true
             }
-            Press::Extend(_) | Press::Backspace | Press::Delete | Press::Undo | Press::Redo => {
-                false
+            Press::Extend(Side::Up) if caret == 0 && index > 0 => {
+                self.extend_blocks(false);
+                true
             }
+            Press::Extend(Side::Down) if caret == length && index + 1 < self.blocks.len() => {
+                self.extend_blocks(true);
+                true
+            }
+            Press::SelectAll if caret.min(anchor) == 0 && caret.max(anchor) == length => {
+                self.select_all_blocks();
+                true
+            }
+            Press::Extend(_)
+            | Press::SelectAll
+            | Press::Backspace
+            | Press::Delete
+            | Press::Undo
+            | Press::Redo => false,
         }
     }
 
@@ -876,7 +903,7 @@ impl NoteEditor {
                 self.blur();
                 true
             }
-            Press::Undo | Press::Redo => false,
+            Press::SelectAll | Press::Undo | Press::Redo => false,
         }
     }
 
