@@ -1,6 +1,7 @@
 //! Undo and redo, as copies of the whole note. A run of typing in one block
 //! counts as one step until it pauses.
 
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 const TYPING_PAUSE: Duration = Duration::from_secs(1);
@@ -8,7 +9,7 @@ const LIMIT: usize = 200;
 
 #[derive(Debug)]
 pub struct History<T> {
-    undo: Vec<T>,
+    undo: VecDeque<T>,
     redo: Vec<T>,
     /// The block being typed in, and when it last was.
     typing: Option<(u64, Instant)>,
@@ -17,7 +18,7 @@ pub struct History<T> {
 impl<T> Default for History<T> {
     fn default() -> Self {
         Self {
-            undo: Vec::new(),
+            undo: VecDeque::new(),
             redo: Vec::new(),
             typing: None,
         }
@@ -47,9 +48,9 @@ impl<T> History<T> {
 
     fn push(&mut self, before: T) {
         if self.undo.len() == LIMIT {
-            self.undo.remove(0);
+            self.undo.pop_front();
         }
-        self.undo.push(before);
+        self.undo.push_back(before);
         self.redo.clear();
     }
 
@@ -59,7 +60,7 @@ impl<T> History<T> {
     }
 
     pub fn undo(&mut self, current: T) -> Option<T> {
-        let previous = self.undo.pop()?;
+        let previous = self.undo.pop_back()?;
         self.typing = None;
         self.redo.push(current);
         Some(previous)
@@ -68,7 +69,7 @@ impl<T> History<T> {
     pub fn redo(&mut self, current: T) -> Option<T> {
         let next = self.redo.pop()?;
         self.typing = None;
-        self.undo.push(current);
+        self.undo.push_back(current);
         Some(next)
     }
 }

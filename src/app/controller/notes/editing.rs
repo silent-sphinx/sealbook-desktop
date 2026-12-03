@@ -329,6 +329,31 @@ impl Controller {
 
     /// Draws the open note: the editor, or the stored text if it is read-only.
     pub(super) fn show_open_note(&mut self) {
+        self.draw_open_note();
+        self.show_note_meta();
+    }
+
+    /// The word count and date. Counting means writing out the whole note, so a
+    /// keystroke leaves this to the autosave.
+    fn show_note_meta(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let Some(note) = self
+            .note_state
+            .open
+            .as_deref()
+            .and_then(|id| self.source.note(id))
+        else {
+            return;
+        };
+        let body = match &self.note_state.draft {
+            Some(draft) => draft.editor.markdown(),
+            None => note.body.clone(),
+        };
+        ui.global::<NotesBridge>()
+            .set_note_meta(word_meta(&body, note.updated_at.as_deref()).into());
+    }
+
+    fn draw_open_note(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let Some(note) = self
             .note_state
@@ -341,9 +366,10 @@ impl Controller {
         };
         let dark = ui.global::<Theme>().get_dark();
         let draft = self.note_state.draft.as_ref();
-        let body = draft.map_or_else(|| note.body.clone(), |draft| draft.editor.markdown());
-
-        let shown = attachment_ids_in(&body);
+        let shown = match draft {
+            Some(draft) => self.notes.prepare_editor(&draft.editor, dark),
+            None => attachment_ids_in(&note.body),
+        };
         let wanted: Vec<(CoreNoteAttachment, Option<u32>)> = note
             .attachments
             .iter()
@@ -367,8 +393,6 @@ impl Controller {
             self.fetch_photo(entry);
         }
 
-        let bridge = ui.global::<NotesBridge>();
-        bridge.set_note_meta(word_meta(&body, note.updated_at.as_deref()).into());
         match &self.note_state.draft {
             Some(draft) => {
                 self.notes
@@ -384,10 +408,9 @@ impl Controller {
     /// After anything that may have changed the note: redraws it and arranges
     /// for the change to be written.
     fn edited(&mut self) {
-        self.show_open_note();
-        if self.draft_mut().is_some_and(|draft| draft.dirty()) {
-            self.touch_note();
-        }
+        self.draw_open_note();
+        // Whether anything changed is found out when the write comes due.
+        self.touch_note();
     }
 
     fn touch_note(&mut self) {
@@ -414,7 +437,10 @@ impl Controller {
             return;
         };
         match draft.autosave.due_in(Instant::now()) {
-            Some(wait) if wait.is_zero() => self.save_open_note(),
+            Some(wait) if wait.is_zero() => {
+                self.show_note_meta();
+                self.save_open_note();
+            }
             Some(wait) => self.arm_autosave(wait),
             None => {}
         }

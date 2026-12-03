@@ -652,9 +652,12 @@ impl NoteEditor {
         let old = block.field(cell).to_string();
         let caret = boundary(text, caret);
         let (from, inserted) = inserted_text(&old, text, caret);
-        let mut before = self.snapshot();
-        before.blocks[index].set_field(cell, old.clone());
-        self.history.record_typing(id, now, || before);
+        // Copying the note is only worth it when this starts a new step.
+        let (blocks, focus) = (&self.blocks, self.focus);
+        self.history.record_typing(id, now, || Snapshot {
+            blocks: blocks.clone(),
+            focus,
+        });
         self.blocks[index].set_field(cell, text.to_string());
         self.focus = Some(Focus {
             cell,

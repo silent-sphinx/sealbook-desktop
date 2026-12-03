@@ -395,3 +395,148 @@ fn dragging_the_pointer_across_blocks_selects_them() {
     }
     assert!(found.is_some(), "a drag across blocks should select them");
 }
+
+#[test]
+fn typing_redraws_the_blocks_that_changed_and_no_others() {
+    let (_screen, ui) = crate::app::controller::lock_tests::headless_window();
+    let mut controller = Controller::new(
+        &ui,
+        crate::app::controller::Source::Demo(Box::new(crate::demo::data())),
+        None,
+        None,
+        crate::contacts::model::ViewState::default(),
+        false,
+    );
+    let id = crate::demo::data().notes[0].id.clone();
+    controller.open_note(id.clone());
+    controller.note_state.draft = Some(Draft::new(&CoreNote {
+        id,
+        ..note("T", "1. one\n2. two\n\nlast", "r1")
+    }));
+    controller.show_open_note();
+    let rows = || {
+        use slint::Model;
+        let rows = ui.global::<NotesBridge>().get_note_blocks();
+        rows.iter()
+            .map(|row| (row.marker.to_string(), row.text.clone()))
+            .collect::<Vec<_>>()
+    };
+    let before = rows();
+
+    // A new first item renumbers the ones below it, which did not change.
+    let editor = &mut controller.note_state.draft.as_mut().unwrap().editor;
+    let first = editor.blocks()[0].id;
+    editor.focus_block(first, Some(0));
+    editor.press(
+        Press::Enter {
+            shift: false,
+            command: false,
+        },
+        0,
+        0,
+    );
+    controller.edited();
+
+    let after = rows();
+    let markers: Vec<&str> = after.iter().map(|row| row.0.as_str()).collect();
+    assert_eq!(markers, ["1.", "2.", "3.", ""]);
+    assert!(after[2].1 == before[1].1, "the text moves with its block");
+    assert!(after[3] == before[2]);
+}
+
+/// A measurement, not a check. Run with:
+/// `cargo test long_note_timing -- --ignored --nocapture`
+#[test]
+#[ignore = "timing only"]
+fn long_note_timing() {
+    use std::time::Instant;
+
+    use crate::{AuthStep, Route, ShellBridge};
+
+    let (screen, ui) = crate::app::controller::lock_tests::headless_window();
+    ui.show().unwrap();
+    screen.set_size(slint::PhysicalSize::new(1200, 800));
+    ui.global::<crate::AuthBridge>().set_step(AuthStep::Main);
+    ui.global::<ShellBridge>().set_route(Route::Notes);
+
+    let section = "## Heading\n\nA paragraph with **bold**, *italic* and a \
+                   [link](https://example.com).\n\n1. first\n2. second\n\n- loose\n\n";
+    let body = format!(
+        "{}```rust\nfn main() {{}}\n```\n\n| a | b |\n| --- | --- |\n| 1 | 2 |",
+        section.repeat(400)
+    );
+    let mut data = crate::demo::data();
+    let long = CoreNote {
+        body,
+        attachments: Vec::new(),
+        ..data.notes[0].clone()
+    };
+    let id = long.id.clone();
+    data.notes[0] = long.clone();
+    let mut controller = Controller::new(
+        &ui,
+        crate::app::controller::Source::Demo(Box::new(data)),
+        None,
+        None,
+        crate::contacts::model::ViewState::default(),
+        false,
+    );
+    controller.open_note(id);
+    controller.note_state.draft = Some(Draft::new(&long));
+
+    let editor = &mut controller.note_state.draft.as_mut().unwrap().editor;
+    let blocks = editor.blocks().len();
+    let target = editor.blocks()[1].id;
+    editor.focus_block(target, None);
+    controller.show_open_note();
+
+    let mut pixels = vec![slint::Rgb8Pixel::default(); 1200 * 800];
+    let mut draw = || {
+        slint::platform::update_timers_and_animations();
+        screen.request_redraw();
+        screen.draw_if_needed(|renderer| {
+            renderer.render(&mut pixels, 1200);
+        });
+    };
+    draw();
+
+    const ROUNDS: u32 = 20;
+    let mut text = controller
+        .note_state
+        .draft
+        .as_ref()
+        .unwrap()
+        .editor
+        .blocks()[1]
+        .text
+        .clone();
+    let (mut key, mut paint) = (Duration::ZERO, Duration::ZERO);
+    for _ in 0..ROUNDS {
+        text.push('x');
+        let generation = controller
+            .note_state
+            .draft
+            .as_ref()
+            .unwrap()
+            .editor
+            .generation();
+        let start = Instant::now();
+        controller.block_edited(target as i32, generation as i32, &text, text.len());
+        key += start.elapsed();
+        let start = Instant::now();
+        draw();
+        paint += start.elapsed();
+    }
+    let start = Instant::now();
+    for _ in 0..ROUNDS {
+        controller.refresh_notes();
+    }
+    let echo = start.elapsed();
+
+    println!(
+        "{blocks} blocks: keystroke {:?}, redraw {:?}, refresh {:?}",
+        key / ROUNDS,
+        paint / ROUNDS,
+        echo / ROUNDS
+    );
+}
