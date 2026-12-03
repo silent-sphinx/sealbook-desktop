@@ -1,11 +1,12 @@
 //! What is left on screen once the vault locks. The next unlock may be of
 //! another account, so nothing may carry over.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use sealbook_vault::VaultEvent;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-use slint::platform::{Platform, WindowAdapter};
+use slint::platform::{Clipboard, Platform, WindowAdapter};
 use slint::Rgb8Pixel;
 use slint::{ComponentHandle, ModelRc};
 
@@ -20,6 +21,17 @@ impl Platform for Headless {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
         Ok(self.0.clone())
     }
+
+    fn clipboard_text(&self, clipboard: Clipboard) -> Option<String> {
+        CLIPBOARD
+            .with_borrow(Clone::clone)
+            .filter(|_| clipboard == Clipboard::DefaultClipboard)
+    }
+}
+
+thread_local! {
+    /// What a test's paste finds.
+    pub(super) static CLIPBOARD: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 pub(super) fn headless_window() -> (Rc<MinimalSoftwareWindow>, AppWindow) {

@@ -150,6 +150,8 @@ export global NotesBridge {
     callback selection-key(NoteKey, bool, bool) -> bool;
     callback selection-typed(string) -> bool;
     callback block-edited(int, int, string, int);
+    // Set around a paste whose text is to be kept as it reads.
+    callback plain-paste(bool);
     callback caret-moved(int, int, int, int);
     // A block clicked, with where in the window, so the caret can follow.
     callback focus-block(int, length, length);

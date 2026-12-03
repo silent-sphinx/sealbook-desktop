@@ -29,9 +29,11 @@ fn type_into(draft: &mut Draft, text: &str) {
 fn written(draft: &mut Draft) {
     let title = draft.title.trim().to_string();
     let body = draft.editor.markdown();
-    draft.sent.push((title.clone(), body.clone()));
-    draft.saved_title = title;
-    draft.saved_body = body;
+    draft.begin_write(&title, &body);
+}
+
+fn refuse(draft: &mut Draft) {
+    draft.write_refused(Vec::new(), HashMap::new());
 }
 
 #[test]
@@ -89,6 +91,65 @@ fn unwritten_text_is_kept_with_what_it_started_from() {
         (draft.held_body.as_str(), draft.held_raw.as_str()),
         ("a", "r1")
     );
+}
+
+#[test]
+fn a_change_from_elsewhere_keeps_text_whose_write_failed() {
+    let mut draft = Draft::new(&note("T", "a", "r1"));
+    type_into(&mut draft, "mine");
+    draft.title = "Mine".into();
+    written(&mut draft);
+    refuse(&mut draft);
+    assert!(!draft.follow(&note("Theirs", "theirs", "r2")));
+    assert_eq!(draft.editor.markdown(), "mine");
+    assert_eq!(draft.title, "Mine");
+    assert_eq!(
+        (draft.held_body.as_str(), draft.held_raw.as_str()),
+        ("a", "r1")
+    );
+    assert!(draft.dirty());
+}
+
+#[test]
+fn a_rename_elsewhere_is_followed_after_a_failed_write_of_the_text() {
+    let mut draft = Draft::new(&note("T", "a", "r1"));
+    type_into(&mut draft, "mine");
+    written(&mut draft);
+    refuse(&mut draft);
+    assert!(draft.follow(&note("Theirs", "a", "r2")));
+    assert_eq!(draft.title, "Theirs");
+    assert_eq!(draft.editor.markdown(), "mine");
+}
+
+#[test]
+fn a_change_seen_while_a_write_is_queued_does_not_replace_it() {
+    let mut draft = Draft::new(&note("T", "a", "r1"));
+    type_into(&mut draft, "mine");
+    written(&mut draft);
+    // Reported before the vault applied the write.
+    assert!(!draft.follow(&note("Theirs", "theirs", "r2")));
+    assert_eq!(draft.editor.markdown(), "mine");
+    assert_eq!(draft.held_body, "a");
+    draft.follow(&note("T", "mine", "r3"));
+    draft.write_saved();
+    assert!(!draft.unsettled());
+    // The two merged: with nothing queued it is taken in.
+    draft.follow(&note("T", "mine and theirs", "r4"));
+    assert_eq!(draft.editor.markdown(), "mine and theirs");
+}
+
+#[test]
+fn a_refused_write_is_reported_once_until_one_succeeds() {
+    let mut draft = Draft::new(&note("T", "a", "r1"));
+    type_into(&mut draft, "mine");
+    written(&mut draft);
+    assert!(!draft.write_refused(Vec::new(), HashMap::new()));
+    assert!(draft.unsettled() && draft.dirty());
+    written(&mut draft);
+    assert!(draft.write_refused(Vec::new(), HashMap::new()));
+    written(&mut draft);
+    draft.write_saved();
+    assert!(!draft.unsettled() && !draft.dirty());
 }
 
 #[test]
@@ -1016,4 +1077,38 @@ fn long_note_timing() {
         paint / ROUNDS,
         echo / ROUNDS
     );
+}
+
+#[test]
+fn shift_command_v_pastes_the_clipboard_as_text() {
+    use slint::platform::{Key, WindowEvent};
+
+    let page = Page::open("start");
+    page.type_in(0);
+    crate::app::controller::lock_tests::CLIPBOARD.set(Some("**x** ".into()));
+    for (modified, key) in [(true, "V"), (false, "!")] {
+        let send = |text: slint::SharedString, down: bool| {
+            let event = if down {
+                WindowEvent::KeyPressed { text }
+            } else {
+                WindowEvent::KeyReleased { text }
+            };
+            page.screen.dispatch_event(event);
+        };
+        if modified {
+            send(Key::Control.into(), true);
+            send(Key::Shift.into(), true);
+        }
+        send(key.into(), true);
+        send(key.into(), false);
+        if modified {
+            send(Key::Shift.into(), false);
+            send(Key::Control.into(), false);
+        }
+        page.draw();
+    }
+    let controller = page.controller.borrow();
+    let draft = controller.note_state.draft.as_ref().unwrap();
+    // The markers are escaped, and what is typed afterwards follows them.
+    assert_eq!(draft.editor.markdown(), "\\*\\*x\\*\\* !start");
 }

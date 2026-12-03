@@ -1,6 +1,12 @@
 //! The Notes screen's half of the controller: what it shows and the writes its
 //! actions make.
 
+mod confirm;
+mod export;
+mod links;
+mod list;
+mod notebooks;
+mod writes;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -18,6 +24,7 @@ mod editing;
 use editing::Draft;
 #[cfg(debug_assertions)]
 pub use editing::{drive_attach_photo, drive_note_markdown};
+use writes::{move_writes, note_write, trash_writes};
 
 use super::{report, toast, with_controller, Controller, Shared, Source};
 use crate::app::menu::sectioned;
@@ -69,7 +76,10 @@ pub struct NoteState {
     shown: Option<String>,
     /// The open note's editor. None while there is none, or it can only be read.
     draft: Option<Draft>,
+    /// Drafts of notes no longer open whose last write may not have landed.
+    parked: Vec<Draft>,
     timer: slint::Timer,
+    retry: slint::Timer,
     find: Option<editing::Find>,
     /// Set by any link clicked, for the editor to tell a link from other text.
     link_followed: bool,
@@ -80,6 +90,22 @@ pub struct NoteState {
     photos: HashMap<String, Photo>,
     /// Photos whose full picture has been asked for.
     requested: HashSet<String>,
+}
+
+impl NoteState {
+    fn draft_for(&mut self, id: &str) -> Option<&mut Draft> {
+        self.draft
+            .iter_mut()
+            .chain(&mut self.parked)
+            .find(|draft| draft.id == id)
+    }
+
+    fn unpark(&mut self, note: &CoreNote) -> Option<Draft> {
+        let at = self.parked.iter().position(|draft| draft.id == note.id)?;
+        let mut draft = self.parked.remove(at);
+        draft.follow(note);
+        Some(draft)
+    }
 }
 
 /// The vault's notes, wherever the data on screen comes from.
@@ -131,54 +157,6 @@ impl Source {
             Source::Live(vault) => vault.notebooks().find(|book| book.id == id),
         }
     }
-}
-
-/// A note's write, refused if it would not fit a vault object.
-fn note_write(
-    ctx: &EditContext<'_>,
-    id: &str,
-    draft: &CoreNoteDraft,
-) -> Result<PendingWrite, CoreError> {
-    let write = ctx.editor.note(id, draft)?;
-    if !model::payload_fits(&write.payload) {
-        return Err(CoreError::malformed(
-            "This note is too large to store (the limit is 8 MB).",
-        ));
-    }
-    Ok(write)
-}
-
-/// The writes that move `picked`, and everything inside them, to `target`.
-fn move_writes(
-    ctx: &EditContext<'_>,
-    picked: &[String],
-    target: &str,
-) -> Result<Vec<PendingWrite>, CoreError> {
-    let hidden = trash::hidden(ctx.model);
-    let notes: Vec<&CoreNote> = ctx
-        .model
-        .notes()
-        .filter(|note| !hidden.contains(&note.id))
-        .collect();
-    let moving: HashSet<String> = model::with_subtrees(&notes, picked).into_iter().collect();
-    notes
-        .iter()
-        // A note from a newer build is left where it is rather than rewritten.
-        .filter(|note| moving.contains(&note.id) && note.readable && note.notebook_id != target)
-        .map(|note| {
-            let mut draft = model::draft_of(note);
-            draft.notebook_id = target.to_string();
-            note_write(ctx, &note.id, &draft)
-        })
-        .collect()
-}
-
-fn trash_writes(ctx: &EditContext<'_>, ids: &[String]) -> Result<Vec<PendingWrite>, CoreError> {
-    let mut writes = Vec::new();
-    for id in ids {
-        writes.extend(trash::trash(&ctx.editor, ctx.model, id, ctx.now)?);
-    }
-    Ok(writes)
 }
 
 fn counted(count: usize) -> String {
@@ -326,8 +304,7 @@ impl Controller {
         let Some(note) = open else {
             bridge.set_open_id("".into());
             // The note may have gone to the trash elsewhere with text unwritten.
-            self.save_open_note();
-            self.note_state.draft = None;
+            self.close_draft();
             self.note_state.shown = None;
             self.notes.clear_body();
             self.end_find();
@@ -339,8 +316,7 @@ impl Controller {
             .as_ref()
             .is_some_and(|draft| draft.id != note.id || !note.readable)
         {
-            self.save_open_note();
-            self.note_state.draft = None;
+            self.close_draft();
         }
         let mut reload = self.note_state.shown.as_ref() != Some(&note.id);
         if reload {
@@ -348,7 +324,10 @@ impl Controller {
         }
         match &mut self.note_state.draft {
             Some(draft) => reload |= draft.follow(&note),
-            None if note.readable => self.note_state.draft = Some(Draft::new(&note)),
+            None if note.readable => {
+                let kept = self.note_state.unpark(&note);
+                self.note_state.draft = Some(kept.unwrap_or_else(|| Draft::new(&note)));
+            }
             // Read-only, so the field only ever shows what is stored.
             None => reload = true,
         }
@@ -423,751 +402,6 @@ impl Controller {
                 }
             });
         });
-    }
-
-    fn rename_note(&mut self, id: String, typed: String) {
-        let Some(note) = self.source.note(&id) else {
-            return;
-        };
-        let typed = typed.trim().to_string();
-        let unchanged =
-            typed == note.title || (typed.is_empty() && note.title == UNTITLED_NOTE_TITLE);
-        if unchanged || !note.readable {
-            return;
-        }
-        self.write(
-            "rename note",
-            move |ctx| {
-                let Some(note) = ctx.model.notes().find(|note| note.id == id) else {
-                    return Ok(Vec::new());
-                };
-                let mut draft = model::draft_of(note);
-                draft.title = typed;
-                Ok(vec![note_write(ctx, &id, &draft)?])
-            },
-            report(&self.ui, "rename the note"),
-        );
-    }
-
-    fn select_notes_view(&mut self, key: &str) {
-        self.save_open_note();
-        let state = &mut self.note_state;
-        state.view = NotesView::from_key(key);
-        state.query.clear();
-        state.picked.clear();
-        state.open = None;
-        state.opening = None;
-        self.refresh_notes();
-    }
-
-    fn set_note_search(&mut self, query: String) {
-        self.note_state.query = query;
-        self.refresh_notes();
-    }
-
-    fn toggle_note_outline(&mut self) {
-        self.prefs.note_outline = !self.prefs.note_outline;
-        self.save_prefs();
-        let open = self.prefs.note_outline;
-        self.with_notes(|bridge| bridge.set_outline_open(open));
-        self.show_open_note();
-    }
-
-    fn pick_note_sort(&mut self, index: usize) {
-        if let Some((sort, _)) = SORTS.get(index) {
-            self.prefs.note_sort = *sort;
-            self.save_prefs();
-            self.refresh_notes();
-        }
-    }
-
-    fn set_note_table_view(&mut self, table: bool) {
-        self.prefs.note_table = table;
-        self.save_prefs();
-        self.refresh_notes();
-    }
-
-    /// Opens a note from search, over the unfiltered overview.
-    pub(super) fn focus_note(&mut self, id: String) {
-        if self.source.note(&id).is_none() {
-            return;
-        }
-        self.note_state.view = NotesView::Overview;
-        self.note_state.query.clear();
-        self.note_state.opening = None;
-        // The page is rebuilt on arrival, and the title it would load predates any typing.
-        self.note_state.shown = None;
-        self.open_note(id);
-    }
-
-    pub(super) fn open_note(&mut self, id: String) {
-        self.save_open_note();
-        self.note_state.picked.clear();
-        self.note_state.open = Some(id);
-        self.refresh_notes();
-    }
-
-    fn close_note(&mut self) {
-        self.save_open_note();
-        self.note_state.open = None;
-        self.refresh_notes();
-    }
-
-    fn new_note(&mut self) {
-        self.save_open_note();
-        let notebook_id = match &self.note_state.view {
-            NotesView::Notebook(id) => id.clone(),
-            _ => default_notebook_id(),
-        };
-        let id = new_id();
-        self.note_state.opening = Some(id.clone());
-        self.write(
-            "add note",
-            move |ctx| {
-                let draft = CoreNoteDraft {
-                    notebook_id,
-                    ..Default::default()
-                };
-                Ok(vec![note_write(ctx, &id, &draft)?])
-            },
-            report(&self.ui, "add the note"),
-        );
-    }
-
-    fn press_note(&mut self, id: String, command: bool, shift: bool) {
-        if shift || command || !self.note_state.picked.is_empty() {
-            self.pick_note(id, shift);
-        } else {
-            self.open_note(id);
-        }
-    }
-
-    fn pick_note(&mut self, id: String, shift: bool) {
-        let state = &mut self.note_state;
-        let at = |wanted: &str| state.listed.iter().position(|each| each == wanted);
-        let range = state
-            .anchor
-            .as_deref()
-            .filter(|_| shift)
-            .and_then(|anchor| Some((at(anchor)?, at(&id)?)));
-        match range {
-            Some((from, to)) => {
-                let span = from.min(to)..=from.max(to);
-                state.picked.extend(state.listed[span].iter().cloned());
-            }
-            None => {
-                if !state.picked.remove(&id) {
-                    state.picked.insert(id.clone());
-                }
-                state.anchor = Some(id);
-            }
-        }
-        self.refresh_notes();
-    }
-
-    fn select_all_notes(&mut self) {
-        let state = &mut self.note_state;
-        if state.picked.len() == state.listed.len() {
-            state.picked.clear();
-        } else {
-            state.picked = state.listed.iter().cloned().collect();
-        }
-        self.refresh_notes();
-    }
-
-    fn clear_note_selection(&mut self) {
-        self.note_state.picked.clear();
-        self.refresh_notes();
-    }
-
-    /// The picked ids in the order they are listed.
-    fn picked_notes(&self) -> Vec<String> {
-        self.note_state
-            .listed
-            .iter()
-            .filter(|id| self.note_state.picked.contains(*id))
-            .cloned()
-            .collect()
-    }
-
-    fn move_notes(&mut self, picked: Vec<String>, target: String) {
-        if picked.is_empty() {
-            return;
-        }
-        self.note_state.picked.clear();
-        self.write(
-            "move notes",
-            move |ctx| move_writes(ctx, &picked, &target),
-            report(&self.ui, "move the notes"),
-        );
-        self.refresh_notes();
-    }
-
-    fn move_selected(&mut self, index: usize) {
-        if let Some(target) = self.note_state.move_targets.get(index).cloned() {
-            self.move_notes(self.picked_notes(), target);
-        }
-    }
-
-    fn move_selected_to_new(&mut self, name: String) {
-        let name = name.trim().to_string();
-        let picked = self.picked_notes();
-        if name.is_empty() || picked.is_empty() {
-            return;
-        }
-        self.note_state.picked.clear();
-        self.write(
-            "move notes",
-            move |ctx| {
-                let id = new_id();
-                let mut writes = vec![ctx.editor.notebook(&id, &NotebookEdit::named(&name))?];
-                writes.extend(move_writes(ctx, &picked, &id)?);
-                Ok(writes)
-            },
-            report(&self.ui, "move the notes"),
-        );
-        self.refresh_notes();
-    }
-
-    fn move_open_note(&mut self, index: usize) {
-        self.save_open_note();
-        let (Some(id), Some(target)) = (
-            self.note_state.open.clone(),
-            self.note_state.move_targets.get(index).cloned(),
-        ) else {
-            return;
-        };
-        self.move_notes(vec![id], target);
-    }
-
-    fn note_menu(&mut self, id: &str) -> ModelRc<MenuItem> {
-        let picked = self.note_state.picked.len();
-        if self.note_state.picked.contains(id) && picked > 1 {
-            let moves: Vec<(String, bool)> = self.with_move_names(|names| {
-                names
-                    .map(|name| (format!("Move {picked} to {}", name.trim_start()), false))
-                    .collect()
-            });
-            let delete = (format!("Delete {}", counted(picked)), true);
-            return menu(moves.into_iter().chain([delete]));
-        }
-        menu([
-            ("Open note".to_string(), false),
-            ("Rename note".to_string(), false),
-            ("Delete note".to_string(), true),
-        ])
-    }
-
-    fn with_move_names<T>(&self, apply: impl FnOnce(&mut dyn Iterator<Item = String>) -> T) -> T {
-        let mut names = self.note_state.move_targets.iter().map(|id| {
-            self.source.notebook(id).map_or_else(
-                || sealbook_core::DEFAULT_NOTEBOOK_NAME.to_string(),
-                |book| book.name.clone(),
-            )
-        });
-        apply(&mut names)
-    }
-
-    fn note_menu_chosen(&mut self, id: String, index: usize) {
-        let state = &self.note_state;
-        if state.picked.contains(&id) && state.picked.len() > 1 {
-            if index < state.move_targets.len() {
-                self.move_selected(index);
-            } else {
-                self.ask_trash_notes(self.picked_notes());
-            }
-            return;
-        }
-        match index {
-            0 => self.open_note(id),
-            1 => self.open_rename(id),
-            _ => self.ask_trash_notes(vec![id]),
-        }
-    }
-
-    fn notebook_actions(&self, id: &str) -> Vec<(NotebookAction, &'static str)> {
-        let book = self.source.notebook(id);
-        model::notebook_actions(
-            id,
-            book.is_some_and(|book| book.archived),
-            book.is_some_and(|book| book.hide_from_all),
-        )
-    }
-
-    fn notebook_menu(&self, id: &str) -> ModelRc<MenuItem> {
-        sectioned(
-            self.notebook_actions(id)
-                .into_iter()
-                .map(|(action, label)| (label, action.tone(), action.section())),
-        )
-    }
-
-    fn notebook_menu_chosen(&mut self, id: String, index: usize) {
-        let Some((action, _)) = self.notebook_actions(&id).get(index).copied() else {
-            return;
-        };
-        match action {
-            NotebookAction::Open => self.select_notes_view(&id),
-            NotebookAction::NewNote => {
-                self.select_notes_view(&id);
-                self.new_note();
-            }
-            NotebookAction::AddSub => self.add_subnotebook(id),
-            NotebookAction::Edit => self.open_notebook_editor(Some(id)),
-            NotebookAction::ToggleHidden => {
-                let hide = !self
-                    .source
-                    .notebook(&id)
-                    .is_some_and(|book| book.hide_from_all);
-                self.rewrite_notebook(id, "change the notebook", None, Some(hide));
-            }
-            NotebookAction::Archive => self.set_notebook_archived(id, true),
-            NotebookAction::Unarchive => self.set_notebook_archived(id, false),
-            NotebookAction::Delete => self.ask_trash_notebook(id),
-        }
-    }
-
-    fn add_subnotebook(&mut self, id: String) {
-        // The sidebar lists a notebook's children only while it is viewed.
-        self.select_notes_view(&id);
-        self.open_notebook_editor(None);
-        if let Dialog::Notebook { parent, .. } = &mut self.note_state.dialog {
-            *parent = Some(id);
-        }
-        self.show_parent_choices();
-    }
-
-    fn open_rename(&mut self, id: String) {
-        self.save_open_note();
-        let Some(note) = self.source.note(&id) else {
-            return;
-        };
-        let title = if note.title == UNTITLED_NOTE_TITLE {
-            String::new()
-        } else {
-            note.title.clone()
-        };
-        self.note_state.dialog = Dialog::RenameNote(id);
-        self.with_notes(|bridge| {
-            bridge.set_dialog_title("Rename note".into());
-            bridge.set_dialog_name(title.into());
-            bridge.set_dialog_error("".into());
-            bridge.set_dialog(NotesDialog::RenameNote);
-        });
-    }
-
-    fn open_notebook_editor(&mut self, id: Option<String>) {
-        let book = id.as_deref().and_then(|id| self.source.notebook(id));
-        let name = book.map(|book| book.name.clone()).unwrap_or_else(|| {
-            if id.is_some() {
-                sealbook_core::DEFAULT_NOTEBOOK_NAME.into()
-            } else {
-                String::new()
-            }
-        });
-        let parent = book.and_then(|book| book.parent_id.clone());
-        let archived = book.is_some_and(|book| book.archived);
-        let hidden = book.is_some_and(|book| book.hide_from_all);
-        let chosen = book
-            .and_then(|book| book.color.clone())
-            .unwrap_or_default()
-            .to_lowercase();
-        let swatches: Vec<ModelRc<AccentOption>> = books::PALETTE
-            .iter()
-            .map(|shade| {
-                ModelRc::new(VecModel::from(
-                    shade
-                        .iter()
-                        .map(|hex| AccentOption {
-                            key: (*hex).into(),
-                            label: "".into(),
-                            color: colour(hex),
-                        })
-                        .collect::<Vec<_>>(),
-                ))
-            })
-            .collect();
-        let protected = id.as_deref() == Some(default_notebook_id().as_str());
-        let title = if id.is_some() {
-            "Notebook"
-        } else {
-            "New notebook"
-        };
-        let dialog_id = id.clone().unwrap_or_default();
-        self.note_state.dialog = Dialog::Notebook { id, parent };
-        self.with_notes(|bridge| {
-            bridge.set_dialog_title(title.into());
-            bridge.set_dialog_name(name.into());
-            bridge.set_dialog_error("".into());
-            bridge.set_dialog_id(dialog_id.into());
-            bridge.set_dialog_protected(protected);
-            bridge.set_dialog_archived(archived);
-            bridge.set_dialog_hidden(hidden);
-            bridge.set_dialog_color(chosen.into());
-            bridge.set_palette(ModelRc::new(VecModel::from(swatches)));
-        });
-        self.show_parent_choices();
-        self.with_notes(|bridge| bridge.set_dialog(NotesDialog::Notebook));
-    }
-
-    fn show_parent_choices(&mut self) {
-        let Dialog::Notebook { id, parent } = &self.note_state.dialog else {
-            return;
-        };
-        let data = self.source.note_data();
-        let books: Vec<&CoreNotebook> = data
-            .notebooks
-            .iter()
-            .copied()
-            .filter(|book| !data.hidden.contains(&book.id))
-            .collect();
-        let choices = model::parent_choices(&books, id.as_deref().unwrap_or_default());
-        let label = parent
-            .as_deref()
-            .and_then(|parent| books.iter().find(|book| book.id == parent))
-            .map_or_else(
-                || "No parent notebook".to_string(),
-                |book| format!("Inside {}", book.name),
-            );
-        let mut rows = vec![("No parent notebook".to_string(), false)];
-        rows.extend(
-            choices
-                .iter()
-                .map(|(_, name, depth)| (format!("{}{name}", "  ".repeat(*depth as usize)), false)),
-        );
-        let mut ids = vec![None];
-        ids.extend(choices.into_iter().map(|(id, _, _)| Some(id)));
-        drop(books);
-        drop(data);
-        self.note_state.parent_choices = ids;
-        self.with_notes(|bridge| {
-            bridge.set_parent_label(label.into());
-            bridge.set_parent_items(menu(rows));
-        });
-    }
-
-    fn pick_parent_notebook(&mut self, index: usize) {
-        let Some(choice) = self.note_state.parent_choices.get(index).cloned() else {
-            return;
-        };
-        if let Dialog::Notebook { parent, .. } = &mut self.note_state.dialog {
-            *parent = choice;
-        }
-        self.show_parent_choices();
-    }
-
-    fn close_note_dialog(&mut self) {
-        let closed = std::mem::take(&mut self.note_state.dialog);
-        self.with_notes(|bridge| bridge.set_dialog(NotesDialog::None));
-        // The link box took the keyboard, so the caret goes back where it was.
-        if let (Dialog::Link(focus), Some(draft)) = (closed, &mut self.note_state.draft) {
-            draft.editor.focus_block(focus.block, Some(focus.caret));
-            draft.editor.selected(focus.caret, focus.anchor);
-            self.show_open_note();
-        }
-    }
-
-    fn save_note_dialog(&mut self, name: String) {
-        match self.note_state.dialog.clone() {
-            Dialog::RenameNote(id) => {
-                self.close_note_dialog();
-                self.rename_note(id, name);
-            }
-            Dialog::Notebook { id, parent } => self.save_notebook(id, parent, name),
-            Dialog::Link(_) => self.save_link(&name),
-            Dialog::None | Dialog::Confirm(_) => {}
-        }
-    }
-
-    fn save_notebook(&mut self, id: Option<String>, parent: Option<String>, name: String) {
-        let name = name.trim().to_string();
-        if name.is_empty() {
-            self.with_notes(|bridge| bridge.set_dialog_error("Give the notebook a name.".into()));
-            return;
-        }
-        let Some(ui) = self.ui.upgrade() else { return };
-        let bridge = ui.global::<NotesBridge>();
-        let color = Some(bridge.get_dialog_color().to_string()).filter(|c| !c.is_empty());
-        let hidden = bridge.get_dialog_hidden();
-        self.close_note_dialog();
-        let id = id.unwrap_or_else(new_id);
-        self.write(
-            "save notebook",
-            move |ctx| {
-                let previous = ctx.model.notebooks().find(|book| book.id == id);
-                let edit = NotebookEdit {
-                    name: &name,
-                    parent_id: parent.as_deref(),
-                    color: color.as_deref(),
-                    archived: previous.is_some_and(|book| book.archived),
-                    hide_from_all: hidden,
-                    previous_raw: previous.map(|book| book.raw.as_str()),
-                };
-                Ok(vec![ctx.editor.notebook(&id, &edit)?])
-            },
-            report(&self.ui, "save the notebook"),
-        );
-    }
-
-    fn toggle_notebook_archive(&mut self) {
-        let Dialog::Notebook { id: Some(id), .. } = self.note_state.dialog.clone() else {
-            return;
-        };
-        let Some(archived) = self.source.notebook(&id).map(|book| book.archived) else {
-            return;
-        };
-        self.close_note_dialog();
-        self.set_notebook_archived(id, !archived);
-    }
-
-    fn set_notebook_archived(&mut self, id: String, archived: bool) {
-        if archived && self.note_state.view == NotesView::Notebook(id.clone()) {
-            self.note_state.view = NotesView::Overview;
-        }
-        let failure = if archived {
-            "archive the notebook"
-        } else {
-            "restore the notebook"
-        };
-        self.rewrite_notebook(id, failure, Some(archived), None);
-        self.refresh_notes();
-    }
-
-    /// Writes a stored notebook again with the named flags changed.
-    fn rewrite_notebook(
-        &self,
-        id: String,
-        failure: &'static str,
-        archived: Option<bool>,
-        hidden: Option<bool>,
-    ) {
-        self.write(
-            "edit notebook",
-            move |ctx| {
-                let stored = ctx.model.notebooks().find(|book| book.id == id);
-                // The default notebook is shown before it is ever written.
-                if stored.is_none() && id != default_notebook_id() {
-                    return Ok(Vec::new());
-                }
-                let edit = NotebookEdit {
-                    name: stored.map_or(sealbook_core::DEFAULT_NOTEBOOK_NAME, |book| &book.name),
-                    parent_id: stored.and_then(|book| book.parent_id.as_deref()),
-                    color: stored.and_then(|book| book.color.as_deref()),
-                    archived: archived.unwrap_or_else(|| stored.is_some_and(|book| book.archived)),
-                    hide_from_all: hidden
-                        .unwrap_or_else(|| stored.is_some_and(|book| book.hide_from_all)),
-                    previous_raw: stored.map(|book| book.raw.as_str()),
-                };
-                Ok(vec![ctx.editor.notebook(&id, &edit)?])
-            },
-            report(&self.ui, failure),
-        );
-    }
-
-    fn confirm_notes(&mut self, pending: Pending, title: &str, body: String, confirm: &str) {
-        self.note_state.dialog = Dialog::Confirm(pending);
-        self.with_notes(|bridge| {
-            bridge.set_dialog_title(title.into());
-            bridge.set_dialog_body(body.into());
-            bridge.set_dialog_confirm(confirm.into());
-            bridge.set_dialog(NotesDialog::Confirm);
-        });
-    }
-
-    fn ask_trash_notes(&mut self, ids: Vec<String>) {
-        if ids.is_empty() {
-            return;
-        }
-        let title = if ids.len() == 1 {
-            "Delete this note?".to_string()
-        } else {
-            format!("Delete {}?", counted(ids.len()))
-        };
-        self.confirm_notes(
-            Pending::TrashNotes(ids),
-            &title,
-            "Anything nested inside goes with it. It stays in the trash for 30 days.".into(),
-            "Move to trash",
-        );
-    }
-
-    fn ask_trash_notebook(&mut self, id: String) {
-        if id == default_notebook_id() {
-            return;
-        }
-        let name = self
-            .source
-            .notebook(&id)
-            .map(|book| book.name.clone())
-            .unwrap_or_default();
-        self.confirm_notes(
-            Pending::TrashNotebook(id),
-            &format!("Delete \"{name}\"?"),
-            "The notebook and the notes in it go to the trash, where they stay for 30 days.".into(),
-            "Move to trash",
-        );
-    }
-
-    fn delete_dialog_notebook(&mut self) {
-        if let Dialog::Notebook { id: Some(id), .. } = self.note_state.dialog.clone() {
-            self.close_note_dialog();
-            self.ask_trash_notebook(id);
-        }
-    }
-
-    fn ask_purge_note(&mut self, id: String) {
-        self.confirm_notes(
-            Pending::Purge(id),
-            "Delete for good?",
-            "This cannot be undone. Anything inside it is deleted too.".into(),
-            "Delete for good",
-        );
-    }
-
-    fn confirm_note_dialog(&mut self) {
-        let Dialog::Confirm(pending) = self.note_state.dialog.clone() else {
-            return;
-        };
-        self.close_note_dialog();
-        match pending {
-            Pending::TrashNotes(ids) => {
-                // A waiting title must land before the trash stamp does.
-                self.save_open_note();
-                self.note_state.picked.clear();
-                self.write(
-                    "trash notes",
-                    move |ctx| {
-                        let notes: Vec<&CoreNote> = ctx.model.notes().collect();
-                        trash_writes(ctx, &model::outermost(&notes, &ids))
-                    },
-                    report(&self.ui, "delete the note"),
-                );
-            }
-            Pending::TrashNotebook(id) => {
-                if self.note_state.view == NotesView::Notebook(id.clone()) {
-                    self.note_state.view = NotesView::Overview;
-                }
-                self.write(
-                    "trash notebook",
-                    move |ctx| trash_writes(ctx, std::slice::from_ref(&id)),
-                    report(&self.ui, "delete the notebook"),
-                );
-            }
-            Pending::Purge(id) => self.write(
-                "purge note",
-                move |ctx| {
-                    Ok(trash::purge(
-                        &ctx.editor,
-                        ctx.model,
-                        std::slice::from_ref(&id),
-                    ))
-                },
-                report(&self.ui, "delete it"),
-            ),
-        }
-        self.refresh_notes();
-    }
-
-    fn restore_note(&self, id: String) {
-        self.write(
-            "restore note",
-            move |ctx| {
-                Ok(trash::restore(&ctx.editor, ctx.model, &id)?
-                    .into_iter()
-                    .collect())
-            },
-            report(&self.ui, "restore it"),
-        );
-    }
-
-    /// The note with this id, if it is one that can be opened.
-    pub(super) fn linked_note(&self, id: &str) -> Option<&CoreNote> {
-        let data = self.source.note_data();
-        if data.hidden.contains(id) {
-            return None;
-        }
-        self.source.note(id)
-    }
-
-    /// Goes to a note from a link or a backlink, at its top.
-    fn follow_note_link(&mut self, id: &str) {
-        if self.linked_note(id).is_none() {
-            toast(&self.ui, "That note is no longer there.", true);
-            return;
-        }
-        self.focus_note(id.to_string());
-        self.with_notes(|bridge| bridge.invoke_jump(false));
-    }
-
-    fn open_note_link(&mut self, url: &str) {
-        self.note_state.link_followed = true;
-        // Within the app, so never handed to the system.
-        if let Some(id) = note_link_id(url) {
-            self.follow_note_link(id);
-            return;
-        }
-        // Checked again here: the markup is the first guard, not the only one.
-        let Some(url) = safe_href(url) else {
-            toast(&self.ui, "Only web and mail links can be opened.", true);
-            return;
-        };
-        if let Err(error) = open::that_detached(url) {
-            toast(&self.ui, &format!("Could not open the link: {error}"), true);
-        }
-    }
-
-    fn export_open_note(&mut self) {
-        self.save_open_note();
-        let Some(note) = self
-            .note_state
-            .open
-            .as_deref()
-            .and_then(|id| self.source.note(id))
-        else {
-            return;
-        };
-        let mut note = note.clone();
-        // What is on screen may be ahead of the vault.
-        if let Some(draft) = &self.note_state.draft {
-            note.body = draft.editor.markdown();
-            if !draft.title.trim().is_empty() {
-                note.title = draft.title.trim().to_string();
-            }
-        }
-        let name = model::file_name_for(&note.title);
-        let text = model::single_export(&note);
-        let ui = self.ui.clone();
-        let _ = slint::spawn_local(async move {
-            let Some(file) = rfd::AsyncFileDialog::new()
-                .set_title("Export note")
-                .set_file_name(&name)
-                .save_file()
-                .await
-            else {
-                return;
-            };
-            match file.write(text.as_bytes()).await {
-                Ok(()) => toast(&ui, &format!("Exported \"{}\".", file.file_name()), false),
-                Err(error) => toast(&ui, &format!("Export failed: {error}"), true),
-            }
-        });
-    }
-
-    /// The notebook an import lands in: the one open on the Notes screen.
-    pub(super) fn note_import_targets(&self) -> Vec<(String, String)> {
-        notebook_targets(&self.source.note_data())
-    }
-
-    pub(super) fn note_import_target(&self) -> (String, String) {
-        let id = match &self.note_state.view {
-            NotesView::Notebook(id) => id.clone(),
-            _ => default_notebook_id(),
-        };
-        let name = self.source.notebook(&id).map_or_else(
-            || sealbook_core::DEFAULT_NOTEBOOK_NAME.to_string(),
-            |book| book.name.clone(),
-        );
-        (id, name)
     }
 
     pub(super) fn lock_notes(&mut self) {

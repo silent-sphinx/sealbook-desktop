@@ -124,24 +124,34 @@ impl Controller {
         let Some(&each) = found.get(find.current) else {
             return;
         };
-        draft.editor.replace(each, &with);
+        let replaced = draft.editor.replace(each, &with);
         // On past what was just put in, which may itself hold the query.
-        find.current += hits(&with, &find.query).len();
+        find.current += if replaced {
+            hits(&with, &find.query).len()
+        } else {
+            1
+        };
         let left = draft.editor.find(&find.query).len();
         if find.current >= left {
             find.current = 0;
         }
         self.show_match();
+        if !replaced {
+            self.with_notes(|bridge| bridge.set_find_status("Formatted, skipped".into()));
+        }
     }
 
     fn find_replace_all(&mut self, with: String) {
         let (Some(find), Some(draft)) = (&self.note_state.find, &mut self.note_state.draft) else {
             return;
         };
+        let matches = draft.editor.find(&find.query);
+        let skipped = matches.iter().filter(|found| !found.whole).count();
         let count = draft.editor.replace_all(&find.query, &with);
-        let status = match count {
-            0 => "No matches".to_string(),
-            count => format!("Replaced {count}"),
+        let status = match (count, skipped) {
+            (0, 0) => "No matches".to_string(),
+            (count, 0) => format!("Replaced {count}"),
+            (count, skipped) => format!("Replaced {count}, skipped {skipped}"),
         };
         self.edited();
         self.with_notes(|bridge| bridge.set_find_status(status.into()));

@@ -1025,3 +1025,116 @@ fn a_table_cell_offers_the_link_command_and_no_other() {
     assert!(editor.focus.unwrap().cell.is_some());
     assert!(!editor.markdown().contains('/'), "{}", editor.markdown());
 }
+
+/// The source each match of `query` covers, and whether it can be replaced.
+fn found(body: &str, query: &str) -> Vec<(String, bool)> {
+    let editor = NoteEditor::load(body);
+    editor
+        .find(query)
+        .iter()
+        .map(|each| {
+            let block = &editor.blocks[editor.index(each.block).unwrap()];
+            let covered = &block.field(each.cell)[each.start..each.end];
+            (covered.to_string(), each.whole)
+        })
+        .collect()
+}
+
+#[test]
+fn find_reads_the_text_as_shown() {
+    assert_eq!(found("**bo**ld", "bold"), [("bo**ld".to_string(), false)]);
+    assert_eq!(
+        found("a **bold** word", "bold"),
+        [("bold".to_string(), true)]
+    );
+    assert_eq!(
+        found("see [the docs](https://example.com/)", "docs"),
+        [("docs".to_string(), true)]
+    );
+    assert!(found("see [here](https://example.com/)", "example").is_empty());
+    assert_eq!(found("2 \\* 3", "* 3"), [("\\* 3".to_string(), true)]);
+}
+
+#[test]
+fn replace_leaves_a_match_that_crosses_formatting() {
+    let mut editor = NoteEditor::load("**bo**ld and bold");
+    let first = editor.find("bold")[0];
+    assert!(!editor.replace(first, "x"));
+    assert_eq!(editor.replace_all("bold", "x"), 1);
+    assert_eq!(editor.markdown(), "**bo**ld and x");
+}
+
+/// A paste over bytes `from..to`, reported in the order Slint does: the caret
+/// first, then the text.
+fn paste_over(editor: &mut NoteEditor, from: usize, to: usize, pasted: &str) {
+    let focus = editor.focus.expect("a focused block");
+    let mut next = editor.blocks[editor.index(focus.block).unwrap()]
+        .field(focus.cell)
+        .to_string();
+    editor.selected(to, from);
+    next.replace_range(from..to, pasted);
+    let caret = from + pasted.len();
+    editor.selected(caret, caret);
+    editor.typed(focus.block, &next, caret, Instant::now());
+}
+
+#[test]
+fn an_address_pasted_over_words_links_them() {
+    let mut editor = editing("see http docs| now");
+    paste_over(&mut editor, 4, 13, "https://example.com/");
+    assert_eq!(
+        editor.markdown(),
+        "see [http docs](https://example.com/) now"
+    );
+    press(&mut editor, Press::Undo);
+    assert_eq!(editor.markdown(), "see http docs now");
+}
+
+#[test]
+fn other_pastes_over_words_just_replace_them() {
+    for pasted in ["javascript:alert(1)", "two words", "example.com"] {
+        let mut editor = editing("see docs|");
+        paste_over(&mut editor, 4, 8, pasted);
+        assert_eq!(focused(&editor).0, format!("see {pasted}"));
+    }
+}
+
+#[test]
+fn spreadsheet_text_pasted_into_prose_becomes_a_table() {
+    let mut editor = editing("before|");
+    paste_over(&mut editor, 6, 6, "a\tb|c\n1\t2\n");
+    let markdown = editor.markdown();
+    assert!(
+        markdown.starts_with("before\n\n| a | b\\|c |\n"),
+        "{markdown}"
+    );
+    assert!(markdown.contains("| 1 | 2 |"), "{markdown}");
+}
+
+#[test]
+fn indented_lines_are_not_taken_for_a_spreadsheet() {
+    let mut editor = editing("|");
+    paste_over(&mut editor, 0, 0, "\tone\n\ttwo");
+    assert!(!editor
+        .blocks
+        .iter()
+        .any(|block| matches!(block.kind, BlockKind::Table(_))));
+}
+
+#[test]
+fn a_plain_paste_keeps_markers_as_text() {
+    let mut editor = editing("|");
+    editor.plain_paste(true);
+    paste_over(&mut editor, 0, 0, "# a\n1. b\n- **c**\n> d");
+    editor.plain_paste(false);
+    let reloaded = NoteEditor::load(&editor.markdown());
+    let shown: Vec<_> = reloaded
+        .blocks
+        .iter()
+        .map(|block| {
+            assert_eq!(block.kind, BlockKind::Paragraph);
+            markdown::inline_text(&doc::parse_source(&block.text))
+        })
+        .collect();
+    assert_eq!(shown, ["# a", "1. b", "- **c**", "> d"]);
+}

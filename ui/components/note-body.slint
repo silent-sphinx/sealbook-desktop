@@ -115,6 +115,14 @@ component BlockInput inherits VerticalLayout {
             if event.text == "a" {
                 return root.send(NoteKey.select-all, false, true);
             }
+            // The input has no plain paste of its own, so its ordinary one is flagged.
+            if event.modifiers.shift && (event.text == "v" || event.text == "V") {
+                NotesBridge.plain-paste(true);
+                input.paste();
+                // The paste may have replaced this input, so nothing of it is read here.
+                NotesBridge.plain-paste(false);
+                return true;
+            }
             if !event.modifiers.shift && event.text == "c" {
                 return root.send(NoteKey.copy, false, true);
             }

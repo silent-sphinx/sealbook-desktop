@@ -617,6 +617,8 @@ impl Controller {
     }
 
     fn show_status(&self) {
+        // The count of unsent changes can move while the dialog is open.
+        self.show_sign_out_warning();
         let Some(ui) = self.ui.upgrade() else { return };
         let shell = ui.global::<ShellBridge>();
         let (kind, text) = self.status.banner();
@@ -634,14 +636,18 @@ impl Controller {
         }
     }
 
-    fn open_dialog(&self, kind: DialogKind) {
+    fn show_sign_out_warning(&self) {
         let only_device = self
             .ui
             .upgrade()
             .is_some_and(|ui| ui.global::<SettingsBridge>().get_only_device());
         let warning = crate::settings::model::sign_out_warning(self.status.pending(), only_device);
+        self.with_shell(|shell| shell.set_sign_out_text(warning.into()));
+    }
+
+    fn open_dialog(&self, kind: DialogKind) {
+        self.show_sign_out_warning();
         self.with_shell(|shell| {
-            shell.set_sign_out_text(warning.into());
             shell.set_dialog_error("".into());
             shell.set_dialog(kind);
         });
@@ -2159,7 +2165,13 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
     let shared = Rc::clone(controller);
     shell.on_lock(move || shared.borrow_mut().lock());
     let shared = Rc::clone(controller);
-    shell.on_open_dialog(move |kind| shared.borrow().open_dialog(kind));
+    shell.on_open_dialog(move |kind| {
+        // Queued now, so the warning's count of unsent changes includes it.
+        if kind == DialogKind::SignOut {
+            shared.borrow_mut().save_open_note();
+        }
+        shared.borrow().open_dialog(kind);
+    });
     let shared = Rc::clone(controller);
     shell.on_dismiss_toast(move || {
         if let Some(ui) = shared.borrow().ui.upgrade() {
