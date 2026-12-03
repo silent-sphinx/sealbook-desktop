@@ -198,6 +198,18 @@ component BlockInput inherits VerticalLayout {
         return false;
     }
 
+    // Placed by layout only after a frame, so it is asked a moment later.
+    Timer {
+        interval: 30ms;
+        running: NotesBridge.reveal-wanted;
+        triggered => {
+            NotesBridge.reveal-wanted = false;
+            NotesBridge.reveal-top = root.absolute-position.y;
+            NotesBridge.reveal-bottom = root.absolute-position.y + root.height;
+            NotesBridge.reveal-count += 1;
+        }
+    }
+
     probe := Text {
         visible: false;
         height: 0;
@@ -215,10 +227,13 @@ component BlockInput inherits VerticalLayout {
         single-line: false;
         wrap: word-wrap;
         horizontal-alignment: root.alignment-of-text;
-        selection-background-color: Theme.accent-soft;
-        selection-foreground-color: Theme.text;
+        // A match being shown has to stand out from its tinted block.
+        selection-background-color: NotesBridge.find-holds-focus ? Theme.accent : Theme.accent-soft;
+        selection-foreground-color: NotesBridge.find-holds-focus ? Theme.on-accent : Theme.text;
         init => {
-            self.focus();
+            if !NotesBridge.find-holds-focus {
+                self.focus();
+            }
             self.set-selection-offsets(root.block.anchor, root.block.caret);
         }
         key-pressed(event) => {
@@ -690,6 +705,7 @@ export component NoteBlockView inherits Rectangle {
     }
 
     background: root.block.selected ? Theme.accent-soft
+        : root.block.found ? Theme.accent-faint
         : NotesBridge.dragging != 0 && NotesBridge.drag-target == root.block.id && NotesBridge.dragging != root.block.id
         ? Theme.accent-faint : transparent;
 

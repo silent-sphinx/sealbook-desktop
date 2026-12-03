@@ -87,6 +87,18 @@ impl Controller {
     }
 
     /// Does nothing before sign-in, over a dialog, or when already open.
+    /// Cmd/Ctrl+F, which only the notes screen answers.
+    pub(crate) fn find_in_note(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        if self.search.index.is_none()
+            && ui.global::<AuthBridge>().get_step() == AuthStep::Main
+            && ui.global::<crate::ShellBridge>().get_route() == crate::Route::Notes
+            && !ui.get_dialog_showing()
+        {
+            self.open_find();
+        }
+    }
+
     pub(crate) fn open_search(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         if self.search.index.is_some()

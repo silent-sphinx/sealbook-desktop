@@ -3,24 +3,30 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use sealbook_core::markdown::{attachment_ids_in, Align, TableFill, TABLE_FILLS};
+use sealbook_core::markdown::{self, attachment_ids_in, Align, TableFill, TABLE_FILLS};
 use sealbook_core::{CoreNote, CoreNoteAttachment, PendingWrite};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, ModelRc, TimerMode};
 
 use super::{note_write, word_meta, Dialog};
+
+mod find;
 use crate::app::controller::{toast, with_controller, Controller, Shared};
 use crate::contacts::attachments;
 use crate::contacts::bridge::decode_photo;
 use crate::notes::bridge::{column_edges, menu, Photo};
 use crate::notes::editor::autosave::Autosave;
+use crate::notes::editor::doc::BlockKind;
 use crate::notes::editor::marks::{self, Mark};
 use crate::notes::editor::ops::{NoteEditor, Press, Side, TableAction, TableState};
 use crate::notes::editor::rules::Command;
 use crate::notes::editor::table::{fit_columns, move_line, shares_of, ROW_HEIGHTS};
 use crate::notes::model;
 use crate::notes::render;
-use crate::{AppWindow, MenuItem, NoteKey, NoteTableAction, NotesBridge, NotesDialog, Theme};
+use crate::{
+    AppWindow, MenuItem, NoteHeading, NoteKey, NoteTableAction, NotesBridge, NotesDialog, Theme,
+};
+pub(super) use find::Find;
 
 /// The open note while it can be changed.
 pub(super) struct Draft {
@@ -309,6 +315,29 @@ fn merge_from(write: &mut PendingWrite, held: String) {
     }
 }
 
+/// The note's headings, as the outline lists them.
+fn outline_of(editor: &NoteEditor) -> Vec<NoteHeading> {
+    editor
+        .blocks()
+        .iter()
+        .filter_map(|block| {
+            let BlockKind::Heading(level) = block.kind else {
+                return None;
+            };
+            let heading = markdown::Block::Heading {
+                level,
+                children: block.inline(),
+            };
+            let text = markdown::plain_text(&[heading]);
+            (!text.is_empty()).then(|| NoteHeading {
+                id: block.id as i32,
+                level: i32::from(level),
+                text: text.into(),
+            })
+        })
+        .collect()
+}
+
 /// A photo's name as its alt text, without what would end the markdown early.
 fn alt_for(name: &str) -> String {
     name.chars()
@@ -367,6 +396,12 @@ impl Controller {
             return;
         };
         let dark = ui.global::<Theme>().get_dark();
+        self.notes.set_found(self.found_blocks());
+        let outline = match &self.note_state.draft {
+            Some(draft) if self.prefs.note_outline => outline_of(&draft.editor),
+            _ => Vec::new(),
+        };
+        self.notes.show_outline(outline);
         let draft = self.note_state.draft.as_ref();
         let shown = match draft {
             Some(draft) => self.notes.prepare_editor(&draft.editor, dark),
@@ -553,6 +588,7 @@ impl Controller {
         (shift, command): (bool, bool),
         (caret, anchor): (usize, usize),
     ) -> bool {
+        self.release_find_focus();
         let Some(editor) = self.speaking(id, generation) else {
             // From an input already replaced, which must not act on the text.
             return true;
@@ -647,6 +683,7 @@ impl Controller {
     }
 
     fn block_edited(&mut self, id: i32, generation: i32, text: &str, caret: usize) {
+        self.release_find_focus();
         if let Some(editor) = self.speaking(id, generation) {
             let block = editor.focus().map_or(0, |focus| focus.block);
             editor.typed(block, text, caret, Instant::now());
@@ -669,6 +706,7 @@ impl Controller {
 
     /// A click on a block's drawn text.
     fn click_block(&mut self, id: i32, x: f32, y: f32) {
+        self.release_find_focus();
         self.change_note(|editor| editor.focus_block(id as u64, None));
         self.click_again(x, y);
     }
@@ -731,6 +769,7 @@ impl Controller {
     }
 
     fn click_cell(&mut self, id: i32, (row, column): (usize, usize), extend: bool, at: (f32, f32)) {
+        self.release_find_focus();
         let before = self.draft_mut().map(|draft| draft.editor.generation());
         self.change_note(|editor| editor.focus_cell(id as u64, (row, column), extend));
         // Only a cell that has just become the input needs the caret placed.
@@ -1113,11 +1152,15 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
             c.change_note(|editor| editor.table_action(TableAction::Height(height)));
         }
     });
-    on!(on_focus_end, |c| c.change_note(NoteEditor::focus_end));
+    on!(on_focus_end, |c| {
+        c.release_find_focus();
+        c.change_note(NoteEditor::focus_end)
+    });
     on!(on_title_edited, |c, id, text| c
         .type_title(&id, text.into()));
     on!(on_title_accepted, |c| {
         c.save_open_note();
+        c.release_find_focus();
         c.change_note(NoteEditor::focus_start)
     });
     when_free!(on_title_focused, |c| c.leave_body());
@@ -1145,6 +1188,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     });
     on!(on_resize_photo, |c, photo, width| c
         .resize_photo(photo.into(), width));
+    find::wire(ui, controller);
 }
 
 #[cfg(test)]

@@ -14,8 +14,8 @@ use super::model::{NotebookData, Snapshot};
 use super::render::{self, Cell, DisplayBlock, Kind};
 use crate::app::keyed_model::{sync_rows, KeyedModel};
 use crate::{
-    AppWindow, MenuItem, NoteBlock, NoteBlockKind, NoteCell, NoteCommand, NoteCrumb, NoteRow,
-    NoteTrashRow, NotebookItem, NotesBridge,
+    AppWindow, MenuItem, NoteBlock, NoteBlockKind, NoteCell, NoteCommand, NoteCrumb, NoteHeading,
+    NoteRow, NoteTrashRow, NotebookItem, NotesBridge,
 };
 
 /// A note photo as far as it has loaded.
@@ -40,6 +40,9 @@ pub struct NotesViewModels {
     /// Each of the editor's blocks as last drawn, by block id. Every keystroke
     /// redraws the note, and only the block typed in has changed.
     drawn_blocks: RefCell<HashMap<u64, Drawn>>,
+    /// Blocks holding a match of the find bar's text.
+    found: RefCell<HashSet<u64>>,
+    outline: std::rc::Rc<VecModel<NoteHeading>>,
     /// Each table's cells, by block id. A table keeps its model so that typing
     /// updates the cell's row and the input in it survives.
     tables: RefCell<HashMap<i32, std::rc::Rc<VecModel<NoteCell>>>>,
@@ -251,6 +254,8 @@ impl NotesViewModels {
             blocks: KeyedModel::new(row_key),
             painted: Default::default(),
             drawn_blocks: Default::default(),
+            found: Default::default(),
+            outline: Default::default(),
             tables: Default::default(),
             grips: Default::default(),
             shares: Default::default(),
@@ -264,6 +269,7 @@ impl NotesViewModels {
         bridge.set_covers(view.covers.model());
         bridge.set_trash(view.trash.model());
         bridge.set_note_blocks(view.blocks.model());
+        bridge.set_outline(ModelRc::from(view.outline.clone()));
         bridge.set_commands(ModelRc::from(view.commands.clone()));
         // Solid, as a swatch is too small to read at a cell's faintness.
         let swatches: Vec<Color> = TABLE_FILLS
@@ -453,6 +459,14 @@ impl NotesViewModels {
         ModelRc::from(model.clone())
     }
 
+    pub fn set_found(&self, found: HashSet<u64>) {
+        self.found.replace(found);
+    }
+
+    pub fn show_outline(&self, headings: Vec<NoteHeading>) {
+        sync_rows(&self.outline, headings);
+    }
+
     /// A note that can only be read.
     pub fn show_body(&self, blocks: &[DisplayBlock], photos: &HashMap<String, Photo>, dark: bool) {
         self.blocks.apply(
@@ -521,6 +535,7 @@ impl NotesViewModels {
                 row.piece = piece as i32;
                 row.editable = true;
                 row.selected = editor.block_selected(source.id);
+                row.found = self.found.borrow().contains(&source.id);
                 row.typable = source.kind.is_text();
                 if shape.kind == Kind::Code {
                     row.marker = shape.language.as_str().into();
@@ -602,6 +617,8 @@ impl NotesViewModels {
         self.commands.set_vec(Vec::new());
         self.painted.borrow_mut().clear();
         self.drawn_blocks.borrow_mut().clear();
+        self.found.borrow_mut().clear();
+        self.outline.set_vec(Vec::new());
         self.tables.borrow_mut().clear();
         self.grips.borrow_mut().clear();
         self.shares.borrow_mut().clear();

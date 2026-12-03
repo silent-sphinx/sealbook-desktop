@@ -70,6 +70,7 @@ pub struct NoteState {
     /// The open note's editor. None while there is none, or it can only be read.
     draft: Option<Draft>,
     timer: slint::Timer,
+    find: Option<editing::Find>,
     dialog: Dialog,
     parent_choices: Vec<Option<String>>,
     /// Where "Move to" can send a note, matching the menu's rows.
@@ -281,6 +282,7 @@ impl Controller {
         let bridge = ui.global::<NotesBridge>();
         bridge.set_query(state.query.as_str().into());
         bridge.set_table_view(self.prefs.note_table);
+        bridge.set_outline_open(self.prefs.note_outline);
         let current = SORTS
             .iter()
             .position(|(sort, _)| *sort == self.prefs.note_sort)
@@ -314,6 +316,7 @@ impl Controller {
             self.note_state.draft = None;
             self.note_state.shown = None;
             self.notes.clear_body();
+            self.end_find();
             return;
         };
         if self
@@ -326,6 +329,9 @@ impl Controller {
             self.note_state.draft = None;
         }
         let mut reload = self.note_state.shown.as_ref() != Some(&note.id);
+        if reload {
+            self.end_find();
+        }
         match &mut self.note_state.draft {
             Some(draft) => reload |= draft.follow(&note),
             None if note.readable => self.note_state.draft = Some(Draft::new(&note)),
@@ -443,6 +449,14 @@ impl Controller {
     fn set_note_search(&mut self, query: String) {
         self.note_state.query = query;
         self.refresh_notes();
+    }
+
+    fn toggle_note_outline(&mut self) {
+        self.prefs.note_outline = !self.prefs.note_outline;
+        self.save_prefs();
+        let open = self.prefs.note_outline;
+        self.with_notes(|bridge| bridge.set_outline_open(open));
+        self.show_open_note();
     }
 
     fn pick_note_sort(&mut self, index: usize) {
@@ -1190,6 +1204,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_set_search, |c, query| c.set_note_search(query.into()));
     on!(on_pick_sort, |c, at| c.pick_note_sort(index(at)));
     on!(on_set_table_view, |c, table| c.set_note_table_view(table));
+    on!(on_toggle_outline, |c| c.toggle_note_outline());
     on!(on_new_note, |c| c.new_note());
     on!(on_press_note, |c, id, command, shift| c.press_note(
         id.into(),

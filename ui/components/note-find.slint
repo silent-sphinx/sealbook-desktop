@@ -1,0 +1,120 @@
+import { Theme } from "../theme.slint";
+import { NotesBridge } from "../globals/notes.slint";
+import { TextField } from "text-field.slint";
+import { IconButton } from "icon-button.slint";
+import { FormButton } from "form-button.slint";
+import { HDivider } from "divider.slint";
+import { Centred } from "centred.slint";
+
+// Find and replace, over the open note.
+export component NoteFindBar inherits Rectangle {
+    height: 52px;
+    property <int> request: NotesBridge.find-request;
+
+    function focus-query() {
+        query.focus-field();
+        query.select-text();
+    }
+    changed request => {
+        root.focus-query();
+    }
+    // A moment later, as the bar is not yet in the window as it is made.
+    Timer {
+        interval: 20ms;
+        running: true;
+        triggered => {
+            self.running = false;
+            root.focus-query();
+        }
+    }
+
+    FocusScope {
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape {
+                NotesBridge.find-close();
+                return accept;
+            }
+            // Enter in either field; Shift goes back.
+            if event.text == Key.Return && !replacement.has-focus {
+                NotesBridge.find-step(!event.modifiers.shift);
+                return accept;
+            }
+            return reject;
+        }
+
+        HorizontalLayout {
+            padding: 8px;
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 8px;
+            query := TextField {
+                horizontal-stretch: 1;
+                placeholder: "Find in note";
+                edited(text) => {
+                    NotesBridge.find-query(text);
+                }
+            }
+            Centred {
+                Text {
+                    width: 80px;
+                    text: NotesBridge.find-status;
+                    color: Theme.mute;
+                    font-size: Theme.text-xs;
+                }
+            }
+            Centred {
+                IconButton {
+                    icon: @image-url("../../assets/icons/arrow-left.svg");
+                    label: "Previous match";
+                    clicked => {
+                        NotesBridge.find-step(false);
+                    }
+                }
+            }
+            Centred {
+                IconButton {
+                    icon: @image-url("../../assets/icons/arrow-right.svg");
+                    label: "Next match";
+                    clicked => {
+                        NotesBridge.find-step(true);
+                    }
+                }
+            }
+            replacement := TextField {
+                horizontal-stretch: 1;
+                placeholder: "Replace with";
+                accepted => {
+                    NotesBridge.find-replace(self.text);
+                }
+            }
+            FormButton {
+                width: 76px;
+                text: "Replace";
+                secondary: true;
+                clicked => {
+                    NotesBridge.find-replace(replacement.text);
+                }
+            }
+            FormButton {
+                width: 44px;
+                text: "All";
+                secondary: true;
+                clicked => {
+                    NotesBridge.find-replace-all(replacement.text);
+                }
+            }
+            Centred {
+                IconButton {
+                    icon: @image-url("../../assets/icons/close.svg");
+                    label: "Close find";
+                    clicked => {
+                        NotesBridge.find-close();
+                    }
+                }
+            }
+        }
+    }
+    HDivider {
+        y: parent.height - 1px;
+    }
+}

@@ -578,6 +578,8 @@ export struct NoteBlock {
     placeholder: string,
     // Part of a selection of whole blocks.
     selected: bool,
+    // Holds a match of the text being searched for.
+    found: bool,
 }
 
 export enum NoteKey {
@@ -586,6 +588,12 @@ export enum NoteKey {
     select-up, select-down, select-left, select-right,
     select-all, copy, cut,
     doc-start, doc-end,
+}
+
+export struct NoteHeading {
+    id: int,
+    level: int,
+    text: string,
 }
 
 export struct NoteCommand {

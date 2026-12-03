@@ -945,3 +945,47 @@ fn jumping_into_a_table_lands_in_a_cell() {
     assert!(press(&mut editor, Press::DocEnd { shift: false }));
     assert!(editor.focus.unwrap().cell.is_some());
 }
+
+#[test]
+fn find_ignores_case_and_covers_code_and_cells() {
+    let editor = editing("Tea and TEA\n\n```\ntea\n```\n\n| a | tea |\n| --- | --- |\n| 1 | 2 |");
+    let found = editor.find("tea");
+    assert_eq!(found.len(), 4);
+    assert_eq!((found[1].start, found[1].end), (8, 11));
+    assert!(found[3].cell.is_some());
+    assert!(editor.find("").is_empty());
+}
+
+#[test]
+fn a_match_is_measured_in_the_text_not_its_lowercase_form() {
+    // 'İ' lowercases to two characters and three bytes.
+    assert_eq!(find::hits("xİy İ", "y"), [(3, 4)]);
+    assert_eq!(find::hits("aaaa", "aa"), [(0, 2), (2, 4)]);
+    assert_eq!(find::hits("ÉCOLE", "école"), [(0, 6)]);
+}
+
+#[test]
+fn replacing_all_is_one_step_to_undo() {
+    let body = "cat cat\n\nthe cat\n\n| cat |\n| --- |\n| dog |";
+    let mut editor = editing(body);
+    assert_eq!(editor.replace_all("cat", "lion"), 4);
+    assert_eq!(
+        editor.markdown(),
+        "lion lion\n\nthe lion\n\n| lion |\n| --- |\n| dog |"
+    );
+    editor.press(Press::Undo, 0, 0);
+    assert_eq!(editor.markdown(), body);
+}
+
+#[test]
+fn replacing_one_match_leaves_the_others() {
+    let mut editor = editing("one two one");
+    let found = editor.find("one");
+    editor.select_match(found[1]);
+    assert_eq!(
+        (editor.focus.unwrap().anchor, editor.focus.unwrap().caret),
+        (8, 11)
+    );
+    editor.replace(found[1], "1\n2");
+    assert_eq!(editor.markdown(), "one two 1 2");
+}

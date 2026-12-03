@@ -653,6 +653,133 @@ fn dragging_out_of_the_cell_being_typed_in_selects_cells() {
     assert_eq!((area.top, area.bottom), (1, 3), "two rows of one column");
 }
 
+impl Page {
+    fn text(&self, text: &str) {
+        use slint::platform::WindowEvent;
+
+        for c in text.chars() {
+            let text: slint::SharedString = c.to_string().into();
+            self.ui
+                .window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            self.ui
+                .window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+            self.settle();
+        }
+    }
+
+    /// Draws, lets the bar's and the reveal's short timers run, and draws again.
+    fn settle(&self) {
+        self.draw();
+        std::thread::sleep(Duration::from_millis(50));
+        self.draw();
+    }
+
+    /// The selected text of the block being typed in.
+    fn selection(&self) -> String {
+        let controller = self.controller.borrow();
+        let editor = &controller.note_state.draft.as_ref().unwrap().editor;
+        let Some(focus) = editor.focus() else {
+            return String::new();
+        };
+        let block = editor
+            .blocks()
+            .iter()
+            .find(|b| b.id == focus.block)
+            .unwrap();
+        block.text[focus.anchor.min(focus.caret)..focus.anchor.max(focus.caret)].to_string()
+    }
+
+    fn markdown(&self) -> String {
+        let controller = self.controller.borrow();
+        controller
+            .note_state
+            .draft
+            .as_ref()
+            .unwrap()
+            .editor
+            .markdown()
+    }
+
+    fn status(&self) -> String {
+        self.ui.global::<NotesBridge>().get_find_status().into()
+    }
+}
+
+#[test]
+fn the_find_bar_keeps_the_keyboard_while_it_shows_matches() {
+    let page = Page::open("apple pie\n\nan Apple\n\nplum");
+    page.type_in(2);
+    page.controller.borrow_mut().open_find();
+    page.settle();
+
+    page.text("appl");
+    assert_eq!(page.status(), "1 of 2");
+    assert_eq!(
+        (page.typing_in(), page.selection()),
+        (Some(0), "appl".into())
+    );
+    page.text("\n");
+    assert_eq!(page.status(), "2 of 2");
+    assert_eq!(
+        (page.typing_in(), page.selection()),
+        (Some(1), "Appl".into())
+    );
+    assert_eq!(page.markdown(), "apple pie\n\nan Apple\n\nplum");
+
+    // Escape hands the keyboard to the note, with the match selected.
+    page.key(slint::platform::Key::Escape, false);
+    page.settle();
+    assert!(!page.ui.global::<NotesBridge>().get_finding());
+    page.text("F");
+    assert_eq!(page.markdown(), "apple pie\n\nan Fe\n\nplum");
+}
+
+#[test]
+fn replacing_from_the_bar_moves_on_to_the_next_match() {
+    let page = Page::open("one one\n\none");
+    page.type_in(0);
+    page.controller.borrow_mut().open_find();
+    page.settle();
+    page.text("one");
+
+    let bridge = page.ui.global::<NotesBridge>();
+    // The replacement holds the query, which must not be matched again at once.
+    bridge.invoke_find_replace("bone".into());
+    assert_eq!(page.markdown(), "bone one\n\none");
+    assert_eq!(page.status(), "2 of 3");
+    bridge.invoke_find_replace_all("two".into());
+    assert_eq!(page.markdown(), "btwo two\n\ntwo");
+    assert_eq!(page.status(), "Replaced 3");
+}
+
+#[test]
+fn the_outline_lists_headings_and_goes_to_them() {
+    let filler = "line\n\n".repeat(60);
+    let body = format!("# Top\n\n{filler}## **Further** down\n\n{filler}tail");
+    let page = Page::open(&body);
+    page.type_in(1);
+    page.controller.borrow_mut().toggle_note_outline();
+    page.settle();
+
+    let bridge = page.ui.global::<NotesBridge>();
+    let outline: Vec<_> = {
+        use slint::Model;
+        bridge.get_outline().iter().collect()
+    };
+    let listed: Vec<_> = outline.iter().map(|h| (h.level, h.text.as_str())).collect();
+    assert_eq!(listed, [(1, "Top"), (2, "Further down")]);
+
+    bridge.invoke_open_heading(outline[1].id);
+    page.settle();
+    assert_eq!(page.typing_in(), Some(61));
+    // Reported by the new input, then brought near the top of the page.
+    assert!(!bridge.get_reveal_wanted());
+    page.key(slint::platform::Key::Space, false);
+    assert!(bridge.get_input_top() < 300.0, "{}", bridge.get_input_top());
+}
+
 /// A measurement, not a check. Run with:
 /// `cargo test long_note_timing -- --ignored --nocapture`
 #[test]

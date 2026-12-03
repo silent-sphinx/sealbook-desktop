@@ -10,6 +10,7 @@ use super::marks::{self, boundary, Mark};
 use super::rules::{self, Command, Entry, Shape};
 use super::table::{Area, Grid, Spot};
 
+pub mod find;
 mod selection;
 
 /// The block being typed in. Offsets are UTF-8 bytes.

@@ -26,6 +26,8 @@ pub struct DevicePrefs {
     pub note_sort: NoteSort,
     /// Notes shown as a table rather than cards.
     pub note_table: bool,
+    /// The open note's headings listed beside it.
+    pub note_outline: bool,
 }
 
 impl Default for DevicePrefs {
@@ -36,6 +38,7 @@ impl Default for DevicePrefs {
             bookmark_sort: CoreBookmarkSort::default(),
             note_sort: NoteSort::default(),
             note_table: false,
+            note_outline: false,
         }
     }
 }
@@ -83,6 +86,10 @@ impl DevicePrefs {
             bookmark_sort,
             note_sort,
             note_table,
+            note_outline: object
+                .get("noteOutline")
+                .and_then(Value::as_bool)
+                .unwrap_or(defaults.note_outline),
         }
     }
 
@@ -99,6 +106,7 @@ impl DevicePrefs {
             "bookmarkSort": sort_key(self.bookmark_sort),
             "noteSort": self.note_sort.key(),
             "noteTable": self.note_table,
+            "noteOutline": self.note_outline,
         })
         .to_string()
     }
@@ -127,6 +135,7 @@ mod tests {
                     bookmark_sort: CoreBookmarkSort::Site,
                     note_sort: NoteSort::TitleDescending,
                     note_table: true,
+                    note_outline: true,
                 };
                 assert_eq!(DevicePrefs::parse(&prefs.to_json()), prefs);
             }
@@ -175,6 +184,7 @@ mod tests {
             bookmark_sort: CoreBookmarkSort::TitleAsc,
             note_sort: NoteSort::CreatedOldest,
             note_table: true,
+            note_outline: false,
         };
         prefs.save(&dir).unwrap();
         assert_eq!(DevicePrefs::load(&dir), prefs);

@@ -1,0 +1,63 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { NotesBridge } from "../globals/notes.slint";
+
+// The open note's headings, each a way to it.
+export component NoteOutline inherits Rectangle {
+    width: 220px;
+
+    Rectangle {
+        x: 0;
+        width: 1px;
+        background: Theme.divider;
+    }
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        Text {
+            text: "Outline";
+            color: Theme.mute;
+            font-size: Theme.text-xs;
+            font-weight: Theme.weight-semibold;
+        }
+        if NotesBridge.outline.length == 0: Text {
+            text: "Headings in this note show here.";
+            color: Theme.faint;
+            font-size: Theme.text-xs;
+            wrap: word-wrap;
+        }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: start;
+                for heading in NotesBridge.outline: Rectangle {
+                    height: 28px;
+                    border-radius: Theme.radius-lg;
+                    background: touch.has-hover ? Theme.hover : transparent;
+                    accessible-role: button;
+                    accessible-label: heading.text;
+                    accessible-action-default => {
+                        NotesBridge.open-heading(heading.id);
+                    }
+                    Text {
+                        x: 6px + (min(heading.level, 3) - 1) * 12px;
+                        width: parent.width - self.x - 6px;
+                        height: parent.height;
+                        text: heading.text;
+                        color: Theme.text;
+                        font-size: Theme.text-sm;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            NotesBridge.open-heading(heading.id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

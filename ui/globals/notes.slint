@@ -1,5 +1,5 @@
 import { AccentOption } from "shell.slint";
-import { NoteRow, NotebookItem, NoteTrashRow, NoteCrumb, NoteBlock, NoteKey, NoteCommand, NoteTableAction, MenuItem } from "../models.slint";
+import { NoteRow, NotebookItem, NoteTrashRow, NoteCrumb, NoteBlock, NoteHeading, NoteKey, NoteCommand, NoteTableAction, MenuItem } from "../models.slint";
 
 export enum NotesDialog { none, rename-note, notebook, confirm, link }
 
@@ -52,6 +52,32 @@ export global NotesBridge {
         self.jump-bottom = bottom;
         self.jump-request += 1;
     }
+
+    // The find bar over the open note. The count goes up each time it is asked for.
+    in property <bool> finding;
+    in property <int> find-request;
+    in property <string> find-status;
+    // Set while a match is shown, so that its input does not take the keyboard
+    // from the bar.
+    in-out property <bool> find-holds-focus;
+    callback find-query(string);
+    callback find-step(bool);
+    callback find-replace(string);
+    callback find-replace-all(string);
+    callback find-close();
+    callback open-find();
+
+    // The next input made reports where it is, for the page to scroll to.
+    in-out property <bool> reveal-wanted;
+    in-out property <bool> reveal-at-top;
+    in-out property <length> reveal-top;
+    in-out property <length> reveal-bottom;
+    in-out property <int> reveal-count;
+
+    in property <[NoteHeading]> outline;
+    in property <bool> outline-open;
+    callback toggle-outline();
+    callback open-heading(int);
 
     // The slash menu, open while this has rows.
     in property <[NoteCommand]> commands;
