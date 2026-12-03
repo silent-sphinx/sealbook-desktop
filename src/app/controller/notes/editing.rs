@@ -148,6 +148,8 @@ fn press_for(key: NoteKey, shift: bool, command: bool) -> Option<Press> {
         NoteKey::SelectLeft => Press::Extend(Side::Left),
         NoteKey::SelectRight => Press::Extend(Side::Right),
         NoteKey::SelectAll => Press::SelectAll,
+        NoteKey::DocStart => Press::DocStart { shift },
+        NoteKey::DocEnd => Press::DocEnd { shift },
         NoteKey::Link | NoteKey::Copy | NoteKey::Cut => return None,
     })
 }

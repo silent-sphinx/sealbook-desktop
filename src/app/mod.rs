@@ -6,6 +6,7 @@ pub mod drafts;
 #[cfg(debug_assertions)]
 pub mod drive;
 pub mod idle;
+pub mod input_drag;
 pub mod keyed_model;
 pub mod lifecycle;
 pub mod menu;

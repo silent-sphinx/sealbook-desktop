@@ -129,6 +129,17 @@ export component NotePage inherits Rectangle {
                     if !NotesBridge.blocks-selected {
                         return reject;
                     }
+                    if Platform.os == OperatingSystemType.macos {
+                        if event.text == Key.Home || event.text == Key.End {
+                            NotesBridge.jump(event.text == Key.End);
+                            return accept;
+                        }
+                        if event.modifiers.control && (event.text == Key.UpArrow || event.text == Key.DownArrow) {
+                            NotesBridge.jump(event.text == Key.DownArrow);
+                            return NotesBridge.selection-key(event.text == Key.DownArrow ? NoteKey.doc-end : NoteKey.doc-start,
+                                event.modifiers.shift, true) ? accept : reject;
+                        }
+                    }
                     if event.modifiers.control {
                         if event.text == "a" {
                             return NotesBridge.selection-key(NoteKey.select-all, false, true) ? accept : reject;
@@ -173,6 +184,10 @@ export component NotePage inherits Rectangle {
                 if self.selected {
                     keys.focus();
                 }
+            }
+            property <int> jump-request: NotesBridge.jump-request;
+            changed jump-request => {
+                page.content-y = NotesBridge.jump-bottom ? min(0px, page.visible-height - page.content-height) : 0px;
             }
             property <int> copy-request: NotesBridge.copy-request;
             changed copy-request => {

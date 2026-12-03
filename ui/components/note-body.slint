@@ -24,6 +24,44 @@ component BlockInput inherits VerticalLayout {
     in property <string> font-family: Theme.font-family;
     in property <TextHorizontalAlignment> alignment-of-text: TextHorizontalAlignment.left;
     in property <bool> in-cell;
+    in property <int> cell-row;
+    in property <int> cell-column;
+    // How far outside the input a drag has to go to be out of its cell.
+    property <length> slack: root.in-cell ? 8px : 0px;
+    // The press in progress began in this input.
+    property <bool> held;
+    property <int> presses: NotesBridge.press-count;
+    changed presses => {
+        self.held = NotesBridge.pointer-x >= self.absolute-position.x - self.slack
+            && NotesBridge.pointer-x < self.absolute-position.x + self.width + self.slack
+            && NotesBridge.pointer-y >= self.absolute-position.y - self.slack
+            && NotesBridge.pointer-y < self.absolute-position.y + self.height + self.slack;
+    }
+    // Sideways out of a block is still a selection of its text.
+    property <bool> leaving: self.held && NotesBridge.pointer-down
+        && (NotesBridge.pointer-y < self.absolute-position.y - self.slack
+            || NotesBridge.pointer-y >= self.absolute-position.y + self.height + self.slack
+            || (root.in-cell && (NotesBridge.pointer-x < self.absolute-position.x - self.slack
+                || NotesBridge.pointer-x >= self.absolute-position.x + self.width + self.slack)));
+    changed leaving => {
+        if !self.leaving {
+            return;
+        }
+        NotesBridge.input-drag = true;
+        if root.in-cell {
+            NotesBridge.cells-dragged = false;
+            NotesBridge.cell-drag-row = root.cell-row;
+            NotesBridge.cell-drag-column = root.cell-column;
+            NotesBridge.cell-drag-x = NotesBridge.pointer-x;
+            NotesBridge.cell-drag-y = NotesBridge.pointer-y;
+            NotesBridge.cell-drag = root.block.id;
+        } else {
+            NotesBridge.blocks-dragged = false;
+            NotesBridge.block-drag-x = NotesBridge.pointer-x;
+            NotesBridge.block-drag-y = NotesBridge.pointer-y;
+            NotesBridge.block-drag = root.block.id;
+        }
+    }
     // Where the caret is, from the top of the input.
     property <length> caret-y;
     property <length> line: probe.preferred-height;
@@ -42,6 +80,11 @@ component BlockInput inherits VerticalLayout {
 
     // What the editor makes of a key, if anything. The rest is the input's.
     function pressed(event: KeyEvent) -> bool {
+        // A Mac's text fields ignore Home and End, which there scroll the page.
+        if Platform.os == OperatingSystemType.macos && (event.text == Key.Home || event.text == Key.End) {
+            NotesBridge.jump(event.text == Key.End);
+            return true;
+        }
         // On a Mac this is the Command key.
         if event.modifiers.control {
             if event.modifiers.alt {
@@ -52,6 +95,13 @@ component BlockInput inherits VerticalLayout {
                     return root.send(NoteKey.move-down, false, true);
                 }
                 return false;
+            }
+            // The input's own would stop at the ends of this block.
+            if Platform.os == OperatingSystemType.macos
+                    && (event.text == Key.UpArrow || event.text == Key.DownArrow) {
+                NotesBridge.jump(event.text == Key.DownArrow);
+                return root.send(event.text == Key.DownArrow ? NoteKey.doc-end : NoteKey.doc-start,
+                    event.modifiers.shift, true);
             }
             if event.text == Key.Return {
                 return root.send(NoteKey.enter, event.modifiers.shift, true);
@@ -341,6 +391,8 @@ component CellView inherits Rectangle {
                     anchor: root.cell.anchor,
                 };
                 in-cell: true;
+                cell-row: root.cell.row;
+                cell-column: root.cell.column;
                 font-size: Theme.text-sm;
                 alignment-of-text: root.cell.align == 1 ? TextHorizontalAlignment.center
                     : root.cell.align == 2 ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;

@@ -913,3 +913,35 @@ fn dragging_across_blocks_selects_them_from_where_it_began() {
     editor.select_block_range(ids[0], ids[1]);
     assert_eq!(editor.selected_markdown().unwrap().trim(), "one\n\ntwo");
 }
+
+#[test]
+fn jumping_to_an_end_of_the_note_moves_the_caret_there() {
+    let mut editor = editing("first\n\nmid|dle\n\nlast");
+    assert!(press(&mut editor, Press::DocEnd { shift: false }));
+    assert_eq!(focused(&editor), ("last".to_string(), 4));
+    assert!(press(&mut editor, Press::DocStart { shift: false }));
+    assert_eq!(focused(&editor), ("first".to_string(), 0));
+}
+
+#[test]
+fn shift_jumping_selects_the_blocks_to_that_end() {
+    let mut editor = editing("first\n\nmid|dle\n\nlast");
+    assert!(press(&mut editor, Press::DocEnd { shift: true }));
+    assert_eq!(editor.selected_markdown().unwrap(), "middle\n\nlast");
+    assert!(editor.press(Press::DocStart { shift: true }, 0, 0));
+    assert_eq!(editor.selected_markdown().unwrap(), "first\n\nmiddle");
+}
+
+#[test]
+fn shift_jumping_within_the_end_block_is_left_to_the_input() {
+    let mut editor = editing("fir|st\n\nlast");
+    assert!(!press(&mut editor, Press::DocStart { shift: true }));
+    assert!(!editor.blocks_selected());
+}
+
+#[test]
+fn jumping_into_a_table_lands_in_a_cell() {
+    let mut editor = editing("te|xt\n\n| a | b |\n| --- | --- |\n| 1 | 2 |");
+    assert!(press(&mut editor, Press::DocEnd { shift: false }));
+    assert!(editor.focus.unwrap().cell.is_some());
+}

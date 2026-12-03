@@ -63,6 +63,14 @@ pub enum Press {
     Escape,
     /// Grows or shrinks a selection of cells.
     Extend(Side),
+    /// To the note's first block, or with `shift` selects the blocks up to it.
+    DocStart {
+        shift: bool,
+    },
+    /// As [`Self::DocStart`], for the last block.
+    DocEnd {
+        shift: bool,
+    },
     /// Select all, which takes in every block once the block's own text is all selected.
     SelectAll,
 }
@@ -819,6 +827,11 @@ impl NoteEditor {
             return false;
         };
         self.selected(caret, anchor);
+        match press {
+            Press::DocStart { shift } => return self.jump(false, shift),
+            Press::DocEnd { shift } => return self.jump(true, shift),
+            _ => {}
+        }
         if self.slash.is_some() && self.press_slash(press) {
             return true;
         }
@@ -854,7 +867,9 @@ impl NoteEditor {
                 self.select_all_blocks();
                 true
             }
-            Press::Extend(_)
+            Press::DocStart { .. }
+            | Press::DocEnd { .. }
+            | Press::Extend(_)
             | Press::SelectAll
             | Press::Backspace
             | Press::Delete
@@ -1017,7 +1032,11 @@ impl NoteEditor {
                 self.blur();
                 true
             }
-            Press::SelectAll | Press::Undo | Press::Redo => false,
+            Press::DocStart { .. }
+            | Press::DocEnd { .. }
+            | Press::SelectAll
+            | Press::Undo
+            | Press::Redo => false,
         }
     }
 
@@ -1293,6 +1312,49 @@ impl NoteEditor {
             }
             None => false,
         }
+    }
+
+    fn jump(&mut self, down: bool, shift: bool) -> bool {
+        let found = if down {
+            self.blocks.iter().rev().find(|block| takes_caret(block))
+        } else {
+            self.blocks.iter().find(|block| takes_caret(block))
+        };
+        if shift {
+            let end = if down {
+                self.blocks.last()
+            } else {
+                self.blocks.first()
+            };
+            let anchor = self
+                .span
+                .map(|(anchor, _)| anchor)
+                .or(self.focus.map(|focus| focus.block));
+            let (Some(anchor), Some(end)) = (anchor, end.map(|block| block.id)) else {
+                return false;
+            };
+            // Within the end block already, the input selects its own text.
+            if self.span.is_none() && anchor == end {
+                return false;
+            }
+            self.span = Some((anchor, end));
+            self.blur();
+            return true;
+        }
+        let Some(block) = found else { return false };
+        let id = block.id;
+        let cell = match &block.kind {
+            BlockKind::Table(grid) if down => Some(grid.last_row_start()),
+            BlockKind::Table(grid) => Some(grid.first()),
+            _ => None,
+        };
+        let caret = if down { block.field(cell).len() } else { 0 };
+        self.span = None;
+        match cell {
+            Some(cell) => self.move_cell(id, cell, caret),
+            None => self.move_focus(id, caret),
+        }
+        true
     }
 
     /// One past `index` and, for a list item, everything nested under it.

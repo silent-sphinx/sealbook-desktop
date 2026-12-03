@@ -3,6 +3,7 @@ use sealbook_core::{
 };
 
 use super::*;
+use crate::app::controller::Shared;
 
 fn note(title: &str, body: &str, raw: &str) -> CoreNote {
     let draft = CoreNoteDraft {
@@ -442,6 +443,214 @@ fn typing_redraws_the_blocks_that_changed_and_no_others() {
     assert_eq!(markers, ["1.", "2.", "3.", ""]);
     assert!(after[2].1 == before[1].1, "the text moves with its block");
     assert!(after[3] == before[2]);
+}
+
+/// The window on the notes screen with `body` open for typing, drawn.
+struct Page {
+    screen: std::rc::Rc<slint::platform::software_renderer::MinimalSoftwareWindow>,
+    ui: AppWindow,
+    controller: Shared,
+}
+
+impl Page {
+    fn open(body: &str) -> Self {
+        use crate::{AuthStep, Route, ShellBridge};
+
+        let (screen, ui) = crate::app::controller::lock_tests::headless_window();
+        ui.show().unwrap();
+        screen.set_size(slint::PhysicalSize::new(1200, 800));
+        ui.global::<crate::AuthBridge>().set_step(AuthStep::Main);
+        ui.global::<ShellBridge>().set_route(Route::Notes);
+        let mut data = crate::demo::data();
+        data.notes[0].body = body.into();
+        data.notes[0].attachments = Vec::new();
+        let id = data.notes[0].id.clone();
+        let controller = std::rc::Rc::new(std::cell::RefCell::new(Controller::new(
+            &ui,
+            crate::app::controller::Source::Demo(Box::new(data)),
+            None,
+            None,
+            crate::contacts::model::ViewState::default(),
+            false,
+        )));
+        crate::app::controller::wire(&ui, &controller);
+        {
+            let mut controller = controller.borrow_mut();
+            controller.open_note(id.clone());
+            controller.note_state.draft = Some(Draft::new(&note("T", body, "r1")));
+            controller.note_state.draft.as_mut().unwrap().id = id;
+        }
+        Self {
+            screen,
+            ui,
+            controller,
+        }
+    }
+
+    fn type_in(&self, block: usize) {
+        {
+            let mut controller = self.controller.borrow_mut();
+            let editor = &mut controller.note_state.draft.as_mut().unwrap().editor;
+            let id = editor.blocks()[block].id;
+            editor.focus_block(id, Some(0));
+            controller.show_open_note();
+        }
+        self.draw();
+    }
+
+    fn draw(&self) {
+        let mut pixels = vec![slint::Rgb8Pixel::default(); 1200 * 800];
+        for _ in 0..3 {
+            slint::platform::update_timers_and_animations();
+            self.screen.request_redraw();
+            self.screen.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, 1200);
+            });
+        }
+    }
+
+    fn key(&self, key: slint::platform::Key, command: bool) {
+        use slint::platform::{Key, WindowEvent};
+
+        let send = |text: slint::SharedString, down: bool| {
+            self.ui.window().dispatch_event(if down {
+                WindowEvent::KeyPressed { text }
+            } else {
+                WindowEvent::KeyReleased { text }
+            });
+        };
+        // Slint's name for Command on a Mac.
+        if command {
+            send(Key::Control.into(), true);
+        }
+        send(key.into(), true);
+        send(key.into(), false);
+        if command {
+            send(Key::Control.into(), false);
+        }
+        self.draw();
+    }
+
+    /// The block holding the caret, by its place in the note.
+    fn typing_in(&self) -> Option<usize> {
+        let controller = self.controller.borrow();
+        let editor = &controller.note_state.draft.as_ref()?.editor;
+        let focus = editor.focus()?;
+        editor.blocks().iter().position(|b| b.id == focus.block)
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_up_and_down_reach_the_ends_of_the_note() {
+    let page = Page::open("first\n\nmiddle\n\nlast");
+    page.type_in(1);
+    page.key(slint::platform::Key::DownArrow, true);
+    assert_eq!(page.typing_in(), Some(2));
+    page.key(slint::platform::Key::UpArrow, true);
+    assert_eq!(page.typing_in(), Some(0));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn home_and_end_scroll_the_page_and_leave_the_caret() {
+    let page = Page::open(&"line\n\n".repeat(80));
+    page.type_in(1);
+    let jumps = page.ui.global::<NotesBridge>().get_jump_request();
+    page.key(slint::platform::Key::End, false);
+    let bridge = page.ui.global::<NotesBridge>();
+    assert_eq!(bridge.get_jump_request(), jumps + 1);
+    assert!(bridge.get_jump_bottom());
+    page.key(slint::platform::Key::Home, false);
+    assert!(!bridge.get_jump_bottom());
+    assert_eq!(page.typing_in(), Some(1));
+}
+
+/// Presses in the middle of the input, drags to `to` and lets go, reporting the
+/// pointer both to Slint and as the window's hook would.
+fn drag_from_input(page: &Page, from: (f32, f32), to: (f32, f32)) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use slint::LogicalPosition;
+
+    use crate::app::input_drag;
+
+    let window = page.ui.window();
+    let at = |(x, y): (f32, f32)| LogicalPosition::new(x, y);
+    window.dispatch_event(WindowEvent::PointerMoved { position: at(from) });
+    input_drag::pressed(&page.ui, from.0, from.1);
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position: at(from),
+        button: PointerEventButton::Left,
+    });
+    page.draw();
+    for step in 1..=10 {
+        let part = step as f32 / 10.0;
+        let here = (
+            from.0 + (to.0 - from.0) * part,
+            from.1 + (to.1 - from.1) * part,
+        );
+        input_drag::moved(&page.ui, here.0, here.1);
+        window.dispatch_event(WindowEvent::PointerMoved { position: at(here) });
+        page.draw();
+    }
+    input_drag::released(&page.ui);
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position: at(to),
+        button: PointerEventButton::Left,
+    });
+    page.draw();
+}
+
+/// Where the input on screen is, from what it reports when typed in.
+fn input_middle(page: &Page) -> (f32, f32) {
+    page.key(slint::platform::Key::Space, false);
+    let bridge = page.ui.global::<NotesBridge>();
+    (
+        bridge.get_input_left() + 20.0,
+        (bridge.get_input_top() + bridge.get_input_bottom()) / 2.0,
+    )
+}
+
+#[test]
+fn dragging_out_of_the_block_being_typed_in_selects_blocks() {
+    let page = Page::open("first\n\nsecond\n\nthird\n\nfourth");
+    page.type_in(1);
+    let from = input_middle(&page);
+    drag_from_input(&page, from, (from.0, from.1 + 70.0));
+    let controller = page.controller.borrow();
+    let selected = controller
+        .note_state
+        .draft
+        .as_ref()
+        .unwrap()
+        .editor
+        .selected_markdown()
+        .expect("blocks selected");
+    assert!(
+        selected.contains("second") && selected.contains("third"),
+        "{selected}"
+    );
+    assert!(!selected.contains("first"));
+    assert_eq!(page.ui.global::<NotesBridge>().get_block_drag(), 0);
+}
+
+#[test]
+fn dragging_out_of_the_cell_being_typed_in_selects_cells() {
+    let page = Page::open("| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |");
+    {
+        let mut controller = page.controller.borrow_mut();
+        let editor = &mut controller.note_state.draft.as_mut().unwrap().editor;
+        let id = editor.blocks()[0].id;
+        editor.focus_cell(id, (1, 0), false);
+        controller.show_open_note();
+    }
+    page.draw();
+    let from = input_middle(&page);
+    drag_from_input(&page, from, (from.0, from.1 + 40.0));
+    let controller = page.controller.borrow();
+    let editor = &controller.note_state.draft.as_ref().unwrap().editor;
+    let area = editor.cell_area().expect("a cell");
+    assert_eq!((area.top, area.bottom), (1, 3), "two rows of one column");
 }
 
 /// A measurement, not a check. Run with:

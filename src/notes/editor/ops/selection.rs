@@ -126,6 +126,8 @@ impl NoteEditor {
             Press::Extend(Side::Up) => self.extend_blocks(false),
             Press::Extend(Side::Down) => self.extend_blocks(true),
             Press::SelectAll => self.select_all_blocks(),
+            Press::DocStart { shift } => return self.jump(false, shift),
+            Press::DocEnd { shift } => return self.jump(true, shift),
             Press::Backspace | Press::Delete => self.delete_selected_blocks(),
             Press::Up => {
                 self.span = None;
