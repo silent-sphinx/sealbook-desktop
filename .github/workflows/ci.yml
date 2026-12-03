@@ -93,6 +93,12 @@ jobs:
         working-directory: sealbook-desktop
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      # Built first, so the app and its tests are not compiled at once: together
+      # they need more memory than a runner has.
+      - name: Build
+        working-directory: sealbook-desktop
+        run: cargo build --locked
+
       - name: Test
         working-directory: sealbook-desktop
         run: cargo test --locked
