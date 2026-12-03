@@ -405,6 +405,32 @@ mod tests {
         assert!(read_contacts("empty.vcf", "", &book).is_err());
     }
 
+    #[test]
+    fn the_shared_contact_samples_are_stored_as_every_client_stores_them() {
+        const DIR: &str = "../sealbook/crates/sealbook-protocol/fixtures/imports";
+        let read = |name: &str| {
+            let path = format!("{}/{DIR}/{name}", env!("CARGO_MANIFEST_DIR"));
+            std::fs::read_to_string(path).expect("fixture")
+        };
+        let expected: serde_json::Value = serde_json::from_str(&read("expected.json")).unwrap();
+        for (name, key) in [("contacts.vcf", "vcf"), ("contacts.csv", "csv")] {
+            let file = read_contacts(name, &read(name), "book").unwrap();
+            let stored: Vec<serde_json::Value> = file
+                .contacts
+                .iter()
+                .map(|draft| {
+                    let raw = contact_write(draft, "2026-10-28T12:00:00.000Z").unwrap();
+                    let mut card: serde_json::Value = serde_json::from_str(&raw).unwrap();
+                    for stamp in ["created", "updated"] {
+                        card.as_object_mut().unwrap().remove(stamp);
+                    }
+                    card
+                })
+                .collect();
+            assert_eq!(serde_json::Value::Array(stored), expected[key], "{name}");
+        }
+    }
+
     fn contacts_vcf<'a>(
         cards: impl Iterator<Item = &'a CoreContact>,
         book: Option<&str>,

@@ -232,6 +232,33 @@ mod tests {
         );
     }
 
+    /// The fields a write adds (stamps, schema version, calendar) are not read
+    /// from the file, so the fixture leaves them out, as the web's test does.
+    #[test]
+    fn the_shared_ics_sample_is_stored_as_every_client_stores_it() {
+        let expected: Value = serde_json::from_str(include_str!(
+            "../../../sealbook/crates/sealbook-protocol/fixtures/imports/expected.json"
+        ))
+        .unwrap();
+        let import = read_import("calendar.ics", SAMPLE, "Europe/London").unwrap();
+        let stored: Vec<Value> = import
+            .events
+            .iter()
+            .map(|draft| {
+                let raw = event_write(draft, "2026-11-05T00:00:00Z").unwrap();
+                let mut event: Map<String, Value> =
+                    serde_json::from_str(&raw.replace(".000Z", "Z")).unwrap();
+                for key in ["created", "updated", "createdAt", "updatedAt", "calendarId"] {
+                    event.remove(key);
+                }
+                event.insert("version".into(), "1.0".into());
+                Value::Object(event)
+            })
+            .collect();
+        assert_eq!(Value::Array(stored), expected["ics"]["events"]);
+        assert_eq!(import.skipped, 1);
+    }
+
     #[test]
     fn refuses_wrong_types_empty_eventless_and_oversized_files() {
         let refusal = |name: &str, bytes: &[u8]| read_import(name, bytes, "UTC").unwrap_err();

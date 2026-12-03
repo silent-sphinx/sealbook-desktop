@@ -3,7 +3,7 @@ name = "sealbook-desktop"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "Native desktop prototype of the Sealbook Contacts screen, built with Slint"
+description = "Native desktop client for Sealbook, built with Slint"
 publish = false
 
 [dependencies]
