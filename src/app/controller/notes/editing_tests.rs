@@ -320,3 +320,78 @@ fn select_all_then_copy_and_cut_work_on_whole_blocks() {
         "nothing selected, nothing to copy"
     );
 }
+
+#[test]
+fn dragging_the_pointer_across_blocks_selects_them() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use slint::LogicalPosition;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use crate::{AuthStep, Route, ShellBridge};
+
+    let (screen, ui) = crate::app::controller::lock_tests::headless_window();
+    ui.show().unwrap();
+    screen.set_size(slint::PhysicalSize::new(1200, 800));
+    ui.global::<crate::AuthBridge>().set_step(AuthStep::Main);
+    ui.global::<ShellBridge>().set_route(Route::Notes);
+    let data = crate::demo::data();
+    let id = data
+        .notes
+        .iter()
+        .find(|note| note.body.matches("\n\n").count() >= 3)
+        .map(|note| note.id.clone())
+        .expect("a demo note with several blocks");
+    let controller = Rc::new(RefCell::new(Controller::new(
+        &ui,
+        crate::app::controller::Source::Demo(Box::new(data)),
+        None,
+        None,
+        crate::contacts::model::ViewState::default(),
+        false,
+    )));
+    crate::app::controller::wire(&ui, &controller);
+    {
+        let mut controller = controller.borrow_mut();
+        controller.open_note(id);
+    }
+    let mut pixels = vec![slint::Rgb8Pixel::default(); 1200 * 800];
+    let mut draw = || {
+        for _ in 0..3 {
+            slint::platform::update_timers_and_animations();
+            screen.request_redraw();
+            screen.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, 1200);
+            });
+        }
+    };
+    draw();
+    let window = ui.window();
+    let mut found = None;
+    for y in (100..500).step_by(8) {
+        let at = |y: f32| LogicalPosition::new(760.0, y);
+        window.dispatch_event(WindowEvent::PointerMoved {
+            position: at(y as f32),
+        });
+        window.dispatch_event(WindowEvent::PointerPressed {
+            position: at(y as f32),
+            button: PointerEventButton::Left,
+        });
+        for step in 1..=12 {
+            window.dispatch_event(WindowEvent::PointerMoved {
+                position: at(y as f32 + step as f32 * 12.0),
+            });
+            draw();
+        }
+        window.dispatch_event(WindowEvent::PointerReleased {
+            position: at(y as f32 + 144.0),
+            button: PointerEventButton::Left,
+        });
+        draw();
+        if ui.global::<NotesBridge>().get_blocks_selected() {
+            found = Some(y);
+            break;
+        }
+    }
+    assert!(found.is_some(), "a drag across blocks should select them");
+}
