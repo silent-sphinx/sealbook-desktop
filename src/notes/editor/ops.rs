@@ -686,6 +686,7 @@ impl NoteEditor {
                 self.selected(end.min(caret), end.min(caret));
                 self.generation += 1;
             }
+            self.follow_slash(id, inserted == "/", caret);
             return;
         }
 
@@ -1489,6 +1490,22 @@ impl NoteEditor {
     /// Links the selection of the block `focus` was in, which the link box took
     /// the caret from. An empty `href` removes the link.
     pub fn set_link(&mut self, focus: Focus, href: &str) {
+        self.set_link_labelled(focus, href, href);
+    }
+
+    /// Links to a note, named by its title where nothing is selected.
+    pub fn set_note_link(&mut self, focus: Focus, id: &str, title: &str) {
+        // Brackets would end the label early, escaped or not, for the link box.
+        let title = title.replace(['[', ']'], "").replace(['\r', '\n'], " ");
+        let label = doc::to_source(&[markdown::Inline::Text { text: title }]);
+        self.set_link_labelled(
+            focus,
+            &format!("{}{id}", markdown::NOTE_LINK_PREFIX),
+            &label,
+        );
+    }
+
+    fn set_link_labelled(&mut self, focus: Focus, href: &str, fallback: &str) {
         let Some(index) = self.index(focus.block) else {
             return;
         };
@@ -1497,8 +1514,13 @@ impl NoteEditor {
         }
         self.record();
         let (from, to) = focus.range();
-        let (text, _, caret) =
-            marks::set_link(self.blocks[index].field(focus.cell), from, to, href);
+        let (text, _, caret) = marks::set_link(
+            self.blocks[index].field(focus.cell),
+            from,
+            to,
+            href,
+            fallback,
+        );
         self.blocks[index].set_field(focus.cell, text);
         match focus.cell {
             Some(cell) => self.place_cell(focus.block, cell, caret),
@@ -1684,13 +1706,17 @@ impl NoteEditor {
     fn follow_slash(&mut self, id: u64, opened: bool, caret: usize) {
         let Some(index) = self.index(id) else { return };
         let block = &self.blocks[index];
-        if !block.kind.is_prose() {
+        let cell = self.focus.and_then(|focus| focus.cell);
+        if cell.is_none() && !block.kind.is_prose() {
             self.slash = None;
             return;
         }
+        let text = block.field(cell);
         if opened && caret > 0 {
             let at = caret - 1;
-            let starts_word = block.text[..at]
+            let starts_word = text
+                .get(..at)
+                .unwrap_or_default()
                 .chars()
                 .next_back()
                 .is_none_or(char::is_whitespace);
@@ -1706,9 +1732,8 @@ impl NoteEditor {
         if let Some(slash) = self.slash {
             let still = slash.block == id
                 && caret > slash.at
-                && block.text.as_bytes().get(slash.at) == Some(&b'/')
-                && block
-                    .text
+                && text.as_bytes().get(slash.at) == Some(&b'/')
+                && text
                     .get(slash.at + 1..caret)
                     .is_some_and(|query| !query.contains(char::is_whitespace));
             if !still {
@@ -1722,8 +1747,12 @@ impl NoteEditor {
         let slash = self.slash?;
         let focus = self.focus.filter(|focus| focus.block == slash.block)?;
         let block = &self.blocks[self.index(slash.block)?];
-        let query = block.text.get(slash.at + 1..focus.caret)?;
-        let entries = rules::matching(query);
+        let query = block.field(focus.cell).get(slash.at + 1..focus.caret)?;
+        let mut entries = rules::matching(query);
+        // A cell holds one line of text, so only what goes inside a line.
+        if focus.cell.is_some() {
+            entries.retain(|entry| entry.command == Command::Link);
+        }
         let chosen = slash.chosen.min(entries.len().checked_sub(1)?);
         Some((entries, chosen))
     }
@@ -1771,7 +1800,7 @@ impl NoteEditor {
     }
 
     /// Runs a menu command: the typed `/word` goes, and the block takes the
-    /// shape. [`Command::Photo`] only does the first part.
+    /// shape. [`Command::Photo`] and [`Command::Link`] only do the first part.
     pub fn run_command(&mut self, command: Command) {
         let (Some(slash), Some(focus)) = (self.slash.take(), self.focus) else {
             return;
@@ -1780,9 +1809,15 @@ impl NoteEditor {
             return;
         };
         self.record();
-        let block = &mut self.blocks[index];
-        let end = boundary(&block.text, focus.caret).max(slash.at);
-        block.text.replace_range(slash.at..end, "");
+        let mut text = self.blocks[index].field(focus.cell).to_string();
+        let end = boundary(&text, focus.caret).max(slash.at);
+        text.replace_range(slash.at..end, "");
+        self.blocks[index].set_field(focus.cell, text);
+        if let Some(cell) = focus.cell {
+            self.place_cell(slash.block, cell, slash.at);
+            return;
+        }
+        let block = &self.blocks[index];
         let id = block.id;
         let caret = slash.at;
         let was_code = matches!(block.kind, BlockKind::Code { .. });
@@ -1818,7 +1853,8 @@ impl NoteEditor {
                 self.insert_standalone(index, BlockKind::Rule);
                 return;
             }
-            Command::Photo => None,
+            // What these add comes from the host, once the `/word` is gone.
+            Command::Photo | Command::Link => None,
         };
         if let Some(shape) = shape {
             let block = &mut self.blocks[index];

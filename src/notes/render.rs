@@ -611,6 +611,13 @@ mod tests {
     }
 
     #[test]
+    fn a_link_to_a_note_is_drawn_as_a_link() {
+        let drawn = blocks("[Plan](sealbook:note/abc-1)");
+        assert_eq!(drawn[0].markup, "[Plan](<sealbook:note/abc-1>)");
+        assert!(slint::StyledText::from_markdown(&drawn[0].markup).is_ok());
+    }
+
+    #[test]
     fn numbering_skips_nested_items_and_restarts_with_a_new_list() {
         let body = "1. a\n2. b\n   1. in\n   2. in\n3. c\n\ntext\n\n5. d\n6. e\n\n- f";
         let blocks_ = doc::load(body, &mut doc::Ids::default());

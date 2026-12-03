@@ -416,7 +416,8 @@ fn cell_of(editor: &NoteEditor) -> (usize, usize) {
 fn typing_in_a_cell_changes_only_that_cell() {
     let mut editor = in_cell(TABLE, 1, 0);
     type_in(&mut editor, "0 # /");
-    assert!(editor.slash_menu().is_none());
+    let (entries, _) = editor.slash_menu().expect("a menu");
+    assert_eq!(entries.len(), 1, "only a link goes in a cell");
     assert_eq!(
         editor.markdown(),
         "| a | b |\n| --- | --- |\n| 10 # / | 2 |"
@@ -988,4 +989,39 @@ fn replacing_one_match_leaves_the_others() {
     );
     editor.replace(found[1], "1\n2");
     assert_eq!(editor.markdown(), "one two 1 2");
+}
+
+#[test]
+fn linking_a_note_names_it_or_keeps_the_selected_text() {
+    let mut editor = editing("see |");
+    let focus = editor.focus.unwrap();
+    editor.set_note_link(focus, "abc", "The [*] plan");
+    assert_eq!(editor.markdown(), "see [The \\* plan](sealbook:note/abc)");
+    assert_eq!(editor.blocks()[0].links(), ["sealbook:note/abc"]);
+
+    let mut editor = editing("|word");
+    editor.selected(4, 0);
+    let focus = editor.focus.unwrap();
+    editor.set_note_link(focus, "abc", "Plan");
+    assert_eq!(editor.markdown(), "[word](sealbook:note/abc)");
+}
+
+#[test]
+fn the_link_command_takes_only_its_word_away() {
+    let mut editor = editing("see |");
+    type_in(&mut editor, "/link");
+    assert_eq!(editor.slash_choice(), Some(Command::Link));
+    editor.run_command(Command::Link);
+    assert_eq!(focused(&editor), ("see ".to_string(), 4));
+}
+
+#[test]
+fn a_table_cell_offers_the_link_command_and_no_other() {
+    let mut editor = in_cell(GRID, 1, 1);
+    type_in(&mut editor, " /");
+    let (entries, _) = editor.slash_menu().expect("a menu");
+    assert_eq!(entries.len(), 1);
+    editor.run_command(Command::Link);
+    assert!(editor.focus.unwrap().cell.is_some());
+    assert!(!editor.markdown().contains('/'), "{}", editor.markdown());
 }

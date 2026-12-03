@@ -130,10 +130,6 @@ component BlockInput inherits VerticalLayout {
             if event.text == "e" {
                 return root.send(NoteKey.code, false, true);
             }
-            // Plain Ctrl/Cmd+K is the window's search.
-            if event.modifiers.shift && (event.text == "k" || event.text == "K") {
-                return root.send(NoteKey.link, false, true);
-            }
             if event.modifiers.shift && (event.text == "x" || event.text == "X") {
                 return root.send(NoteKey.strike, false, true);
             }
@@ -418,7 +414,7 @@ component CellView inherits Rectangle {
     // StyledText takes every press, so this lies over it. It is sized away
     // rather than removed over the input, so a drag that began here keeps going.
     press := TouchArea {
-        property <bool> active: root.block.editable && (!root.cell.editing || self.pressed);
+        property <bool> active: root.block.editable && !NotesBridge.probing && (!root.cell.editing || self.pressed);
         property <bool> extend;
         x: 0;
         y: 0;
@@ -897,7 +893,7 @@ export component NoteBlockView inherits Rectangle {
     // being edited is opened from the block's menu, as a click here means the
     // caret. Placed by hand: wrapping the content would lose its wrapped height.
     target := TouchArea {
-        property <bool> active: root.block.typable && !root.block.editing;
+        property <bool> active: root.block.typable && !root.block.editing && !NotesBridge.probing;
         // Past the handle, the quote bars and a task's tick box, which keep their clicks.
         x: 24px + root.inset + (root.block.task ? 28px : 0px);
         y: 0;

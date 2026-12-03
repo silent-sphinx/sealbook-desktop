@@ -3,10 +3,12 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use sealbook_core::markdown::{self, attachment_ids_in, Align, TableFill, TABLE_FILLS};
+use sealbook_core::markdown::{
+    self, attachment_ids_in, note_link_id, Align, TableFill, NOTE_LINK_PREFIX, TABLE_FILLS,
+};
 use sealbook_core::{CoreNote, CoreNoteAttachment, PendingWrite};
 use slint::platform::{PointerEventButton, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition, ModelRc, TimerMode};
+use slint::{ComponentHandle, LogicalPosition, ModelRc, TimerMode, VecModel};
 
 use super::{note_write, word_meta, Dialog};
 
@@ -24,7 +26,8 @@ use crate::notes::editor::table::{fit_columns, move_line, shares_of, ROW_HEIGHTS
 use crate::notes::model;
 use crate::notes::render;
 use crate::{
-    AppWindow, MenuItem, NoteHeading, NoteKey, NoteTableAction, NotesBridge, NotesDialog, Theme,
+    AppWindow, Choice, MenuItem, NoteHeading, NoteKey, NoteTableAction, NotesBridge, NotesDialog,
+    Theme,
 };
 pub(super) use find::Find;
 
@@ -156,7 +159,7 @@ fn press_for(key: NoteKey, shift: bool, command: bool) -> Option<Press> {
         NoteKey::SelectAll => Press::SelectAll,
         NoteKey::DocStart => Press::DocStart { shift },
         NoteKey::DocEnd => Press::DocEnd { shift },
-        NoteKey::Link | NoteKey::Copy | NoteKey::Cut => return None,
+        NoteKey::Copy | NoteKey::Cut => return None,
     })
 }
 
@@ -598,15 +601,12 @@ impl Controller {
             return self.copy_cells(key == NoteKey::Cut);
         }
         let Some(press) = press_for(key, shift, command) else {
-            self.open_link_box();
-            return true;
+            return false;
         };
         let after = editor.focus().map(|focus| focus.block);
         if let Some(chosen) = editor.accept_command(press) {
             self.edited();
-            if chosen == Command::Photo {
-                self.pick_photo(after);
-            }
+            self.after_command(chosen, after);
             return true;
         }
         let handled = editor.press(press, caret, anchor);
@@ -784,14 +784,7 @@ impl Controller {
         let ui = self.ui.clone();
         slint::Timer::single_shot(Duration::from_millis(20), move || {
             let Some(ui) = ui.upgrade() else { return };
-            let position = LogicalPosition::new(x, y);
-            let button = PointerEventButton::Left;
-            for event in [
-                WindowEvent::PointerPressed { position, button },
-                WindowEvent::PointerReleased { position, button },
-            ] {
-                ui.window().dispatch_event(event);
-            }
+            click_window(&ui, x, y);
         });
     }
 
@@ -825,7 +818,9 @@ impl Controller {
         };
         let current = draft.editor.link_here();
         self.note_state.dialog = Dialog::Link(focus);
+        let choices = self.note_link_choices();
         self.with_notes(|bridge| {
+            bridge.set_link_choices(ModelRc::new(VecModel::from(choices)));
             bridge.set_dialog_title("Link".into());
             bridge.set_dialog_name(current.into());
             bridge.set_dialog_error("".into());
@@ -856,6 +851,48 @@ impl Controller {
         self.change_note(|editor| editor.set_link(focus, &href));
     }
 
+    /// The notes the link box offers, each with its notebook.
+    fn note_link_choices(&self) -> Vec<Choice> {
+        let data = self.source.note_data();
+        let open = self.note_state.open.as_deref().unwrap_or_default();
+        let books: Vec<_> = data
+            .notebooks
+            .iter()
+            .copied()
+            .filter(|book| !data.hidden.contains(&book.id))
+            .collect();
+        model::linkable(&data.notes, &data.hidden, open)
+            .into_iter()
+            // An id a link cannot spell would be saved as plain text.
+            .filter(|note| note_link_id(&format!("{NOTE_LINK_PREFIX}{}", note.id)).is_some())
+            .map(|note| {
+                let filed = model::filed_in(note, &books);
+                let book = books.iter().find(|book| book.id == filed);
+                Choice {
+                    key: note.id.as_str().into(),
+                    label: note.title.as_str().into(),
+                    detail: book
+                        .map_or(sealbook_core::DEFAULT_NOTEBOOK_NAME, |book| &book.name)
+                        .into(),
+                    ..Default::default()
+                }
+            })
+            .collect()
+    }
+
+    /// A note picked in the link box.
+    fn link_note(&mut self, id: &str) {
+        let Dialog::Link(focus) = self.note_state.dialog else {
+            return;
+        };
+        let Some(title) = self.linked_note(id).map(|note| note.title.clone()) else {
+            return;
+        };
+        self.note_state.dialog = Dialog::None;
+        self.with_notes(|bridge| bridge.set_dialog(NotesDialog::None));
+        self.change_note(|editor| editor.set_note_link(focus, id, &title));
+    }
+
     fn pick_command(&mut self, index: usize) {
         let Some(draft) = self.draft_mut() else {
             return;
@@ -869,8 +906,15 @@ impl Controller {
         };
         let after = draft.editor.focus().map(|focus| focus.block);
         self.change_note(|editor| editor.run_command(command));
-        if command == Command::Photo {
-            self.pick_photo(after);
+        self.after_command(command, after);
+    }
+
+    /// What a menu command needs beyond changing the text.
+    fn after_command(&mut self, command: Command, block: Option<u64>) {
+        match command {
+            Command::Photo => self.pick_photo(block),
+            Command::Link => self.open_link_box(),
+            _ => {}
         }
     }
 
@@ -886,7 +930,12 @@ impl Controller {
 
     fn block_menu(&self, id: i32) -> ModelRc<MenuItem> {
         let links = self.block_links(id).into_iter().map(|href| {
-            let short = href.trim_start_matches("https://").trim_end_matches('/');
+            let short = match note_link_id(&href) {
+                Some(id) => self
+                    .linked_note(id)
+                    .map_or("a missing note", |note| &note.title),
+                None => href.trim_start_matches("https://").trim_end_matches('/'),
+            };
             (format!("Open {short}"), false)
         });
         menu(
@@ -1069,6 +1118,50 @@ pub fn drive_note_markdown() -> Option<String> {
     body
 }
 
+/// Clicks the window at a point.
+fn click_window(ui: &AppWindow, x: f32, y: f32) {
+    let position = LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+}
+
+/// A click on the editor's text: follows the link under it, or else does
+/// `otherwise`. Only the drawn text knows where its links are, so the click is
+/// replayed to it with the layer over it stood aside.
+fn unless_link(
+    controller: &Shared,
+    (x, y): (f32, f32),
+    otherwise: impl FnOnce(&mut Controller) + 'static,
+) {
+    let controller = std::rc::Rc::downgrade(controller);
+    // Deferred, as the click being replayed is still being delivered.
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        let Some(controller) = controller.upgrade() else {
+            return;
+        };
+        let ui = {
+            let mut controller = controller.borrow_mut();
+            controller.note_state.link_followed = false;
+            controller.ui.upgrade()
+        };
+        let Some(ui) = ui else { return };
+        let notes = ui.global::<NotesBridge>();
+        notes.set_probing(true);
+        // Not borrowed here: a link calls straight back into the controller.
+        click_window(&ui, x, y);
+        notes.set_probing(false);
+        let mut controller = controller.borrow_mut();
+        if !controller.note_state.link_followed {
+            otherwise(&mut controller);
+        }
+    });
+}
+
 pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let bridge = ui.global::<NotesBridge>();
     macro_rules! on {
@@ -1117,9 +1210,21 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         .block_edited(id, generation, &text, at(caret)));
     when_free!(on_caret_moved, |c, id, generation, caret, anchor| c
         .caret_moved(id, generation, at(caret), at(anchor)));
-    on!(on_focus_block, |c, id, x, y| c.click_block(id, x, y));
-    on!(on_focus_cell, |c, id, row, column, extend, x, y| c
-        .click_cell(id, (at(row), at(column)), extend, (x, y)));
+    let shared = std::rc::Rc::clone(controller);
+    bridge.on_focus_block(move |id, x, y| {
+        unless_link(&shared, (x, y), move |c| c.click_block(id, x, y));
+    });
+    let shared = std::rc::Rc::clone(controller);
+    bridge.on_focus_cell(move |id, row, column, extend, x, y| {
+        let cell = (at(row), at(column));
+        let click = move |c: &mut Controller| c.click_cell(id, cell, extend, (x, y));
+        // Shift and a click selects cells, whatever is under it.
+        if extend {
+            click(&mut shared.borrow_mut());
+        } else {
+            unless_link(&shared, (x, y), click);
+        }
+    });
     on!(on_table_action, |c, action, choice| {
         if let Some(action) = table_action_for(action, at(choice)) {
             c.change_note(|editor| editor.table_action(action));
@@ -1188,6 +1293,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     });
     on!(on_resize_photo, |c, photo, width| c
         .resize_photo(photo.into(), width));
+    on!(on_link_note, |c, id| c.link_note(&id));
     find::wire(ui, controller);
 }
 

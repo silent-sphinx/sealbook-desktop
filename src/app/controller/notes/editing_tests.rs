@@ -780,6 +780,147 @@ fn the_outline_lists_headings_and_goes_to_them() {
     assert!(bridge.get_input_top() < 300.0, "{}", bridge.get_input_top());
 }
 
+#[test]
+fn notes_link_to_each_other_and_list_what_links_back() {
+    use slint::Model;
+
+    let page = Page::open("start");
+    let (here, target) = {
+        let controller = page.controller.borrow();
+        let crate::app::controller::Source::Demo(data) = &controller.source else {
+            panic!("demo data");
+        };
+        (data.notes[0].id.clone(), data.notes[1].id.clone())
+    };
+    {
+        let mut controller = page.controller.borrow_mut();
+        let crate::app::controller::Source::Demo(data) = &mut controller.source else {
+            panic!("demo data");
+        };
+        data.notes[0].body = format!("[There](sealbook:note/{target})");
+        // Spelled in code, which is not a link.
+        data.notes[2].body = format!("`[x](sealbook:note/{target})`");
+    }
+    let bridge = page.ui.global::<NotesBridge>();
+    let backlinks = || {
+        bridge
+            .get_backlinks()
+            .iter()
+            .map(|crumb| crumb.id.to_string())
+            .collect::<Vec<_>>()
+    };
+
+    bridge.invoke_link_clicked(format!("sealbook:note/{target}").into());
+    page.settle();
+    assert_eq!(bridge.get_open_id(), target.as_str());
+    assert_eq!(backlinks(), std::slice::from_ref(&here));
+
+    bridge.invoke_open_backlink(here.as_str().into());
+    page.settle();
+    assert_eq!(bridge.get_open_id(), here.as_str());
+
+    bridge.invoke_link_clicked("sealbook:note/gone".into());
+    assert_eq!(bridge.get_open_id(), here.as_str());
+}
+
+#[test]
+fn the_link_box_offers_other_notes_and_links_the_one_picked() {
+    use slint::Model;
+
+    let page = Page::open("see ");
+    page.type_in(0);
+    {
+        let mut controller = page.controller.borrow_mut();
+        let editor = &mut controller.note_state.draft.as_mut().unwrap().editor;
+        editor.selected(4, 4);
+        controller.open_link_box();
+    }
+    page.settle();
+    let bridge = page.ui.global::<NotesBridge>();
+    let choices: Vec<_> = bridge.get_link_choices().iter().collect();
+    assert!(!choices.is_empty());
+    assert!(choices.iter().all(|c| c.key != bridge.get_open_id()));
+
+    bridge.invoke_link_note(choices[0].key.clone());
+    assert_eq!(
+        page.markdown(),
+        format!(
+            "see [{}](sealbook:note/{})",
+            choices[0].label, choices[0].key
+        )
+    );
+}
+
+impl Page {
+    fn click(&self, x: f32, y: f32) {
+        use slint::platform::{PointerEventButton, WindowEvent};
+
+        let position = slint::LogicalPosition::new(x, y);
+        let window = self.ui.window();
+        let button = PointerEventButton::Left;
+        window.dispatch_event(WindowEvent::PointerMoved { position });
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        self.settle();
+        self.settle();
+    }
+
+    /// Where the text column starts and the middle of the first line, found by
+    /// clicking down the page until a block takes the caret.
+    fn first_line(&self) -> f32 {
+        (100..400)
+            .step_by(4)
+            .map(|y| y as f32)
+            .find(|&y| {
+                self.click(900.0, y);
+                self.typing_in() == Some(0)
+            })
+            .expect("a block under the pointer")
+    }
+
+    fn leave(&self) {
+        self.controller.borrow_mut().leave_body();
+        self.settle();
+    }
+}
+
+#[test]
+fn clicking_a_link_in_the_editor_follows_it_and_other_text_takes_the_caret() {
+    let target = crate::demo::data().notes[1].id.clone();
+    let page = Page::open(&format!(
+        "[A link to follow](sealbook:note/{target}) and plain text after it"
+    ));
+    // The line's height, found by clicking past the end of its text.
+    let y = page.first_line() + 6.0;
+    page.leave();
+    let open = page.ui.global::<NotesBridge>().get_open_id();
+
+    // Plain text, to the right of the link.
+    page.click(600.0, y);
+    assert_eq!(page.ui.global::<NotesBridge>().get_open_id(), open);
+    assert_eq!(page.typing_in(), Some(0));
+    page.leave();
+
+    page.click(410.0, y);
+    assert_eq!(
+        page.ui.global::<NotesBridge>().get_open_id(),
+        target.as_str()
+    );
+}
+
+#[test]
+fn typing_slash_link_opens_the_link_box() {
+    let page = Page::open("see ");
+    page.type_in(0);
+    page.key(slint::platform::Key::End, false);
+    page.text("x /link");
+    page.text("\n");
+    page.settle();
+    let bridge = page.ui.global::<NotesBridge>();
+    assert_eq!(bridge.get_dialog(), crate::NotesDialog::Link);
+    assert!(!page.markdown().contains('/'), "{}", page.markdown());
+}
+
 /// A measurement, not a check. Run with:
 /// `cargo test long_note_timing -- --ignored --nocapture`
 #[test]

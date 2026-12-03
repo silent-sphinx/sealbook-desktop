@@ -81,6 +81,7 @@ pub enum Command {
     Table,
     Photo,
     Rule,
+    Link,
 }
 
 pub struct Entry {
@@ -96,7 +97,7 @@ macro_rules! entry {
     };
 }
 
-/// The web's slash menu, in its order.
+/// The web's slash menu, in its order, then what only this app has.
 pub const COMMANDS: &[Entry] = &[
     entry!(Command::Text, "Text", "Plain paragraph", "paragraph" "body" "plain"),
     entry!(Command::Heading(1), "Heading 1", "Level 1 section title", "heading" "title" "h1"),
@@ -110,6 +111,7 @@ pub const COMMANDS: &[Entry] = &[
     entry!(Command::Table, "Table", "Three columns to start", "table" "grid" "rows" "columns"),
     entry!(Command::Rule, "Divider", "A horizontal rule", "divider" "rule" "hr" "separator" "line"),
     entry!(Command::Photo, "Photo", "Attach an image", "photo" "image" "picture" "attachment" "upload"),
+    entry!(Command::Link, "Link", "To a web address or another note", "link" "url" "note" "address"),
 ];
 
 pub fn matching(query: &str) -> Vec<&'static Entry> {

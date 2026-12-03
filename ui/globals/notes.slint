@@ -1,5 +1,5 @@
 import { AccentOption } from "shell.slint";
-import { NoteRow, NotebookItem, NoteTrashRow, NoteCrumb, NoteBlock, NoteHeading, NoteKey, NoteCommand, NoteTableAction, MenuItem } from "../models.slint";
+import { NoteRow, NotebookItem, NoteTrashRow, NoteCrumb, NoteBlock, NoteHeading, NoteKey, NoteCommand, NoteTableAction, MenuItem, Choice } from "../models.slint";
 
 export enum NotesDialog { none, rename-note, notebook, confirm, link }
 
@@ -98,6 +98,15 @@ export global NotesBridge {
     in property <string> dialog-confirm;
     in property <string> dialog-name;
     in property <string> dialog-error;
+    // The notes the link box can link to.
+    in property <[Choice]> link-choices;
+    callback link-note(string);
+    // The notes that link to the open one.
+    // Set while a click is replayed onto the text under the editor's click
+    // layer, to find out whether it was on a link.
+    in-out property <bool> probing;
+    in property <[NoteCrumb]> backlinks;
+    callback open-backlink(string);
     // "" while a new notebook is being made.
     in property <string> dialog-id;
     in property <bool> dialog-protected;

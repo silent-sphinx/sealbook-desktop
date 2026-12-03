@@ -4,14 +4,14 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use sealbook_core::markdown::safe_href;
+use sealbook_core::markdown::{note_link_id, safe_href};
 use sealbook_core::{
     default_notebook_id, CoreError, CoreNote, CoreNoteAttachment, CoreNoteDraft, CoreNotebook,
     CorePayloadKind, PendingWrite, UNTITLED_NOTE_TITLE,
 };
 use sealbook_vault::edits::{new_id, NotebookEdit};
 use sealbook_vault::{trash, EditContext};
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 mod editing;
 
@@ -27,7 +27,7 @@ use crate::images;
 use crate::notes::bridge::{colour, menu, Photo};
 use crate::notes::editor::ops::Focus;
 use crate::notes::model::{self, Inputs, NotebookAction, NotesView, TrashItem, SORTS};
-use crate::{AccentOption, AppWindow, MenuItem, NotesBridge, NotesDialog};
+use crate::{AccentOption, AppWindow, MenuItem, NoteCrumb, NotesBridge, NotesDialog};
 
 /// What a confirmation is about to do.
 #[derive(Clone, Debug)]
@@ -71,6 +71,8 @@ pub struct NoteState {
     draft: Option<Draft>,
     timer: slint::Timer,
     find: Option<editing::Find>,
+    /// Set by any link clicked, for the editor to tell a link from other text.
+    link_followed: bool,
     dialog: Dialog,
     parent_choices: Vec<Option<String>>,
     /// Where "Move to" can send a note, matching the menu's rows.
@@ -306,8 +308,20 @@ impl Controller {
                 |book| book.name.clone(),
             )
         });
+        let backlinks: Vec<NoteCrumb> = open.as_ref().map_or_else(Vec::new, |open| {
+            model::backlinks(&data.notes, &data.hidden, &open.id)
+                .into_iter()
+                .map(|note| NoteCrumb {
+                    id: note.id.as_str().into(),
+                    name: note.title.as_str().into(),
+                })
+                .collect()
+        });
         drop(books);
         drop(data);
+        if !bridge.get_backlinks().iter().eq(backlinks.iter().cloned()) {
+            bridge.set_backlinks(ModelRc::new(VecModel::from(backlinks)));
+        }
 
         let Some(note) = open else {
             bridge.set_open_id("".into());
@@ -1066,7 +1080,32 @@ impl Controller {
         );
     }
 
-    fn open_note_link(&self, url: &str) {
+    /// The note with this id, if it is one that can be opened.
+    pub(super) fn linked_note(&self, id: &str) -> Option<&CoreNote> {
+        let data = self.source.note_data();
+        if data.hidden.contains(id) {
+            return None;
+        }
+        self.source.note(id)
+    }
+
+    /// Goes to a note from a link or a backlink, at its top.
+    fn follow_note_link(&mut self, id: &str) {
+        if self.linked_note(id).is_none() {
+            toast(&self.ui, "That note is no longer there.", true);
+            return;
+        }
+        self.focus_note(id.to_string());
+        self.with_notes(|bridge| bridge.invoke_jump(false));
+    }
+
+    fn open_note_link(&mut self, url: &str) {
+        self.note_state.link_followed = true;
+        // Within the app, so never handed to the system.
+        if let Some(id) = note_link_id(url) {
+            self.follow_note_link(id);
+            return;
+        }
         // Checked again here: the markup is the first guard, not the only one.
         let Some(url) = safe_href(url) else {
             toast(&self.ui, "Only web and mail links can be opened.", true);
@@ -1236,6 +1275,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     });
     on!(on_export_open_note, |c| c.export_open_note());
     on!(on_link_clicked, |c, url| c.open_note_link(&url));
+    on!(on_open_backlink, |c, id| c.follow_note_link(&id));
     on!(on_new_notebook, |c| c.open_notebook_editor(None));
     on!(on_edit_notebook, |c, id| c
         .open_notebook_editor(Some(id.into())));

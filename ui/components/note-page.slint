@@ -296,6 +296,40 @@ export component NotePage inherits Rectangle {
                             previous: index > 0 ? NotesBridge.note-blocks[index - 1].kind : NoteBlockKind.text;
                             body-width: body.column;
                         }
+                        if NotesBridge.backlinks.length > 0: VerticalLayout {
+                            padding-left: body.gutter;
+                            padding-top: 32px;
+                            spacing: 4px;
+                            Text {
+                                text: "Linked from";
+                                color: Theme.mute;
+                                font-size: Theme.text-xs;
+                                font-weight: Theme.weight-semibold;
+                            }
+                            for from in NotesBridge.backlinks: Rectangle {
+                                height: 28px;
+                                accessible-role: button;
+                                accessible-label: from.name;
+                                accessible-action-default => {
+                                    NotesBridge.open-backlink(from.id);
+                                }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: from.name;
+                                    color: back.has-hover ? Theme.text : Theme.accent;
+                                    font-size: Theme.text-sm;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                back := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        NotesBridge.open-backlink(from.id);
+                                    }
+                                }
+                            }
+                        }
                         // A click below the note carries on writing it.
                         Rectangle {
                             height: 160px;
