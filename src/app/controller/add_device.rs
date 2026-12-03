@@ -362,6 +362,7 @@ impl Controller {
     }
 
     /// For when the window goes out of sight: the camera must not stay on behind it.
+    #[cfg(target_os = "macos")]
     pub(crate) fn stop_scanning(&mut self) {
         if self.add_device.scanned(self.add_device.attempt) {
             self.stop_camera();

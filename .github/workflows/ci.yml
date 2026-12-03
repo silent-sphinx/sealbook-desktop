@@ -18,6 +18,8 @@ concurrency:
 env:
   RUSTUP_TOOLCHAIN: "1.100.0"
   CARGO_TERM_COLOR: always
+  # The Windows runner ran out of memory building the app with debug info.
+  CARGO_PROFILE_DEV_DEBUG: "0"
   # Lets the TLS library build on Windows without NASM installed.
   AWS_LC_SYS_PREBUILT_NASM: "1"
   # Matches package-windows.ps1, so testing and packaging share compiled crates.
