@@ -18,7 +18,7 @@ component StatTile inherits Rectangle {
     preferred-width: 0px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: touch.has-hover ? Theme.line-light : Theme.line;
+    border-color: touch.has-hover ? Theme.divider-strong : Theme.divider;
     background: touch.has-hover ? Theme.surface : Theme.panel-tint;
     accessible-role: button;
     accessible-label: root.stat.label + ": " + root.stat.value + ", " + root.stat.detail;
@@ -138,8 +138,6 @@ export component OverviewScreen inherits Rectangle {
     property <int> dates-slot: tasks-slot + (SettingsBridge.show-tasks ? 1 : 0);
     property <int> notes-slot: dates-slot + (SettingsBridge.show-contacts ? 1 : 0);
     property <int> bookmarks-slot: notes-slot + (SettingsBridge.show-notes ? 1 : 0);
-
-    background: Theme.bg;
 
     scroll := ScrollView {
         HorizontalLayout {
@@ -272,7 +270,7 @@ export component OverviewScreen inherits Rectangle {
                                         height: 14px;
                                         border-radius: 7px;
                                         border-width: 1px;
-                                        border-color: group.overdue ? Theme.danger : Theme.line-light;
+                                        border-color: group.overdue ? Theme.danger : Theme.divider-strong;
                                     }
                                 }
                                 Text {

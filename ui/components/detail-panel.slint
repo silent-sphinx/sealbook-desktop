@@ -253,8 +253,6 @@ export component DetailPanel inherits Rectangle {
     callback open-person(string);
     callback link(string);
 
-    background: Theme.bg;
-
     if !root.has-detail && ContactsBridge.network-shown: NetworkMap {
         width: root.width;
         height: root.height;

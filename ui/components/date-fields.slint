@@ -91,7 +91,7 @@ component PickSegment inherits Rectangle {
         Rectangle {
             border-radius: Theme.radius-lg;
             border-width: 1px;
-            border-color: Theme.line-light;
+            border-color: Theme.divider-strong;
             background: Theme.elevated;
 
             GridCell {
@@ -125,7 +125,7 @@ component PartDivider inherits Rectangle {
     Rectangle {
         y: (parent.height - 18px) / 2;
         height: 18px;
-        background: Theme.line;
+        background: Theme.divider;
     }
 }
 
@@ -173,7 +173,7 @@ export component PartialDateField inherits Rectangle {
         visible: !root.freeform;
         border-radius: Theme.radius-lg;
         border-width: 1px;
-        border-color: input.has-focus ? Theme.accent-dim : Theme.line-light;
+        border-color: input.has-focus ? Theme.accent-dim : Theme.divider-strong;
         background: Theme.bg;
 
         row := HorizontalLayout {
@@ -311,7 +311,7 @@ export component DateRangeFields inherits VerticalLayout {
             width: toggle-row.preferred-width + 16px;
             border-radius: Theme.radius-md;
             border-width: 1px;
-            border-color: root.current ? Theme.accent-dim.with-alpha(0.6) : Theme.line.with-alpha(0.6);
+            border-color: root.current ? Theme.accent-dim.with-alpha(0.6) : Theme.divider-soft;
             background: root.current ? Theme.accent.with-alpha(0.1) : transparent;
             toggle-row := HorizontalLayout {
                 x: 8px;
@@ -358,7 +358,7 @@ export component TimeField inherits Rectangle {
     height: 32px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: input.has-focus ? Theme.accent-dim : Theme.line-light;
+    border-color: input.has-focus ? Theme.accent-dim : Theme.divider-strong;
     background: Theme.bg;
     opacity: root.enabled ? 1 : 0.5;
 

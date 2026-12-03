@@ -14,7 +14,7 @@ component Chip inherits Rectangle {
     min-height: 26px;
     border-radius: Theme.radius-md;
     border-width: 1px;
-    border-color: root.tone == "neutral" ? Theme.line : root.ink.with-alpha(0.3);
+    border-color: root.tone == "neutral" ? Theme.divider : root.ink.with-alpha(0.3);
     background: root.tone == "neutral" ? Theme.bg.with-alpha(0.5) : root.ink.with-alpha(0.12);
 
     HorizontalLayout {
@@ -68,7 +68,7 @@ component Timeline inherits VerticalLayout {
             y: 4px;
             width: 1px;
             height: parent.height - 4px;
-            background: Theme.line.with-alpha(0.7);
+            background: Theme.divider-soft;
         }
         events := VerticalLayout {
             x: 16px;

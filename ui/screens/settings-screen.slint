@@ -108,17 +108,13 @@ export component SettingsScreen inherits Rectangle {
         || page == SettingsPage.about;
     private property <bool> server-only: !root.local && ShellBridge.banner-kind != BannerKind.none;
 
-    background: Theme.bg;
-
     HorizontalLayout {
         Rectangle {
             width: Theme.sidebar-width;
-            background: Theme.panel-tint;
 
             VerticalLayout {
                 Rectangle {
                     height: Theme.bar-height;
-                    background: Theme.bg.with-alpha(0.7);
                     Text {
                         x: 16px;
                         width: parent.width - 32px;

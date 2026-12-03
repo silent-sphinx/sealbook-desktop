@@ -45,13 +45,25 @@ export component Modal inherits Rectangle {
                     width: root.card-width;
                     border-radius: Theme.radius-lg;
                     border-width: 1px;
-                    border-color: Theme.line-light;
+                    border-color: Theme.divider-strong;
                     background: Theme.elevated;
+                    drop-shadow-color: Theme.shadow-dialog-color;
+                    drop-shadow-blur: Theme.shadow-dialog-blur;
+                    drop-shadow-offset-y: Theme.shadow-dialog-offset;
                     clip: true;
 
                     TouchArea { }
 
                     @children
+
+                    // The web's .glow-edge highlight along the top.
+                    Rectangle {
+                        x: parent.width * 0.12;
+                        y: 0;
+                        width: parent.width * 0.76;
+                        height: 1px;
+                        background: @linear-gradient(90deg, Theme.accent.with-alpha(0) 0%, Theme.accent.with-alpha(0.6) 50%, Theme.accent.with-alpha(0) 100%);
+                    }
                 }
             }
         }

@@ -32,6 +32,7 @@ import { LinkPicker } from "components/link-picker.slint";
 import { BookEditor } from "components/book-editor.slint";
 import { AuthScreen } from "screens/auth-screen.slint";
 import { NavRail } from "components/nav-rail.slint";
+import { AmbientGlow } from "components/glow.slint";
 import { Sidebar } from "components/sidebar.slint";
 import { TopBar } from "components/top-bar.slint";
 import { BulkBar } from "components/bulk-bar.slint";
@@ -101,6 +102,11 @@ export component AppWindow inherits Window {
     property <length> max-list-width: max(Theme.list-min-width, root.width - Theme.rail-width - (root.sidebar-open ? Theme.sidebar-width : 0px) - 7px - Theme.detail-min-width);
 
     if AuthBridge.step != AuthStep.main: AuthScreen {
+        width: root.width;
+        height: root.height;
+    }
+
+    if AuthBridge.step == AuthStep.main: AmbientGlow {
         width: root.width;
         height: root.height;
     }

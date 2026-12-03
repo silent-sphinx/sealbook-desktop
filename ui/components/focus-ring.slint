@@ -1,0 +1,15 @@
+import { Theme } from "../theme.slint";
+
+// The halo just outside a focused field. The field passes its own size in.
+export component FocusRing inherits Rectangle {
+    in property <length> field-width;
+    in property <length> field-height;
+
+    x: -2px;
+    y: -2px;
+    width: root.field-width + 4px;
+    height: root.field-height + 4px;
+    border-radius: Theme.radius-lg + 2px;
+    border-width: 2px;
+    border-color: Theme.accent-ring;
+}

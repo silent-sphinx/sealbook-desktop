@@ -151,7 +151,7 @@ export component DialogHost inherits Rectangle {
                 height: 6 * 30px + 24px;
                 border-radius: Theme.radius-lg;
                 border-width: 1px;
-                border-color: Theme.line;
+                border-color: Theme.divider;
                 background: Theme.surface;
                 for word[index] in ShellBridge.new-phrase-words: Text {
                     x: 12px + mod(index, 4) * ((parent.width - 24px) / 4);

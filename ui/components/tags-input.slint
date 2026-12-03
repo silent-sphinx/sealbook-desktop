@@ -92,7 +92,7 @@ export component TagsInput inherits VerticalLayout {
         height: 36px;
         border-radius: Theme.radius-lg;
         border-width: 1px;
-        border-color: input.has-focus ? Theme.accent-dim : Theme.line-light;
+        border-color: input.has-focus ? Theme.accent-dim : Theme.divider-strong;
         background: Theme.bg;
 
         Text {
@@ -148,7 +148,7 @@ export component TagsInput inherits VerticalLayout {
             width: label.preferred-width + 16px;
             border-radius: Theme.radius-md;
             border-width: 1px;
-            border-color: pick.has-hover ? Theme.accent-dim : Theme.line-light;
+            border-color: pick.has-hover ? Theme.accent-dim : Theme.divider-strong;
             label := Text {
                 text: "+ " + suggestion;
                 color: pick.has-hover ? Theme.text : Theme.mute;

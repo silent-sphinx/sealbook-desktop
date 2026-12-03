@@ -1,3 +1,4 @@
+import { FocusRing } from "focus-ring.slint";
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
 import { ShellBridge } from "../globals/shell.slint";
@@ -72,8 +73,13 @@ export component SearchField inherits Rectangle {
     height: 28px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: input.has-focus ? Theme.accent-dim : Theme.line;
+    border-color: input.has-focus ? Theme.accent-dim : Theme.divider;
     background: Theme.bg;
+
+    if input.has-focus: FocusRing {
+        field-width: parent.width;
+        field-height: parent.height;
+    }
 
     TouchArea {
         mouse-cursor: MouseCursor.text;

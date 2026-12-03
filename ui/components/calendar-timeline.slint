@@ -190,7 +190,7 @@ export component CalendarTimeline inherits Rectangle {
                 y: 0;
                 width: root.column-width;
                 height: 24 * root.hour;
-                background: column.today ? Theme.accent-faint : transparent;
+                background: column.today ? Theme.accent-glow : transparent;
 
                 for h in 24: Rectangle {
                     y: h * root.hour;

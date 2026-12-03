@@ -30,8 +30,6 @@ component ZoomButton inherits Rectangle {
 // Who is linked to whom, as the web's contact network map draws it: drag an avatar and its links follow, hover to bring its
 // neighbourhood forward, drag the background to pan, scroll or use the buttons to zoom, click an avatar to open the card.
 export component NetworkMap inherits Rectangle {
-    background: Theme.bg;
-
     VerticalLayout {
         canvas := Rectangle {
             vertical-stretch: 1;
@@ -102,7 +100,7 @@ export component NetworkMap inherits Rectangle {
                 opacity: node.dim ? 0.25 : 1;
                 border-radius: self.width / 2;
                 border-width: 1px;
-                border-color: Theme.line;
+                border-color: Theme.divider;
                 background: Theme.surface;
 
                 Avatar {
@@ -165,7 +163,7 @@ export component NetworkMap inherits Rectangle {
                 height: 102px;
                 border-radius: Theme.radius-lg;
                 border-width: 1px;
-                border-color: Theme.line-light;
+                border-color: Theme.divider-strong;
                 background: Theme.elevated.with-alpha(0.92);
                 VerticalLayout {
                     padding: 4px;

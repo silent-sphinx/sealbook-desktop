@@ -88,6 +88,12 @@ export component CalendarMonth inherits Rectangle {
         clip: true;
         background: !cell.in-month ? Theme.panel-tint : cell.weekend ? Theme.panel.with-alpha(0.6) : transparent;
 
+        if cell.today: Rectangle {
+            width: parent.width;
+            height: parent.height;
+            background: @linear-gradient(180deg, Theme.accent-glow 0%, Theme.accent-glow.with-alpha(0) 60%);
+        }
+
         cell-touch := TouchArea {
             clicked => {
                 root.close();

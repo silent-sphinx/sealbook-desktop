@@ -300,7 +300,7 @@ component CellView inherits Rectangle {
     }
 
     border-width: root.cell.editing ? 1.5px : 0.5px;
-    border-color: root.cell.editing ? Theme.accent : Theme.line-light;
+    border-color: root.cell.editing ? Theme.accent : Theme.divider-strong;
     background: root.cell.selected ? Theme.accent-soft
         : root.cell.filled ? root.cell.fill
         : root.cell.row == 0 ? Theme.section-bg : transparent;
@@ -448,7 +448,7 @@ component TableGrip inherits Rectangle {
         width: root.rows ? 6px : parent.width - 4px;
         height: root.rows ? parent.height - 4px : 6px;
         border-radius: 3px;
-        background: root.selected ? Theme.accent : touch.has-hover ? Theme.accent-dim : Theme.line-light;
+        background: root.selected ? Theme.accent : touch.has-hover ? Theme.accent-dim : Theme.divider-strong;
         opacity: root.selected || touch.has-hover || root.block.editing ? 1 : 0.5;
     }
 
@@ -522,7 +522,7 @@ component PhotoView inherits HorizontalLayout {
         height: 96px;
         border-radius: Theme.radius-md;
         border-width: 1px;
-        border-color: Theme.line;
+        border-color: Theme.divider;
         VerticalLayout {
             alignment: center;
             spacing: 6px;
@@ -736,7 +736,7 @@ export component NoteBlockView inherits Rectangle {
                 border-radius: Theme.radius-md;
                 background: Theme.surface;
                 border-width: 1px;
-                border-color: root.block.editing ? Theme.accent-dim : Theme.line;
+                border-color: root.block.editing ? Theme.accent-dim : Theme.divider;
                 VerticalLayout {
                     padding: 12px;
                     spacing: 4px;
@@ -764,7 +764,7 @@ export component NoteBlockView inherits Rectangle {
                 Rectangle {
                     y: 8px;
                     height: 1px;
-                    background: Theme.line-light;
+                    background: Theme.divider-strong;
                 }
             }
 

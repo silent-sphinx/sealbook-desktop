@@ -59,7 +59,7 @@ export component SettingsGroup inherits VerticalLayout {
 export component SettingsList inherits Rectangle {
     border-radius: 12px;
     border-width: 1px;
-    border-color: Theme.line;
+    border-color: Theme.divider;
     background: Theme.panel-tint;
     clip: true;
 
@@ -94,7 +94,7 @@ export component SettingsRow inherits Rectangle {
                 height: 32px;
                 border-radius: Theme.radius-lg;
                 border-width: 1px;
-                border-color: Theme.line;
+                border-color: Theme.divider;
                 background: Theme.surface;
                 Icon {
                     source: root.icon;
@@ -168,7 +168,7 @@ export component SettingsOption inherits Rectangle {
                 height: 16px;
                 border-radius: 8px;
                 border-width: 1px;
-                border-color: root.checked ? Theme.accent : Theme.line-light;
+                border-color: root.checked ? Theme.accent : Theme.divider-strong;
                 background: root.checked ? Theme.accent : transparent;
                 if root.checked: Rectangle {
                     width: 6px;
@@ -198,7 +198,7 @@ export component Switch inherits Rectangle {
     height: 20px;
     border-radius: 10px;
     opacity: root.enabled ? 1.0 : 0.5;
-    background: root.checked ? Theme.accent : Theme.line-light;
+    background: root.checked ? Theme.accent : Theme.divider-strong;
     accessible-role: switch;
     accessible-label: root.label;
     accessible-checked: root.checked;
@@ -240,7 +240,7 @@ export component SettingsButton inherits Rectangle {
     height: root.small ? 28px : 34px;
     border-radius: Theme.radius-lg;
     border-width: root.kind == ButtonKind.secondary ? 1px : 0px;
-    border-color: Theme.line-light;
+    border-color: Theme.divider-strong;
     opacity: root.enabled ? 1.0 : 0.5;
     background: root.kind == ButtonKind.primary ? (touch.has-hover && root.enabled ? Theme.accent.brighter(0.08) : Theme.accent)
         : root.kind == ButtonKind.danger ? (touch.has-hover && root.enabled ? Theme.danger.brighter(0.1) : Theme.danger)

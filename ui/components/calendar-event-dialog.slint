@@ -372,7 +372,7 @@ export component CalendarEventDialog inherits Modal {
                         height: 34px;
                         border-radius: Theme.radius-lg;
                         border-width: 1px;
-                        border-color: person.has-focus ? Theme.accent-dim : Theme.line-light;
+                        border-color: person.has-focus ? Theme.accent-dim : Theme.divider-strong;
                         background: Theme.bg;
                         if person.text == "": Text {
                             x: 12px;
@@ -431,7 +431,7 @@ export component CalendarEventDialog inherits Modal {
                         height: 80px;
                         border-radius: Theme.radius-lg;
                         border-width: 1px;
-                        border-color: notes-input.has-focus ? Theme.accent-dim : Theme.line-light;
+                        border-color: notes-input.has-focus ? Theme.accent-dim : Theme.divider-strong;
                         background: Theme.bg;
                         clip: true;
                         notes-input := TextInput {

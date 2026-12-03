@@ -1,0 +1,48 @@
+import { Theme } from "../theme.slint";
+
+// A soft disc of colour that fades to nothing at its edge.
+export component Orb inherits Rectangle {
+    in property <color> tint;
+    in property <length> size;
+    in property <length> cx;
+    in property <length> cy;
+
+    x: root.cx - root.size / 2;
+    y: root.cy - root.size / 2;
+    width: root.size;
+    height: root.size;
+    background: @radial-gradient(circle, root.tint 0%, root.tint.with-alpha(0) 70%);
+}
+
+// The signed-in backdrop, after the web's .app-ambient. Slint has no blur, so larger discs stand in for it.
+export component AmbientGlow inherits Rectangle {
+    clip: true;
+
+    // The pools sit towards the corners, so this carries colour into the middle of the top bars.
+    Rectangle {
+        y: 0;
+        height: Theme.bar-height * 3;
+        background: @linear-gradient(180deg, Theme.accent.with-alpha(0.14) 0%, Theme.accent.with-alpha(0) 100%);
+    }
+
+    Orb {
+        tint: Theme.accent.with-alpha(0.18);
+        size: root.width * 0.7;
+        cx: root.width * 0.12;
+        cy: 0px;
+    }
+
+    Orb {
+        tint: Theme.accent-dim.with-alpha(0.12);
+        size: root.width * 0.6;
+        cx: root.width * 0.92;
+        cy: root.height * 0.08;
+    }
+
+    Orb {
+        tint: Theme.accent.with-alpha(0.1);
+        size: root.width * 0.7;
+        cx: root.width * 0.5;
+        cy: root.height * 1.05;
+    }
+}

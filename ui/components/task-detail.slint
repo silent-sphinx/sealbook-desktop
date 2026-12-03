@@ -98,8 +98,6 @@ component SubtaskRow inherits Rectangle {
 export component TaskDetail inherits Rectangle {
     property <string> shown-id: TasksBridge.detail.id;
 
-    background: Theme.bg;
-
     VerticalLayout {
         PaneHeader {
             title: "Task";
@@ -138,7 +136,7 @@ export component TaskDetail inherits Rectangle {
                 Rectangle {
                     width: 1px;
                     height: 20px;
-                    background: Theme.line;
+                    background: Theme.divider;
                 }
             }
             Centred {

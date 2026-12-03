@@ -60,10 +60,11 @@ export component CalendarHoverCard inherits Rectangle {
     height: min(40px + root.lines * 28px + 8px, 384px);
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: Theme.line-light;
+    border-color: Theme.divider-strong;
     background: Theme.elevated;
-    drop-shadow-blur: 16px;
-    drop-shadow-color: #00000050;
+    drop-shadow-color: Theme.shadow-popover-color;
+    drop-shadow-blur: Theme.shadow-popover-blur;
+    drop-shadow-offset-y: Theme.shadow-popover-offset;
     clip: true;
 
     TouchArea {

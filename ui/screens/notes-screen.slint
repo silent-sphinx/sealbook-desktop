@@ -145,7 +145,7 @@ component OverviewPane inherits Rectangle {
                 height: 140px;
                 border-radius: Theme.radius-lg;
                 border-width: 1px;
-                border-color: Theme.line;
+                border-color: Theme.divider;
                 EmptyState {
                     icon: @image-url("../../assets/icons/page.svg");
                     title: NotesBridge.empty-title;
@@ -156,7 +156,7 @@ component OverviewPane inherits Rectangle {
                 height: rows.preferred-height;
                 border-radius: Theme.radius-lg;
                 border-width: 1px;
-                border-color: Theme.line;
+                border-color: Theme.divider;
                 rows := VerticalLayout {
                     for note in NotesBridge.rows: NoteListRow {
                         note: note;
@@ -181,7 +181,7 @@ component NotebookPane inherits Rectangle {
                 height: 30px;
                 border-radius: Theme.radius-lg;
                 border-width: 1px;
-                border-color: Theme.line-light;
+                border-color: Theme.divider-strong;
                 background: touch.has-hover ? Theme.hover : transparent;
                 Rectangle {
                     x: 10px;
@@ -340,8 +340,6 @@ export component NotesScreen inherits Rectangle {
     callback toggle-archived();
 
     property <bool> in-notebook: NotesBridge.view-key != "overview" && NotesBridge.view-key != "trash";
-
-    background: Theme.bg;
 
     HorizontalLayout {
         if root.sidebar-open: NoteSidebar {

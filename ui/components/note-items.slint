@@ -116,7 +116,7 @@ export component NoteListRow inherits Rectangle {
     Rectangle {
         y: parent.height - 1px;
         height: 1px;
-        background: Theme.line-soft;
+        background: Theme.divider-soft;
     }
 }
 
@@ -125,7 +125,7 @@ export component NoteCard inherits Rectangle {
 
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: root.note.picked ? Theme.accent : press.has-hover ? Theme.line-light : Theme.line;
+    border-color: root.note.picked ? Theme.accent : press.has-hover ? Theme.divider-strong : Theme.divider;
     background: root.note.picked ? Theme.accent-faint : Theme.surface;
 
     press := NotePress {
@@ -178,7 +178,7 @@ export component NotebookCover inherits Rectangle {
     height: 172px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: touch.has-hover ? Theme.line-light : Theme.line;
+    border-color: touch.has-hover ? Theme.divider-strong : Theme.divider;
     background: Theme.surface.mix(root.notebook.tone, 0.86);
 
     touch := TouchArea {
@@ -218,7 +218,7 @@ export component NotebookCover inherits Rectangle {
         height: 62px;
         border-radius: Theme.radius-md;
         border-width: 1px;
-        border-color: Theme.line;
+        border-color: Theme.divider;
         background: Theme.bg.with-alpha(0.65);
         Text {
             x: 8px;

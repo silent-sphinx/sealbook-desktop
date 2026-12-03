@@ -72,7 +72,7 @@ export component ContactAttachments inherits VerticalLayout {
             height: root.tile;
             border-radius: Theme.radius-lg;
             border-width: 1px;
-            border-color: tile-touch.has-hover ? Theme.accent-dim : Theme.line;
+            border-color: tile-touch.has-hover ? Theme.accent-dim : Theme.divider;
             background: Theme.surface;
             clip: true;
 
@@ -122,7 +122,7 @@ export component ContactAttachments inherits VerticalLayout {
             height: root.tile;
             border-radius: Theme.radius-lg;
             border-width: 1px;
-            border-color: Theme.line;
+            border-color: Theme.divider;
             background: Theme.surface.with-alpha(0.5);
             Text {
                 text: "Uploading";
@@ -134,7 +134,7 @@ export component ContactAttachments inherits VerticalLayout {
         Rectangle {
             y: parent.height - 1px;
             height: 1px;
-            background: Theme.line-soft;
+            background: Theme.divider-soft;
         }
     }
 }

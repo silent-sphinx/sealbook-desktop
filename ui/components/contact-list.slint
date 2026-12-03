@@ -21,7 +21,6 @@ export component ContactList inherits Rectangle {
 
     // An empty list has nothing to size it, and would otherwise shrink the whole screen to its text.
     max-height: 100000px;
-    background: Theme.panel-tint;
 
     // Takes focus when a row is clicked, so Escape and Ctrl/Cmd+A act on the list and not on a field elsewhere.
     keys := FocusScope {

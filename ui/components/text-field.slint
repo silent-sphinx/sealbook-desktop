@@ -1,3 +1,4 @@
+import { FocusRing } from "focus-ring.slint";
 import { Theme } from "../theme.slint";
 
 // A labelled single-line field. std-widgets LineEdit can't take custom colours, so this wraps TextInput.
@@ -30,8 +31,13 @@ export component TextField inherits VerticalLayout {
         height: 36px;
         border-radius: Theme.radius-lg;
         border-width: 1px;
-        border-color: input.has-focus ? Theme.accent-dim : Theme.line-light;
+        border-color: input.has-focus ? Theme.accent-dim : Theme.divider-strong;
         background: Theme.bg;
+
+        if input.has-focus: FocusRing {
+            field-width: parent.width;
+            field-height: parent.height;
+        }
 
         Text {
             x: 12px;

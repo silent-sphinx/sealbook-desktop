@@ -28,8 +28,6 @@ export component BookmarkDetail inherits Rectangle {
     // The picked collection's row, found among the targets.
     property <[Choice]> chosen-rows: BookmarksBridge.only(BookmarksBridge.targets, root.collection-id);
 
-    background: Theme.bg;
-
     function load() {
         root.title = BookmarksBridge.detail.title;
         root.url = BookmarksBridge.detail.url;
@@ -140,7 +138,7 @@ export component BookmarkDetail inherits Rectangle {
                         height: 36px;
                         border-radius: Theme.radius-lg;
                         border-width: 1px;
-                        border-color: Theme.line-light;
+                        border-color: Theme.divider-strong;
                         background: collection-touch.has-hover ? Theme.hover : Theme.bg;
                         HorizontalLayout {
                             padding-left: 12px;
@@ -220,7 +218,7 @@ export component BookmarkDetail inherits Rectangle {
                         height: 96px;
                         border-radius: Theme.radius-lg;
                         border-width: 1px;
-                        border-color: notes-input.has-focus ? Theme.accent-dim : Theme.line-light;
+                        border-color: notes-input.has-focus ? Theme.accent-dim : Theme.divider-strong;
                         background: Theme.bg;
                         notes-input := TextInput {
                             x: 12px;

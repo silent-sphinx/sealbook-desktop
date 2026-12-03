@@ -29,8 +29,6 @@ export component CalendarScreen inherits Rectangle {
     property <length> results-x: self.absolute-position.x + self.results-left;
     property <length> results-y: self.absolute-position.y + self.results-top;
 
-    background: Theme.bg;
-
     init => {
         CalendarBridge.opened();
     }
@@ -198,10 +196,11 @@ export component CalendarScreen inherits Rectangle {
         height: root.results-height;
         border-radius: Theme.radius-lg;
         border-width: 1px;
-        border-color: Theme.line-light;
+        border-color: Theme.divider-strong;
         background: Theme.elevated;
-        drop-shadow-blur: 16px;
-        drop-shadow-color: #00000050;
+        drop-shadow-color: Theme.shadow-popover-color;
+        drop-shadow-blur: Theme.shadow-popover-blur;
+        drop-shadow-offset-y: Theme.shadow-popover-offset;
         clip: true;
 
         TouchArea { }

@@ -26,10 +26,11 @@ export component ContextMenu {
         Rectangle {
             border-radius: Theme.radius-lg;
             border-width: 1px;
-            border-color: Theme.line-light;
+            border-color: Theme.divider-strong;
             background: Theme.elevated;
-            drop-shadow-blur: 12px;
-            drop-shadow-color: #00000040;
+            drop-shadow-color: Theme.shadow-popover-color;
+            drop-shadow-blur: Theme.shadow-popover-blur;
+            drop-shadow-offset-y: Theme.shadow-popover-offset;
 
             VerticalLayout {
                 padding: 4px;
@@ -43,7 +44,7 @@ export component ContextMenu {
                             y: 2px;
                             width: parent.width - 12px;
                             height: 1px;
-                            background: Theme.line-light;
+                            background: Theme.divider-strong;
                         }
                     }
                     Rectangle {

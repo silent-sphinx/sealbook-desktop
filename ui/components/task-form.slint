@@ -25,7 +25,7 @@ component ChoiceField inherits Rectangle {
     height: 32px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: Theme.line-light;
+    border-color: Theme.divider-strong;
     background: touch.has-hover ? Theme.hover : Theme.bg;
     accessible-role: button;
     accessible-label: root.heading + ": " + root.text;
@@ -91,7 +91,7 @@ component DayToggle inherits Rectangle {
     height: 30px;
     border-radius: Theme.radius-md;
     border-width: 1px;
-    border-color: root.on ? Theme.accent-line : Theme.line-light;
+    border-color: root.on ? Theme.accent-line : Theme.divider-strong;
     background: root.on ? Theme.accent-soft : touch.has-hover ? Theme.hover : Theme.bg;
     accessible-role: button;
     accessible-label: root.text + (root.on ? ", on" : ", off");
@@ -337,8 +337,6 @@ component FormBody inherits ScrollView {
 
 // The New task and Edit pane.
 export component TaskFormPane inherits Rectangle {
-    background: Theme.bg;
-
     VerticalLayout {
         PaneHeader {
             title: TasksBridge.form-is-new ? "New task" : "Edit task";

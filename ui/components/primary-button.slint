@@ -20,6 +20,10 @@ export component PrimaryButton inherits Rectangle {
     }
     border-radius: Theme.radius-lg;
     background: touch.pressed ? Theme.accent-dim : touch.has-hover ? Theme.accent.brighter(0.08) : Theme.accent;
+    drop-shadow-color: touch.has-hover && !touch.pressed ? Theme.accent-ring : Theme.accent.with-alpha(0);
+    drop-shadow-blur: 14px;
+    drop-shadow-offset-y: 4px;
+    animate drop-shadow-color { duration: 150ms; }
 
     content := HorizontalLayout {
         padding-left: root.compact ? 0px : 12px;

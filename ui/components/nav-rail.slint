@@ -14,10 +14,11 @@ component RailTooltip inherits Rectangle {
     height: 26px;
     border-radius: Theme.radius-md;
     border-width: 1px;
-    border-color: Theme.line-light;
+    border-color: Theme.divider-strong;
     background: Theme.elevated;
-    drop-shadow-blur: 8px;
-    drop-shadow-color: #00000040;
+    drop-shadow-color: Theme.shadow-popover-color;
+    drop-shadow-blur: Theme.shadow-popover-blur;
+    drop-shadow-offset-y: Theme.shadow-popover-offset;
 
     label := Text {
         text: root.text;
@@ -94,7 +95,6 @@ export component NavRail inherits Rectangle {
     in property <string> account-initial;
 
     width: Theme.rail-width;
-    background: Theme.bg;
 
     VDivider {
         x: parent.width - 1px;
@@ -258,8 +258,11 @@ export component NavRail inherits Rectangle {
         Rectangle {
             border-radius: Theme.radius-lg;
             border-width: 1px;
-            border-color: Theme.line-light;
+            border-color: Theme.divider-strong;
             background: Theme.elevated;
+            drop-shadow-color: Theme.shadow-popover-color;
+            drop-shadow-blur: Theme.shadow-popover-blur;
+            drop-shadow-offset-y: Theme.shadow-popover-offset;
 
             VerticalLayout {
                 padding: 8px;

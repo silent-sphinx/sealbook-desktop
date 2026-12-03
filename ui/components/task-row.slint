@@ -12,7 +12,7 @@ import { TaskDragTouch, TaskDropProbe } from "task-drag.slint";
 export global PriorityStyle {
     out property <[string]> labels: ["None", "Low", "Medium", "High"];
     pure public function tint(priority: int) -> color {
-        return priority >= 3 ? Theme.danger : priority == 2 ? Theme.warning : priority == 1 ? Theme.accent : Theme.line-light;
+        return priority >= 3 ? Theme.danger : priority == 2 ? Theme.warning : priority == 1 ? Theme.accent : Theme.divider-strong;
     }
 }
 
@@ -140,7 +140,7 @@ component EntryRow inherits Rectangle {
     for level in root.task.depth: Rectangle {
         x: Theme.gutter + level * 24px + 9px;
         width: 1px;
-        background: Theme.line;
+        background: Theme.divider;
     }
 
     Rectangle {

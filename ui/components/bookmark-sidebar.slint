@@ -156,7 +156,6 @@ export component BookmarkSidebar inherits Rectangle {
     callback toggle-sidebar();
 
     width: Theme.sidebar-width;
-    background: Theme.panel-tint;
 
     VerticalLayout {
         SidebarTitleBar {
@@ -229,7 +228,7 @@ export component BookmarkSidebar inherits Rectangle {
                         height: 34px;
                         border-radius: Theme.radius-lg;
                         border-width: 1px;
-                        border-color: Theme.line-light;
+                        border-color: Theme.divider-strong;
                         Text {
                             text: "Move to top level";
                             color: Theme.mute;

@@ -1,20 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
 import { Centred } from "centred.slint";
-
-// A soft disc of colour that fades to nothing at its edge.
-component Orb inherits Rectangle {
-    in property <color> tint;
-    in property <length> size;
-    in property <length> cx;
-    in property <length> cy;
-
-    x: root.cx - root.size / 2;
-    y: root.cy - root.size / 2;
-    width: root.size;
-    height: root.size;
-    background: @radial-gradient(circle, root.tint 0%, root.tint.with-alpha(0) 70%);
-}
+import { Orb } from "glow.slint";
 
 component Feature inherits Rectangle {
     in property <image> icon;

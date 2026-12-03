@@ -10,10 +10,11 @@ export component NoteCommandMenu inherits Rectangle {
     height: min(self.full, 6 * self.row-height + 8px);
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: Theme.line-light;
+    border-color: Theme.divider-strong;
     background: Theme.elevated;
-    drop-shadow-blur: 12px;
-    drop-shadow-color: #00000040;
+    drop-shadow-color: Theme.shadow-popover-color;
+    drop-shadow-blur: Theme.shadow-popover-blur;
+    drop-shadow-offset-y: Theme.shadow-popover-offset;
     clip: true;
 
     Flickable {

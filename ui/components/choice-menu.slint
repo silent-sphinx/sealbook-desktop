@@ -27,7 +27,7 @@ component MenuInput inherits Rectangle {
     height: 32px;
     border-radius: Theme.radius-md;
     border-width: 1px;
-    border-color: input.has-focus ? Theme.accent-dim : Theme.line;
+    border-color: input.has-focus ? Theme.accent-dim : Theme.divider;
     background: Theme.bg;
 
     HorizontalLayout {
@@ -141,8 +141,11 @@ component MenuBody inherits Rectangle {
 
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: Theme.line-light;
+    border-color: Theme.divider-strong;
     background: Theme.elevated;
+    drop-shadow-color: Theme.shadow-popover-color;
+    drop-shadow-blur: Theme.shadow-popover-blur;
+    drop-shadow-offset-y: Theme.shadow-popover-offset;
 
     VerticalLayout {
         padding: 4px;

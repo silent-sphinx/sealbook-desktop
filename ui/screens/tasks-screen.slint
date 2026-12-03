@@ -102,8 +102,6 @@ export component TasksScreen inherits Rectangle {
         }
     }
 
-    background: Theme.bg;
-
     // Holds the keyboard once a row is pressed, so Escape and select-all act on the list.
     keys := FocusScope {
         key-pressed(event) => {

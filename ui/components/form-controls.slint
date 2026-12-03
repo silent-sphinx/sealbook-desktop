@@ -1,3 +1,4 @@
+import { FocusRing } from "focus-ring.slint";
 import { Theme } from "../theme.slint";
 import { ContactsBridge } from "../globals/contacts.slint";
 import { MenuItem } from "../models.slint";
@@ -18,7 +19,7 @@ export component FormSection inherits Rectangle {
     if !root.first: Rectangle {
         y: 0;
         height: 1px;
-        background: Theme.line;
+        background: Theme.divider;
     }
 
     VerticalLayout {
@@ -105,7 +106,7 @@ export component FormInput inherits Rectangle {
     height: root.multiline ? max(root.min-lines-height, input.preferred-height + 18px) : 32px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: input.has-focus ? Theme.accent-dim : Theme.line-light;
+    border-color: input.has-focus ? Theme.accent-dim : Theme.divider-strong;
     background: Theme.bg;
 
     init => {
@@ -118,6 +119,11 @@ export component FormInput inherits Rectangle {
     }
     changed reset => {
         input.text = root.value;
+    }
+
+    if input.has-focus: FocusRing {
+        field-width: parent.width;
+        field-height: parent.height;
     }
 
     // Behind the input, so a click anywhere in the box lands in it.
@@ -190,7 +196,7 @@ export component KindSelect inherits Rectangle {
     height: 32px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: Theme.line-light;
+    border-color: Theme.divider-strong;
     background: touch.has-hover ? Theme.hover : Theme.bg;
 
     Text {
@@ -259,7 +265,7 @@ export component EntryCard inherits Rectangle {
 
     border-radius: 12px;
     border-width: 1px;
-    border-color: Theme.line.with-alpha(0.6);
+    border-color: Theme.divider-soft;
     background: Theme.surface.with-alpha(0.4);
 
     HorizontalLayout {
