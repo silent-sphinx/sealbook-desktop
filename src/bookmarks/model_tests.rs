@@ -358,6 +358,20 @@ fn cards_show_top_level_collections_only_on_an_unfiltered_all() {
 }
 
 #[test]
+fn cards_leave_out_hidden_and_archived_collections() {
+    let collections = [
+        collection("w", "Work"),
+        hidden_from_overview("q", "Quiet"),
+        archived("s", "Shelved"),
+    ];
+    let all = look(&[], &collections, &BookmarkView::All, by_title());
+    assert_eq!(
+        names(&all.cards),
+        [(DEFAULT_BOOKMARK_COLLECTION_NAME, 0), ("Work", 0)]
+    );
+}
+
+#[test]
 fn trashed_bookmarks_and_collections_are_left_out() {
     let items = [
         bookmark("a", "Kept", "https://a.example"),

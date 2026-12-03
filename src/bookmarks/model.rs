@@ -593,7 +593,7 @@ pub fn build(inputs: &Inputs) -> Snapshot {
     let cards = if *inputs.view == BookmarkView::All && !searching && inputs.tag.is_none() {
         sidebar
             .iter()
-            .filter(|entry| entry.depth == 0)
+            .filter(|entry| entry.depth == 0 && in_all(&entry.id))
             .cloned()
             .collect()
     } else {

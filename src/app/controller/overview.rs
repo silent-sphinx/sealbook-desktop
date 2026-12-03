@@ -39,22 +39,36 @@ impl Controller {
                     .iter()
                     .filter(|contact| contact.trashed_at.is_none())
                     .collect(),
+                books: data.books.iter().collect(),
                 calendars: data.calendars.iter().collect(),
                 events: data.events.iter().collect(),
                 tasks: data.tasks.iter().collect(),
+                task_lists: data.task_lists.iter().collect(),
                 notes: data.notes.iter().collect(),
+                notebooks: data.notebooks.iter().collect(),
                 bookmarks: data.bookmarks.iter().collect(),
+                collections: data.bookmark_collections.iter().collect(),
             },
             Source::Live(vault) => {
                 let hidden: HashSet<String> = trash::hidden(vault);
                 let shown = |id: &String| !hidden.contains(id);
                 Inputs {
                     contacts: vault.contacts().filter(|item| shown(&item.id)).collect(),
+                    books: vault
+                        .address_books()
+                        .filter(|item| shown(&item.id))
+                        .collect(),
                     calendars: vault.calendars().filter(|item| shown(&item.id)).collect(),
                     events: vault.events().filter(|item| shown(&item.id)).collect(),
                     tasks: vault.tasks().filter(|item| shown(&item.id)).collect(),
+                    task_lists: vault.task_lists().filter(|item| shown(&item.id)).collect(),
                     notes: vault.notes().filter(|item| shown(&item.id)).collect(),
+                    notebooks: vault.notebooks().filter(|item| shown(&item.id)).collect(),
                     bookmarks: vault.bookmarks().filter(|item| shown(&item.id)).collect(),
+                    collections: vault
+                        .bookmark_collections()
+                        .filter(|item| shown(&item.id))
+                        .collect(),
                 }
             }
         }
