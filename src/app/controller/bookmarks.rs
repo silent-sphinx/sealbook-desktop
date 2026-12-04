@@ -569,6 +569,12 @@ impl Controller {
         self.refresh_bookmarks();
     }
 
+    fn enter_bookmark_list(&mut self) {
+        let state = &mut self.bookmark_state;
+        state.cursor = state.listed.first().cloned();
+        self.refresh_bookmarks();
+    }
+
     fn open_cursor_bookmark(&self) {
         if let Some(id) = &self.bookmark_state.cursor {
             self.open_bookmark_link(id);
@@ -1275,6 +1281,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         .toggle_collection_expanded(&id));
     on!(on_go_home, |c| c.bookmarks_home());
     on!(on_move_cursor, |c, delta| c.move_bookmark_cursor(delta));
+    on!(on_enter_list, |c| c.enter_bookmark_list());
     on!(on_open_cursor, |c| c.open_cursor_bookmark());
     on!(on_press_cursor, |c| c.press_cursor_bookmark());
     on!(on_set_search, |c, query| c
@@ -1467,6 +1474,12 @@ mod tests {
             controller.move_bookmark_cursor(1);
         }
         assert_eq!(current(), [listed.last().unwrap().clone()]);
+
+        controller.enter_bookmark_list();
+        assert_eq!(current(), [listed[0].clone()]);
+        for _ in &listed {
+            controller.move_bookmark_cursor(1);
+        }
 
         controller.press_cursor_bookmark();
         assert!(bridge.get_pane_open());

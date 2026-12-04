@@ -76,6 +76,8 @@ export global BookmarksBridge {
 
     callback new-bookmark();
     callback move-cursor(int);
+    // Puts the keyboard's row at the top of the list.
+    callback enter-list();
     callback open-cursor();
     callback press-cursor();
     callback press-row(string, bool, bool);

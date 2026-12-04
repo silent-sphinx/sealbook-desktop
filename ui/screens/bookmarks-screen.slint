@@ -301,6 +301,11 @@ export component BookmarksScreen inherits Rectangle {
                             scope-picked(index) => {
                                 BookmarksBridge.set-search-scope(index == 1);
                             }
+                            leads-down: true;
+                            leave-down => {
+                                keys.focus();
+                                BookmarksBridge.enter-list();
+                            }
                         }
                     }
                     if !root.in-trash: Centred {

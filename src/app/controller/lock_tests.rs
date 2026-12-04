@@ -434,6 +434,8 @@ fn the_bookmark_list_has_the_keyboard_on_arrival_and_scrolls_to_its_row() {
     bridge.on_open_cursor(move || log.borrow_mut().push("open".into()));
     let log = heard.clone();
     bridge.on_press_cursor(move || log.borrow_mut().push("press".into()));
+    let log = heard.clone();
+    bridge.on_enter_list(move || log.borrow_mut().push("enter".into()));
 
     let mut pixels = vec![Rgb8Pixel::default(); WIDTH * HEIGHT];
     let mut picture = || {
@@ -456,6 +458,31 @@ fn the_bookmark_list_has_the_keyboard_on_arrival_and_scrolls_to_its_row() {
             .dispatch_event(WindowEvent::KeyReleased { text });
     }
     assert_eq!(*heard.borrow(), ["move 1", "move -1", "open", "press"]);
+
+    // Down from the search field enters the list, and the next Down moves in it.
+    heard.borrow_mut().clear();
+    let position = slint::LogicalPosition::new(1000.0, 24.0);
+    let button = slint::platform::PointerEventButton::Left;
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+    picture();
+    let press = |key: Key| {
+        let text: slint::SharedString = key.into();
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    };
+    press(Key::Space);
+    assert!(
+        heard.borrow().is_empty(),
+        "the search field has the keyboard"
+    );
+    press(Key::DownArrow);
+    press(Key::DownArrow);
+    assert_eq!(*heard.borrow(), ["enter", "move 1"]);
 
     let mut far = rows.row_data(50).unwrap();
     far.current = true;
