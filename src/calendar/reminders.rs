@@ -10,6 +10,8 @@ use jiff::{SignedDuration, Timestamp};
 use sealbook_core::{CoreCalendar, CoreCalendarEvent};
 use sealbook_vault::calendar::{expand_events, is_calendar_visible, local_input_to_utc};
 
+use zeroize::Zeroize;
+
 use super::layout::{day_key, parse_day, shift_days};
 
 /// How far ahead the queue reaches, which is how long a locked app keeps firing.
@@ -33,6 +35,22 @@ pub struct Alert {
     pub title: String,
     /// When the event is, for the notification's second line.
     pub body: String,
+}
+
+/// Shown in place of the title while locked.
+const LOCKED_TITLE: &str = "Sealbook reminder";
+
+impl Alert {
+    /// The notification's two lines. While locked, the lock screen and
+    /// Notification Center are open to anyone at the computer, so only the time shows.
+    pub fn notice(&self, unlocked: bool) -> (String, String) {
+        let title = if unlocked {
+            self.title.clone()
+        } else {
+            LOCKED_TITLE.to_string()
+        };
+        (title, self.body.clone())
+    }
 }
 
 fn when(day: &str, time: Option<&str>) -> String {
@@ -154,6 +172,13 @@ impl Scheduler {
         due
     }
 
+    /// Keeps firing after a lock without holding what the events are called.
+    pub fn forget_titles(&mut self) {
+        for alert in &mut self.queue {
+            alert.title.zeroize();
+        }
+    }
+
     /// Forgets the account's alerts, for sign-out.
     pub fn clear(&mut self) {
         self.queue.clear();
@@ -195,6 +220,27 @@ pub fn notify(title: String, body: String, event_id: String) {
             Err(error) => eprintln!("could not show a reminder: {error}"),
         }
     });
+}
+
+/// Takes Sealbook's reminders out of Notification Center, for a lock, since the
+/// ones shown while unlocked name their events. Other systems keep no history we
+/// can reach.
+pub fn clear_shown() {
+    #[cfg(target_os = "macos")]
+    {
+        // Without a bundle, as under `cargo run`, the notification centre crashes.
+        if notify_rust::check_bundle().is_err() {
+            return;
+        }
+        std::thread::spawn(|| {
+            use mac_usernotifications::{
+                block_on, close_delivered, get_delivered_notification_ids,
+            };
+            for id in block_on(get_delivered_notification_ids()) {
+                block_on(close_delivered(&id));
+            }
+        });
+    }
 }
 
 /// macOS shows a notification only for a bundled app that has been allowed to,
@@ -378,5 +424,40 @@ mod tests {
         assert_eq!(scheduler.poll(at("2026-11-05T09:00:05Z")).len(), 1);
         scheduler.clear();
         assert!(scheduler.poll(at("2026-11-05T10:00:05Z")).is_empty());
+    }
+
+    #[test]
+    fn a_lock_keeps_the_times_but_not_the_titles() {
+        let started = at("2026-11-05T08:00:00Z");
+        let mut scheduler = Scheduler::new(started);
+        scheduler.refill(
+            &[timed("divorce lawyer", "2026-11-05T09:00:00Z", 0)],
+            &[],
+            started,
+            "UTC",
+        );
+
+        scheduler.forget_titles();
+
+        let due = scheduler.poll(at("2026-11-05T09:00:05Z"));
+        assert_eq!(due.len(), 1, "it still fires");
+        assert_eq!(due[0].title, "");
+    }
+
+    #[test]
+    fn a_locked_notification_says_when_but_not_what() {
+        let alert = Alert {
+            at: at("2026-11-05T09:00:00Z"),
+            key: ("e".into(), 0),
+            title: "divorce lawyer".into(),
+            body: "Thu 5 Nov, 09:00".into(),
+        };
+        assert_eq!(
+            alert.notice(true),
+            ("divorce lawyer".into(), "Thu 5 Nov, 09:00".into())
+        );
+        let (title, body) = alert.notice(false);
+        assert!(!title.contains("divorce") && !body.contains("divorce"));
+        assert_eq!(body, "Thu 5 Nov, 09:00");
     }
 }

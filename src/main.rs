@@ -88,6 +88,8 @@ fn main() -> Result<(), slint::PlatformError> {
         None
     } else {
         controller::phrase_print::remove_stale(&std::env::temp_dir(), std::time::SystemTime::now());
+        // The app starts locked, and a previous run may have left named reminders.
+        calendar::reminders::clear_shown();
         let root = match flag_value("--data-dir") {
             Some(dir) => dir,
             None => {
