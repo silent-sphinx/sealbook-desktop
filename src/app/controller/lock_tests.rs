@@ -254,7 +254,7 @@ fn a_bookmark_pane_is_kept_only_with_something_typed_and_opens_again() {
         "https://example.com"
     );
 
-    controller.close_bookmark_detail();
+    controller.discard_bookmark_pane();
     assert!(
         controller.unsaved_bookmark_form().is_none(),
         "a closed pane"
@@ -306,6 +306,13 @@ fn the_bookmark_pane_mirrors_its_fields_to_the_bridge() {
     bridge.set_detail_revision(bridge.get_detail_revision() + 1);
     draw();
 
+    assert_eq!(bridge.get_typing().url, "https://loaded.example");
+
+    // Leaving the screen and coming back keeps what was typed.
+    ui.global::<ShellBridge>().set_route(Route::Overview);
+    draw();
+    ui.global::<ShellBridge>().set_route(Route::Bookmarks);
+    draw();
     assert_eq!(bridge.get_typing().url, "https://loaded.example");
 }
 

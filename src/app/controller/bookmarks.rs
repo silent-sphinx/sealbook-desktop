@@ -42,6 +42,16 @@ enum Pending {
     TrashBookmarks(Vec<String>),
     TrashCollection(String),
     Purge(Vec<String>),
+    Discard(Leave),
+}
+
+/// Where the person was headed when the pane held something unsaved.
+#[derive(Clone, Debug)]
+enum Leave {
+    Close,
+    New,
+    Open(String),
+    Trash,
 }
 
 #[derive(Clone, Debug)]
@@ -373,8 +383,13 @@ impl Controller {
     }
 
     fn select_bookmark_view(&mut self, key: &str) {
+        let view = BookmarkView::from_key(key);
+        // The trash has no pane, so going there closes it.
+        if view == BookmarkView::Trash && !self.may_leave_bookmark_pane(Leave::Trash) {
+            return;
+        }
         let state = &mut self.bookmark_state;
-        state.view = BookmarkView::from_key(key);
+        state.view = view;
         state.picked.clear();
         state.anchor = None;
         if state.view == BookmarkView::Trash {
@@ -499,7 +514,29 @@ impl Controller {
         true
     }
 
+    /// Whether the pane can be replaced now. One holding something unsaved
+    /// asks first, and goes to `to` if the person lets it go.
+    fn may_leave_bookmark_pane(&mut self, to: Leave) -> bool {
+        if self.unsaved_bookmark_form().is_none() {
+            return true;
+        }
+        self.confirm_bookmarks(
+            Pending::Discard(to),
+            "Discard your changes?",
+            "What you typed in this bookmark has not been saved.",
+            "Discard",
+        );
+        false
+    }
+
     pub(super) fn new_bookmark(&mut self) {
+        let already_new = matches!(self.bookmark_state.pane, Pane::New(_));
+        if already_new && self.unsaved_bookmark_form().is_some() {
+            return;
+        }
+        if !self.may_leave_bookmark_pane(Leave::New) {
+            return;
+        }
         let collection = match &self.bookmark_state.view {
             BookmarkView::Collection(id) => id.clone(),
             BookmarkView::All | BookmarkView::Trash => default_bookmark_collection_id(),
@@ -511,8 +548,13 @@ impl Controller {
 
     pub(super) fn select_bookmark(&mut self, id: String) {
         self.bookmark_state.cursor = Some(id.clone());
-        self.bookmark_state.pane = Pane::Open(id);
-        self.bookmark_state.reload_detail = true;
+        // Picking the bookmark being edited again must not reload its fields.
+        let editing_it = matches!(&self.bookmark_state.pane, Pane::Open(open) if *open == id)
+            && self.unsaved_bookmark_form().is_some();
+        if !editing_it && self.may_leave_bookmark_pane(Leave::Open(id.clone())) {
+            self.bookmark_state.pane = Pane::Open(id);
+            self.bookmark_state.reload_detail = true;
+        }
         self.refresh_bookmarks();
     }
 
@@ -541,6 +583,13 @@ impl Controller {
     }
 
     pub(super) fn close_bookmark_detail(&mut self) {
+        if self.may_leave_bookmark_pane(Leave::Close) {
+            self.discard_bookmark_pane();
+        }
+    }
+
+    /// Closes the pane, dropping whatever it holds.
+    pub(super) fn discard_bookmark_pane(&mut self) {
         self.bookmark_state.pane = Pane::Closed;
         self.refresh_bookmarks();
     }
@@ -675,7 +724,7 @@ impl Controller {
             report(&self.ui, "save the bookmark"),
         );
         if creating {
-            self.close_bookmark_detail();
+            self.discard_bookmark_pane();
         }
     }
 
@@ -908,6 +957,15 @@ impl Controller {
         let pending = self.bookmark_state.pending.take();
         self.cancel_bookmark_confirm();
         match pending {
+            Some(Pending::Discard(to)) => {
+                self.bookmark_state.pane = Pane::Closed;
+                match to {
+                    Leave::Close => self.refresh_bookmarks(),
+                    Leave::New => self.new_bookmark(),
+                    Leave::Open(id) => self.select_bookmark(id),
+                    Leave::Trash => self.select_bookmark_view("trash"),
+                }
+            }
             Some(Pending::TrashBookmarks(ids)) => {
                 self.bookmark_state.picked.retain(|id| !ids.contains(id));
                 let reselect = ids.clone();
@@ -1302,6 +1360,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_clear_selection, |c| c.clear_bookmark_selection());
     on!(on_open_detail, |c, id| c.select_bookmark(id.into()));
     on!(on_close_detail, |c| c.close_bookmark_detail());
+    on!(on_cancel_detail, |c| c.discard_bookmark_pane());
     on!(on_save_bookmark, |c, form| c.save_bookmark(form));
     on!(on_open_link, |c, id| c.open_bookmark_link(&id));
     on!(on_copy_url, |c, id| c.copy_bookmark_url(&id));
@@ -1488,6 +1547,59 @@ mod tests {
         controller.select_bookmark_view("trash");
         controller.select_bookmark_view("teaching");
         assert!(current().is_empty(), "a row no longer listed is let go");
+    }
+
+    #[test]
+    fn leaving_an_edited_bookmark_asks_before_dropping_the_edit() {
+        let (_screen, ui) = headless_window();
+        let mut controller = Controller::new(
+            &ui,
+            Source::Demo(Box::new(crate::demo::data())),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        let bridge = ui.global::<BookmarksBridge>();
+        let type_title = |title: &str| {
+            let mut typing = bridge.get_typing();
+            typing.title = title.into();
+            bridge.set_typing(typing);
+        };
+
+        controller.select_bookmark("handbook".into());
+        controller.select_bookmark("garden".into());
+        assert!(!bridge.get_confirm_open(), "nothing typed, nothing to ask");
+
+        type_title("Changed");
+        controller.select_bookmark("garden".into());
+        assert!(!bridge.get_confirm_open());
+        assert_eq!(bridge.get_typing().title, "Changed", "not reloaded");
+
+        let leaving: [fn(&mut Controller); 4] = [
+            |c| c.close_bookmark_detail(),
+            |c| c.new_bookmark(),
+            |c| c.select_bookmark("handbook".into()),
+            |c| c.select_bookmark_view("trash"),
+        ];
+        for leave in leaving {
+            leave(&mut controller);
+            assert!(bridge.get_confirm_open());
+            assert_eq!(bridge.get_open_id(), "garden");
+            controller.cancel_bookmark_confirm();
+            assert_eq!(bridge.get_typing().title, "Changed");
+            assert_ne!(bridge.get_view_key(), "trash");
+        }
+
+        controller.select_bookmark("handbook".into());
+        controller.confirm_bookmark_dialog();
+        assert_eq!(bridge.get_open_id(), "handbook");
+        assert!(!bridge.get_confirm_open());
+
+        type_title("Changed");
+        controller.discard_bookmark_pane();
+        assert!(!bridge.get_pane_open(), "Cancel does not ask");
+        assert!(!bridge.get_confirm_open());
     }
 
     #[test]

@@ -183,7 +183,7 @@ impl BookmarksView {
         bridge.set_detail_openable(detail.openable);
         if reload {
             bridge.set_detail_error("".into());
-            bridge.set_detail(BookmarkForm {
+            let form = BookmarkForm {
                 id: detail.id.as_str().into(),
                 title: detail.title.as_str().into(),
                 url: detail.url.as_str().into(),
@@ -196,7 +196,10 @@ impl BookmarksView {
                         .collect(),
                 ),
                 collection_id: detail.collection_id.as_str().into(),
-            });
+            };
+            // The pane reads `typing` when it is built, so it must not hold the last one's fields.
+            bridge.set_typing(form.clone());
+            bridge.set_detail(form);
             bridge.set_detail_revision(bridge.get_detail_revision() + 1);
         }
         // Last, so a pane being created reads fields that are already there.

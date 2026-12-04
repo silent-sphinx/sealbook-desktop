@@ -86,6 +86,8 @@ export global BookmarksBridge {
     callback clear-selection();
     callback open-detail(string);
     callback close-detail();
+    // Closes the pane without asking about unsaved fields.
+    callback cancel-detail();
     callback save-bookmark(BookmarkForm);
     callback open-link(string);
     callback copy-url(string);

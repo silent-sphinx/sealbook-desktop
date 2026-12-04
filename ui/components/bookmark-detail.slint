@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { BookmarksBridge } from "../globals/bookmarks.slint";
-import { Choice } from "../models.slint";
+import { BookmarkForm, Choice } from "../models.slint";
 import { Icon } from "icon.slint";
 import { TextField } from "text-field.slint";
 import { FormButton } from "form-button.slint";
@@ -29,13 +29,13 @@ export component BookmarkDetail inherits Rectangle {
     // The picked collection's row, found among the targets.
     property <[Choice]> chosen-rows: BookmarksBridge.only(BookmarksBridge.targets, root.collection-id);
 
-    function load() {
-        root.title = BookmarksBridge.detail.title;
-        root.url = BookmarksBridge.detail.url;
-        root.notes = BookmarksBridge.detail.notes;
-        tags.tags = BookmarksBridge.detail.tags;
+    function load(form: BookmarkForm) {
+        root.title = form.title;
+        root.url = form.url;
+        root.notes = form.notes;
+        tags.tags = form.tags;
         tags.reset();
-        root.collection-id = BookmarksBridge.detail.collection-id;
+        root.collection-id = form.collection-id;
         root.sync();
         if BookmarksBridge.creating {
             address.focus-field();
@@ -66,8 +66,9 @@ export component BookmarkDetail inherits Rectangle {
         };
     }
 
+    // Leaving the screen destroys the pane, so a new one takes up what was last typed.
     init => {
-        root.load();
+        root.load(BookmarksBridge.typing);
     }
 
     changed title => {
@@ -87,7 +88,7 @@ export component BookmarkDetail inherits Rectangle {
     }
 
     changed revision => {
-        root.load();
+        root.load(BookmarksBridge.detail);
     }
 
     VerticalLayout {
@@ -142,7 +143,7 @@ export component BookmarkDetail inherits Rectangle {
                     }
                 }
                 TextField {
-                    label: "Title (optional)";
+                    label: "Title";
                     placeholder: "Defaults to the address";
                     text <=> root.title;
                     accepted => {
@@ -287,7 +288,7 @@ export component BookmarkDetail inherits Rectangle {
                     text: "Cancel";
                     secondary: true;
                     clicked => {
-                        BookmarksBridge.close-detail();
+                        BookmarksBridge.cancel-detail();
                     }
                 }
                 FormButton {
