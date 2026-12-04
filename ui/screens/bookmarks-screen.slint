@@ -203,6 +203,24 @@ export component BookmarksScreen inherits Rectangle {
     // The detail pane leaves the header too little room for button labels.
     property <bool> crowded: BookmarksBridge.pane-open && self.width < 1100px;
 
+    // Slint's own copy puts the text on the system clipboard. Sized to nothing,
+    // as a long address would otherwise give it a long width.
+    copier := TextInput {
+        x: 0px;
+        y: 0px;
+        width: 0px;
+        height: 0px;
+        visible: false;
+        read-only: true;
+    }
+    property <int> copy-request: BookmarksBridge.copy-request;
+    changed copy-request => {
+        copier.text = BookmarksBridge.copy-text;
+        copier.select-all();
+        copier.copy();
+        copier.clear-selection();
+    }
+
     // Holds the keyboard once a row is pressed, so Escape and select-all act on the list.
     keys := FocusScope {
         key-pressed(event) => {

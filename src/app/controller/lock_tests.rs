@@ -100,6 +100,8 @@ fn locking_leaves_nothing_open_for_the_next_unlock() {
     calendar.set_search_query("dentist".into());
     ui.global::<TasksBridge>().set_confirm_open(true);
     toast(&ui.as_weak(), "Saved passport.pdf", false);
+    ui.global::<crate::SettingsBridge>()
+        .set_modal(crate::SettingsModal::ExportBookmarks);
     assert!(ui.get_dialog_showing());
 
     controller.on_vault_event(VaultEvent::Locked);

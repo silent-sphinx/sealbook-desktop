@@ -635,6 +635,18 @@ impl Controller {
         }
     }
 
+    fn copy_bookmark_url(&self, id: &str) {
+        let data = self.source.bookmark_data();
+        let Some(bookmark) = data.bookmark(id) else {
+            return;
+        };
+        self.with_bookmarks(|bridge| {
+            bridge.set_copy_text(bookmark.url.as_str().into());
+            bridge.set_copy_request(bridge.get_copy_request() + 1);
+        });
+        toast(&self.ui, "URL copied", false);
+    }
+
     /// Applies `edit` to `ids` in one vault edit, saying how many were left
     /// alone because a newer version saved them.
     fn edit_bookmarks(&mut self, ids: Vec<String>, edit: BulkEdit, failure: &'static str) {
@@ -1217,6 +1229,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_close_detail, |c| c.close_bookmark_detail());
     on!(on_save_bookmark, |c, form| c.save_bookmark(form));
     on!(on_open_link, |c, id| c.open_bookmark_link(&id));
+    on!(on_copy_url, |c, id| c.copy_bookmark_url(&id));
     on!(on_trash_bookmark, |c, id| c
         .ask_trash_bookmarks(vec![id.into()]));
     on!(on_move_bookmark, |c, id, target| c.edit_bookmarks(
@@ -1303,6 +1316,27 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
 mod tests {
     use super::super::lock_tests::headless_window;
     use super::super::*;
+
+    #[test]
+    fn copying_a_bookmark_hands_its_url_to_the_clipboard() {
+        let (_screen, ui) = headless_window();
+        let data = crate::demo::data();
+        let bookmark = data.bookmarks[0].clone();
+        let controller = Controller::new(
+            &ui,
+            Source::Demo(Box::new(data)),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        let bridge = ui.global::<BookmarksBridge>();
+
+        controller.copy_bookmark_url(&bookmark.id);
+
+        assert_eq!(bridge.get_copy_text(), bookmark.url.as_str());
+        assert_eq!(bridge.get_copy_request(), 1);
+    }
 
     #[test]
     fn a_failed_bookmark_edit_puts_the_selection_back() {

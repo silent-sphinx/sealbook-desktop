@@ -1,17 +1,19 @@
 import { MenuItem } from "../models.slint";
 
 export enum SettingsPage { username, password, devices, recovery, data, signout, delete, features, appearance, lock, contacts, calendar, notes, bookmarks, tasks, about }
-export enum SettingsModal { none, phrase, revoke, delete }
+export enum SettingsModal { none, phrase, revoke, delete, export-bookmarks }
 export enum NoticeTone { success, warning, error }
 
 export struct DeviceRow { id: string, name: string, detail: string, current: bool }
+// A collection an import would file into, indented by how deeply it is nested.
+export struct ImportFolderRow { name: string, detail: string, depth: int, fresh: bool }
 export struct FeatureRow { key: string, label: string, description: string, enabled: bool, locked: bool }
 
 // What the Settings screen shows and asks for. The host owns every decision.
 export global SettingsBridge {
     in-out property <SettingsPage> page: SettingsPage.username;
     in property <string> username;
-    in property <string> notice-text;
+    in-out property <string> notice-text;
     in property <NoticeTone> notice-tone;
     in property <bool> busy;
     // Bumped after a form succeeds, so the page is rebuilt with empty fields.
@@ -73,7 +75,7 @@ export global SettingsBridge {
     in property <bool> notes-import-new;
     in property <bool> bookmark-import-picked;
     in property <string> bookmark-import-summary;
-    in property <[string]> bookmark-import-preview;
+    in property <[ImportFolderRow]> bookmark-import-preview;
     // Where the bookmarks go and what happens to the file's folders. The last target is a new collection.
     in property <bool> bookmark-import-has-folders;
     in property <[MenuItem]> bookmark-import-folder-choices;
@@ -127,11 +129,15 @@ export global SettingsBridge {
     callback run-bookmark-import(string);
     callback choose-bookmark-import-folders(int);
     callback choose-bookmark-import-target(int);
+    callback name-bookmark-import(string);
     callback run-notes-import(string);
     callback cancel-notes-import();
     callback choose-notes-import-target(int);
     callback cancel-bookmark-import();
-    // The flag asks for the browser's HTML format instead of JSON.
+    // Whether the export being confirmed is the browser's HTML format rather than JSON.
+    in-out property <bool> bookmark-export-html;
+    callback ask-bookmark-export();
+    // The password, and the HTML flag.
     callback export-bookmarks(string, bool);
     callback export-tasks(string);
     callback choose-task-export(int);

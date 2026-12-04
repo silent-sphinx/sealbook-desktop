@@ -60,7 +60,8 @@ export component BookmarkListRow inherits Rectangle {
     callback pressed();
 
     property <bool> selecting: BookmarksBridge.selected-count > 0;
-    property <bool> hovered: touch.has-hover || dot.hovered || open-button.hovered || move-button.hovered
+    property <bool> hovered: touch.has-hover || dot.hovered || open-button.hovered || copy-button.hovered
+        || move-button.hovered
         || edit-button.hovered || trash-button.hovered;
 
     height: 60px;
@@ -115,12 +116,22 @@ export component BookmarkListRow inherits Rectangle {
         }
         Centred {
             open-button := IconButton {
-                icon: @image-url("../../assets/icons/link.svg");
-                label: "Open link";
+                icon: @image-url("../../assets/icons/external-link.svg");
+                label: "Open in browser";
                 visible: root.bookmark.openable;
                 opacity: root.hovered ? 1 : 0;
                 clicked => {
                     BookmarksBridge.open-link(root.bookmark.id);
+                }
+            }
+        }
+        Centred {
+            copy-button := IconButton {
+                icon: @image-url("../../assets/icons/copy.svg");
+                label: "Copy URL";
+                opacity: root.hovered ? 1 : 0;
+                clicked => {
+                    BookmarksBridge.copy-url(root.bookmark.id);
                 }
             }
         }

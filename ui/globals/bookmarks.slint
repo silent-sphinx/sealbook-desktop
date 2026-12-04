@@ -81,6 +81,10 @@ export global BookmarksBridge {
     callback close-detail();
     callback save-bookmark(BookmarkForm);
     callback open-link(string);
+    callback copy-url(string);
+    // Text for the system clipboard, and a count that goes up each time it is to be copied.
+    in property <string> copy-text;
+    in property <int> copy-request;
     callback trash-bookmark(string);
     callback move-bookmark(string, string);
     callback move-bookmark-new(string, string);

@@ -8,6 +8,7 @@ import { IconButton } from "icon-button.slint";
 import { ChoiceMenu } from "choice-menu.slint";
 import { TagsInput } from "tags-input.slint";
 import { PaneHeader } from "pane-header.slint";
+import { Centred } from "centred.slint";
 import { VDivider } from "divider.slint";
 
 component Label inherits Text {
@@ -92,11 +93,31 @@ export component BookmarkDetail inherits Rectangle {
     VerticalLayout {
         PaneHeader {
             title: BookmarksBridge.creating ? "New bookmark" : BookmarksBridge.detail-heading;
-            IconButton {
-                icon: @image-url("../../assets/icons/close.svg");
-                label: "Close";
-                clicked => {
-                    BookmarksBridge.close-detail();
+            if !BookmarksBridge.creating && BookmarksBridge.detail-openable: Centred {
+                IconButton {
+                    icon: @image-url("../../assets/icons/external-link.svg");
+                    label: "Open in browser";
+                    clicked => {
+                        BookmarksBridge.open-link(BookmarksBridge.open-id);
+                    }
+                }
+            }
+            if !BookmarksBridge.creating: Centred {
+                IconButton {
+                    icon: @image-url("../../assets/icons/copy.svg");
+                    label: "Copy URL";
+                    clicked => {
+                        BookmarksBridge.copy-url(BookmarksBridge.open-id);
+                    }
+                }
+            }
+            Centred {
+                IconButton {
+                    icon: @image-url("../../assets/icons/close.svg");
+                    label: "Close";
+                    clicked => {
+                        BookmarksBridge.close-detail();
+                    }
                 }
             }
         }
@@ -260,15 +281,6 @@ export component BookmarkDetail inherits Rectangle {
                 }
                 Rectangle {
                     horizontal-stretch: 1;
-                }
-                if !BookmarksBridge.creating: FormButton {
-                    width: 70px;
-                    text: "Open";
-                    secondary: true;
-                    enabled: BookmarksBridge.detail-openable;
-                    clicked => {
-                        BookmarksBridge.open-link(BookmarksBridge.open-id);
-                    }
                 }
                 FormButton {
                     width: 76px;

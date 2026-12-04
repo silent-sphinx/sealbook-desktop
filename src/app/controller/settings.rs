@@ -28,8 +28,8 @@ use crate::auth::{flows, hand_over, secret, touch_id, trust};
 use crate::contacts::books;
 use crate::settings::model;
 use crate::{
-    AppWindow, DeviceRow, FeatureRow, MenuItem, NoticeTone, Route, SettingsBridge, SettingsModal,
-    SettingsPage, ShellBridge,
+    AppWindow, DeviceRow, FeatureRow, ImportFolderRow, MenuItem, NoticeTone, Route, SettingsBridge,
+    SettingsModal, SettingsPage, ShellBridge,
 };
 
 /// Core's own limit on a bookmark file, checked before the file is read.
@@ -38,6 +38,8 @@ const MAX_CONTACT_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_ACCOUNT_BYTES: u64 = 256 * 1024 * 1024;
 /// Core's own limit on a notes file.
 const MAX_NOTES_BYTES: u64 = 128 * 1024 * 1024;
+/// A browser profile can hold thousands of folders, more than a preview needs.
+const MAX_PREVIEW_FOLDERS: usize = 100;
 
 pub(super) const DEMO: &str = "This is demo data, so there is no account to change.";
 
@@ -68,6 +70,7 @@ pub(super) struct SettingsState {
     /// `None` makes a new collection.
     bookmark_target: Option<String>,
     bookmark_target_ids: Vec<String>,
+    bookmark_new_name: String,
     /// `None` makes a new list.
     task_target: Option<String>,
     /// The demo account's switches, which have no vault to live in.
@@ -828,7 +831,9 @@ impl Controller {
         if password.is_empty() || self.settings_busy() {
             return;
         }
+        let in_modal = self.export_modal_open();
         let Some(vault) = &self.vault else {
+            self.close_settings_modal();
             return self.settings_notice(
                 page,
                 NoticeTone::Error,
@@ -839,9 +844,17 @@ impl Controller {
         self.set_settings_busy(true);
         let _ = slint::spawn_local(async move {
             let right = check.await.unwrap_or(false);
+            // A password popup stays up for another try.
+            if !right && in_modal {
+                with_controller(|c| c.modal_failed("Wrong password."));
+                return;
+            }
             let mut document = Err("Wrong password.".to_string());
             with_controller(|c| {
                 if right {
+                    if in_modal {
+                        c.with_settings(|bridge| bridge.set_modal(SettingsModal::None));
+                    }
                     document = make(c);
                 }
             });
@@ -850,6 +863,12 @@ impl Controller {
                 Err(message) => with_controller(|c| c.settings_finished(page, Err(message))),
             }
         });
+    }
+
+    fn export_modal_open(&self) -> bool {
+        self.ui.upgrade().is_some_and(|ui| {
+            ui.global::<SettingsBridge>().get_modal() == SettingsModal::ExportBookmarks
+        })
     }
 
     fn export_account(&mut self, password: Zeroizing<String>) {
@@ -1245,23 +1264,15 @@ impl Controller {
         if import.skipped > 0 {
             summary.push_str(&format!(" {} could not be read.", import.skipped));
         }
-        let preview = preview_rows(
-            import.bookmarks.iter().map(|found| {
-                Some(found.draft.title.as_str())
-                    .filter(|title| !title.is_empty())
-                    .unwrap_or(found.draft.url.as_str())
-            }),
-            import.bookmarks.len(),
-        );
         let has_folders = !folders.is_empty();
         self.settings.bookmark_import = Some(import);
         self.settings.bookmark_folders = model::FolderHandling::default();
         self.settings.bookmark_target = Some(default_bookmark_collection_id());
+        self.settings.bookmark_new_name.clear();
         self.show_bookmark_import_choices(has_folders);
         self.with_settings(|bridge| {
             bridge.set_notice_text("".into());
             bridge.set_bookmark_import_summary(summary.into());
-            bridge.set_bookmark_import_preview(ModelRc::new(VecModel::from(preview)));
             bridge.set_bookmark_import_picked(true);
         });
     }
@@ -1301,6 +1312,57 @@ impl Controller {
             bridge.set_bookmark_import_target_label(label.trim_start().into());
             bridge.set_bookmark_import_new(making);
         });
+        self.show_bookmark_import_preview();
+    }
+
+    fn show_bookmark_import_preview(&self) {
+        let Some(import) = &self.settings.bookmark_import else {
+            return;
+        };
+        let collections: Vec<_> = match &self.source {
+            Source::Demo(data) => data.bookmark_collections.clone(),
+            Source::Live(vault) => vault.bookmark_collections().cloned().collect(),
+        };
+        let options = CoreBookmarkImportOptions {
+            depth: self.settings.bookmark_folders.depth(),
+            ..Default::default()
+        };
+        let found = model::bookmark_destinations(
+            import,
+            &collections,
+            self.settings.bookmark_target.as_deref(),
+            &self.settings.bookmark_new_name,
+            &options,
+        );
+        let mut rows: Vec<ImportFolderRow> = found
+            .iter()
+            .take(MAX_PREVIEW_FOLDERS)
+            .map(|folder| ImportFolderRow {
+                name: folder.name.as_str().into(),
+                // A collection that only holds others has no count to show.
+                detail: if folder.count > 0 {
+                    model::count(folder.count, "bookmark").into()
+                } else {
+                    SharedString::new()
+                },
+                depth: i32::try_from(folder.depth).unwrap_or(0),
+                fresh: folder.new,
+            })
+            .collect();
+        if found.len() > rows.len() {
+            rows.push(ImportFolderRow {
+                name: format!("and {} more collections", found.len() - rows.len()).into(),
+                ..Default::default()
+            });
+        }
+        self.with_settings(|bridge| {
+            bridge.set_bookmark_import_preview(ModelRc::new(VecModel::from(rows)));
+        });
+    }
+
+    fn name_bookmark_import(&mut self, name: &str) {
+        self.settings.bookmark_new_name = name.to_string();
+        self.show_bookmark_import_preview();
     }
 
     fn choose_bookmark_import_folders(&mut self, index: i32) {
@@ -1986,6 +2048,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         .choose_bookmark_import_folders(index));
     on!(on_choose_bookmark_import_target, |c, index| c
         .choose_bookmark_import_target(index));
+    on!(on_name_bookmark_import, |c, name| c
+        .name_bookmark_import(&name));
     on!(on_cancel_bookmark_import, |c| c.cancel_bookmark_import());
     on!(on_forget_pinned_certificate, |c| c
         .forget_pinned_certificate());
@@ -1996,6 +2060,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         .choose_notes_import_target(index));
     on!(on_export_notes, |c, password, json| c
         .export_notes(secret(&password), json));
+    on!(on_ask_bookmark_export, |c| c
+        .open_settings_modal(SettingsModal::ExportBookmarks));
     on!(on_export_bookmarks, |c, password, html| c
         .export_bookmarks(secret(&password), html));
     on!(on_export_tasks, |c, password| c

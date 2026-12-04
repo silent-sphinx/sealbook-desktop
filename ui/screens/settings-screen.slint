@@ -178,10 +178,18 @@ export component SettingsScreen inherits Rectangle {
 
             // Above the scroll area so the outcome of an action is never off screen.
             if SettingsBridge.notice-text != "": HorizontalLayout {
-                padding-left: 32px;
-                padding-right: 32px;
-                padding-top: 12px;
-                NoticeLine { }
+                alignment: stretch;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    max-width: 680px;
+                    padding-left: 32px;
+                    padding-right: 32px;
+                    padding-top: 16px;
+                    NoticeLine { }
+                }
+                Rectangle {
+                    horizontal-stretch: 0;
+                }
             }
 
             // Rebuilt per page, so each one starts scrolled to the top with empty fields.
