@@ -16,17 +16,6 @@ export component DialogHost inherits Rectangle {
     changed shown-phrase => {
         root.copied = false;
     }
-    // Slint's own copy puts the text on the system clipboard, so no clipboard crate is needed.
-    // It is sized to nothing and sits outside every layout, which would give its long text a long width.
-    phrase-text := TextInput {
-        x: 0px;
-        y: 0px;
-        width: 0px;
-        height: 0px;
-        visible: false;
-        read-only: true;
-        text: ShellBridge.new-phrase-plain;
-    }
     in-out property <string> check-a;
     in-out property <string> check-b;
     in-out property <string> check-c;
@@ -174,10 +163,7 @@ export component DialogHost inherits Rectangle {
                     text: root.copied ? "Copied" : "Copy";
                     secondary: true;
                     clicked => {
-                        phrase-text.select-all();
-                        phrase-text.copy();
-                        phrase-text.clear-selection();
-                        root.copied = true;
+                        root.copied = ShellBridge.copy-phrase();
                     }
                 }
                 FormButton {

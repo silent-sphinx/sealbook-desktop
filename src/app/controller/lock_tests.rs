@@ -27,11 +27,25 @@ impl Platform for Headless {
             .with_borrow(Clone::clone)
             .filter(|_| clipboard == Clipboard::DefaultClipboard)
     }
+
+    fn duration_since_start(&self) -> std::time::Duration {
+        STARTED.with(std::time::Instant::elapsed) + SKIPPED.get()
+    }
 }
 
 thread_local! {
     /// What a test's paste finds.
     pub(super) static CLIPBOARD: RefCell<Option<String>> = const { RefCell::new(None) };
+    static STARTED: std::time::Instant = std::time::Instant::now();
+    /// How far tests have moved the headless window's time ahead of the real clock.
+    static SKIPPED: std::cell::Cell<std::time::Duration> =
+        const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
+/// Moves the headless window's time on and fires the timers that fall due.
+pub(super) fn advance_time(by: std::time::Duration) {
+    SKIPPED.set(SKIPPED.get() + by);
+    slint::platform::update_timers_and_animations();
 }
 
 pub(super) fn headless_window() -> (Rc<MinimalSoftwareWindow>, AppWindow) {

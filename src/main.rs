@@ -87,6 +87,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let session = if demo {
         None
     } else {
+        controller::phrase_print::remove_stale(&std::env::temp_dir(), std::time::SystemTime::now());
         let root = match flag_value("--data-dir") {
             Some(dir) => dir,
             None => {

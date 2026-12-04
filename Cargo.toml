@@ -27,6 +27,8 @@ uuid = "1"
 url = "2"
 # Wipes the app's copies of passwords. sealbook-vault already depends on it.
 zeroize = "1"
+# Copies the recovery phrase out of clipboard history and clears it again. Slint's winit backend already depends on it.
+arboard = { version = "3.7", default-features = false }
 open = "5"
 notify-rust = { version = "4.19", features = ["preview-macos-un"] }
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }

@@ -33,9 +33,10 @@ mod network;
 pub(crate) mod notes;
 mod overview;
 mod phrase;
-mod phrase_print;
+pub(crate) mod phrase_print;
 mod reminders;
 mod search;
+mod secret_clipboard;
 pub(crate) mod settings;
 pub(crate) mod tasks;
 
@@ -162,6 +163,9 @@ pub struct Controller {
     drafts_checked: bool,
     /// The new recovery phrase waiting to be written down and checked.
     phrase_check: Option<phrase::PhraseCheck>,
+    phrase_clipboard: secret_clipboard::SecretClipboard,
+    /// Takes a copied phrase back off the clipboard.
+    phrase_clipboard_timer: slint::Timer,
 }
 
 pub type Shared = Rc<RefCell<Controller>>;
@@ -214,6 +218,8 @@ impl Controller {
             idle: None,
             drafts_checked: false,
             phrase_check: None,
+            phrase_clipboard: secret_clipboard::SecretClipboard::default(),
+            phrase_clipboard_timer: slint::Timer::default(),
         }
     }
 
@@ -533,6 +539,7 @@ impl Controller {
                 self.drafts_checked = false;
                 // Dropping the answer declines a rotation that was waiting for it.
                 self.phrase_check = None;
+                self.forget_copied_phrase();
                 self.close_search();
                 self.editing = None;
                 self.close_viewer();
