@@ -28,7 +28,7 @@ mod calendar;
 mod calendar_data;
 mod drafts;
 #[cfg(test)]
-mod lock_tests;
+pub(crate) mod lock_tests;
 mod network;
 pub(crate) mod notes;
 mod overview;

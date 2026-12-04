@@ -147,6 +147,8 @@ export component AuthScreen inherits Rectangle {
     in-out property <string> word-c;
     // Signing out from the lock screen deletes the saved copy, so it is asked twice.
     in-out property <bool> confirming-sign-out;
+    // So a yes to plain http retries the button that was pressed.
+    property <bool> by-touch-id;
 
     // Where creating an account has got to: details, then the phrase, then the check.
     property <int> progress: AuthBridge.step == AuthStep.register ? 0 : AuthBridge.step == AuthStep.phrase ? 1 : AuthBridge.step == AuthStep.check ? 2 : -1;
@@ -156,6 +158,7 @@ export component AuthScreen inherits Rectangle {
         if AuthBridge.busy {
             return;
         }
+        root.by-touch-id = false;
         if AuthBridge.step == AuthStep.unlock {
             AuthBridge.unlock(AuthBridge.server-hint, AuthBridge.username-hint, root.password);
         } else if AuthBridge.step == AuthStep.signin {
@@ -692,6 +695,7 @@ export component AuthScreen inherits Rectangle {
                                 enabled: !AuthBridge.busy;
                                 clicked => {
                                     root.password = "";
+                                    root.by-touch-id = true;
                                     AuthBridge.unlock-with-touch-id(AuthBridge.server-hint, AuthBridge.username-hint);
                                 }
                             }
@@ -853,7 +857,11 @@ export component AuthScreen inherits Rectangle {
                                 text: "Connect without encryption";
                                 clicked => {
                                     AuthBridge.answer-cleartext(true);
-                                    root.submit();
+                                    if root.by-touch-id {
+                                        AuthBridge.unlock-with-touch-id(AuthBridge.server-hint, AuthBridge.username-hint);
+                                    } else {
+                                        root.submit();
+                                    }
                                 }
                             }
                         }

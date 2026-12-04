@@ -48,7 +48,7 @@ pub(super) fn advance_time(by: std::time::Duration) {
     slint::platform::update_timers_and_animations();
 }
 
-pub(super) fn headless_window() -> (Rc<MinimalSoftwareWindow>, AppWindow) {
+pub(crate) fn headless_window() -> (Rc<MinimalSoftwareWindow>, AppWindow) {
     let screen = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     // Slint keeps the platform per thread, and each test has its own.
     slint::platform::set_platform(Box::new(Headless(screen.clone()))).unwrap();
