@@ -628,7 +628,8 @@ component BlockHandle inherits Rectangle {
         y: 0;
         x: 0;
         width: 18px;
-        height: 22px;
+        // A divider or a single line is shorter than this, and the row clips.
+        height: min(22px, parent.height);
         border-radius: Theme.radius-md;
         background: grip.has-hover ? Theme.hover : transparent;
         opacity: root.shown || grip.has-hover || grip.pressed ? 1 : 0;
@@ -708,6 +709,8 @@ export component NoteBlockView inherits Rectangle {
         }
     }
 
+    // Lets a frame skip everything inside a row that is off screen.
+    clip: true;
     background: root.block.selected ? Theme.accent-soft
         : root.block.found ? Theme.accent-faint
         : NotesBridge.dragging != 0 && NotesBridge.drag-target == root.block.id && NotesBridge.dragging != root.block.id
