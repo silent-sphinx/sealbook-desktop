@@ -38,6 +38,8 @@ fn item(collection: &CollectionData, dark: bool) -> BookmarkCollectionItem {
         tone: tone(&collection.tone, dark),
         hidden: collection.hidden,
         dimmed: collection.dimmed,
+        has_children: collection.has_children,
+        expanded: collection.expanded,
     }
 }
 
@@ -107,6 +109,7 @@ impl BookmarksView {
         view_key: &str,
         snapshot: &Snapshot,
         picked: &HashSet<String>,
+        cursor: Option<&str>,
         dark: bool,
     ) {
         self.rows.apply(
@@ -120,7 +123,9 @@ impl BookmarksView {
                     collection_id: row.collection_id.as_str().into(),
                     tone: tone(&row.tone, dark),
                     openable: row.openable,
+                    snippet: row.snippet.as_str().into(),
                     picked: picked.contains(&row.id),
+                    current: cursor == Some(row.id.as_str()),
                 })
                 .collect(),
         );
@@ -178,7 +183,7 @@ impl BookmarksView {
         bridge.set_detail_openable(detail.openable);
         if reload {
             bridge.set_detail_error("".into());
-            bridge.set_detail(BookmarkForm {
+            let form = BookmarkForm {
                 id: detail.id.as_str().into(),
                 title: detail.title.as_str().into(),
                 url: detail.url.as_str().into(),
@@ -191,7 +196,10 @@ impl BookmarksView {
                         .collect(),
                 ),
                 collection_id: detail.collection_id.as_str().into(),
-            });
+            };
+            // The pane reads `typing` when it is built, so it must not hold the last one's fields.
+            bridge.set_typing(form.clone());
+            bridge.set_detail(form);
             bridge.set_detail_revision(bridge.get_detail_revision() + 1);
         }
         // Last, so a pane being created reads fields that are already there.

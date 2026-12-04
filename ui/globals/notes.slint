@@ -1,5 +1,5 @@
 import { AccentOption } from "shell.slint";
-import { NoteRow, NotebookItem, NoteTrashRow, NoteCrumb, NoteBlock, NoteKey, NoteCommand, NoteTableAction, MenuItem } from "../models.slint";
+import { NoteRow, NotebookItem, NoteTrashRow, NoteCrumb, NoteBlock, NoteHeading, NoteKey, NoteCommand, NoteTableAction, MenuItem, Choice } from "../models.slint";
 
 export enum NotesDialog { none, rename-note, notebook, confirm, link }
 
@@ -45,6 +45,39 @@ export global NotesBridge {
     // Text for the system clipboard, and a count that goes up each time it is to be copied.
     in property <string> copy-text;
     in property <int> copy-request;
+    // Scrolls the page to an end of the note each time the count goes up.
+    in-out property <int> jump-request;
+    in-out property <bool> jump-bottom;
+    public function jump(bottom: bool) {
+        self.jump-bottom = bottom;
+        self.jump-request += 1;
+    }
+
+    // The find bar over the open note. The count goes up each time it is asked for.
+    in property <bool> finding;
+    in property <int> find-request;
+    in property <string> find-status;
+    // Set while a match is shown, so that its input does not take the keyboard
+    // from the bar.
+    in-out property <bool> find-holds-focus;
+    callback find-query(string);
+    callback find-step(bool);
+    callback find-replace(string);
+    callback find-replace-all(string);
+    callback find-close();
+    callback open-find();
+
+    // The next input made reports where it is, for the page to scroll to.
+    in-out property <bool> reveal-wanted;
+    in-out property <bool> reveal-at-top;
+    in-out property <length> reveal-top;
+    in-out property <length> reveal-bottom;
+    in-out property <int> reveal-count;
+
+    in property <[NoteHeading]> outline;
+    in property <bool> outline-open;
+    callback toggle-outline();
+    callback open-heading(int);
 
     // The slash menu, open while this has rows.
     in property <[NoteCommand]> commands;
@@ -65,6 +98,15 @@ export global NotesBridge {
     in property <string> dialog-confirm;
     in property <string> dialog-name;
     in property <string> dialog-error;
+    // The notes the link box can link to.
+    in property <[Choice]> link-choices;
+    callback link-note(string);
+    // The notes that link to the open one.
+    // Set while a click is replayed onto the text under the editor's click
+    // layer, to find out whether it was on a link.
+    in-out property <bool> probing;
+    in property <[NoteCrumb]> backlinks;
+    callback open-backlink(string);
     // "" while a new notebook is being made.
     in property <string> dialog-id;
     in property <bool> dialog-protected;
@@ -108,6 +150,8 @@ export global NotesBridge {
     callback selection-key(NoteKey, bool, bool) -> bool;
     callback selection-typed(string) -> bool;
     callback block-edited(int, int, string, int);
+    // Set around a paste whose text is to be kept as it reads.
+    callback plain-paste(bool);
     callback caret-moved(int, int, int, int);
     // A block clicked, with where in the window, so the caret can follow.
     callback focus-block(int, length, length);
@@ -169,6 +213,14 @@ export global NotesBridge {
     in-out property <length> block-drag-x;
     in-out property <length> block-drag-y;
     callback drag-blocks(int, int);
+    // The left button as the window reports it, for a drag that begins in the
+    // input being typed in, which tells nothing else where the pointer went.
+    // `input-drag` is set while such a drag is on.
+    in-out property <int> press-count;
+    in-out property <bool> pointer-down;
+    in-out property <length> pointer-x;
+    in-out property <length> pointer-y;
+    in-out property <bool> input-drag;
     // A cell right clicked, or a row or column grip pressed: each selects, then
     // lists what the menu offers.
     callback cell-menu(int, int, int) -> [MenuItem];

@@ -37,7 +37,7 @@ component CollectionRow inherits VerticalLayout {
     }
 
     if !root.renaming: holder := Rectangle {
-        property <bool> hovered: touch.has-hover || edit-button.hovered;
+        property <bool> hovered: touch.has-hover || edit-button.hovered || expander.has-hover;
         // A collection hidden from the overview is dimmed until it is looked at.
         property <float> strength: root.collection.dimmed && !root.active && !self.hovered ? 0.6 : 1;
 
@@ -79,6 +79,12 @@ component CollectionRow inherits VerticalLayout {
                     size: 14px;
                     tint: Theme.faint;
                 }
+                if root.collection.has-children: Icon {
+                    source: @image-url("../../assets/icons/chevron.svg");
+                    size: 12px;
+                    rotation: root.collection.expanded ? 90deg : 0deg;
+                    tint: expander.has-hover ? Theme.text : Theme.faint;
+                }
                 // As wide as the pencil that takes the count's place on hover.
                 Text {
                     min-width: 20px;
@@ -114,6 +120,22 @@ component CollectionRow inherits VerticalLayout {
                 y: 0;
                 chosen(index) => {
                     BookmarksBridge.collection-menu-chosen(root.collection.id, index);
+                }
+            }
+
+            // Over the row's own touch area, so a click on the arrow does not select the collection.
+            // It covers the arrow, which sits left of the count's 20px and the row's 8px padding.
+            expander := TouchArea {
+                x: parent.width - 62px;
+                width: root.collection.has-children ? 26px : 0px;
+                mouse-cursor: pointer;
+                accessible-role: button;
+                accessible-label: root.collection.expanded ? "Hide subcollections" : "Show subcollections";
+                accessible-action-default => {
+                    BookmarksBridge.toggle-expanded(root.collection.id);
+                }
+                clicked => {
+                    BookmarksBridge.toggle-expanded(root.collection.id);
                 }
             }
 

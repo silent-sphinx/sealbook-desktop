@@ -11,6 +11,7 @@ mod calendar;
 mod contacts;
 mod demo;
 mod display;
+mod files;
 mod images;
 mod notes;
 mod overview;
@@ -87,6 +88,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let session = if demo {
         None
     } else {
+        controller::phrase_print::remove_stale(&std::env::temp_dir(), std::time::SystemTime::now());
+        // The app starts locked, and a previous run may have left named reminders.
+        calendar::reminders::clear_shown();
         let root = match flag_value("--data-dir") {
             Some(dir) => dir,
             None => {

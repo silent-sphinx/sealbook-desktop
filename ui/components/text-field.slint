@@ -8,6 +8,7 @@ export component TextField inherits VerticalLayout {
     in property <bool> password;
     in property <bool> enabled: true;
     in-out property <string> text <=> input.text;
+    out property <bool> has-focus: input.has-focus;
     callback accepted();
     callback edited(string);
 

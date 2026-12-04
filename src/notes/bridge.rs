@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use sealbook_core::markdown::{Align, TableFill, TABLE_FILLS};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, StyledText, VecModel};
 
-use super::editor::doc::BlockKind;
+use super::editor::doc::{Block, BlockKind};
 use super::editor::highlight;
 use super::editor::ops::NoteEditor;
 use super::editor::table::{fit_columns, move_line, ROW_HEIGHTS};
@@ -14,8 +14,8 @@ use super::model::{NotebookData, Snapshot};
 use super::render::{self, Cell, DisplayBlock, Kind};
 use crate::app::keyed_model::{sync_rows, KeyedModel};
 use crate::{
-    AppWindow, MenuItem, NoteBlock, NoteBlockKind, NoteCell, NoteCommand, NoteCrumb, NoteRow,
-    NoteTrashRow, NotebookItem, NotesBridge,
+    AppWindow, MenuItem, NoteBlock, NoteBlockKind, NoteCell, NoteCommand, NoteCrumb, NoteHeading,
+    NoteRow, NoteTrashRow, NotebookItem, NotesBridge,
 };
 
 /// A note photo as far as it has loaded.
@@ -35,8 +35,14 @@ pub struct NotesViewModels {
     covers: KeyedModel<NotebookItem, SharedString>,
     trash: KeyedModel<NoteTrashRow, SharedString>,
     blocks: KeyedModel<NoteBlock, (i32, i32, i32)>,
-    /// Highlighted code, since every keystroke redraws the rows.
+    /// Highlighted code, for the blocks that have to be drawn again.
     painted: RefCell<HashMap<(String, String, bool), String>>,
+    /// Each of the editor's blocks as last drawn, by block id. Every keystroke
+    /// redraws the note, and only the block typed in has changed.
+    drawn_blocks: RefCell<HashMap<u64, Drawn>>,
+    /// Blocks holding a match of the find bar's text.
+    found: RefCell<HashSet<u64>>,
+    outline: std::rc::Rc<VecModel<NoteHeading>>,
     /// Each table's cells, by block id. A table keeps its model so that typing
     /// updates the cell's row and the input in it survives.
     tables: RefCell<HashMap<i32, std::rc::Rc<VecModel<NoteCell>>>>,
@@ -48,6 +54,23 @@ pub struct NotesViewModels {
     /// The generation of the input in each table being typed in, by block id.
     inputs: RefCell<HashMap<i32, std::rc::Rc<VecModel<i32>>>>,
     commands: std::rc::Rc<VecModel<NoteCommand>>,
+}
+
+/// The most pieces of highlighted code kept at once.
+const PAINTED_LIMIT: usize = 64;
+
+/// A block's rows before what depends on the focus, the selection and photos.
+struct Drawn {
+    source: Block,
+    marker: String,
+    dark: bool,
+    pieces: Vec<Piece>,
+}
+
+struct Piece {
+    shape: DisplayBlock,
+    text: StyledText,
+    cells: Vec<NoteCell>,
 }
 
 const PLACEHOLDER: &str = "Write something. Press / for blocks, or type markdown.";
@@ -150,7 +173,7 @@ fn edit_cells(
     }
 }
 
-fn block(block: &DisplayBlock, photos: &HashMap<String, Photo>, code: Option<&str>) -> NoteBlock {
+fn block(block: &DisplayBlock, photos: &HashMap<String, Photo>, text: StyledText) -> NoteBlock {
     let photo = photos.get(&block.photo_id);
     let image = photo.and_then(|photo| photo.image.clone());
     NoteBlock {
@@ -169,7 +192,7 @@ fn block(block: &DisplayBlock, photos: &HashMap<String, Photo>, code: Option<&st
         marker: block.marker.as_str().into(),
         task: block.task,
         checked: block.checked,
-        text: styled(code.unwrap_or(&block.markup)),
+        text,
         has_photo: image.is_some(),
         photo: image.unwrap_or_default(),
         // A photo the note holds no entry for can never load.
@@ -230,6 +253,9 @@ impl NotesViewModels {
             trash: KeyedModel::new(|item| item.id.clone()),
             blocks: KeyedModel::new(row_key),
             painted: Default::default(),
+            drawn_blocks: Default::default(),
+            found: Default::default(),
+            outline: Default::default(),
             tables: Default::default(),
             grips: Default::default(),
             shares: Default::default(),
@@ -243,6 +269,7 @@ impl NotesViewModels {
         bridge.set_covers(view.covers.model());
         bridge.set_trash(view.trash.model());
         bridge.set_note_blocks(view.blocks.model());
+        bridge.set_outline(ModelRc::from(view.outline.clone()));
         bridge.set_commands(ModelRc::from(view.commands.clone()));
         // Solid, as a swatch is too small to read at a cell's faintness.
         let swatches: Vec<Color> = TABLE_FILLS
@@ -323,6 +350,9 @@ impl NotesViewModels {
         }
         let key = (block.code.clone(), block.language.clone(), dark);
         let mut painted = self.painted.borrow_mut();
+        if painted.len() >= PAINTED_LIMIT && !painted.contains_key(&key) {
+            painted.clear();
+        }
         Some(
             painted
                 .entry(key)
@@ -334,13 +364,65 @@ impl NotesViewModels {
         )
     }
 
-    fn drawn(
-        &self,
-        block_: &DisplayBlock,
-        photos: &HashMap<String, Photo>,
-        dark: bool,
-    ) -> NoteBlock {
-        block(block_, photos, self.painted(block_, dark).as_deref())
+    fn text_of(&self, block: &DisplayBlock, dark: bool) -> StyledText {
+        styled(
+            self.painted(block, dark)
+                .as_deref()
+                .unwrap_or(&block.markup),
+        )
+    }
+
+    /// Draws whichever blocks changed since the last time, and returns the
+    /// photos the note now shows.
+    pub fn prepare_editor(&self, editor: &NoteEditor, dark: bool) -> Vec<String> {
+        let blocks = editor.blocks();
+        let mut kept = self.drawn_blocks.borrow_mut();
+        let mut next = HashMap::with_capacity(blocks.len());
+        let mut photos = Vec::new();
+        for (source, marker) in blocks.iter().zip(render::markers(blocks)) {
+            let drawn = kept
+                .remove(&source.id)
+                .filter(|drawn| {
+                    drawn.dark == dark && drawn.marker == marker && drawn.source == *source
+                })
+                .unwrap_or_else(|| self.draw(source, marker, dark));
+            photos.extend(
+                drawn
+                    .pieces
+                    .iter()
+                    .filter(|piece| piece.shape.kind == Kind::Photo)
+                    .map(|piece| piece.shape.photo_id.clone()),
+            );
+            next.insert(source.id, drawn);
+        }
+        *kept = next;
+        photos
+    }
+
+    fn draw(&self, source: &Block, marker: String, dark: bool) -> Drawn {
+        let pieces = render::editor_pieces(source, &marker)
+            .into_iter()
+            .map(|shape| {
+                // An empty block still needs a line's height to be clicked.
+                let blank = matches!(shape.kind, Kind::Text | Kind::Item | Kind::Heading)
+                    && shape.markup.is_empty();
+                Piece {
+                    text: if blank {
+                        styled("&#32;")
+                    } else {
+                        self.text_of(&shape, dark)
+                    },
+                    cells: shape.cells.iter().map(cell).collect(),
+                    shape,
+                }
+            })
+            .collect();
+        Drawn {
+            source: source.clone(),
+            marker,
+            dark,
+            pieces,
+        }
     }
 
     fn cells(&self, id: i32, cells: Vec<NoteCell>) -> ModelRc<NoteCell> {
@@ -377,6 +459,14 @@ impl NotesViewModels {
         ModelRc::from(model.clone())
     }
 
+    pub fn set_found(&self, found: HashSet<u64>) {
+        self.found.replace(found);
+    }
+
+    pub fn show_outline(&self, headings: Vec<NoteHeading>) {
+        sync_rows(&self.outline, headings);
+    }
+
     /// A note that can only be read.
     pub fn show_body(&self, blocks: &[DisplayBlock], photos: &HashMap<String, Photo>, dark: bool) {
         self.blocks.apply(
@@ -387,7 +477,7 @@ impl NotesViewModels {
                     let id = index as i32;
                     let mut row = NoteBlock {
                         id,
-                        ..self.drawn(each, photos, dark)
+                        ..block(each, photos, self.text_of(each, dark))
                     };
                     if each.kind == Kind::Table {
                         row.column_shares = self.shares(id, &each.shares);
@@ -413,31 +503,45 @@ impl NotesViewModels {
         let untouched =
             matches!(blocks, [only] if only.kind == BlockKind::Paragraph && only.is_empty());
         let mut rows = Vec::new();
-        for (index, source) in blocks.iter().enumerate() {
+        let kept = self.drawn_blocks.borrow();
+        for source in blocks {
             let id = source.id as i32;
             let focused = focus.filter(|focus| focus.block == source.id);
-            let pieces = match focused.filter(|focus| focus.cell.is_none()) {
-                Some(_) => vec![render::editing_shape(blocks, index)],
-                None => render::editor_pieces(blocks, index),
+            // `prepare_editor` has drawn every block.
+            let Some(drawn) = kept.get(&source.id) else {
+                continue;
             };
-            for (piece, shape) in pieces.iter().enumerate() {
-                let mut row = self.drawn(shape, photos, dark);
-                // An empty block still needs a line's height to be clicked.
-                let blank = matches!(shape.kind, Kind::Text | Kind::Item | Kind::Heading)
-                    && shape.markup.is_empty();
-                if blank {
+            let editing = focused.filter(|focus| focus.cell.is_none()).map(|_| {
+                let shape = render::editing_shape(source, &drawn.marker);
+                Piece {
+                    text: self.text_of(&shape, dark),
+                    cells: Vec::new(),
+                    shape,
+                }
+            });
+            let pieces = match &editing {
+                Some(piece) => std::slice::from_ref(piece),
+                None => &drawn.pieces,
+            };
+            for (piece, Piece { shape, text, cells }) in pieces.iter().enumerate() {
+                let mut row = block(shape, photos, text.clone());
+                // An empty block being typed in is as tall as any other.
+                if matches!(shape.kind, Kind::Text | Kind::Item | Kind::Heading)
+                    && shape.markup.is_empty()
+                {
                     row.text = styled("&#32;");
                 }
                 row.id = id;
                 row.piece = piece as i32;
                 row.editable = true;
                 row.selected = editor.block_selected(source.id);
+                row.found = self.found.borrow().contains(&source.id);
                 row.typable = source.kind.is_text();
                 if shape.kind == Kind::Code {
                     row.marker = shape.language.as_str().into();
                 }
                 if shape.kind == Kind::Table {
-                    let mut cells: Vec<NoteCell> = shape.cells.iter().map(cell).collect();
+                    let mut cells = cells.clone();
                     edit_cells(&mut cells, editor, source);
                     if let Some(typing) = cells.iter_mut().find(|cell| cell.editing) {
                         typing.input = self.input(id, editor.generation() as i32);
@@ -512,6 +616,9 @@ impl NotesViewModels {
         self.blocks.apply(Vec::new());
         self.commands.set_vec(Vec::new());
         self.painted.borrow_mut().clear();
+        self.drawn_blocks.borrow_mut().clear();
+        self.found.borrow_mut().clear();
+        self.outline.set_vec(Vec::new());
         self.tables.borrow_mut().clear();
         self.grips.borrow_mut().clear();
         self.shares.borrow_mut().clear();

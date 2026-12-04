@@ -1,9 +1,12 @@
+use std::collections::{HashMap, HashSet};
+
 use sealbook_client::ExportedObject;
 use sealbook_core::strength::password_strength;
 use sealbook_core::{
-    can_disable_feature, contacts_import, csv_write, normalize_username, resolve_address_book_id,
-    vcard_write, CoreAccountImport, CoreAccountSettings, CoreAddressBook, CoreContact,
-    CoreContactFile, CoreDeviceEntry,
+    bookmark_import_plan, can_disable_feature, contacts_import, csv_write, normalize_username,
+    resolve_address_book_id, vcard_write, CoreAccountImport, CoreAccountSettings, CoreAddressBook,
+    CoreBookmarkCollection, CoreBookmarkImport, CoreBookmarkImportOptions, CoreContact,
+    CoreContactFile, CoreDeviceEntry, DEFAULT_BOOKMARK_COLLECTION_NAME,
 };
 use uuid::Uuid;
 
@@ -293,6 +296,91 @@ impl FolderHandling {
     }
 }
 
+/// A collection on the way to, or receiving, imported bookmarks.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Destination {
+    pub name: String,
+    pub depth: usize,
+    /// Bookmarks filed directly in it.
+    pub count: usize,
+    /// The import will create it.
+    pub new: bool,
+}
+
+/// Where an import would put its bookmarks, as a tree in the file's order.
+/// `target` is `None` for a new collection called `new_name`.
+pub fn bookmark_destinations(
+    import: &CoreBookmarkImport,
+    collections: &[CoreBookmarkCollection],
+    target: Option<&str>,
+    new_name: &str,
+    options: &CoreBookmarkImportOptions,
+) -> Vec<Destination> {
+    // Stands in for the collection the import itself would make first.
+    const NEW_TARGET: &str = "new-target";
+    let plan = bookmark_import_plan(
+        import,
+        collections,
+        Some(target.unwrap_or(NEW_TARGET)),
+        options,
+    );
+
+    let mut known: HashMap<&str, (&str, Option<&str>, bool)> = collections
+        .iter()
+        .map(|c| {
+            let entry = (c.name.as_str(), c.parent_id.as_deref(), false);
+            (c.id.as_str(), entry)
+        })
+        .collect();
+    for made in &plan.collections {
+        let parent = made.draft.parent_id.as_deref();
+        known.insert(&made.id, (&made.draft.name, parent, true));
+    }
+    if target.is_none() {
+        let name = Some(new_name.trim()).filter(|name| !name.is_empty());
+        known.insert(NEW_TARGET, (name.unwrap_or("New collection"), None, true));
+    }
+
+    let mut counts: HashMap<&str, usize> = HashMap::new();
+    let mut children: HashMap<Option<&str>, Vec<&str>> = HashMap::new();
+    let mut seen = HashSet::new();
+    for draft in &plan.bookmarks {
+        let id = draft.collection_id.as_str();
+        *counts.entry(id).or_default() += 1;
+        let mut chain = Vec::new();
+        let mut next = Some(id);
+        while let Some(at) = next.filter(|at| seen.insert(*at)) {
+            next = known.get(at).and_then(|(_, parent, _)| *parent);
+            chain.push((next, at));
+        }
+        for (parent, child) in chain.into_iter().rev() {
+            children.entry(parent).or_default().push(child);
+        }
+    }
+
+    let level = |parent: Option<&str>, depth: usize| {
+        let ids = children.get(&parent).into_iter().flatten();
+        ids.rev().map(|id| (*id, depth)).collect::<Vec<_>>()
+    };
+    let mut rows = Vec::new();
+    let mut stack = level(None, 0);
+    while let Some((id, depth)) = stack.pop() {
+        // Only the default collection can be a destination without being stored.
+        let (name, new) = known.get(id).map_or(
+            (DEFAULT_BOOKMARK_COLLECTION_NAME, false),
+            |(name, _, new)| (*name, *new),
+        );
+        rows.push(Destination {
+            name: name.to_string(),
+            depth,
+            count: counts.get(id).copied().unwrap_or(0),
+            new,
+        });
+        stack.extend(level(Some(id), depth + 1));
+    }
+    rows
+}
+
 #[cfg(test)]
 mod tests {
     use sealbook_core::{contact_parse, contact_write, default_address_book_id, settings_parse};
@@ -301,10 +389,7 @@ mod tests {
 
     #[test]
     fn folder_handling_sets_how_many_levels_become_collections() {
-        use sealbook_core::{
-            bookmark_import_plan, CoreBookmarkDraft, CoreBookmarkImport, CoreBookmarkImportOptions,
-            CoreImportedBookmark,
-        };
+        use sealbook_core::{CoreBookmarkDraft, CoreImportedBookmark};
 
         let import = CoreBookmarkImport {
             bookmarks: vec![CoreImportedBookmark {
@@ -465,5 +550,45 @@ mod tests {
             assert_eq!(back.contacts[0].name, "Ada Lovelace");
             assert_eq!(back.contacts[0].emails[0].value, "ada@example.org");
         }
+    }
+
+    #[test]
+    fn the_import_preview_shows_the_tree_and_what_is_new() {
+        let import = sealbook_core::bookmark_import(
+            "<DL><DT><H3>Work</H3><DL>\
+             <DT><H3>Docs</H3><DL><DT><A HREF=\"https://a.example\">a</A></DL>\
+             </DL><DT><A HREF=\"https://b.example\">b</A></DL>",
+        )
+        .unwrap();
+        let work = sealbook_core::bookmark_collection_parse(
+            "work",
+            r#"{"@type":"BookmarkCollection","name":"Work"}"#,
+        );
+        let default = sealbook_core::default_bookmark_collection_id();
+        let rows = |target: Option<&str>, handling: FolderHandling| {
+            let options = CoreBookmarkImportOptions {
+                depth: handling.depth(),
+                ..Default::default()
+            };
+            let work = std::slice::from_ref(&work);
+            bookmark_destinations(&import, work, target, " Mine ", &options)
+                .into_iter()
+                .map(|row| (row.name, row.depth, row.count, row.new))
+                .collect::<Vec<_>>()
+        };
+        let row = |name: &str, depth, count, new| (name.to_string(), depth, count, new);
+
+        assert_eq!(
+            rows(Some(&default), FolderHandling::Keep),
+            [
+                row("Work", 0, 0, false),
+                row("Docs", 1, 1, true),
+                row(DEFAULT_BOOKMARK_COLLECTION_NAME, 0, 1, false),
+            ]
+        );
+        assert_eq!(
+            rows(None, FolderHandling::TopLevel),
+            [row("Mine", 0, 1, true), row("Work", 1, 1, true),]
+        );
     }
 }

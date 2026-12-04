@@ -58,15 +58,25 @@ export component BookmarkListRow inherits Rectangle {
     in property <BookmarkRow> bookmark;
     // Told to take the keyboard, so Escape and select-all reach the list.
     callback pressed();
+    // Asks the list to scroll this row into view, as (top, height).
+    callback reveal(length, length);
+
+    property <bool> current: root.bookmark.current;
+    changed current => {
+        if self.current {
+            root.reveal(root.y, root.height);
+        }
+    }
 
     property <bool> selecting: BookmarksBridge.selected-count > 0;
-    property <bool> hovered: touch.has-hover || dot.hovered || open-button.hovered || move-button.hovered
+    property <bool> hovered: touch.has-hover || dot.hovered || open-button.hovered || copy-button.hovered
+        || move-button.hovered
         || edit-button.hovered || trash-button.hovered;
 
-    height: 60px;
+    height: root.bookmark.snippet == "" ? 60px : 78px;
     background: root.bookmark.picked ? Theme.accent.with-alpha(0.12)
         : BookmarksBridge.pane-open && BookmarksBridge.open-id == root.bookmark.id ? Theme.accent-soft
-        : root.hovered ? Theme.hover : transparent;
+        : root.hovered || root.current ? Theme.hover : transparent;
 
     touch := DragTouch {
         key: root.bookmark.id;
@@ -112,15 +122,31 @@ export component BookmarkListRow inherits Rectangle {
                 font-size: Theme.text-xs;
                 overflow: elide;
             }
+            if root.bookmark.snippet != "": Text {
+                text: root.bookmark.snippet;
+                color: Theme.faint;
+                font-size: Theme.text-xs;
+                overflow: elide;
+            }
         }
         Centred {
             open-button := IconButton {
-                icon: @image-url("../../assets/icons/link.svg");
-                label: "Open link";
+                icon: @image-url("../../assets/icons/external-link.svg");
+                label: "Open in browser";
                 visible: root.bookmark.openable;
                 opacity: root.hovered ? 1 : 0;
                 clicked => {
                     BookmarksBridge.open-link(root.bookmark.id);
+                }
+            }
+        }
+        Centred {
+            copy-button := IconButton {
+                icon: @image-url("../../assets/icons/copy.svg");
+                label: "Copy URL";
+                opacity: root.hovered ? 1 : 0;
+                clicked => {
+                    BookmarksBridge.copy-url(root.bookmark.id);
                 }
             }
         }
@@ -175,6 +201,12 @@ export component BookmarkListRow inherits Rectangle {
         create(name) => {
             BookmarksBridge.move-bookmark-new(root.bookmark.id, name);
         }
+    }
+
+    if root.current: Rectangle {
+        x: 0px;
+        width: 3px;
+        background: Theme.accent;
     }
 
     HDivider {

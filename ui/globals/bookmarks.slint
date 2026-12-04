@@ -50,6 +50,11 @@ export global BookmarksBridge {
     in property <string> detail-heading;
     in property <bool> detail-openable;
     in property <string> detail-error;
+    // Another bookmark with the pane's address, and the sentence saying where; both empty if none.
+    in property <string> duplicate-id;
+    in property <string> duplicate-text;
+    callback address-edited(string);
+    callback open-duplicate();
 
     // The collection being renamed in the sidebar, and where a new one is being named: "" nowhere, "top", or a parent's id.
     in property <string> renaming-id;
@@ -65,6 +70,8 @@ export global BookmarksBridge {
     in property <[[AccentOption]]> palette;
 
     callback select-view(string);
+    // Shows or hides a collection's subcollections in the sidebar.
+    callback toggle-expanded(string);
     callback go-home();
     callback set-search(string);
     callback set-search-scope(bool);
@@ -73,14 +80,25 @@ export global BookmarksBridge {
     callback pick-tag(string);
 
     callback new-bookmark();
+    callback move-cursor(int);
+    // Puts the keyboard's row at the top of the list.
+    callback enter-list();
+    callback open-cursor();
+    callback press-cursor();
     callback press-row(string, bool, bool);
     callback pick-row(string, bool);
     callback select-all();
     callback clear-selection();
     callback open-detail(string);
     callback close-detail();
+    // Closes the pane without asking about unsaved fields.
+    callback cancel-detail();
     callback save-bookmark(BookmarkForm);
     callback open-link(string);
+    callback copy-url(string);
+    // Text for the system clipboard, and a count that goes up each time it is to be copied.
+    in property <string> copy-text;
+    in property <int> copy-request;
     callback trash-bookmark(string);
     callback move-bookmark(string, string);
     callback move-bookmark-new(string, string);

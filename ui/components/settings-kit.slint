@@ -299,11 +299,65 @@ export component Callout inherits Rectangle {
 }
 
 // The outcome of the last thing done on this page.
-export component NoticeLine inherits Text {
-    text: SettingsBridge.notice-text;
-    color: SettingsBridge.notice-tone == NoticeTone.error ? Theme.danger : SettingsBridge.notice-tone == NoticeTone.success ? Theme.success : Theme.dark ? #e0af68 : #8a5d12;
-    font-size: Theme.text-xs;
-    wrap: word-wrap;
+export component NoticeLine inherits Rectangle {
+    property <bool> success: SettingsBridge.notice-tone == NoticeTone.success;
+    property <color> tone: SettingsBridge.notice-tone == NoticeTone.error ? Theme.danger : root.success ? Theme.success : Theme.warning;
+
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: root.tone.with-alpha(0.35);
+    background: root.tone.with-alpha(0.1);
+
+    HorizontalLayout {
+        padding: 10px;
+        padding-left: 12px;
+        spacing: 10px;
+
+        Centred {
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: 11px;
+                background: root.tone.with-alpha(0.18);
+                Icon {
+                    size: 13px;
+                    source: root.success ? @image-url("../../assets/icons/check.svg") : @image-url("../../assets/icons/alert.svg");
+                    tint: root.tone;
+                }
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: SettingsBridge.notice-text;
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+        Centred {
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: Theme.radius-md;
+                background: dismiss.has-hover ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: "Dismiss";
+                accessible-action-default => {
+                    SettingsBridge.notice-text = "";
+                }
+                Icon {
+                    size: 14px;
+                    source: @image-url("../../assets/icons/close.svg");
+                }
+                dismiss := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        SettingsBridge.notice-text = "";
+                    }
+                }
+            }
+        }
+    }
 }
 
 export component PasswordField inherits TextField {

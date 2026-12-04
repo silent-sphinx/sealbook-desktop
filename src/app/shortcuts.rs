@@ -7,16 +7,16 @@ use std::time::Duration;
 use slint::winit_030::{winit, EventResult};
 use winit::keyboard::{Key, ModifiersState};
 
-use super::controller::Shared;
+use super::controller::{Controller, Shared};
 
-/// Cmd on macOS and Ctrl elsewhere, with K and nothing else held.
-fn opens_search(key: &str, held: ModifiersState) -> bool {
+/// Cmd on macOS and Ctrl elsewhere, with `letter` and nothing else held.
+fn command(letter: &str, key: &str, held: ModifiersState) -> bool {
     let command = if cfg!(target_os = "macos") {
         ModifiersState::SUPER
     } else {
         ModifiersState::CONTROL
     };
-    held == command && key.eq_ignore_ascii_case("k")
+    held == command && key.eq_ignore_ascii_case(letter)
 }
 
 #[derive(Default)]
@@ -40,9 +40,15 @@ impl Shortcuts {
                 ..
             } if event.state.is_pressed() => {
                 if let Key::Character(key) = &event.logical_key {
-                    if opens_search(key, self.held) {
+                    if command("f", key, self.held) {
                         if !event.repeat {
-                            open_search_soon(controller);
+                            soon(controller, Controller::find_in_note);
+                        }
+                        return EventResult::PreventDefault;
+                    }
+                    if command("k", key, self.held) {
+                        if !event.repeat {
+                            soon(controller, Controller::open_search);
                         }
                         return EventResult::PreventDefault;
                     }
@@ -55,12 +61,12 @@ impl Shortcuts {
 }
 
 /// Deferred, so the window's event hook never reaches into a busy controller.
-fn open_search_soon(controller: &Shared) {
+fn soon(controller: &Shared, act: fn(&mut Controller)) {
     let controller = Rc::downgrade(controller);
     slint::Timer::single_shot(Duration::ZERO, move || {
         if let Some(controller) = controller.upgrade() {
             if let Ok(mut controller) = controller.try_borrow_mut() {
-                controller.open_search();
+                act(&mut controller);
             }
         }
     });
@@ -78,17 +84,18 @@ mod tests {
 
     #[test]
     fn command_k_opens_search_in_either_case() {
-        assert!(opens_search("k", COMMAND));
-        assert!(opens_search("K", COMMAND));
+        assert!(command("k", "k", COMMAND));
+        assert!(command("k", "K", COMMAND));
     }
 
     #[test]
     fn another_key_or_extra_modifier_does_not() {
-        assert!(!opens_search("j", COMMAND));
-        assert!(!opens_search("k", ModifiersState::empty()));
-        assert!(!opens_search("k", COMMAND | ModifiersState::SHIFT));
-        assert!(!opens_search("k", COMMAND | ModifiersState::ALT));
-        assert!(!opens_search(
+        assert!(!command("k", "j", COMMAND));
+        assert!(!command("k", "k", ModifiersState::empty()));
+        assert!(!command("k", "k", COMMAND | ModifiersState::SHIFT));
+        assert!(!command("k", "k", COMMAND | ModifiersState::ALT));
+        assert!(!command(
+            "k",
             "k",
             ModifiersState::SUPER | ModifiersState::CONTROL
         ));

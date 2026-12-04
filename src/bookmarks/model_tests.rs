@@ -52,6 +52,7 @@ struct Look<'a> {
     scope: SearchScope,
     tag: Option<&'a str>,
     trashed: &'a [&'a str],
+    expanded: &'a [&'a str],
     sort: CoreBookmarkSort,
 }
 
@@ -64,12 +65,14 @@ fn look(
     let bookmarks: Vec<&CoreBookmark> = bookmarks.iter().collect();
     let collections: Vec<&CoreBookmarkCollection> = collections.iter().collect();
     let hidden = look.trashed.iter().map(|id| id.to_string()).collect();
+    let expanded = look.expanded.iter().map(|id| id.to_string()).collect();
     build(&Inputs {
         bookmarks: &bookmarks,
         collections: &collections,
         hidden: &hidden,
         trash: &[],
         view,
+        expanded: &expanded,
         query: look.query,
         scope: look.scope,
         tag: look.tag,
@@ -140,7 +143,15 @@ fn all_leaves_out_hidden_and_archived_collections_and_what_is_under_them() {
     assert!(snapshot.collections.iter().all(|e| e.id != "s"));
     assert_eq!(snapshot.archived_collections.len(), 1);
 
-    let opened = look(&items, &collections, &viewing("q"), by_title());
+    let opened = look(
+        &items,
+        &collections,
+        &viewing("q"),
+        Look {
+            expanded: &["q"],
+            ..by_title()
+        },
+    );
     assert_eq!(titles(&opened), ["a"]);
     let child = opened.collections.iter().find(|e| e.id == "u").unwrap();
     assert!(
@@ -274,7 +285,7 @@ fn every_sort_has_a_key_that_reads_back() {
 }
 
 #[test]
-fn the_sidebar_opens_only_the_way_to_the_viewed_collection() {
+fn the_sidebar_lists_subcollections_of_expanded_collections_only() {
     let collections = [
         collection("w", "Work"),
         under("s", "Sub", "w"),
@@ -288,7 +299,15 @@ fn the_sidebar_opens_only_the_way_to_the_viewed_collection() {
         names(&closed.collections),
         [(default, 0), ("Play", 0), ("Work", 0)]
     );
-    let open = look(&[], &collections, &viewing("s"), by_title());
+    let open = look(
+        &[],
+        &collections,
+        &BookmarkView::All,
+        Look {
+            expanded: &["w", "s"],
+            ..by_title()
+        },
+    );
     assert_eq!(
         names(&open.collections),
         [
@@ -299,6 +318,60 @@ fn the_sidebar_opens_only_the_way_to_the_viewed_collection() {
             ("Deep", 2)
         ]
     );
+    // An expanded collection under a closed one stays out of sight.
+    let under_closed = look(
+        &[],
+        &collections,
+        &BookmarkView::All,
+        Look {
+            expanded: &["s"],
+            ..by_title()
+        },
+    );
+    assert_eq!(names(&under_closed.collections), names(&closed.collections));
+}
+
+#[test]
+fn the_way_to_a_collection_is_it_and_everything_above_it() {
+    let collections = [
+        collection("w", "Work"),
+        under("s", "Sub", "w"),
+        under("d", "Deep", "s"),
+    ];
+    let refs: Vec<&CoreBookmarkCollection> = collections.iter().collect();
+    let mut path = path_to(&refs, "d");
+    path.sort();
+    assert_eq!(path, ["d", "s", "w"]);
+}
+
+#[test]
+fn only_collections_with_live_subcollections_can_expand() {
+    let mut shelved = under("a", "Shelved", "p");
+    shelved.archived = true;
+    let collections = [
+        collection("w", "Work"),
+        under("s", "Sub", "w"),
+        collection("p", "Play"),
+        shelved,
+        collection("e", "Empty"),
+    ];
+    let snapshot = look(
+        &[],
+        &collections,
+        &BookmarkView::All,
+        Look {
+            expanded: &["w", "e"],
+            ..by_title()
+        },
+    );
+    let flags = |id: &str| {
+        let entry = snapshot.collections.iter().find(|e| e.id == id).unwrap();
+        (entry.has_children, entry.expanded)
+    };
+    assert_eq!(flags("w"), (true, true));
+    assert_eq!(flags("s"), (false, false));
+    assert_eq!(flags("p"), (false, false), "only an archived child");
+    assert_eq!(flags("e"), (false, false), "expanded with nothing to show");
 }
 
 #[test]
@@ -309,7 +382,10 @@ fn nested_collections_wear_their_roots_tone() {
         &[filed("a", "s")],
         &[root, under("s", "Sub", "w")],
         &viewing("s"),
-        by_title(),
+        Look {
+            expanded: &["w"],
+            ..by_title()
+        },
     );
     assert_eq!(snapshot.rows[0].tone, "#123456");
     let sub = snapshot.collections.iter().find(|e| e.id == "s").unwrap();
@@ -352,9 +428,69 @@ fn cards_show_top_level_collections_only_on_an_unfiltered_all() {
             .cards
             .is_empty());
     }
-    assert!(look(&items, &collections, &viewing("w"), by_title())
+    assert!(look(&items, &collections, &viewing("s"), by_title())
         .cards
         .is_empty());
+}
+
+#[test]
+fn a_collection_shows_its_subcollections_as_cards() {
+    let mut shelved = under("a", "Shelved", "w");
+    shelved.archived = true;
+    let collections = [
+        collection("w", "Work"),
+        under("s", "Sub", "w"),
+        under("d", "Deep", "s"),
+        under("q", "Quiet", "w"),
+        shelved,
+    ];
+    let mut quiet = collections[3].clone();
+    quiet.hide_from_all = true;
+    let collections = [
+        collections[0].clone(),
+        collections[1].clone(),
+        collections[2].clone(),
+        quiet,
+        collections[4].clone(),
+    ];
+    let items = [filed("in-sub", "s")];
+    let work = look(&items, &collections, &viewing("w"), by_title());
+    assert_eq!(names(&work.cards), [("Quiet", 0), ("Sub", 0)]);
+    assert_eq!(work.cards[1].count, 1);
+    assert!(work.cards[0].dimmed);
+    let searched = look(
+        &items,
+        &collections,
+        &viewing("w"),
+        Look {
+            query: "in",
+            ..by_title()
+        },
+    );
+    assert!(searched.cards.is_empty());
+
+    // Inside an archived collection its archived subcollections are still reachable.
+    let opened = look(&[], &collections, &viewing("a"), by_title());
+    assert!(opened.cards.is_empty());
+    let mut box_ = archived("b", "Box");
+    let inner = under("i", "Inner", "b");
+    box_.archived = true;
+    let boxed = look(&[], &[box_, inner], &viewing("b"), by_title());
+    assert_eq!(names(&boxed.cards), [("Inner", 0)]);
+}
+
+#[test]
+fn cards_leave_out_hidden_and_archived_collections() {
+    let collections = [
+        collection("w", "Work"),
+        hidden_from_overview("q", "Quiet"),
+        archived("s", "Shelved"),
+    ];
+    let all = look(&[], &collections, &BookmarkView::All, by_title());
+    assert_eq!(
+        names(&all.cards),
+        [(DEFAULT_BOOKMARK_COLLECTION_NAME, 0), ("Work", 0)]
+    );
 }
 
 #[test]
@@ -399,6 +535,7 @@ fn the_trash_view_names_what_is_in_it() {
         hidden: &hidden,
         trash: &trash,
         view: &BookmarkView::Trash,
+        expanded: &HashSet::new(),
         query: "",
         scope: SearchScope::Collection,
         tag: None,
@@ -597,4 +734,143 @@ fn the_collection_menu_depends_on_what_the_collection_is() {
         kinds(Some(&root), "w", true),
         [Action::Restore, Action::Delete]
     );
+}
+
+#[test]
+fn rows_name_their_collection_when_the_list_mixes_collections() {
+    let collections = [collection("w", "Work")];
+    let items = [at(
+        "a",
+        serde_json::json!({"title": "A", "url": "https://a.example", "tags": ["x"], "collectionId": "w"}),
+    )];
+    let all = look(&items, &collections, &BookmarkView::All, by_title());
+    assert_eq!(all.rows[0].detail, "Work  \u{b7}  a.example  \u{b7}  x");
+    let inside = look(&items, &collections, &viewing("w"), by_title());
+    assert_eq!(inside.rows[0].detail, "a.example  \u{b7}  x");
+    let everywhere = look(
+        &items,
+        &collections,
+        &viewing("w"),
+        Look {
+            query: "a",
+            scope: SearchScope::All,
+            ..by_title()
+        },
+    );
+    assert_eq!(everywhere.rows[0].detail, all.rows[0].detail);
+}
+
+#[test]
+fn a_search_titles_the_list_with_what_was_searched_for() {
+    let collections = [collection("w", "Work")];
+    let searching = |view: &BookmarkView, scope| {
+        look(
+            &[],
+            &collections,
+            view,
+            Look {
+                query: " pots ",
+                scope,
+                ..by_title()
+            },
+        )
+        .title
+    };
+    assert_eq!(
+        searching(&BookmarkView::All, SearchScope::Collection),
+        "Results for \u{201c}pots\u{201d}"
+    );
+    assert_eq!(
+        searching(&viewing("w"), SearchScope::Collection),
+        "Results for \u{201c}pots\u{201d} in Work"
+    );
+    assert_eq!(
+        searching(&viewing("w"), SearchScope::All),
+        "Results for \u{201c}pots\u{201d}"
+    );
+    assert_eq!(
+        look(&[], &collections, &viewing("w"), by_title()).title,
+        "Work"
+    );
+}
+
+#[test]
+fn a_row_shows_where_a_search_found_it_when_nothing_else_does() {
+    let notes = "First line.\n\nSoak the seeds overnight before you sow them in spring.";
+    let item = |title: &str| {
+        at(
+            title,
+            serde_json::json!({
+                "title": title, "url": "https://garden.example/guides/sowing", "tags": ["veg"], "notes": notes,
+            }),
+        )
+    };
+    let snippet = |query: &str, title: &str| {
+        look(
+            &[item(title)],
+            &[],
+            &BookmarkView::All,
+            Look {
+                query,
+                ..by_title()
+            },
+        )
+        .rows[0]
+            .snippet
+            .clone()
+    };
+    assert_eq!(
+        snippet("OVERNIGHT", "Seeds"),
+        "First line. Soak the seeds overnight before you sow them in spring."
+    );
+    assert_eq!(
+        snippet("guides", "Seeds"),
+        "https://garden.example/guides/sowing"
+    );
+    assert_eq!(snippet("garden", "Seeds"), "", "the host is already shown");
+    assert_eq!(snippet("veg", "Seeds"), "", "the tag is already shown");
+    assert_eq!(snippet("soak", "Soak"), "", "the title is already shown");
+    assert_eq!(
+        look(&[item("Seeds")], &[], &BookmarkView::All, by_title()).rows[0].snippet,
+        ""
+    );
+}
+
+#[test]
+fn an_excerpt_is_cut_around_the_match_on_character_boundaries() {
+    let long = format!("{} needle {}", "\u{e9}".repeat(60), "z".repeat(200));
+    let cut = excerpt(&long, "needle").unwrap();
+    assert!(cut.starts_with('\u{2026}') && cut.ends_with('\u{2026}'));
+    assert!(cut.contains("needle"));
+    assert_eq!(cut.chars().count(), 1 + SNIPPET_LEAD + 6 + SNIPPET_TAIL + 1);
+    // A capital whose lower case is longer must not shift the match.
+    assert_eq!(
+        excerpt("\u{130}x Needle", "needle").unwrap(),
+        "\u{130}x Needle"
+    );
+    assert_eq!(excerpt("nothing here", "needle"), None);
+}
+
+#[test]
+fn an_address_already_saved_is_found_despite_how_it_was_typed() {
+    let items = [bookmark("a", "A", "https://example.com/Guide")];
+    let found = |url: &str, own: &str| same_address(items.iter(), url, own).map(|e| e.id.as_str());
+    for same in [
+        "https://example.com/Guide",
+        "example.com/Guide",
+        " HTTPS://Example.COM/Guide/ ",
+    ] {
+        assert_eq!(found(same, ""), Some("a"), "{same}");
+    }
+    for other in [
+        "https://example.com/guide",
+        "http://example.com/Guide",
+        "https://www.example.com/Guide",
+        "https://example.com/Guide?page=2",
+        "https://example.com",
+        "",
+    ] {
+        assert_eq!(found(other, ""), None, "{other}");
+    }
+    assert_eq!(found("example.com/Guide", "a"), None, "not its own double");
 }

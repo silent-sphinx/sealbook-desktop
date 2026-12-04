@@ -10,6 +10,8 @@ use qrcode::{Color, QrCode};
 use sealbook_core::PAIR_QR_PREFIX;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
+use crate::files;
+
 const QUIET_MODULES: usize = 4;
 const PIXELS_PER_MODULE: usize = 6;
 
@@ -72,13 +74,10 @@ fn read(bytes: &[u8]) -> Result<String, String> {
 }
 
 pub fn read_file(path: &Path) -> Result<String, String> {
-    let size = std::fs::metadata(path)
+    let bytes = files::read_capped(path, MAX_BYTES)
         .map_err(|_| UNREADABLE.to_string())?
-        .len();
-    if size > MAX_BYTES {
-        return Err(TOO_LARGE.into());
-    }
-    read(&std::fs::read(path).map_err(|_| UNREADABLE.to_string())?)
+        .ok_or(TOO_LARGE)?;
+    read(&bytes)
 }
 
 /// The modules row by row, with the quiet zone included, `true` where dark.

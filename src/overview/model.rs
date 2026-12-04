@@ -8,14 +8,15 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, Zoned};
 use sealbook_core::{
-    task_agenda, CoreBookmark, CoreCalendar, CoreCalendarEvent, CoreContact, CoreContactDateKind,
-    CoreNote, CoreTask, CoreTaskAgendaItem,
+    resolve_collection_id, task_agenda, CoreAddressBook, CoreBookmark, CoreBookmarkCollection,
+    CoreCalendar, CoreCalendarEvent, CoreContact, CoreContactDateKind, CoreNote, CoreNotebook,
+    CoreTask, CoreTaskAgendaItem, CoreTaskList,
 };
 use sealbook_vault::calendar::{agenda_days, AgendaDay, AgendaEntry};
 
 use crate::bookmarks::model::host;
-use crate::contacts::model::{avatar, AvatarData};
-use crate::notes::model::preview;
+use crate::contacts::model::{avatar, hidden_books, AvatarData, ViewState};
+use crate::notes::model::{filed_in, preview};
 use crate::tasks::model::{due_label, due_local};
 
 pub const AGENDA_DAYS: usize = 7;
@@ -50,14 +51,70 @@ const MONTHS: [&str; 12] = [
 ];
 
 /// The records to summarise, with everything in the trash already left out.
+/// The containers say which records sit somewhere archived or hidden.
 #[derive(Default)]
 pub struct Inputs<'a> {
     pub contacts: Vec<&'a CoreContact>,
+    pub books: Vec<&'a CoreAddressBook>,
     pub calendars: Vec<&'a CoreCalendar>,
     pub events: Vec<&'a CoreCalendarEvent>,
     pub tasks: Vec<&'a CoreTask>,
+    pub task_lists: Vec<&'a CoreTaskList>,
     pub notes: Vec<&'a CoreNote>,
+    pub notebooks: Vec<&'a CoreNotebook>,
     pub bookmarks: Vec<&'a CoreBookmark>,
+    pub collections: Vec<&'a CoreBookmarkCollection>,
+}
+
+/// Leaves out records filed in an archived container or one hidden from the
+/// overviews, nested ones included, as each feature's own overview does.
+/// Calendars are left to `agenda_days`, which drops their events itself.
+fn in_overview<'a>(inputs: &Inputs<'a>) -> Inputs<'a> {
+    let away_books = hidden_books(&inputs.books, &ViewState::default());
+    let away_lists = crate::tasks::model::flagged(&inputs.task_lists, |list| {
+        list.archived || list.hide_from_all
+    });
+    let away_notebooks = crate::notes::model::flagged(&inputs.notebooks, |book| {
+        book.archived || book.hide_from_all
+    });
+    let away_collections = crate::bookmarks::model::flagged(&inputs.collections, |entry| {
+        entry.archived || entry.hide_from_all
+    });
+    Inputs {
+        contacts: inputs
+            .contacts
+            .iter()
+            .copied()
+            .filter(|contact| !away_books.contains(&contact.address_book_id))
+            .collect(),
+        books: inputs.books.clone(),
+        calendars: inputs.calendars.clone(),
+        events: inputs.events.clone(),
+        tasks: inputs
+            .tasks
+            .iter()
+            .copied()
+            .filter(|task| !away_lists.contains(&task.task_list_id))
+            .collect(),
+        task_lists: inputs.task_lists.clone(),
+        notes: inputs
+            .notes
+            .iter()
+            .copied()
+            .filter(|note| !away_notebooks.contains(&filed_in(note, &inputs.notebooks)))
+            .collect(),
+        notebooks: inputs.notebooks.clone(),
+        bookmarks: inputs
+            .bookmarks
+            .iter()
+            .copied()
+            .filter(|bookmark| {
+                !away_collections
+                    .contains(&resolve_collection_id(Some(bookmark.collection_id.clone())))
+            })
+            .collect(),
+        collections: inputs.collections.clone(),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -454,6 +511,7 @@ pub fn build(
     now: &Zoned,
     calendar_zone: &str,
 ) -> Overview {
+    let inputs = &in_overview(inputs);
     let today = now.date();
     let zone = now.time_zone();
     let mut overview = Overview {

@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use slint::ComponentHandle;
 
 use super::{Controller, Shared, Source};
-use crate::calendar::reminders::{notify, Scheduler};
+use crate::calendar::reminders::{clear_shown, notify, Scheduler};
 use crate::{Route, ShellBridge};
 
 /// How often due reminders are looked for.
@@ -44,6 +44,8 @@ impl Reminders {
 
     pub fn locked(&mut self) {
         self.unlocked = false;
+        self.scheduler.forget_titles();
+        clear_shown();
     }
 
     pub fn clear(&mut self) {
@@ -109,7 +111,7 @@ impl Controller {
                 #[cfg(debug_assertions)]
                 println!(
                     "reminder: {} ({}){}",
-                    alert.title,
+                    alert.notice(self.reminders.unlocked).0,
                     alert.body,
                     if self.reminders.unlocked {
                         ""
@@ -117,7 +119,8 @@ impl Controller {
                         " while locked"
                     }
                 );
-                notify(alert.title, alert.body, alert.key.0);
+                let (title, body) = alert.notice(self.reminders.unlocked);
+                notify(title, body, alert.key.0);
             }
         }
         // The queue reaches a week ahead, so it rolls forward as time passes.
@@ -157,4 +160,32 @@ fn raise(ui: &crate::AppWindow) {
         window.set_minimized(false);
         window.focus_window();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lock_drops_the_titles_from_the_queue() {
+        let started: Timestamp = "2026-11-05T08:00:00Z".parse().unwrap();
+        let event = sealbook_core::event_parse(
+            "e",
+            &serde_json::json!({"title": "divorce lawyer", "start": "2026-11-05T09:00:00Z",
+                "alerts": [{"minutesBefore": 0}]})
+            .to_string(),
+        );
+        let mut reminders = Reminders::new();
+        reminders.scheduler = Scheduler::new(started);
+        reminders.unlocked();
+        reminders.scheduler.refill([&event], &[], started, "UTC");
+
+        reminders.locked();
+
+        let due = reminders
+            .scheduler
+            .poll("2026-11-05T09:00:05Z".parse().unwrap());
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].title, "");
+    }
 }

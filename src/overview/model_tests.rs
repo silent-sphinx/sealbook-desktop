@@ -3,7 +3,8 @@
 
 use jiff::civil::date;
 use sealbook_core::{
-    bookmark_parse, contact_parse, event_parse, note_parse, task_parse, CoreContactDate,
+    address_book_parse, bookmark_collection_parse, bookmark_parse, contact_parse, event_parse,
+    note_parse, notebook_parse, task_list_parse, task_parse, CoreContactDate,
 };
 
 use super::*;
@@ -347,4 +348,124 @@ fn a_feature_that_is_off_has_no_tile_and_an_empty_card() {
     let keys: Vec<&str> = overview.stats.iter().map(|stat| stat.key).collect();
     assert_eq!(keys, ["calendar", "contacts", "notes", "bookmarks"]);
     assert!(overview.task_groups.is_empty());
+}
+
+#[test]
+fn records_in_archived_or_hidden_containers_are_left_out() {
+    fn flags<T>(mut item: T, set: impl FnOnce(&mut T)) -> T {
+        set(&mut item);
+        item
+    }
+    let books = [
+        address_book_parse("open", "{}"),
+        flags(address_book_parse("shelf", "{}"), |b| b.archived = true),
+        flags(address_book_parse("quiet", "{}"), |b| {
+            b.hide_from_all = true
+        }),
+    ];
+    let lists = [
+        task_list_parse("open", "{}"),
+        flags(task_list_parse("quiet", "{}"), |l| l.hide_from_all = true),
+        flags(task_list_parse("under-quiet", "{}"), |l| {
+            l.parent_id = Some("quiet".into())
+        }),
+        flags(task_list_parse("shelf", "{}"), |l| l.archived = true),
+    ];
+    let notebooks = [
+        notebook_parse("open", "{}"),
+        flags(notebook_parse("shelf", "{}"), |b| b.archived = true),
+        flags(notebook_parse("under-shelf", "{}"), |b| {
+            b.parent_id = Some("shelf".into())
+        }),
+        flags(notebook_parse("quiet", "{}"), |b| b.hide_from_all = true),
+    ];
+    let collections = [
+        bookmark_collection_parse("open", "{}"),
+        flags(bookmark_collection_parse("shelf", "{}"), |c| {
+            c.archived = true
+        }),
+        flags(bookmark_collection_parse("quiet", "{}"), |c| {
+            c.hide_from_all = true
+        }),
+    ];
+    let contacts: Vec<CoreContact> = ["open", "shelf", "quiet"]
+        .into_iter()
+        .map(|home| {
+            flags(birthday(home, "1990-11-21"), |c| {
+                c.address_book_id = home.into()
+            })
+        })
+        .collect();
+    let tasks: Vec<CoreTask> = ["open", "quiet", "under-quiet", "shelf"]
+        .into_iter()
+        .map(|home| {
+            flags(task(home, Some("2026-11-21"), false), |t| {
+                t.task_list_id = home.into()
+            })
+        })
+        .collect();
+    let notes: Vec<CoreNote> = ["open", "shelf", "under-shelf", "quiet"]
+        .into_iter()
+        .map(|home| {
+            flags(note_parse(home, "{}"), |n| {
+                n.notebook_id = home.into();
+                n.updated_at = Some("2026-11-21T08:00:00Z".into());
+            })
+        })
+        .collect();
+    let bookmarks: Vec<CoreBookmark> = ["open", "shelf", "quiet"]
+        .into_iter()
+        .map(|home| {
+            flags(bookmark(home, "2026-11-20T00:00:00Z"), |b| {
+                b.collection_id = home.into()
+            })
+        })
+        .collect();
+    let inputs = Inputs {
+        contacts: contacts.iter().collect(),
+        books: books.iter().collect(),
+        tasks: tasks.iter().collect(),
+        task_lists: lists.iter().collect(),
+        notes: notes.iter().collect(),
+        notebooks: notebooks.iter().collect(),
+        bookmarks: bookmarks.iter().collect(),
+        collections: collections.iter().collect(),
+        ..Inputs::default()
+    };
+    let overview = build(&inputs, everything(), &now(), ZONE);
+    let values: Vec<(&str, usize)> = overview
+        .stats
+        .iter()
+        .map(|stat| (stat.key, stat.value))
+        .collect();
+    assert_eq!(
+        values,
+        [
+            ("calendar", 0),
+            ("tasks", 1),
+            ("contacts", 1),
+            ("notes", 1),
+            ("bookmarks", 1),
+        ]
+    );
+    let task_ids: Vec<&str> = overview
+        .task_groups
+        .iter()
+        .flat_map(|group| group.rows.iter().map(|row| row.id.as_str()))
+        .collect();
+    assert_eq!(task_ids, ["open"]);
+    let date_ids: Vec<&str> = overview
+        .dates
+        .iter()
+        .map(|date| date.contact_id.as_str())
+        .collect();
+    assert_eq!(date_ids, ["open"]);
+    let note_ids: Vec<&str> = overview.notes.iter().map(|row| row.id.as_str()).collect();
+    assert_eq!(note_ids, ["open"]);
+    let bookmark_ids: Vec<&str> = overview
+        .bookmarks
+        .iter()
+        .map(|row| row.id.as_str())
+        .collect();
+    assert_eq!(bookmark_ids, ["open"]);
 }

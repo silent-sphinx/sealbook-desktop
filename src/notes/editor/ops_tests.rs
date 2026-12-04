@@ -416,7 +416,8 @@ fn cell_of(editor: &NoteEditor) -> (usize, usize) {
 fn typing_in_a_cell_changes_only_that_cell() {
     let mut editor = in_cell(TABLE, 1, 0);
     type_in(&mut editor, "0 # /");
-    assert!(editor.slash_menu().is_none());
+    let (entries, _) = editor.slash_menu().expect("a menu");
+    assert_eq!(entries.len(), 1, "only a link goes in a cell");
     assert_eq!(
         editor.markdown(),
         "| a | b |\n| --- | --- |\n| 10 # / | 2 |"
@@ -912,4 +913,228 @@ fn dragging_across_blocks_selects_them_from_where_it_began() {
 
     editor.select_block_range(ids[0], ids[1]);
     assert_eq!(editor.selected_markdown().unwrap().trim(), "one\n\ntwo");
+}
+
+#[test]
+fn jumping_to_an_end_of_the_note_moves_the_caret_there() {
+    let mut editor = editing("first\n\nmid|dle\n\nlast");
+    assert!(press(&mut editor, Press::DocEnd { shift: false }));
+    assert_eq!(focused(&editor), ("last".to_string(), 4));
+    assert!(press(&mut editor, Press::DocStart { shift: false }));
+    assert_eq!(focused(&editor), ("first".to_string(), 0));
+}
+
+#[test]
+fn shift_jumping_selects_the_blocks_to_that_end() {
+    let mut editor = editing("first\n\nmid|dle\n\nlast");
+    assert!(press(&mut editor, Press::DocEnd { shift: true }));
+    assert_eq!(editor.selected_markdown().unwrap(), "middle\n\nlast");
+    assert!(editor.press(Press::DocStart { shift: true }, 0, 0));
+    assert_eq!(editor.selected_markdown().unwrap(), "first\n\nmiddle");
+}
+
+#[test]
+fn shift_jumping_within_the_end_block_is_left_to_the_input() {
+    let mut editor = editing("fir|st\n\nlast");
+    assert!(!press(&mut editor, Press::DocStart { shift: true }));
+    assert!(!editor.blocks_selected());
+}
+
+#[test]
+fn jumping_into_a_table_lands_in_a_cell() {
+    let mut editor = editing("te|xt\n\n| a | b |\n| --- | --- |\n| 1 | 2 |");
+    assert!(press(&mut editor, Press::DocEnd { shift: false }));
+    assert!(editor.focus.unwrap().cell.is_some());
+}
+
+#[test]
+fn find_ignores_case_and_covers_code_and_cells() {
+    let editor = editing("Tea and TEA\n\n```\ntea\n```\n\n| a | tea |\n| --- | --- |\n| 1 | 2 |");
+    let found = editor.find("tea");
+    assert_eq!(found.len(), 4);
+    assert_eq!((found[1].start, found[1].end), (8, 11));
+    assert!(found[3].cell.is_some());
+    assert!(editor.find("").is_empty());
+}
+
+#[test]
+fn a_match_is_measured_in_the_text_not_its_lowercase_form() {
+    // 'İ' lowercases to two characters and three bytes.
+    assert_eq!(find::hits("xİy İ", "y"), [(3, 4)]);
+    assert_eq!(find::hits("aaaa", "aa"), [(0, 2), (2, 4)]);
+    assert_eq!(find::hits("ÉCOLE", "école"), [(0, 6)]);
+}
+
+#[test]
+fn replacing_all_is_one_step_to_undo() {
+    let body = "cat cat\n\nthe cat\n\n| cat |\n| --- |\n| dog |";
+    let mut editor = editing(body);
+    assert_eq!(editor.replace_all("cat", "lion"), 4);
+    assert_eq!(
+        editor.markdown(),
+        "lion lion\n\nthe lion\n\n| lion |\n| --- |\n| dog |"
+    );
+    editor.press(Press::Undo, 0, 0);
+    assert_eq!(editor.markdown(), body);
+}
+
+#[test]
+fn replacing_one_match_leaves_the_others() {
+    let mut editor = editing("one two one");
+    let found = editor.find("one");
+    editor.select_match(found[1]);
+    assert_eq!(
+        (editor.focus.unwrap().anchor, editor.focus.unwrap().caret),
+        (8, 11)
+    );
+    editor.replace(found[1], "1\n2");
+    assert_eq!(editor.markdown(), "one two 1 2");
+}
+
+#[test]
+fn linking_a_note_names_it_or_keeps_the_selected_text() {
+    let mut editor = editing("see |");
+    let focus = editor.focus.unwrap();
+    editor.set_note_link(focus, "abc", "The [*] plan");
+    assert_eq!(editor.markdown(), "see [The \\* plan](sealbook:note/abc)");
+    assert_eq!(editor.blocks()[0].links(), ["sealbook:note/abc"]);
+
+    let mut editor = editing("|word");
+    editor.selected(4, 0);
+    let focus = editor.focus.unwrap();
+    editor.set_note_link(focus, "abc", "Plan");
+    assert_eq!(editor.markdown(), "[word](sealbook:note/abc)");
+}
+
+#[test]
+fn the_link_command_takes_only_its_word_away() {
+    let mut editor = editing("see |");
+    type_in(&mut editor, "/link");
+    assert_eq!(editor.slash_choice(), Some(Command::Link));
+    editor.run_command(Command::Link);
+    assert_eq!(focused(&editor), ("see ".to_string(), 4));
+}
+
+#[test]
+fn a_table_cell_offers_the_link_command_and_no_other() {
+    let mut editor = in_cell(GRID, 1, 1);
+    type_in(&mut editor, " /");
+    let (entries, _) = editor.slash_menu().expect("a menu");
+    assert_eq!(entries.len(), 1);
+    editor.run_command(Command::Link);
+    assert!(editor.focus.unwrap().cell.is_some());
+    assert!(!editor.markdown().contains('/'), "{}", editor.markdown());
+}
+
+/// The source each match of `query` covers, and whether it can be replaced.
+fn found(body: &str, query: &str) -> Vec<(String, bool)> {
+    let editor = NoteEditor::load(body);
+    editor
+        .find(query)
+        .iter()
+        .map(|each| {
+            let block = &editor.blocks[editor.index(each.block).unwrap()];
+            let covered = &block.field(each.cell)[each.start..each.end];
+            (covered.to_string(), each.whole)
+        })
+        .collect()
+}
+
+#[test]
+fn find_reads_the_text_as_shown() {
+    assert_eq!(found("**bo**ld", "bold"), [("bo**ld".to_string(), false)]);
+    assert_eq!(
+        found("a **bold** word", "bold"),
+        [("bold".to_string(), true)]
+    );
+    assert_eq!(
+        found("see [the docs](https://example.com/)", "docs"),
+        [("docs".to_string(), true)]
+    );
+    assert!(found("see [here](https://example.com/)", "example").is_empty());
+    assert_eq!(found("2 \\* 3", "* 3"), [("\\* 3".to_string(), true)]);
+}
+
+#[test]
+fn replace_leaves_a_match_that_crosses_formatting() {
+    let mut editor = NoteEditor::load("**bo**ld and bold");
+    let first = editor.find("bold")[0];
+    assert!(!editor.replace(first, "x"));
+    assert_eq!(editor.replace_all("bold", "x"), 1);
+    assert_eq!(editor.markdown(), "**bo**ld and x");
+}
+
+/// A paste over bytes `from..to`, reported in the order Slint does: the caret
+/// first, then the text.
+fn paste_over(editor: &mut NoteEditor, from: usize, to: usize, pasted: &str) {
+    let focus = editor.focus.expect("a focused block");
+    let mut next = editor.blocks[editor.index(focus.block).unwrap()]
+        .field(focus.cell)
+        .to_string();
+    editor.selected(to, from);
+    next.replace_range(from..to, pasted);
+    let caret = from + pasted.len();
+    editor.selected(caret, caret);
+    editor.typed(focus.block, &next, caret, Instant::now());
+}
+
+#[test]
+fn an_address_pasted_over_words_links_them() {
+    let mut editor = editing("see http docs| now");
+    paste_over(&mut editor, 4, 13, "https://example.com/");
+    assert_eq!(
+        editor.markdown(),
+        "see [http docs](https://example.com/) now"
+    );
+    press(&mut editor, Press::Undo);
+    assert_eq!(editor.markdown(), "see http docs now");
+}
+
+#[test]
+fn other_pastes_over_words_just_replace_them() {
+    for pasted in ["javascript:alert(1)", "two words", "example.com"] {
+        let mut editor = editing("see docs|");
+        paste_over(&mut editor, 4, 8, pasted);
+        assert_eq!(focused(&editor).0, format!("see {pasted}"));
+    }
+}
+
+#[test]
+fn spreadsheet_text_pasted_into_prose_becomes_a_table() {
+    let mut editor = editing("before|");
+    paste_over(&mut editor, 6, 6, "a\tb|c\n1\t2\n");
+    let markdown = editor.markdown();
+    assert!(
+        markdown.starts_with("before\n\n| a | b\\|c |\n"),
+        "{markdown}"
+    );
+    assert!(markdown.contains("| 1 | 2 |"), "{markdown}");
+}
+
+#[test]
+fn indented_lines_are_not_taken_for_a_spreadsheet() {
+    let mut editor = editing("|");
+    paste_over(&mut editor, 0, 0, "\tone\n\ttwo");
+    assert!(!editor
+        .blocks
+        .iter()
+        .any(|block| matches!(block.kind, BlockKind::Table(_))));
+}
+
+#[test]
+fn a_plain_paste_keeps_markers_as_text() {
+    let mut editor = editing("|");
+    editor.plain_paste(true);
+    paste_over(&mut editor, 0, 0, "# a\n1. b\n- **c**\n> d");
+    editor.plain_paste(false);
+    let reloaded = NoteEditor::load(&editor.markdown());
+    let shown: Vec<_> = reloaded
+        .blocks
+        .iter()
+        .map(|block| {
+            assert_eq!(block.kind, BlockKind::Paragraph);
+            markdown::inline_text(&doc::parse_source(&block.text))
+        })
+        .collect();
+    assert_eq!(shown, ["# a", "1. b", "- **c**", "> d"]);
 }

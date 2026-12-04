@@ -5,6 +5,8 @@ import { NoteBlockView } from "note-body.slint";
 import { EdgeScroll } from "edge-scroll.slint";
 import { NoteBlockKind, NoteKey } from "../models.slint";
 import { NoteCommandMenu } from "note-command-menu.slint";
+import { NoteFindBar } from "note-find.slint";
+import { NoteOutline } from "note-outline.slint";
 import { TableToolbar } from "table-toolbar.slint";
 import { IconButton } from "icon-button.slint";
 import { Picker } from "picker.slint";
@@ -16,6 +18,13 @@ export component NotePage inherits Rectangle {
     property <int> revision: NotesBridge.note-revision;
     // The note the title field was last loaded for, so a late edit is never filed on another.
     property <string> loaded-id;
+    // Room for the outline beside the reading column. Set from a change, as
+    // binding the layout straight to this width would loop.
+    property <bool> wide;
+    property <length> own-width: self.width;
+    changed own-width => {
+        root.wide = self.own-width >= 760px;
+    }
 
     function load() {
         root.loaded-id = NotesBridge.open-id;
@@ -24,6 +33,7 @@ export component NotePage inherits Rectangle {
 
     init => {
         root.load();
+        root.wide = self.width >= 760px;
     }
     changed revision => {
         root.load();
@@ -61,6 +71,25 @@ export component NotePage inherits Rectangle {
                         items: NotesBridge.move-items;
                         chosen(index) => {
                             NotesBridge.move-open-note(index);
+                        }
+                    }
+                }
+                if !NotesBridge.note-read-only: Centred {
+                    IconButton {
+                        icon: @image-url("../../assets/icons/search.svg");
+                        label: "Find in note";
+                        clicked => {
+                            NotesBridge.open-find();
+                        }
+                    }
+                }
+                if !NotesBridge.note-read-only: Centred {
+                    IconButton {
+                        icon: @image-url("../../assets/icons/outline.svg");
+                        label: "Outline";
+                        tint: NotesBridge.outline-open ? Theme.accent : Theme.mute;
+                        clicked => {
+                            NotesBridge.toggle-outline();
                         }
                     }
                 }
@@ -109,8 +138,12 @@ export component NotePage inherits Rectangle {
             }
         }
 
+        if NotesBridge.finding: NoteFindBar { }
+
+        HorizontalLayout {
+        vertical-stretch: 1;
         body := Rectangle {
-            vertical-stretch: 1;
+            horizontal-stretch: 1;
             // Slint's own copy puts the text on the system clipboard. Sized to nothing,
             // and outside every layout, as a long text would otherwise give it a long width.
             copier := TextInput {
@@ -128,6 +161,17 @@ export component NotePage inherits Rectangle {
                 key-pressed(event) => {
                     if !NotesBridge.blocks-selected {
                         return reject;
+                    }
+                    if Platform.os == OperatingSystemType.macos {
+                        if event.text == Key.Home || event.text == Key.End {
+                            NotesBridge.jump(event.text == Key.End);
+                            return accept;
+                        }
+                        if event.modifiers.control && (event.text == Key.UpArrow || event.text == Key.DownArrow) {
+                            NotesBridge.jump(event.text == Key.DownArrow);
+                            return NotesBridge.selection-key(event.text == Key.DownArrow ? NoteKey.doc-end : NoteKey.doc-start,
+                                event.modifiers.shift, true) ? accept : reject;
+                        }
                     }
                     if event.modifiers.control {
                         if event.text == "a" {
@@ -172,6 +216,19 @@ export component NotePage inherits Rectangle {
             changed selected => {
                 if self.selected {
                     keys.focus();
+                }
+            }
+            property <int> jump-request: NotesBridge.jump-request;
+            changed jump-request => {
+                page.content-y = NotesBridge.jump-bottom ? min(0px, page.visible-height - page.content-height) : 0px;
+            }
+            property <int> reveal-count: NotesBridge.reveal-count;
+            changed reveal-count => {
+                // Room left above and below, unless the block was asked for at the top.
+                if NotesBridge.reveal-at-top || NotesBridge.reveal-top < self.absolute-position.y + 40px
+                        || NotesBridge.reveal-bottom > self.absolute-position.y + self.height - 80px {
+                    page.content-y = max(min(0px, page.visible-height - page.content-height),
+                        min(0px, page.content-y - (NotesBridge.reveal-top - self.absolute-position.y - 60px)));
                 }
             }
             property <int> copy-request: NotesBridge.copy-request;
@@ -239,6 +296,40 @@ export component NotePage inherits Rectangle {
                             previous: index > 0 ? NotesBridge.note-blocks[index - 1].kind : NoteBlockKind.text;
                             body-width: body.column;
                         }
+                        if NotesBridge.backlinks.length > 0: VerticalLayout {
+                            padding-left: body.gutter;
+                            padding-top: 32px;
+                            spacing: 4px;
+                            Text {
+                                text: "Linked from";
+                                color: Theme.mute;
+                                font-size: Theme.text-xs;
+                                font-weight: Theme.weight-semibold;
+                            }
+                            for from in NotesBridge.backlinks: Rectangle {
+                                height: 28px;
+                                accessible-role: button;
+                                accessible-label: from.name;
+                                accessible-action-default => {
+                                    NotesBridge.open-backlink(from.id);
+                                }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: from.name;
+                                    color: back.has-hover ? Theme.text : Theme.accent;
+                                    font-size: Theme.text-sm;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                back := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        NotesBridge.open-backlink(from.id);
+                                    }
+                                }
+                            }
+                        }
                         // A click below the note carries on writing it.
                         Rectangle {
                             height: 160px;
@@ -283,6 +374,8 @@ export component NotePage inherits Rectangle {
                 // Above the caret's block where the space below is short.
                 y: self.below + self.height > body.height && self.above > 0px ? self.above : self.below;
             }
+        }
+        if NotesBridge.outline-open && !NotesBridge.note-read-only && root.wide: NoteOutline { }
         }
     }
 }

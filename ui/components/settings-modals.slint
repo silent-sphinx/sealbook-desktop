@@ -4,9 +4,10 @@ import { Modal } from "modal.slint";
 import { TextField } from "text-field.slint";
 import { SettingsButton, ButtonKind, ActionRow, Callout, PasswordField } from "settings-kit.slint";
 
-// The password prompts for the actions that rotate the key or erase the account.
+// The password prompts for the actions that rotate the key, erase the account or export bookmarks.
 export component SettingsModals inherits Modal {
     private property <bool> deleting: SettingsBridge.modal == SettingsModal.delete;
+    private property <bool> exporting: SettingsBridge.modal == SettingsModal.export-bookmarks;
 
     dismissable: !SettingsBridge.busy;
     dismiss => {
@@ -21,6 +22,18 @@ export component SettingsModals inherits Modal {
             SettingsBridge.revoke(secret.text);
         } else if SettingsBridge.modal == SettingsModal.phrase {
             SettingsBridge.generate-phrase(secret.text);
+        } else if root.exporting {
+            SettingsBridge.export-bookmarks(secret.text, SettingsBridge.bookmark-export-html);
+        }
+    }
+
+    // The modal takes focus after its children are built, so the export popup's field asks afterwards.
+    Timer {
+        interval: 20ms;
+        running: root.exporting;
+        triggered => {
+            self.running = false;
+            secret.focus-field();
         }
     }
 
@@ -29,14 +42,15 @@ export component SettingsModals inherits Modal {
         spacing: 14px;
 
         Text {
-            text: root.deleting ? "Delete account" : SettingsBridge.modal == SettingsModal.revoke ? SettingsBridge.revoke-title : "Generate a new recovery phrase?";
+            text: root.exporting ? "Export bookmarks" : root.deleting ? "Delete account" : SettingsBridge.modal == SettingsModal.revoke ? SettingsBridge.revoke-title : "Generate a new recovery phrase?";
             color: Theme.text;
             font-size: Theme.text-base;
             font-weight: Theme.weight-semibold;
             wrap: word-wrap;
         }
         Text {
-            text: root.deleting ? "This is irreversible. Your encrypted contacts, calendar, notes, bookmarks, tasks, key wraps, sessions and device enrolments are purged from the server immediately."
+            text: root.exporting ? "Enter your vault password to export as " + (SettingsBridge.bookmark-export-html ? "HTML" : "JSON") + ". The file is not encrypted."
+                : root.deleting ? "This is irreversible. Your encrypted contacts, calendar, notes, bookmarks, tasks, key wraps, sessions and device enrolments are purged from the server immediately."
                 : SettingsBridge.modal == SettingsModal.revoke ? SettingsBridge.revoke-body
                 : "This mints a new vault key, re-encrypts everything under it, and wraps it for your new recovery words. Replacing the words alone would not be enough: anyone who has seen your old words could still decrypt.";
             color: Theme.mute;
@@ -57,7 +71,7 @@ export component SettingsModals inherits Modal {
             enabled: !SettingsBridge.busy;
         }
         secret := PasswordField {
-            label: "Current password";
+            label: root.exporting ? "Vault password" : "Current password";
             placeholder: "";
             accepted => {
                 root.submit();
@@ -78,7 +92,7 @@ export component SettingsModals inherits Modal {
                 }
             }
             SettingsButton {
-                text: SettingsBridge.busy ? "Working..." : root.deleting ? "Delete account permanently" : SettingsBridge.modal == SettingsModal.revoke ? "Revoke" : "Generate new phrase";
+                text: SettingsBridge.busy ? "Working..." : root.exporting ? "Export" : root.deleting ? "Delete account permanently" : SettingsBridge.modal == SettingsModal.revoke ? "Revoke" : "Generate new phrase";
                 kind: root.deleting || SettingsBridge.modal == SettingsModal.revoke ? ButtonKind.danger : ButtonKind.primary;
                 enabled: !SettingsBridge.busy && secret.text != "" && (!root.deleting || typed.text == SettingsBridge.username);
                 clicked => {

@@ -1,0 +1,13 @@
+[advisories]
+# Both come in through opaque-ke 4 in ../sealbook/crates/sealbook-crypto, and only
+# opaque-ke 5 (still a pre-release) moves to the patched versions. Upgrading may
+# change the stored registration records, so it needs a migration for every client
+# and the server. Remove these once that upgrade lands.
+ignore = [
+    # crypto-bigint 0.5.5 timing variability. Sealbook uses the ristretto255
+    # suite, whose arithmetic runs in curve25519-dalek, not crypto-bigint.
+    "RUSTSEC-2026-0387",
+    # curve25519-dalek 4.1.3 AVX-512 backend bug. That backend is only built on
+    # nightly Rust; release builds use stable.
+    "RUSTSEC-2026-0620",
+]

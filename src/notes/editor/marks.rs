@@ -128,8 +128,15 @@ pub fn link_at(text: &str, at: usize) -> Option<(std::ops::Range<usize>, &str, &
 }
 
 /// Links the selection to `href`, or changes the link it sits in. An empty
-/// `href` takes that link off.
-pub fn set_link(text: &str, from: usize, to: usize, href: &str) -> (String, usize, usize) {
+/// `href` takes that link off. `fallback` is the text of a link made where
+/// nothing is selected.
+pub fn set_link(
+    text: &str,
+    from: usize,
+    to: usize,
+    href: &str,
+    fallback: &str,
+) -> (String, usize, usize) {
     let (from, to) = (boundary(text, from), boundary(text, to));
     if let Some((span, label, _)) = link_at(text, from) {
         let new = if href.is_empty() {
@@ -144,7 +151,11 @@ pub fn set_link(text: &str, from: usize, to: usize, href: &str) -> (String, usiz
     if href.is_empty() {
         return (text.to_string(), from, to);
     }
-    let label = if from == to { href } else { &text[from..to] };
+    let label = if from == to {
+        fallback
+    } else {
+        &text[from..to]
+    };
     let new = format!("[{label}]({href})");
     let end = from + new.len();
     (format!("{}{new}{}", &text[..from], &text[to..]), end, end)
@@ -210,11 +221,11 @@ mod tests {
 
     #[test]
     fn a_link_is_made_changed_and_removed() {
-        let made = set_link("see docs now", 4, 8, "https://e.com/");
+        let made = set_link("see docs now", 4, 8, "https://e.com/", "https://e.com/");
         assert_eq!(made.0, "see [docs](https://e.com/) now");
-        let changed = set_link(&made.0, 6, 6, "https://f.com/");
+        let changed = set_link(&made.0, 6, 6, "https://f.com/", "https://f.com/");
         assert_eq!(changed.0, "see [docs](https://f.com/) now");
-        assert_eq!(set_link(&changed.0, 6, 6, "").0, "see docs now");
+        assert_eq!(set_link(&changed.0, 6, 6, "", "").0, "see docs now");
         assert_eq!(link_at("![a](attachment:1)", 3), None);
     }
 }

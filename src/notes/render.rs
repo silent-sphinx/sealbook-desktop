@@ -259,40 +259,46 @@ fn prose(children: &[Inline], shape: &DisplayBlock, out: &mut Vec<DisplayBlock>)
     }
 }
 
-/// The number or bullet before the item at `index`.
-fn marker_at(blocks: &[doc::Block], index: usize) -> String {
-    let block = &blocks[index];
-    let BlockKind::Item(item) = &block.kind else {
-        return String::new();
-    };
-    if !item.ordered {
-        return "\u{2022}".to_string();
-    }
-    let mut before = 0u64;
-    let mut boundary = item.boundary;
-    for above in blocks[..index].iter().rev() {
-        let BlockKind::Item(other) = &above.kind else {
-            break;
+/// The number or bullet before each item, and nothing for other blocks.
+pub fn markers(blocks: &[doc::Block]) -> Vec<String> {
+    // How many items of its own list come before each ordered one.
+    let mut counts = vec![0u64; blocks.len()];
+    let mut out = Vec::with_capacity(blocks.len());
+    for (index, block) in blocks.iter().enumerate() {
+        let BlockKind::Item(item) = &block.kind else {
+            out.push(String::new());
+            continue;
         };
-        if boundary || above.quotes != block.quotes || above.depth < block.depth {
-            break;
-        }
-        if above.depth > block.depth {
+        if !item.ordered {
+            out.push("\u{2022}".to_string());
             continue;
         }
-        if other.ordered != item.ordered {
-            break;
+        if !item.boundary {
+            // Back to the nearest sibling, which has counted the rest.
+            for (at, above) in blocks[..index].iter().enumerate().rev() {
+                let BlockKind::Item(other) = &above.kind else {
+                    break;
+                };
+                if above.quotes != block.quotes || above.depth < block.depth {
+                    break;
+                }
+                if above.depth > block.depth {
+                    continue;
+                }
+                if other.ordered == item.ordered {
+                    counts[index] = counts[at] + 1;
+                }
+                break;
+            }
         }
-        before += 1;
-        boundary = other.boundary;
+        out.push(format!("{}.", u64::from(item.start) + counts[index]));
     }
-    format!("{}.", u64::from(item.start) + before)
+    out
 }
 
 /// How the editor's block at `index` is drawn while it is not being typed in:
 /// one piece, or more where photos sit among its text.
-pub fn editor_pieces(blocks: &[doc::Block], index: usize) -> Vec<DisplayBlock> {
-    let block = &blocks[index];
+pub fn editor_pieces(block: &doc::Block, marker: &str) -> Vec<DisplayBlock> {
     let place = Place {
         indent: block.depth,
         quote: u8::try_from(block.quotes.len()).unwrap_or(u8::MAX),
@@ -309,7 +315,7 @@ pub fn editor_pieces(blocks: &[doc::Block], index: usize) -> Vec<DisplayBlock> {
             let mut shape = placed(Kind::Item, place);
             shape.task = item.task.is_some();
             shape.checked = item.task == Some(true);
-            shape.marker = marker_at(blocks, index);
+            shape.marker = marker.to_string();
             prose(&block.inline(), &shape, &mut out);
         }
         BlockKind::Code { language } => {
@@ -331,8 +337,7 @@ pub fn editor_pieces(blocks: &[doc::Block], index: usize) -> Vec<DisplayBlock> {
 }
 
 /// The shape of the block being typed in: where it sits and what leads it.
-pub fn editing_shape(blocks: &[doc::Block], index: usize) -> DisplayBlock {
-    let block = &blocks[index];
+pub fn editing_shape(block: &doc::Block, marker: &str) -> DisplayBlock {
     let place = Place {
         indent: block.depth,
         quote: u8::try_from(block.quotes.len()).unwrap_or(u8::MAX),
@@ -347,7 +352,7 @@ pub fn editing_shape(blocks: &[doc::Block], index: usize) -> DisplayBlock {
             let mut shape = placed(Kind::Item, place);
             shape.task = item.task.is_some();
             shape.checked = item.task == Some(true);
-            shape.marker = marker_at(blocks, index);
+            shape.marker = marker.to_string();
             shape
         }
         BlockKind::Code { language } => {
@@ -597,10 +602,29 @@ mod tests {
     fn the_editor_draws_a_note_as_the_reader_does() {
         let body = "# T\n\n3. a\n   - [x] b\n4. c\n\n> q\n>\n> 1. one\n> 2. two\n\n```js\nx\n```\n\n---\n\nsee ![p](attachment:1) here\n\n| a |\n| --- |\n| 1 |";
         let blocks_ = doc::load(body, &mut doc::Ids::default());
-        let drawn: Vec<DisplayBlock> = (0..blocks_.len())
-            .flat_map(|index| editor_pieces(&blocks_, index))
+        let drawn: Vec<DisplayBlock> = blocks_
+            .iter()
+            .zip(markers(&blocks_))
+            .flat_map(|(block, marker)| editor_pieces(block, &marker))
             .collect();
         assert_eq!(drawn, blocks(body));
+    }
+
+    #[test]
+    fn a_link_to_a_note_is_drawn_as_a_link() {
+        let drawn = blocks("[Plan](sealbook:note/abc-1)");
+        assert_eq!(drawn[0].markup, "[Plan](<sealbook:note/abc-1>)");
+        assert!(slint::StyledText::from_markdown(&drawn[0].markup).is_ok());
+    }
+
+    #[test]
+    fn numbering_skips_nested_items_and_restarts_with_a_new_list() {
+        let body = "1. a\n2. b\n   1. in\n   2. in\n3. c\n\ntext\n\n5. d\n6. e\n\n- f";
+        let blocks_ = doc::load(body, &mut doc::Ids::default());
+        assert_eq!(
+            markers(&blocks_),
+            ["1.", "2.", "1.", "2.", "3.", "", "5.", "6.", "\u{2022}"]
+        );
     }
 
     #[test]

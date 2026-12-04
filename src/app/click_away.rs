@@ -8,6 +8,7 @@ use slint::winit_030::{winit, WinitWindowAccessor};
 use slint::ComponentHandle;
 
 use super::controller::Shared;
+use super::input_drag;
 use super::shortcuts::Shortcuts;
 use crate::{AppWindow, ShellBridge};
 
@@ -44,15 +45,27 @@ impl Clicks {
             E::CursorMoved { position, .. } => {
                 let scale = window.scale_factor();
                 self.moved(position.x as f32 / scale, position.y as f32 / scale);
+                if let Some(ui) = ui.upgrade() {
+                    input_drag::moved(&ui, self.cursor.0, self.cursor.1);
+                }
             }
             E::MouseInput {
                 state: ElementState::Pressed,
+                button,
                 ..
-            } => self.pressed(),
+            } => {
+                self.pressed();
+                if let (winit::event::MouseButton::Left, Some(ui)) = (button, ui.upgrade()) {
+                    input_drag::pressed(&ui, self.cursor.0, self.cursor.1);
+                }
+            }
             E::MouseInput {
                 state: ElementState::Released,
                 ..
             } => {
+                if let Some(ui) = ui.upgrade() {
+                    input_drag::released(&ui);
+                }
                 if let (Some((x, y)), Some(ui)) = (self.released(), ui.upgrade()) {
                     let shell = ui.global::<ShellBridge>();
                     shell.set_click_x(x);

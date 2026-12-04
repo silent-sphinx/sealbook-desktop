@@ -42,6 +42,16 @@ enum Pending {
     TrashBookmarks(Vec<String>),
     TrashCollection(String),
     Purge(Vec<String>),
+    Discard(Leave),
+}
+
+/// Where the person was headed when the pane held something unsaved.
+#[derive(Clone, Debug)]
+enum Leave {
+    Close,
+    New,
+    Open(String),
+    Trash,
 }
 
 #[derive(Clone, Debug)]
@@ -58,6 +68,8 @@ pub struct BookmarkState {
     scope: SearchScope,
     tag: Option<String>,
     picked: HashSet<String>,
+    /// The row the keyboard is on.
+    cursor: Option<String>,
     /// Where a Shift-click selects from.
     anchor: Option<String>,
     /// The ids listed, in order.
@@ -66,6 +78,11 @@ pub struct BookmarkState {
     reload_detail: bool,
     /// Fields kept from an earlier session, put in the pane the next time it reloads.
     restored: Option<model::Form>,
+    /// Collections whose subcollections the sidebar shows.
+    expanded: HashSet<String>,
+    /// The collection last opened in the sidebar for being viewed, so the way
+    /// to a newly viewed one opens once and can then be closed.
+    revealed: Option<String>,
     renaming: String,
     adding_under: String,
     colouring: Option<String>,
@@ -261,6 +278,14 @@ impl Controller {
                 state.view = BookmarkView::All;
             }
         }
+        match &state.view {
+            BookmarkView::Collection(id) if state.revealed.as_ref() != Some(id) => {
+                state.expanded.extend(model::path_to(&data.collections, id));
+                state.revealed = Some(id.clone());
+            }
+            BookmarkView::Collection(_) => {}
+            BookmarkView::All | BookmarkView::Trash => state.revealed = None,
+        }
         let build = |state: &BookmarkState| {
             model::build(&model::Inputs {
                 bookmarks: &data.bookmarks,
@@ -268,6 +293,7 @@ impl Controller {
                 hidden: &data.hidden,
                 trash: &data.trash,
                 view: &state.view,
+                expanded: &state.expanded,
                 query: &state.query,
                 scope: state.scope,
                 tag: state.tag.as_deref(),
@@ -289,6 +315,7 @@ impl Controller {
         state.listed = snapshot.rows.iter().map(|row| row.id.clone()).collect();
         let listed: HashSet<&String> = state.listed.iter().collect();
         state.picked.retain(|id| listed.contains(id));
+        state.cursor = state.cursor.take().filter(|id| listed.contains(id));
         *state.history.borrow_mut() = snapshot.tags.iter().map(|(name, _)| name.clone()).collect();
 
         let mut detail = match &state.pane {
@@ -332,8 +359,14 @@ impl Controller {
                 .filter(|entry| state.picked.contains(&entry.id)),
         );
 
-        self.bookmarks
-            .show(&ui, &state.view.key(), &snapshot, &state.picked, dark);
+        self.bookmarks.show(
+            &ui,
+            &state.view.key(),
+            &snapshot,
+            &state.picked,
+            state.cursor.as_deref(),
+            dark,
+        );
         self.bookmarks.show_sorts(&ui, sort);
         let bridge = ui.global::<BookmarksBridge>();
         bridge.set_targets(list(targets));
@@ -347,15 +380,30 @@ impl Controller {
         bridge.set_renaming_id(state.renaming.as_str().into());
         bridge.set_adding_under(state.adding_under.as_str().into());
         self.bookmarks.show_detail(&ui, detail.as_ref(), reload);
+        let typed = bridge.get_typing().url;
+        self.show_duplicate_address(&typed);
     }
 
     fn select_bookmark_view(&mut self, key: &str) {
+        let view = BookmarkView::from_key(key);
+        // The trash has no pane, so going there closes it.
+        if view == BookmarkView::Trash && !self.may_leave_bookmark_pane(Leave::Trash) {
+            return;
+        }
         let state = &mut self.bookmark_state;
-        state.view = BookmarkView::from_key(key);
+        state.view = view;
         state.picked.clear();
         state.anchor = None;
         if state.view == BookmarkView::Trash {
             state.pane = Pane::Closed;
+        }
+        self.refresh_bookmarks();
+    }
+
+    fn toggle_collection_expanded(&mut self, id: &str) {
+        let expanded = &mut self.bookmark_state.expanded;
+        if !expanded.remove(id) {
+            expanded.insert(id.to_string());
         }
         self.refresh_bookmarks();
     }
@@ -468,7 +516,29 @@ impl Controller {
         true
     }
 
+    /// Whether the pane can be replaced now. One holding something unsaved
+    /// asks first, and goes to `to` if the person lets it go.
+    fn may_leave_bookmark_pane(&mut self, to: Leave) -> bool {
+        if self.unsaved_bookmark_form().is_none() {
+            return true;
+        }
+        self.confirm_bookmarks(
+            Pending::Discard(to),
+            "Discard your changes?",
+            "What you typed in this bookmark has not been saved.",
+            "Discard",
+        );
+        false
+    }
+
     pub(super) fn new_bookmark(&mut self) {
+        let already_new = matches!(self.bookmark_state.pane, Pane::New(_));
+        if already_new && self.unsaved_bookmark_form().is_some() {
+            return;
+        }
+        if !self.may_leave_bookmark_pane(Leave::New) {
+            return;
+        }
         let collection = match &self.bookmark_state.view {
             BookmarkView::Collection(id) => id.clone(),
             BookmarkView::All | BookmarkView::Trash => default_bookmark_collection_id(),
@@ -479,8 +549,14 @@ impl Controller {
     }
 
     pub(super) fn select_bookmark(&mut self, id: String) {
-        self.bookmark_state.pane = Pane::Open(id);
-        self.bookmark_state.reload_detail = true;
+        self.bookmark_state.cursor = Some(id.clone());
+        // Picking the bookmark being edited again must not reload its fields.
+        let editing_it = matches!(&self.bookmark_state.pane, Pane::Open(open) if *open == id)
+            && self.unsaved_bookmark_form().is_some();
+        if !editing_it && self.may_leave_bookmark_pane(Leave::Open(id.clone())) {
+            self.bookmark_state.pane = Pane::Open(id);
+            self.bookmark_state.reload_detail = true;
+        }
         self.refresh_bookmarks();
     }
 
@@ -508,7 +584,60 @@ impl Controller {
         self.select_bookmark(id);
     }
 
+    /// Says in the pane when its address is saved on another bookmark.
+    fn show_duplicate_address(&self, url: &str) {
+        let data = self.source.bookmark_data();
+        let own = match &self.bookmark_state.pane {
+            Pane::Closed => None,
+            Pane::New(_) => Some(""),
+            Pane::Open(id) => Some(id.as_str()),
+        };
+        let found = own.and_then(|own| {
+            let live = data
+                .bookmarks
+                .iter()
+                .copied()
+                .filter(|entry| !data.hidden.contains(&entry.id));
+            model::same_address(live, url, own)
+        });
+        let (id, text) = found.map_or_else(Default::default, |bookmark| {
+            let home = resolve_collection_id(Some(bookmark.collection_id.clone()));
+            let text = format!("Already saved in {}.", data.collection_name(&home));
+            (bookmark.id.clone(), text)
+        });
+        self.with_bookmarks(|bridge| {
+            bridge.set_duplicate_id(id.into());
+            bridge.set_duplicate_text(text.into());
+        });
+    }
+
+    fn open_duplicate_address(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let bridge = ui.global::<BookmarksBridge>();
+        let id = bridge.get_duplicate_id().to_string();
+        if id.is_empty() {
+            return;
+        }
+        // A new bookmark holding only the address has nothing worth asking about.
+        let typing = bridge.get_typing();
+        if matches!(self.bookmark_state.pane, Pane::New(_))
+            && typing.title.trim().is_empty()
+            && typing.notes.trim().is_empty()
+            && typing.tags.row_count() == 0
+        {
+            self.bookmark_state.pane = Pane::Closed;
+        }
+        self.select_bookmark(id);
+    }
+
     pub(super) fn close_bookmark_detail(&mut self) {
+        if self.may_leave_bookmark_pane(Leave::Close) {
+            self.discard_bookmark_pane();
+        }
+    }
+
+    /// Closes the pane, dropping whatever it holds.
+    pub(super) fn discard_bookmark_pane(&mut self) {
         self.bookmark_state.pane = Pane::Closed;
         self.refresh_bookmarks();
     }
@@ -521,8 +650,44 @@ impl Controller {
         }
     }
 
+    /// Moves the keyboard's row up or down, stopping at either end. With no row
+    /// yet, either key starts at the top.
+    fn move_bookmark_cursor(&mut self, delta: i32) {
+        let state = &mut self.bookmark_state;
+        let Some(last) = state.listed.len().checked_sub(1) else {
+            return;
+        };
+        let next = state
+            .cursor
+            .as_ref()
+            .and_then(|id| state.listed.iter().position(|each| each == id))
+            .map_or(0, |at| at.saturating_add_signed(delta as isize).min(last));
+        state.cursor = Some(state.listed[next].clone());
+        self.refresh_bookmarks();
+    }
+
+    fn enter_bookmark_list(&mut self) {
+        let state = &mut self.bookmark_state;
+        state.cursor = state.listed.first().cloned();
+        self.refresh_bookmarks();
+    }
+
+    fn open_cursor_bookmark(&self) {
+        if let Some(id) = &self.bookmark_state.cursor {
+            self.open_bookmark_link(id);
+        }
+    }
+
+    /// Does what clicking the keyboard's row would.
+    fn press_cursor_bookmark(&mut self) {
+        if let Some(id) = self.bookmark_state.cursor.clone() {
+            self.press_bookmark(id, false, false);
+        }
+    }
+
     fn pick_bookmark(&mut self, id: String, shift: bool) {
         let state = &mut self.bookmark_state;
+        state.cursor = Some(id.clone());
         let at = |wanted: &str| state.listed.iter().position(|each| each == wanted);
         let range = state
             .anchor
@@ -607,7 +772,7 @@ impl Controller {
             report(&self.ui, "save the bookmark"),
         );
         if creating {
-            self.close_bookmark_detail();
+            self.discard_bookmark_pane();
         }
     }
 
@@ -633,6 +798,18 @@ impl Controller {
                 true,
             );
         }
+    }
+
+    fn copy_bookmark_url(&self, id: &str) {
+        let data = self.source.bookmark_data();
+        let Some(bookmark) = data.bookmark(id) else {
+            return;
+        };
+        self.with_bookmarks(|bridge| {
+            bridge.set_copy_text(bookmark.url.as_str().into());
+            bridge.set_copy_request(bridge.get_copy_request() + 1);
+        });
+        toast(&self.ui, "URL copied", false);
     }
 
     /// Applies `edit` to `ids` in one vault edit, saying how many were left
@@ -828,6 +1005,15 @@ impl Controller {
         let pending = self.bookmark_state.pending.take();
         self.cancel_bookmark_confirm();
         match pending {
+            Some(Pending::Discard(to)) => {
+                self.bookmark_state.pane = Pane::Closed;
+                match to {
+                    Leave::Close => self.refresh_bookmarks(),
+                    Leave::New => self.new_bookmark(),
+                    Leave::Open(id) => self.select_bookmark(id),
+                    Leave::Trash => self.select_bookmark_view("trash"),
+                }
+            }
             Some(Pending::TrashBookmarks(ids)) => {
                 self.bookmark_state.picked.retain(|id| !ids.contains(id));
                 let reselect = ids.clone();
@@ -918,6 +1104,7 @@ impl Controller {
         if under != "top" {
             // A subcollection's field sits under its parent, which must be open.
             self.bookmark_state.view = BookmarkView::Collection(under.clone());
+            self.bookmark_state.expanded.insert(under.clone());
         }
         self.bookmark_state.renaming.clear();
         self.bookmark_state.adding_under = under;
@@ -1196,7 +1383,13 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let index = |value: i32| usize::try_from(value).unwrap_or(0);
 
     on!(on_select_view, |c, key| c.select_bookmark_view(&key));
+    on!(on_toggle_expanded, |c, id| c
+        .toggle_collection_expanded(&id));
     on!(on_go_home, |c| c.bookmarks_home());
+    on!(on_move_cursor, |c, delta| c.move_bookmark_cursor(delta));
+    on!(on_enter_list, |c| c.enter_bookmark_list());
+    on!(on_open_cursor, |c| c.open_cursor_bookmark());
+    on!(on_press_cursor, |c| c.press_cursor_bookmark());
     on!(on_set_search, |c, query| c
         .set_bookmark_search(query.into()));
     on!(on_set_search_scope, |c, everywhere| c
@@ -1215,8 +1408,12 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_clear_selection, |c| c.clear_bookmark_selection());
     on!(on_open_detail, |c, id| c.select_bookmark(id.into()));
     on!(on_close_detail, |c| c.close_bookmark_detail());
+    on!(on_cancel_detail, |c| c.discard_bookmark_pane());
+    on!(on_address_edited, |c, url| c.show_duplicate_address(&url));
+    on!(on_open_duplicate, |c| c.open_duplicate_address());
     on!(on_save_bookmark, |c, form| c.save_bookmark(form));
     on!(on_open_link, |c, id| c.open_bookmark_link(&id));
+    on!(on_copy_url, |c, id| c.copy_bookmark_url(&id));
     on!(on_trash_bookmark, |c, id| c
         .ask_trash_bookmarks(vec![id.into()]));
     on!(on_move_bookmark, |c, id, target| c.edit_bookmarks(
@@ -1303,6 +1500,225 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
 mod tests {
     use super::super::lock_tests::headless_window;
     use super::super::*;
+    use slint::Model;
+
+    #[test]
+    fn viewing_a_subcollection_opens_the_way_to_it_until_closed() {
+        let (_screen, ui) = headless_window();
+        let mut controller = Controller::new(
+            &ui,
+            Source::Demo(Box::new(crate::demo::data())),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        let bridge = ui.global::<BookmarksBridge>();
+        let listed = || -> Vec<String> {
+            bridge
+                .get_collections()
+                .iter()
+                .map(|entry| entry.id.to_string())
+                .collect()
+        };
+        assert!(!listed().contains(&"assessment".to_string()));
+
+        controller.select_bookmark_view("assessment");
+        assert!(listed().contains(&"assessment".to_string()));
+        let teaching = bridge
+            .get_collections()
+            .iter()
+            .find(|entry| entry.id == "teaching")
+            .unwrap();
+        assert!(teaching.has_children && teaching.expanded);
+
+        controller.toggle_collection_expanded("teaching");
+        assert!(!listed().contains(&"assessment".to_string()));
+        controller.refresh_bookmarks();
+        assert!(
+            !listed().contains(&"assessment".to_string()),
+            "a refresh keeps it closed"
+        );
+
+        controller.select_bookmark_view("all");
+        controller.select_bookmark_view("assessment");
+        assert!(listed().contains(&"assessment".to_string()));
+    }
+
+    #[test]
+    fn the_keyboard_walks_the_list_and_opens_the_row_it_is_on() {
+        let (_screen, ui) = headless_window();
+        let mut controller = Controller::new(
+            &ui,
+            Source::Demo(Box::new(crate::demo::data())),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        controller.refresh_bookmarks();
+        let bridge = ui.global::<BookmarksBridge>();
+        let current = || -> Vec<String> {
+            bridge
+                .get_rows()
+                .iter()
+                .filter(|row| row.current)
+                .map(|row| row.id.to_string())
+                .collect()
+        };
+        let listed: Vec<String> = bridge
+            .get_rows()
+            .iter()
+            .map(|row| row.id.to_string())
+            .collect();
+        assert!(current().is_empty());
+
+        controller.move_bookmark_cursor(-1);
+        assert_eq!(current(), [listed[0].clone()]);
+        controller.move_bookmark_cursor(-1);
+        assert_eq!(current(), [listed[0].clone()], "stops at the top");
+        controller.move_bookmark_cursor(1);
+        assert_eq!(current(), [listed[1].clone()]);
+        for _ in &listed {
+            controller.move_bookmark_cursor(1);
+        }
+        assert_eq!(current(), [listed.last().unwrap().clone()]);
+
+        controller.enter_bookmark_list();
+        assert_eq!(current(), [listed[0].clone()]);
+        for _ in &listed {
+            controller.move_bookmark_cursor(1);
+        }
+
+        controller.press_cursor_bookmark();
+        assert!(bridge.get_pane_open());
+        assert_eq!(bridge.get_open_id(), listed.last().unwrap().as_str());
+
+        controller.select_bookmark_view("trash");
+        controller.select_bookmark_view("teaching");
+        assert!(current().is_empty(), "a row no longer listed is let go");
+    }
+
+    #[test]
+    fn leaving_an_edited_bookmark_asks_before_dropping_the_edit() {
+        let (_screen, ui) = headless_window();
+        let mut controller = Controller::new(
+            &ui,
+            Source::Demo(Box::new(crate::demo::data())),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        let bridge = ui.global::<BookmarksBridge>();
+        let type_title = |title: &str| {
+            let mut typing = bridge.get_typing();
+            typing.title = title.into();
+            bridge.set_typing(typing);
+        };
+
+        controller.select_bookmark("handbook".into());
+        controller.select_bookmark("garden".into());
+        assert!(!bridge.get_confirm_open(), "nothing typed, nothing to ask");
+
+        type_title("Changed");
+        controller.select_bookmark("garden".into());
+        assert!(!bridge.get_confirm_open());
+        assert_eq!(bridge.get_typing().title, "Changed", "not reloaded");
+
+        let leaving: [fn(&mut Controller); 4] = [
+            |c| c.close_bookmark_detail(),
+            |c| c.new_bookmark(),
+            |c| c.select_bookmark("handbook".into()),
+            |c| c.select_bookmark_view("trash"),
+        ];
+        for leave in leaving {
+            leave(&mut controller);
+            assert!(bridge.get_confirm_open());
+            assert_eq!(bridge.get_open_id(), "garden");
+            controller.cancel_bookmark_confirm();
+            assert_eq!(bridge.get_typing().title, "Changed");
+            assert_ne!(bridge.get_view_key(), "trash");
+        }
+
+        controller.select_bookmark("handbook".into());
+        controller.confirm_bookmark_dialog();
+        assert_eq!(bridge.get_open_id(), "handbook");
+        assert!(!bridge.get_confirm_open());
+
+        type_title("Changed");
+        controller.discard_bookmark_pane();
+        assert!(!bridge.get_pane_open(), "Cancel does not ask");
+        assert!(!bridge.get_confirm_open());
+    }
+
+    #[test]
+    fn a_new_bookmark_with_a_saved_address_offers_the_saved_one() {
+        let (_screen, ui) = headless_window();
+        let data = crate::demo::data();
+        let saved = data
+            .bookmarks
+            .iter()
+            .find(|entry| entry.id == "timetable")
+            .unwrap()
+            .url
+            .clone();
+        let mut controller = Controller::new(
+            &ui,
+            Source::Demo(Box::new(data)),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        let bridge = ui.global::<BookmarksBridge>();
+
+        controller.select_bookmark("timetable".into());
+        assert_eq!(bridge.get_duplicate_id(), "", "its own address");
+
+        controller.new_bookmark();
+        let mut typing = bridge.get_typing();
+        typing.url = saved.as_str().into();
+        bridge.set_typing(typing);
+        controller.show_duplicate_address(&saved);
+        assert_eq!(bridge.get_duplicate_id(), "timetable");
+        assert_eq!(bridge.get_duplicate_text(), "Already saved in Teaching.");
+
+        controller.open_duplicate_address();
+        assert!(!bridge.get_confirm_open());
+        assert_eq!(bridge.get_open_id(), "timetable");
+        assert_eq!(bridge.get_duplicate_id(), "");
+
+        controller.new_bookmark();
+        let mut typing = bridge.get_typing();
+        typing.url = saved.as_str().into();
+        typing.title = "Mine".into();
+        bridge.set_typing(typing);
+        controller.show_duplicate_address(&saved);
+        controller.open_duplicate_address();
+        assert!(bridge.get_confirm_open(), "a typed title is not dropped");
+    }
+
+    #[test]
+    fn copying_a_bookmark_hands_its_url_to_the_clipboard() {
+        let (_screen, ui) = headless_window();
+        let data = crate::demo::data();
+        let bookmark = data.bookmarks[0].clone();
+        let controller = Controller::new(
+            &ui,
+            Source::Demo(Box::new(data)),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        let bridge = ui.global::<BookmarksBridge>();
+
+        controller.copy_bookmark_url(&bookmark.id);
+
+        assert_eq!(bridge.get_copy_text(), bookmark.url.as_str());
+        assert_eq!(bridge.get_copy_request(), 1);
+    }
 
     #[test]
     fn a_failed_bookmark_edit_puts_the_selection_back() {

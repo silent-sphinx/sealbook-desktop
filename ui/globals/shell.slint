@@ -20,7 +20,7 @@ export global ShellBridge {
     in property <string> dialog-error;
     // The recovery phrase a key rotation issued, one "n. word" per entry.
     in property <[string]> new-phrase-words;
-    // The same words on one line, for the Copy button.
+    // The same words on one line. A new one resets the Copy button.
     in property <string> new-phrase-plain;
     // False while the words are shown; true once the person is typing some back.
     in property <bool> phrase-checking;
@@ -79,4 +79,6 @@ export global ShellBridge {
     // Closes the phrase without confirming it: nothing has been changed.
     callback abandon-phrase();
     callback print-phrase();
+    // Puts the words on the clipboard for a minute, out of clipboard history. False if it could not.
+    callback copy-phrase() -> bool;
 }

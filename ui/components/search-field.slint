@@ -47,6 +47,9 @@ export component SearchField inherits Rectangle {
     callback scope-picked(int);
     // A click that started outside the box, at this point in the window.
     callback clicked-away(length, length);
+    // Set where Down should hand the keyboard to a list of results.
+    in property <bool> leads-down;
+    callback leave-down();
 
     property <bool> expanded: input.has-focus;
     property <int> clicks: ShellBridge.click-count;
@@ -113,6 +116,14 @@ export component SearchField inherits Rectangle {
             FocusScope {
                 x: 0;
                 width: parent.width;
+                capture-key-pressed(event) => {
+                    if root.leads-down && event.text == Key.DownArrow {
+                        input.clear-focus();
+                        root.leave-down();
+                        return accept;
+                    }
+                    reject
+                }
                 // The input passes Escape up to here.
                 key-pressed(event) => {
                     if event.text == Key.Escape {

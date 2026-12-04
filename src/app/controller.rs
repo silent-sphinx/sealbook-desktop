@@ -28,14 +28,15 @@ mod calendar;
 mod calendar_data;
 mod drafts;
 #[cfg(test)]
-mod lock_tests;
+pub(crate) mod lock_tests;
 mod network;
 pub(crate) mod notes;
 mod overview;
 mod phrase;
-mod phrase_print;
+pub(crate) mod phrase_print;
 mod reminders;
 mod search;
+mod secret_clipboard;
 pub(crate) mod settings;
 pub(crate) mod tasks;
 
@@ -58,6 +59,7 @@ use crate::contacts::model::{self, View, ViewState};
 use crate::contacts::partial_date;
 use crate::contacts::photo;
 use crate::demo::DemoData;
+use crate::files;
 use crate::images;
 use crate::notes::bridge::NotesViewModels;
 use crate::overview::bridge::OverviewView;
@@ -162,6 +164,9 @@ pub struct Controller {
     drafts_checked: bool,
     /// The new recovery phrase waiting to be written down and checked.
     phrase_check: Option<phrase::PhraseCheck>,
+    phrase_clipboard: secret_clipboard::SecretClipboard,
+    /// Takes a copied phrase back off the clipboard.
+    phrase_clipboard_timer: slint::Timer,
 }
 
 pub type Shared = Rc<RefCell<Controller>>;
@@ -214,6 +219,8 @@ impl Controller {
             idle: None,
             drafts_checked: false,
             phrase_check: None,
+            phrase_clipboard: secret_clipboard::SecretClipboard::default(),
+            phrase_clipboard_timer: slint::Timer::default(),
         }
     }
 
@@ -533,6 +540,7 @@ impl Controller {
                 self.drafts_checked = false;
                 // Dropping the answer declines a rotation that was waiting for it.
                 self.phrase_check = None;
+                self.forget_copied_phrase();
                 self.close_search();
                 self.editing = None;
                 self.close_viewer();
@@ -617,6 +625,8 @@ impl Controller {
     }
 
     fn show_status(&self) {
+        // The count of unsent changes can move while the dialog is open.
+        self.show_sign_out_warning();
         let Some(ui) = self.ui.upgrade() else { return };
         let shell = ui.global::<ShellBridge>();
         let (kind, text) = self.status.banner();
@@ -634,14 +644,18 @@ impl Controller {
         }
     }
 
-    fn open_dialog(&self, kind: DialogKind) {
+    fn show_sign_out_warning(&self) {
         let only_device = self
             .ui
             .upgrade()
             .is_some_and(|ui| ui.global::<SettingsBridge>().get_only_device());
         let warning = crate::settings::model::sign_out_warning(self.status.pending(), only_device);
+        self.with_shell(|shell| shell.set_sign_out_text(warning.into()));
+    }
+
+    fn open_dialog(&self, kind: DialogKind) {
+        self.show_sign_out_warning();
         self.with_shell(|shell| {
-            shell.set_sign_out_text(warning.into());
             shell.set_dialog_error("".into());
             shell.set_dialog(kind);
         });
@@ -1094,26 +1108,28 @@ impl Controller {
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "file".into());
-                let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
-                if size > attachments::max_size() {
-                    oversized.push(name);
-                    continue;
-                }
                 let mime = attachments::mime_for(&path);
                 let wants_preview = attachments::is_image(mime);
                 let read = images::off_thread({
                     let path = path.clone();
                     move || {
-                        let bytes = std::fs::read(&path)?;
+                        let Some(bytes) = files::read_capped(&path, attachments::max_size())?
+                        else {
+                            return Ok(None);
+                        };
                         let preview = wants_preview
                             .then(|| attachments::preview(&bytes))
                             .flatten();
-                        Ok::<_, std::io::Error>((bytes, preview))
+                        Ok::<_, std::io::Error>(Some((bytes, preview)))
                     }
                 })
                 .await;
                 let (bytes, preview) = match read {
-                    Some(Ok(read)) => read,
+                    Some(Ok(Some(read))) => read,
+                    Some(Ok(None)) => {
+                        oversized.push(name);
+                        continue;
+                    }
                     Some(Err(error)) => {
                         failure = Some(format!("Could not read \"{name}\": {error}"));
                         break;
@@ -1722,8 +1738,15 @@ impl Controller {
             else {
                 return;
             };
-            let bytes = file.read().await;
-            let prepared = images::off_thread(move || photo::avatar_uri(&bytes)).await;
+            let path = file.path().to_path_buf();
+            let prepared = images::off_thread(move || {
+                match files::read_capped(&path, photo::MAX_BYTES as u64) {
+                    Ok(Some(bytes)) => photo::avatar_uri(&bytes),
+                    Ok(None) => Err(photo::TOO_LARGE.into()),
+                    Err(error) => Err(format!("Could not read that picture: {error}")),
+                }
+            })
+            .await;
             with_controller(|controller| {
                 controller.photo_prepared(
                     prepared.unwrap_or_else(|| Err("Could not prepare the picture.".into())),
@@ -2159,7 +2182,13 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
     let shared = Rc::clone(controller);
     shell.on_lock(move || shared.borrow_mut().lock());
     let shared = Rc::clone(controller);
-    shell.on_open_dialog(move |kind| shared.borrow().open_dialog(kind));
+    shell.on_open_dialog(move |kind| {
+        // Queued now, so the warning's count of unsent changes includes it.
+        if kind == DialogKind::SignOut {
+            shared.borrow_mut().save_open_note();
+        }
+        shared.borrow().open_dialog(kind);
+    });
     let shared = Rc::clone(controller);
     shell.on_dismiss_toast(move || {
         if let Some(ui) = shared.borrow().ui.upgrade() {

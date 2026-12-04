@@ -21,6 +21,8 @@ use crate::calendar::bulk::{self, BulkForm, LISTED_MATCHES, MATCH_KINDS, TITLE_A
 use crate::calendar::io::{self, Import};
 use crate::calendar::model;
 use crate::calendar::prefs::system_timezone;
+use crate::files;
+use crate::images;
 use crate::{AppWindow, BulkFields, BulkRow, CalendarBridge, DialogKind, ShellBridge};
 
 /// Time zones listed under the search field.
@@ -536,13 +538,24 @@ impl Controller {
                 return;
             };
             let name = file.file_name();
-            // The size is checked before the file is read into memory.
-            let too_large = std::fs::metadata(file.path())
-                .is_ok_and(|meta| meta.len() > io::MAX_FILE_BYTES as u64);
-            let bytes = if too_large {
-                vec![0; io::MAX_FILE_BYTES + 1]
-            } else {
-                file.read().await
+            let path = file.path().to_path_buf();
+            let read =
+                images::off_thread(move || files::read_capped(&path, io::MAX_FILE_BYTES as u64))
+                    .await;
+            let bytes = match read {
+                Some(Ok(Some(bytes))) => bytes,
+                // One byte over, so the parser refuses it in its own words.
+                Some(Ok(None)) => vec![0; io::MAX_FILE_BYTES + 1],
+                Some(Err(_)) | None => {
+                    let message = format!("Could not read \"{name}\".");
+                    with_controller(|c| {
+                        c.change_data(|data| {
+                            data.import = None;
+                            data.notice = Some((message, true));
+                        });
+                    });
+                    return;
+                }
             };
             with_controller(|c| c.load_calendar_import(&name, &bytes));
         });

@@ -6,6 +6,7 @@ import { FormButton } from "form-button.slint";
 import { Checkbox } from "checkbox.slint";
 import { Picker } from "picker.slint";
 import { SwatchGrid } from "swatch-grid.slint";
+import { ChoiceMenu } from "choice-menu.slint";
 
 // Renames a note, links some text, or makes and manages a notebook.
 export component NoteDialog inherits Modal {
@@ -46,6 +47,25 @@ export component NoteDialog inherits Modal {
             triggered => {
                 self.running = false;
                 name-field.focus-field();
+            }
+        }
+
+        if NotesBridge.dialog == NotesDialog.link: VerticalLayout {
+            FormButton {
+                text: "Link to a note…";
+                secondary: true;
+                clicked => {
+                    notes.open();
+                }
+            }
+            notes := ChoiceMenu {
+                height: 0px;
+                items: NotesBridge.link-choices;
+                always-search: true;
+                menu-width: 360px;
+                chosen(key) => {
+                    NotesBridge.link-note(key);
+                }
             }
         }
 

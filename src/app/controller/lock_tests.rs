@@ -1,11 +1,12 @@
 //! What is left on screen once the vault locks. The next unlock may be of
 //! another account, so nothing may carry over.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use sealbook_vault::VaultEvent;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-use slint::platform::{Platform, WindowAdapter};
+use slint::platform::{Clipboard, Platform, WindowAdapter};
 use slint::Rgb8Pixel;
 use slint::{ComponentHandle, ModelRc};
 
@@ -20,9 +21,34 @@ impl Platform for Headless {
     fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
         Ok(self.0.clone())
     }
+
+    fn clipboard_text(&self, clipboard: Clipboard) -> Option<String> {
+        CLIPBOARD
+            .with_borrow(Clone::clone)
+            .filter(|_| clipboard == Clipboard::DefaultClipboard)
+    }
+
+    fn duration_since_start(&self) -> std::time::Duration {
+        STARTED.with(std::time::Instant::elapsed) + SKIPPED.get()
+    }
 }
 
-pub(super) fn headless_window() -> (Rc<MinimalSoftwareWindow>, AppWindow) {
+thread_local! {
+    /// What a test's paste finds.
+    pub(super) static CLIPBOARD: RefCell<Option<String>> = const { RefCell::new(None) };
+    static STARTED: std::time::Instant = std::time::Instant::now();
+    /// How far tests have moved the headless window's time ahead of the real clock.
+    static SKIPPED: std::cell::Cell<std::time::Duration> =
+        const { std::cell::Cell::new(std::time::Duration::ZERO) };
+}
+
+/// Moves the headless window's time on and fires the timers that fall due.
+pub(super) fn advance_time(by: std::time::Duration) {
+    SKIPPED.set(SKIPPED.get() + by);
+    slint::platform::update_timers_and_animations();
+}
+
+pub(crate) fn headless_window() -> (Rc<MinimalSoftwareWindow>, AppWindow) {
     let screen = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
     // Slint keeps the platform per thread, and each test has its own.
     slint::platform::set_platform(Box::new(Headless(screen.clone()))).unwrap();
@@ -88,6 +114,8 @@ fn locking_leaves_nothing_open_for_the_next_unlock() {
     calendar.set_search_query("dentist".into());
     ui.global::<TasksBridge>().set_confirm_open(true);
     toast(&ui.as_weak(), "Saved passport.pdf", false);
+    ui.global::<crate::SettingsBridge>()
+        .set_modal(crate::SettingsModal::ExportBookmarks);
     assert!(ui.get_dialog_showing());
 
     controller.on_vault_event(VaultEvent::Locked);
@@ -240,7 +268,7 @@ fn a_bookmark_pane_is_kept_only_with_something_typed_and_opens_again() {
         "https://example.com"
     );
 
-    controller.close_bookmark_detail();
+    controller.discard_bookmark_pane();
     assert!(
         controller.unsaved_bookmark_form().is_none(),
         "a closed pane"
@@ -292,6 +320,13 @@ fn the_bookmark_pane_mirrors_its_fields_to_the_bridge() {
     bridge.set_detail_revision(bridge.get_detail_revision() + 1);
     draw();
 
+    assert_eq!(bridge.get_typing().url, "https://loaded.example");
+
+    // Leaving the screen and coming back keeps what was typed.
+    ui.global::<ShellBridge>().set_route(Route::Overview);
+    draw();
+    ui.global::<ShellBridge>().set_route(Route::Bookmarks);
+    draw();
     assert_eq!(bridge.get_typing().url, "https://loaded.example");
 }
 
@@ -386,6 +421,94 @@ fn dragging_near_the_bottom_edge_scrolls_the_bookmark_list() {
     let stopped = picture();
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(picture() == stopped, "scrolling stops with the drag");
+}
+
+#[test]
+fn the_bookmark_list_has_the_keyboard_on_arrival_and_scrolls_to_its_row() {
+    use crate::BookmarkRow;
+    use slint::platform::{Key, WindowEvent};
+    use slint::Model;
+
+    const WIDTH: usize = 1200;
+    const HEIGHT: usize = 800;
+    let (screen, ui) = headless_window();
+    ui.show().unwrap();
+    screen.set_size(slint::PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    ui.global::<AuthBridge>().set_step(AuthStep::Main);
+    ui.global::<ShellBridge>().set_route(Route::Bookmarks);
+    let bridge = ui.global::<BookmarksBridge>();
+    let rows = Rc::new(VecModel::from(
+        (0..60)
+            .map(|n| BookmarkRow {
+                title: format!("Bookmark {n}").into(),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>(),
+    ));
+    bridge.set_rows(ModelRc::from(rows.clone()));
+    let heard: Rc<RefCell<Vec<String>>> = Rc::default();
+    let log = heard.clone();
+    bridge.on_move_cursor(move |delta| log.borrow_mut().push(format!("move {delta}")));
+    let log = heard.clone();
+    bridge.on_open_cursor(move || log.borrow_mut().push("open".into()));
+    let log = heard.clone();
+    bridge.on_press_cursor(move || log.borrow_mut().push("press".into()));
+    let log = heard.clone();
+    bridge.on_enter_list(move || log.borrow_mut().push("enter".into()));
+
+    let mut pixels = vec![Rgb8Pixel::default(); WIDTH * HEIGHT];
+    let mut picture = || {
+        for _ in 0..3 {
+            slint::platform::update_timers_and_animations();
+            screen.request_redraw();
+            screen.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, WIDTH);
+            });
+        }
+        pixels.clone()
+    };
+    let top = picture();
+
+    for key in [Key::DownArrow, Key::UpArrow, Key::Return, Key::Space] {
+        let text: slint::SharedString = key.into();
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+    assert_eq!(*heard.borrow(), ["move 1", "move -1", "open", "press"]);
+
+    // Down from the search field enters the list, and the next Down moves in it.
+    heard.borrow_mut().clear();
+    let position = slint::LogicalPosition::new(1000.0, 24.0);
+    let button = slint::platform::PointerEventButton::Left;
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+    picture();
+    let press = |key: Key| {
+        let text: slint::SharedString = key.into();
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    };
+    press(Key::Space);
+    assert!(
+        heard.borrow().is_empty(),
+        "the search field has the keyboard"
+    );
+    press(Key::DownArrow);
+    press(Key::DownArrow);
+    assert_eq!(*heard.borrow(), ["enter", "move 1"]);
+
+    let mut far = rows.row_data(50).unwrap();
+    far.current = true;
+    rows.set_row_data(50, far);
+    assert!(picture() != top, "the list should have scrolled to the row");
 }
 
 #[test]

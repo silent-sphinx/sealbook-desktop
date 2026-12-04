@@ -3,6 +3,7 @@ use sealbook_core::{
 };
 
 use super::*;
+use crate::app::controller::Shared;
 
 fn note(title: &str, body: &str, raw: &str) -> CoreNote {
     let draft = CoreNoteDraft {
@@ -28,9 +29,11 @@ fn type_into(draft: &mut Draft, text: &str) {
 fn written(draft: &mut Draft) {
     let title = draft.title.trim().to_string();
     let body = draft.editor.markdown();
-    draft.sent.push((title.clone(), body.clone()));
-    draft.saved_title = title;
-    draft.saved_body = body;
+    draft.begin_write(&title, &body);
+}
+
+fn refuse(draft: &mut Draft) {
+    draft.write_refused(Vec::new(), HashMap::new());
 }
 
 #[test]
@@ -88,6 +91,65 @@ fn unwritten_text_is_kept_with_what_it_started_from() {
         (draft.held_body.as_str(), draft.held_raw.as_str()),
         ("a", "r1")
     );
+}
+
+#[test]
+fn a_change_from_elsewhere_keeps_text_whose_write_failed() {
+    let mut draft = Draft::new(&note("T", "a", "r1"));
+    type_into(&mut draft, "mine");
+    draft.title = "Mine".into();
+    written(&mut draft);
+    refuse(&mut draft);
+    assert!(!draft.follow(&note("Theirs", "theirs", "r2")));
+    assert_eq!(draft.editor.markdown(), "mine");
+    assert_eq!(draft.title, "Mine");
+    assert_eq!(
+        (draft.held_body.as_str(), draft.held_raw.as_str()),
+        ("a", "r1")
+    );
+    assert!(draft.dirty());
+}
+
+#[test]
+fn a_rename_elsewhere_is_followed_after_a_failed_write_of_the_text() {
+    let mut draft = Draft::new(&note("T", "a", "r1"));
+    type_into(&mut draft, "mine");
+    written(&mut draft);
+    refuse(&mut draft);
+    assert!(draft.follow(&note("Theirs", "a", "r2")));
+    assert_eq!(draft.title, "Theirs");
+    assert_eq!(draft.editor.markdown(), "mine");
+}
+
+#[test]
+fn a_change_seen_while_a_write_is_queued_does_not_replace_it() {
+    let mut draft = Draft::new(&note("T", "a", "r1"));
+    type_into(&mut draft, "mine");
+    written(&mut draft);
+    // Reported before the vault applied the write.
+    assert!(!draft.follow(&note("Theirs", "theirs", "r2")));
+    assert_eq!(draft.editor.markdown(), "mine");
+    assert_eq!(draft.held_body, "a");
+    draft.follow(&note("T", "mine", "r3"));
+    draft.write_saved();
+    assert!(!draft.unsettled());
+    // The two merged: with nothing queued it is taken in.
+    draft.follow(&note("T", "mine and theirs", "r4"));
+    assert_eq!(draft.editor.markdown(), "mine and theirs");
+}
+
+#[test]
+fn a_refused_write_is_reported_once_until_one_succeeds() {
+    let mut draft = Draft::new(&note("T", "a", "r1"));
+    type_into(&mut draft, "mine");
+    written(&mut draft);
+    assert!(!draft.write_refused(Vec::new(), HashMap::new()));
+    assert!(draft.unsettled() && draft.dirty());
+    written(&mut draft);
+    assert!(draft.write_refused(Vec::new(), HashMap::new()));
+    written(&mut draft);
+    draft.write_saved();
+    assert!(!draft.unsettled() && !draft.dirty());
 }
 
 #[test]
@@ -394,4 +456,659 @@ fn dragging_the_pointer_across_blocks_selects_them() {
         }
     }
     assert!(found.is_some(), "a drag across blocks should select them");
+}
+
+#[test]
+fn typing_redraws_the_blocks_that_changed_and_no_others() {
+    let (_screen, ui) = crate::app::controller::lock_tests::headless_window();
+    let mut controller = Controller::new(
+        &ui,
+        crate::app::controller::Source::Demo(Box::new(crate::demo::data())),
+        None,
+        None,
+        crate::contacts::model::ViewState::default(),
+        false,
+    );
+    let id = crate::demo::data().notes[0].id.clone();
+    controller.open_note(id.clone());
+    controller.note_state.draft = Some(Draft::new(&CoreNote {
+        id,
+        ..note("T", "1. one\n2. two\n\nlast", "r1")
+    }));
+    controller.show_open_note();
+    let rows = || {
+        use slint::Model;
+        let rows = ui.global::<NotesBridge>().get_note_blocks();
+        rows.iter()
+            .map(|row| (row.marker.to_string(), row.text.clone()))
+            .collect::<Vec<_>>()
+    };
+    let before = rows();
+
+    // A new first item renumbers the ones below it, which did not change.
+    let editor = &mut controller.note_state.draft.as_mut().unwrap().editor;
+    let first = editor.blocks()[0].id;
+    editor.focus_block(first, Some(0));
+    editor.press(
+        Press::Enter {
+            shift: false,
+            command: false,
+        },
+        0,
+        0,
+    );
+    controller.edited();
+
+    let after = rows();
+    let markers: Vec<&str> = after.iter().map(|row| row.0.as_str()).collect();
+    assert_eq!(markers, ["1.", "2.", "3.", ""]);
+    assert!(after[2].1 == before[1].1, "the text moves with its block");
+    assert!(after[3] == before[2]);
+}
+
+/// The window on the notes screen with `body` open for typing, drawn.
+struct Page {
+    screen: std::rc::Rc<slint::platform::software_renderer::MinimalSoftwareWindow>,
+    ui: AppWindow,
+    controller: Shared,
+}
+
+impl Page {
+    fn open(body: &str) -> Self {
+        use crate::{AuthStep, Route, ShellBridge};
+
+        let (screen, ui) = crate::app::controller::lock_tests::headless_window();
+        ui.show().unwrap();
+        screen.set_size(slint::PhysicalSize::new(1200, 800));
+        ui.global::<crate::AuthBridge>().set_step(AuthStep::Main);
+        ui.global::<ShellBridge>().set_route(Route::Notes);
+        let mut data = crate::demo::data();
+        data.notes[0].body = body.into();
+        data.notes[0].attachments = Vec::new();
+        let id = data.notes[0].id.clone();
+        let controller = std::rc::Rc::new(std::cell::RefCell::new(Controller::new(
+            &ui,
+            crate::app::controller::Source::Demo(Box::new(data)),
+            None,
+            None,
+            crate::contacts::model::ViewState::default(),
+            false,
+        )));
+        crate::app::controller::wire(&ui, &controller);
+        {
+            let mut controller = controller.borrow_mut();
+            controller.open_note(id.clone());
+            controller.note_state.draft = Some(Draft::new(&note("T", body, "r1")));
+            controller.note_state.draft.as_mut().unwrap().id = id;
+        }
+        Self {
+            screen,
+            ui,
+            controller,
+        }
+    }
+
+    fn type_in(&self, block: usize) {
+        {
+            let mut controller = self.controller.borrow_mut();
+            let editor = &mut controller.note_state.draft.as_mut().unwrap().editor;
+            let id = editor.blocks()[block].id;
+            editor.focus_block(id, Some(0));
+            controller.show_open_note();
+        }
+        self.draw();
+    }
+
+    fn draw(&self) {
+        let mut pixels = vec![slint::Rgb8Pixel::default(); 1200 * 800];
+        for _ in 0..3 {
+            slint::platform::update_timers_and_animations();
+            self.screen.request_redraw();
+            self.screen.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, 1200);
+            });
+        }
+    }
+
+    fn key(&self, key: slint::platform::Key, command: bool) {
+        use slint::platform::{Key, WindowEvent};
+
+        let send = |text: slint::SharedString, down: bool| {
+            self.ui.window().dispatch_event(if down {
+                WindowEvent::KeyPressed { text }
+            } else {
+                WindowEvent::KeyReleased { text }
+            });
+        };
+        // Slint's name for Command on a Mac.
+        if command {
+            send(Key::Control.into(), true);
+        }
+        send(key.into(), true);
+        send(key.into(), false);
+        if command {
+            send(Key::Control.into(), false);
+        }
+        self.draw();
+    }
+
+    /// The block holding the caret, by its place in the note.
+    fn typing_in(&self) -> Option<usize> {
+        let controller = self.controller.borrow();
+        let editor = &controller.note_state.draft.as_ref()?.editor;
+        let focus = editor.focus()?;
+        editor.blocks().iter().position(|b| b.id == focus.block)
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn command_up_and_down_reach_the_ends_of_the_note() {
+    let page = Page::open("first\n\nmiddle\n\nlast");
+    page.type_in(1);
+    page.key(slint::platform::Key::DownArrow, true);
+    assert_eq!(page.typing_in(), Some(2));
+    page.key(slint::platform::Key::UpArrow, true);
+    assert_eq!(page.typing_in(), Some(0));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn home_and_end_scroll_the_page_and_leave_the_caret() {
+    let page = Page::open(&"line\n\n".repeat(80));
+    page.type_in(1);
+    let jumps = page.ui.global::<NotesBridge>().get_jump_request();
+    page.key(slint::platform::Key::End, false);
+    let bridge = page.ui.global::<NotesBridge>();
+    assert_eq!(bridge.get_jump_request(), jumps + 1);
+    assert!(bridge.get_jump_bottom());
+    page.key(slint::platform::Key::Home, false);
+    assert!(!bridge.get_jump_bottom());
+    assert_eq!(page.typing_in(), Some(1));
+}
+
+/// Presses in the middle of the input, drags to `to` and lets go, reporting the
+/// pointer both to Slint and as the window's hook would.
+fn drag_from_input(page: &Page, from: (f32, f32), to: (f32, f32)) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    use slint::LogicalPosition;
+
+    use crate::app::input_drag;
+
+    let window = page.ui.window();
+    let at = |(x, y): (f32, f32)| LogicalPosition::new(x, y);
+    window.dispatch_event(WindowEvent::PointerMoved { position: at(from) });
+    input_drag::pressed(&page.ui, from.0, from.1);
+    window.dispatch_event(WindowEvent::PointerPressed {
+        position: at(from),
+        button: PointerEventButton::Left,
+    });
+    page.draw();
+    for step in 1..=10 {
+        let part = step as f32 / 10.0;
+        let here = (
+            from.0 + (to.0 - from.0) * part,
+            from.1 + (to.1 - from.1) * part,
+        );
+        input_drag::moved(&page.ui, here.0, here.1);
+        window.dispatch_event(WindowEvent::PointerMoved { position: at(here) });
+        page.draw();
+    }
+    input_drag::released(&page.ui);
+    window.dispatch_event(WindowEvent::PointerReleased {
+        position: at(to),
+        button: PointerEventButton::Left,
+    });
+    page.draw();
+}
+
+/// Where the input on screen is, from what it reports when typed in.
+fn input_middle(page: &Page) -> (f32, f32) {
+    page.key(slint::platform::Key::Space, false);
+    let bridge = page.ui.global::<NotesBridge>();
+    (
+        bridge.get_input_left() + 20.0,
+        (bridge.get_input_top() + bridge.get_input_bottom()) / 2.0,
+    )
+}
+
+#[test]
+fn dragging_out_of_the_block_being_typed_in_selects_blocks() {
+    let page = Page::open("first\n\nsecond\n\nthird\n\nfourth");
+    page.type_in(1);
+    let from = input_middle(&page);
+    drag_from_input(&page, from, (from.0, from.1 + 70.0));
+    let controller = page.controller.borrow();
+    let selected = controller
+        .note_state
+        .draft
+        .as_ref()
+        .unwrap()
+        .editor
+        .selected_markdown()
+        .expect("blocks selected");
+    assert!(
+        selected.contains("second") && selected.contains("third"),
+        "{selected}"
+    );
+    assert!(!selected.contains("first"));
+    assert_eq!(page.ui.global::<NotesBridge>().get_block_drag(), 0);
+}
+
+#[test]
+fn dragging_out_of_the_cell_being_typed_in_selects_cells() {
+    let page = Page::open("| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |");
+    {
+        let mut controller = page.controller.borrow_mut();
+        let editor = &mut controller.note_state.draft.as_mut().unwrap().editor;
+        let id = editor.blocks()[0].id;
+        editor.focus_cell(id, (1, 0), false);
+        controller.show_open_note();
+    }
+    page.draw();
+    let from = input_middle(&page);
+    drag_from_input(&page, from, (from.0, from.1 + 40.0));
+    let controller = page.controller.borrow();
+    let editor = &controller.note_state.draft.as_ref().unwrap().editor;
+    let area = editor.cell_area().expect("a cell");
+    assert_eq!((area.top, area.bottom), (1, 3), "two rows of one column");
+}
+
+impl Page {
+    fn text(&self, text: &str) {
+        use slint::platform::WindowEvent;
+
+        for c in text.chars() {
+            let text: slint::SharedString = c.to_string().into();
+            self.ui
+                .window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            self.ui
+                .window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+            self.settle();
+        }
+    }
+
+    /// Draws, lets the bar's and the reveal's short timers run, and draws again.
+    fn settle(&self) {
+        self.draw();
+        std::thread::sleep(Duration::from_millis(50));
+        self.draw();
+    }
+
+    /// The selected text of the block being typed in.
+    fn selection(&self) -> String {
+        let controller = self.controller.borrow();
+        let editor = &controller.note_state.draft.as_ref().unwrap().editor;
+        let Some(focus) = editor.focus() else {
+            return String::new();
+        };
+        let block = editor
+            .blocks()
+            .iter()
+            .find(|b| b.id == focus.block)
+            .unwrap();
+        block.text[focus.anchor.min(focus.caret)..focus.anchor.max(focus.caret)].to_string()
+    }
+
+    fn markdown(&self) -> String {
+        let controller = self.controller.borrow();
+        controller
+            .note_state
+            .draft
+            .as_ref()
+            .unwrap()
+            .editor
+            .markdown()
+    }
+
+    fn status(&self) -> String {
+        self.ui.global::<NotesBridge>().get_find_status().into()
+    }
+}
+
+#[test]
+fn the_find_bar_keeps_the_keyboard_while_it_shows_matches() {
+    let page = Page::open("apple pie\n\nan Apple\n\nplum");
+    page.type_in(2);
+    page.controller.borrow_mut().open_find();
+    page.settle();
+
+    page.text("appl");
+    assert_eq!(page.status(), "1 of 2");
+    assert_eq!(
+        (page.typing_in(), page.selection()),
+        (Some(0), "appl".into())
+    );
+    page.text("\n");
+    assert_eq!(page.status(), "2 of 2");
+    assert_eq!(
+        (page.typing_in(), page.selection()),
+        (Some(1), "Appl".into())
+    );
+    assert_eq!(page.markdown(), "apple pie\n\nan Apple\n\nplum");
+
+    // Escape hands the keyboard to the note, with the match selected.
+    page.key(slint::platform::Key::Escape, false);
+    page.settle();
+    assert!(!page.ui.global::<NotesBridge>().get_finding());
+    page.text("F");
+    assert_eq!(page.markdown(), "apple pie\n\nan Fe\n\nplum");
+}
+
+#[test]
+fn replacing_from_the_bar_moves_on_to_the_next_match() {
+    let page = Page::open("one one\n\none");
+    page.type_in(0);
+    page.controller.borrow_mut().open_find();
+    page.settle();
+    page.text("one");
+
+    let bridge = page.ui.global::<NotesBridge>();
+    // The replacement holds the query, which must not be matched again at once.
+    bridge.invoke_find_replace("bone".into());
+    assert_eq!(page.markdown(), "bone one\n\none");
+    assert_eq!(page.status(), "2 of 3");
+    bridge.invoke_find_replace_all("two".into());
+    assert_eq!(page.markdown(), "btwo two\n\ntwo");
+    assert_eq!(page.status(), "Replaced 3");
+}
+
+#[test]
+fn the_outline_lists_headings_and_goes_to_them() {
+    let filler = "line\n\n".repeat(60);
+    let body = format!("# Top\n\n{filler}## **Further** down\n\n{filler}tail");
+    let page = Page::open(&body);
+    page.type_in(1);
+    page.controller.borrow_mut().toggle_note_outline();
+    page.settle();
+
+    let bridge = page.ui.global::<NotesBridge>();
+    let outline: Vec<_> = {
+        use slint::Model;
+        bridge.get_outline().iter().collect()
+    };
+    let listed: Vec<_> = outline.iter().map(|h| (h.level, h.text.as_str())).collect();
+    assert_eq!(listed, [(1, "Top"), (2, "Further down")]);
+
+    bridge.invoke_open_heading(outline[1].id);
+    page.settle();
+    assert_eq!(page.typing_in(), Some(61));
+    // Reported by the new input, then brought near the top of the page.
+    assert!(!bridge.get_reveal_wanted());
+    page.key(slint::platform::Key::Space, false);
+    assert!(bridge.get_input_top() < 300.0, "{}", bridge.get_input_top());
+}
+
+#[test]
+fn notes_link_to_each_other_and_list_what_links_back() {
+    use slint::Model;
+
+    let page = Page::open("start");
+    let (here, target) = {
+        let controller = page.controller.borrow();
+        let crate::app::controller::Source::Demo(data) = &controller.source else {
+            panic!("demo data");
+        };
+        (data.notes[0].id.clone(), data.notes[1].id.clone())
+    };
+    {
+        let mut controller = page.controller.borrow_mut();
+        let crate::app::controller::Source::Demo(data) = &mut controller.source else {
+            panic!("demo data");
+        };
+        data.notes[0].body = format!("[There](sealbook:note/{target})");
+        // Spelled in code, which is not a link.
+        data.notes[2].body = format!("`[x](sealbook:note/{target})`");
+    }
+    let bridge = page.ui.global::<NotesBridge>();
+    let backlinks = || {
+        bridge
+            .get_backlinks()
+            .iter()
+            .map(|crumb| crumb.id.to_string())
+            .collect::<Vec<_>>()
+    };
+
+    bridge.invoke_link_clicked(format!("sealbook:note/{target}").into());
+    page.settle();
+    assert_eq!(bridge.get_open_id(), target.as_str());
+    assert_eq!(backlinks(), std::slice::from_ref(&here));
+
+    bridge.invoke_open_backlink(here.as_str().into());
+    page.settle();
+    assert_eq!(bridge.get_open_id(), here.as_str());
+
+    bridge.invoke_link_clicked("sealbook:note/gone".into());
+    assert_eq!(bridge.get_open_id(), here.as_str());
+}
+
+#[test]
+fn the_link_box_offers_other_notes_and_links_the_one_picked() {
+    use slint::Model;
+
+    let page = Page::open("see ");
+    page.type_in(0);
+    {
+        let mut controller = page.controller.borrow_mut();
+        let editor = &mut controller.note_state.draft.as_mut().unwrap().editor;
+        editor.selected(4, 4);
+        controller.open_link_box();
+    }
+    page.settle();
+    let bridge = page.ui.global::<NotesBridge>();
+    let choices: Vec<_> = bridge.get_link_choices().iter().collect();
+    assert!(!choices.is_empty());
+    assert!(choices.iter().all(|c| c.key != bridge.get_open_id()));
+
+    bridge.invoke_link_note(choices[0].key.clone());
+    assert_eq!(
+        page.markdown(),
+        format!(
+            "see [{}](sealbook:note/{})",
+            choices[0].label, choices[0].key
+        )
+    );
+}
+
+impl Page {
+    fn click(&self, x: f32, y: f32) {
+        use slint::platform::{PointerEventButton, WindowEvent};
+
+        let position = slint::LogicalPosition::new(x, y);
+        let window = self.ui.window();
+        let button = PointerEventButton::Left;
+        window.dispatch_event(WindowEvent::PointerMoved { position });
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        self.settle();
+        self.settle();
+    }
+
+    /// Where the text column starts and the middle of the first line, found by
+    /// clicking down the page until a block takes the caret.
+    fn first_line(&self) -> f32 {
+        (100..400)
+            .step_by(4)
+            .map(|y| y as f32)
+            .find(|&y| {
+                self.click(900.0, y);
+                self.typing_in() == Some(0)
+            })
+            .expect("a block under the pointer")
+    }
+
+    fn leave(&self) {
+        self.controller.borrow_mut().leave_body();
+        self.settle();
+    }
+}
+
+#[test]
+fn clicking_a_link_in_the_editor_follows_it_and_other_text_takes_the_caret() {
+    let target = crate::demo::data().notes[1].id.clone();
+    let page = Page::open(&format!(
+        "[A link to follow](sealbook:note/{target}) and plain text after it"
+    ));
+    // The line's height, found by clicking past the end of its text.
+    let y = page.first_line() + 6.0;
+    page.leave();
+    let open = page.ui.global::<NotesBridge>().get_open_id();
+
+    // Plain text, to the right of the link.
+    page.click(600.0, y);
+    assert_eq!(page.ui.global::<NotesBridge>().get_open_id(), open);
+    assert_eq!(page.typing_in(), Some(0));
+    page.leave();
+
+    page.click(410.0, y);
+    assert_eq!(
+        page.ui.global::<NotesBridge>().get_open_id(),
+        target.as_str()
+    );
+}
+
+#[test]
+fn typing_slash_link_opens_the_link_box() {
+    let page = Page::open("see ");
+    page.type_in(0);
+    page.key(slint::platform::Key::End, false);
+    page.text("x /link");
+    page.text("\n");
+    page.settle();
+    let bridge = page.ui.global::<NotesBridge>();
+    assert_eq!(bridge.get_dialog(), crate::NotesDialog::Link);
+    assert!(!page.markdown().contains('/'), "{}", page.markdown());
+}
+
+/// A measurement, not a check. Run with:
+/// `cargo test long_note_timing -- --ignored --nocapture`
+#[test]
+#[ignore = "timing only"]
+fn long_note_timing() {
+    use std::time::Instant;
+
+    use crate::{AuthStep, Route, ShellBridge};
+
+    let (screen, ui) = crate::app::controller::lock_tests::headless_window();
+    ui.show().unwrap();
+    screen.set_size(slint::PhysicalSize::new(1200, 800));
+    ui.global::<crate::AuthBridge>().set_step(AuthStep::Main);
+    ui.global::<ShellBridge>().set_route(Route::Notes);
+
+    let section = "## Heading\n\nA paragraph with **bold**, *italic* and a \
+                   [link](https://example.com).\n\n1. first\n2. second\n\n- loose\n\n";
+    let body = format!(
+        "{}```rust\nfn main() {{}}\n```\n\n| a | b |\n| --- | --- |\n| 1 | 2 |",
+        section.repeat(400)
+    );
+    let mut data = crate::demo::data();
+    let long = CoreNote {
+        body,
+        attachments: Vec::new(),
+        ..data.notes[0].clone()
+    };
+    let id = long.id.clone();
+    data.notes[0] = long.clone();
+    let mut controller = Controller::new(
+        &ui,
+        crate::app::controller::Source::Demo(Box::new(data)),
+        None,
+        None,
+        crate::contacts::model::ViewState::default(),
+        false,
+    );
+    controller.open_note(id);
+    controller.note_state.draft = Some(Draft::new(&long));
+
+    let editor = &mut controller.note_state.draft.as_mut().unwrap().editor;
+    let blocks = editor.blocks().len();
+    let target = editor.blocks()[1].id;
+    editor.focus_block(target, None);
+    controller.show_open_note();
+
+    let mut pixels = vec![slint::Rgb8Pixel::default(); 1200 * 800];
+    let mut draw = || {
+        slint::platform::update_timers_and_animations();
+        screen.request_redraw();
+        screen.draw_if_needed(|renderer| {
+            renderer.render(&mut pixels, 1200);
+        });
+    };
+    draw();
+
+    const ROUNDS: u32 = 20;
+    let mut text = controller
+        .note_state
+        .draft
+        .as_ref()
+        .unwrap()
+        .editor
+        .blocks()[1]
+        .text
+        .clone();
+    let (mut key, mut paint) = (Duration::ZERO, Duration::ZERO);
+    for _ in 0..ROUNDS {
+        text.push('x');
+        let generation = controller
+            .note_state
+            .draft
+            .as_ref()
+            .unwrap()
+            .editor
+            .generation();
+        let start = Instant::now();
+        controller.block_edited(target as i32, generation as i32, &text, text.len());
+        key += start.elapsed();
+        let start = Instant::now();
+        draw();
+        paint += start.elapsed();
+    }
+    let start = Instant::now();
+    for _ in 0..ROUNDS {
+        controller.refresh_notes();
+    }
+    let echo = start.elapsed();
+
+    println!(
+        "{blocks} blocks: keystroke {:?}, redraw {:?}, refresh {:?}",
+        key / ROUNDS,
+        paint / ROUNDS,
+        echo / ROUNDS
+    );
+}
+
+#[test]
+fn shift_command_v_pastes_the_clipboard_as_text() {
+    use slint::platform::{Key, WindowEvent};
+
+    let page = Page::open("start");
+    page.type_in(0);
+    crate::app::controller::lock_tests::CLIPBOARD.set(Some("**x** ".into()));
+    for (modified, key) in [(true, "V"), (false, "!")] {
+        let send = |text: slint::SharedString, down: bool| {
+            let event = if down {
+                WindowEvent::KeyPressed { text }
+            } else {
+                WindowEvent::KeyReleased { text }
+            };
+            page.screen.dispatch_event(event);
+        };
+        if modified {
+            send(Key::Control.into(), true);
+            send(Key::Shift.into(), true);
+        }
+        send(key.into(), true);
+        send(key.into(), false);
+        if modified {
+            send(Key::Shift.into(), false);
+            send(Key::Control.into(), false);
+        }
+        page.draw();
+    }
+    let controller = page.controller.borrow();
+    let draft = controller.note_state.draft.as_ref().unwrap();
+    // The markers are escaped, and what is typed afterwards follows them.
+    assert_eq!(draft.editor.markdown(), "\\*\\*x\\*\\* !start");
 }

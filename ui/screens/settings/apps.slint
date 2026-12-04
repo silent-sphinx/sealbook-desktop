@@ -1,11 +1,12 @@
 import { Theme } from "../../theme.slint";
 import { ShellBridge } from "../../globals/shell.slint";
 import { CalendarBridge } from "../../globals/calendar.slint";
-import { SettingsBridge } from "../../globals/settings.slint";
+import { SettingsBridge, ImportFolderRow } from "../../globals/settings.slint";
 import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, SettingsButton, ButtonKind, Switch, ActionRow, Callout, PasswordField, Prose } from "../../components/settings-kit.slint";
 import { Segmented } from "../../components/segmented.slint";
 import { TextField } from "../../components/text-field.slint";
 import { Picker } from "../../components/picker.slint";
+import { Icon } from "../../components/icon.slint";
 import { Centred } from "../../components/centred.slint";
 
 component FieldLabel inherits Text {
@@ -333,7 +334,67 @@ export component NotesPage inherits VerticalLayout {
 
 }
 
+component ImportFolderLine inherits Rectangle {
+    in property <ImportFolderRow> folder;
+
+    height: 30px;
+    border-radius: Theme.radius-md;
+    background: hover.has-hover ? Theme.hover : transparent;
+
+    hover := TouchArea { }
+
+    HorizontalLayout {
+        padding-left: 10px + root.folder.depth * 20px;
+        padding-right: 10px;
+        spacing: 8px;
+        Centred {
+            Icon {
+                size: 14px;
+                source: @image-url("../../../assets/icons/folder.svg");
+                tint: root.folder.fresh ? Theme.accent : Theme.mute;
+            }
+        }
+        Text {
+            text: root.folder.name;
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            font-weight: root.folder.depth == 0 ? Theme.weight-medium : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.folder.fresh: Centred {
+            Rectangle {
+                height: 18px;
+                border-radius: 9px;
+                background: Theme.accent-soft;
+                HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 7px;
+                    Text {
+                        text: "New";
+                        color: Theme.accent;
+                        font-size: Theme.text-2xs;
+                        font-weight: Theme.weight-medium;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.folder.detail;
+            color: Theme.mute;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+        }
+    }
+}
+
 export component BookmarksPage inherits VerticalLayout {
+    // -1 until a format is picked, then the row of the export dropdown.
+    private property <int> export-format: -1;
     spacing: 28px;
 
     SettingsGroup {
@@ -353,15 +414,6 @@ export component BookmarksPage inherits VerticalLayout {
             spacing: 12px;
             Prose {
                 text: SettingsBridge.bookmark-import-summary;
-            }
-            VerticalLayout {
-                spacing: 4px;
-                for title in SettingsBridge.bookmark-import-preview: Text {
-                    text: title;
-                    color: Theme.mute;
-                    font-size: Theme.text-sm;
-                    overflow: elide;
-                }
             }
             if SettingsBridge.bookmark-import-has-folders: VerticalLayout {
                 spacing: 6px;
@@ -391,6 +443,20 @@ export component BookmarksPage inherits VerticalLayout {
                 height: SettingsBridge.bookmark-import-new ? self.preferred-height : 0px;
                 label: "Name of the new collection";
                 placeholder: "Collection name";
+                edited(name) => {
+                    SettingsBridge.name-bookmark-import(name);
+                }
+            }
+            FieldLabel {
+                text: "Preview";
+            }
+            SettingsList {
+                VerticalLayout {
+                    padding: 6px;
+                    for row in SettingsBridge.bookmark-import-preview: ImportFolderLine {
+                        folder: row;
+                    }
+                }
             }
             ActionRow {
                 SettingsButton {
@@ -417,20 +483,24 @@ export component BookmarksPage inherits VerticalLayout {
         title: "Export bookmarks";
         divided: true;
         description: "JSON keeps collections, tags and notes. HTML is for importing into a browser. Neither file is encrypted.";
-        secret := PasswordField { }
+        FieldLabel {
+            text: "Format";
+        }
+        Picker {
+            text: root.export-format == 0 ? "HTML" : root.export-format == 1 ? "JSON" : "Choose a format...";
+            items: [{ label: "HTML" }, { label: "JSON" }];
+            chosen(index) => {
+                root.export-format = index;
+            }
+        }
         ActionRow {
             SettingsButton {
-                text: "Export HTML...";
-                enabled: !SettingsBridge.busy && secret.text != "";
+                text: "Export";
+                kind: ButtonKind.primary;
+                enabled: !SettingsBridge.busy && root.export-format >= 0;
                 clicked => {
-                    SettingsBridge.export-bookmarks(secret.text, true);
-                }
-            }
-            SettingsButton {
-                text: "Export JSON...";
-                enabled: !SettingsBridge.busy && secret.text != "";
-                clicked => {
-                    SettingsBridge.export-bookmarks(secret.text, false);
+                    SettingsBridge.bookmark-export-html = root.export-format == 0;
+                    SettingsBridge.ask-bookmark-export();
                 }
             }
         }

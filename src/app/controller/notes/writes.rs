@@ -1,0 +1,54 @@
+//! The vault writes behind note actions.
+
+use super::*;
+
+/// A note's write, refused if it would not fit a vault object.
+pub(super) fn note_write(
+    ctx: &EditContext<'_>,
+    id: &str,
+    draft: &CoreNoteDraft,
+) -> Result<PendingWrite, CoreError> {
+    let write = ctx.editor.note(id, draft)?;
+    if !model::payload_fits(&write.payload) {
+        return Err(CoreError::malformed(
+            "This note is too large to store (the limit is 8 MB).",
+        ));
+    }
+    Ok(write)
+}
+
+/// The writes that move `picked`, and everything inside them, to `target`.
+pub(super) fn move_writes(
+    ctx: &EditContext<'_>,
+    picked: &[String],
+    target: &str,
+) -> Result<Vec<PendingWrite>, CoreError> {
+    let hidden = trash::hidden(ctx.model);
+    let notes: Vec<&CoreNote> = ctx
+        .model
+        .notes()
+        .filter(|note| !hidden.contains(&note.id))
+        .collect();
+    let moving: HashSet<String> = model::with_subtrees(&notes, picked).into_iter().collect();
+    notes
+        .iter()
+        // A note from a newer build is left where it is rather than rewritten.
+        .filter(|note| moving.contains(&note.id) && note.readable && note.notebook_id != target)
+        .map(|note| {
+            let mut draft = model::draft_of(note);
+            draft.notebook_id = target.to_string();
+            note_write(ctx, &note.id, &draft)
+        })
+        .collect()
+}
+
+pub(super) fn trash_writes(
+    ctx: &EditContext<'_>,
+    ids: &[String],
+) -> Result<Vec<PendingWrite>, CoreError> {
+    let mut writes = Vec::new();
+    for id in ids {
+        writes.extend(trash::trash(&ctx.editor, ctx.model, id, ctx.now)?);
+    }
+    Ok(writes)
+}

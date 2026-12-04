@@ -4,9 +4,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::editor::doc;
 use crate::app::menu::{Section, Tone};
 use crate::app::trash_list;
-use sealbook_core::markdown;
+use sealbook_core::markdown::{self, NOTE_LINK_PREFIX};
 use sealbook_core::{
     ancestor_ids, default_notebook_id, flagged_with_descendants, may_reparent, name_key,
     notebook_tone, order_by_recency, order_containers, resolved_parents, subtree_ids, CoreNote,
@@ -512,6 +513,42 @@ fn trash_rows(inputs: &Inputs) -> Vec<TrashData> {
                 detail,
                 is_notebook: true,
             })
+        })
+        .collect()
+}
+
+/// The notes that can be linked to, as (id, title) in title order, without
+/// `except` and without what is in the trash.
+pub fn linkable<'a>(
+    notes: &[&'a CoreNote],
+    hidden: &HashSet<String>,
+    except: &str,
+) -> Vec<&'a CoreNote> {
+    let mut out: Vec<&CoreNote> = notes
+        .iter()
+        .copied()
+        .filter(|note| note.id != except && !hidden.contains(&note.id))
+        .collect();
+    out.sort_by_cached_key(|note| note.title.to_lowercase());
+    out
+}
+
+/// The notes that link to `target`.
+pub fn backlinks<'a>(
+    notes: &[&'a CoreNote],
+    hidden: &HashSet<String>,
+    target: &str,
+) -> Vec<&'a CoreNote> {
+    let href = format!("{NOTE_LINK_PREFIX}{target}");
+    linkable(notes, hidden, target)
+        .into_iter()
+        // Only a body that spells it is worth parsing, which rules out one
+        // that merely quotes it as code.
+        .filter(|note| {
+            note.body.contains(&href)
+                && doc::load(&note.body, &mut doc::Ids::default())
+                    .iter()
+                    .any(|block| block.links().contains(&href))
         })
         .collect()
 }

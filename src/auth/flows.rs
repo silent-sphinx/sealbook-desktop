@@ -154,7 +154,7 @@ pub fn check_one_account(
 
 pub struct Registered {
     pub state: LocalState,
-    pub phrase: String,
+    pub phrase: Zeroizing<String>,
 }
 
 pub async fn register(
@@ -166,14 +166,17 @@ pub async fn register(
         .register(&account.server, &account.username, &account.password)
         .await?;
     let state = client.state.clone().ok_or(ClientError::NoState)?;
-    Ok(Registered { state, phrase })
+    Ok(Registered {
+        state,
+        phrase: Zeroizing::new(phrase),
+    })
 }
 
 /// What the recover form asks for, checked before anything is sent.
 pub struct Recovery {
     pub server: String,
     pub username: String,
-    pub phrase: String,
+    pub phrase: Zeroizing<String>,
     pub password: Zeroizing<String>,
 }
 
@@ -185,7 +188,7 @@ pub fn validate_recovery(
     confirm: &str,
 ) -> Result<Recovery, String> {
     let new_password = validate_new_account(server, username, password, confirm)?;
-    let phrase = phrase.split_whitespace().collect::<Vec<_>>().join(" ");
+    let phrase = Zeroizing::new(phrase.split_whitespace().collect::<Vec<_>>().join(" "));
     if phrase.is_empty() {
         return Err("Enter your recovery phrase.".into());
     }
@@ -212,7 +215,10 @@ pub async fn recover(
         )
         .await?;
     let state = client.state.clone().ok_or(ClientError::NoState)?;
-    Ok(Registered { state, phrase })
+    Ok(Registered {
+        state,
+        phrase: Zeroizing::new(phrase),
+    })
 }
 
 /// What an approving device is shown, as words and as a QR code's text.
@@ -411,7 +417,7 @@ mod tests {
         let strong = "correct horse battery staple 7Gz";
         let ok =
             validate_recovery("example.com", "ada", "  one two\n three ", strong, strong).unwrap();
-        assert_eq!(ok.phrase, "one two three");
+        assert_eq!(ok.phrase.as_str(), "one two three");
         assert!(validate_recovery("example.com", "ada", "  ", strong, strong).is_err());
         assert!(validate_recovery("example.com", "ada", "one", "weak", "weak").is_err());
     }

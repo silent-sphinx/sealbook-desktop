@@ -3,19 +3,27 @@
 
 use sealbook_vault::VaultHandle;
 
-use super::controller::Shared;
+use super::controller::{phrase_print, Shared};
 
-/// Saves what is still in the editor and stops the vault. Safe to call twice.
+/// Saves what is still in the editor, takes the recovery phrase off the
+/// clipboard and the disk, and stops the vault. Safe to call twice.
 pub fn finish(controller: &Shared, vault: Option<&VaultHandle>) {
-    let Some(vault) = vault else { return };
+    phrase_print::remove_written();
     match controller.try_borrow_mut() {
         Ok(mut controller) => {
-            controller.save_open_note();
-            controller.keep_drafts();
+            controller.forget_copied_phrase();
+            if vault.is_some() {
+                controller.save_open_note();
+                controller.keep_drafts();
+            }
         }
-        Err(_) => eprintln!("could not save the open note: the app was busy"),
+        Err(_) => {
+            eprintln!("could not save the open note or clear the clipboard: the app was busy")
+        }
     }
-    vault.shutdown();
+    if let Some(vault) = vault {
+        vault.shutdown();
+    }
 }
 
 #[cfg(target_os = "macos")]

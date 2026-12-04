@@ -31,7 +31,7 @@ use crate::{AppWindow, AuthBridge, AuthStep};
 struct Pending {
     state: LocalState,
     password: Zeroizing<String>,
-    phrase: String,
+    phrase: Zeroizing<String>,
     positions: Vec<usize>,
     wrong: u32,
 }
@@ -377,6 +377,9 @@ fn sign_in(
     let Some(account) = account else {
         return auth.borrow().fail("That account is not on this device.");
     };
+    if auth.borrow_mut().asks_about_cleartext(&account.server) {
+        return;
+    }
     auth.borrow().start();
     auth.borrow().use_server(&account.server);
     let reply = auth
@@ -406,6 +409,10 @@ fn unlock_with_touch_id(auth: &Shared, server: &str, username: &str) {
     let Some(account) = saved_account(&root, server, username) else {
         return auth.borrow().fail("That account is not on this device.");
     };
+    // Asked first, so the finger is not wanted twice.
+    if auth.borrow_mut().asks_about_cleartext(&account.server) {
+        return;
+    }
     auth.borrow().start();
     // The prompt blocks its thread until it is answered.
     let reply = flows::run({
@@ -958,5 +965,56 @@ mod tests {
         remove_saved_account(&root, &keep).unwrap();
         assert!(store::read_accounts(&root).is_empty());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn unlocking_over_plain_http_asks_before_sending_anything() {
+        let (_screen, ui) = crate::app::controller::lock_tests::headless_window();
+        let root = std::env::temp_dir().join(format!("sealbook-cleartext-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut account = entry("6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b", "ada");
+        account.server = "http://nas.local".into();
+        store::remember_account(&root, account.clone()).unwrap();
+        let trust = ServerTrust::new(None);
+        let vault = VaultHandle::spawn(
+            sealbook_vault::VaultConfig {
+                data_root: root.clone(),
+                pinned_certificate: trust.clone(),
+                device_kind: sealbook_core::CoreDeviceKind::Unknown,
+                device_platform: "test".into(),
+                timing: Default::default(),
+            },
+            std::sync::Arc::new(|_| {}),
+        );
+        let auth = Rc::new(RefCell::new(Auth::new(
+            &ui,
+            vault.clone(),
+            root.clone(),
+            trust,
+        )));
+        let bridge = ui.global::<AuthBridge>();
+
+        sign_in(
+            &auth,
+            &account.server,
+            &account.username,
+            secret("a password"),
+            PasswordSource::Typed,
+        );
+        assert_eq!(bridge.get_step(), AuthStep::Cleartext);
+        assert!(!bridge.get_busy(), "nothing has started");
+
+        auth.borrow_mut().answer_cleartext(false);
+        assert_eq!(bridge.get_step(), AuthStep::Unlock);
+
+        unlock_with_touch_id(&auth, &account.server, &account.username);
+        assert_eq!(
+            bridge.get_step(),
+            AuthStep::Cleartext,
+            "asked before the finger is"
+        );
+
+        vault.shutdown();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

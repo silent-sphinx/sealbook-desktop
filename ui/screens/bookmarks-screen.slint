@@ -19,6 +19,11 @@ import { SectionLabel } from "../components/section-label.slint";
 import { HDivider } from "../components/divider.slint";
 import { Centred } from "../components/centred.slint";
 
+// Rows stop growing here, so a row's buttons stay near its title in a wide window.
+global ListMetrics {
+    out property <length> max-width: 880px;
+}
+
 component Strip inherits Rectangle {
     in property <string> text;
     in property <string> action;
@@ -80,6 +85,8 @@ component ListPane inherits Rectangle {
             mouse-drag-pan-enabled: false;
 
             VerticalLayout {
+                x: 0px;
+                width: min(list.visible-width, ListMetrics.max-width);
                 alignment: start;
 
                 if BookmarksBridge.cards.length > 0: VerticalLayout {
@@ -88,7 +95,7 @@ component ListPane inherits Rectangle {
                     padding-bottom: 4px;
                     spacing: 8px;
                     SectionLabel {
-                        text: "COLLECTIONS";
+                        text: BookmarksBridge.view-key == "all" ? "COLLECTIONS" : "SUBCOLLECTIONS";
                     }
                     CardGrid { }
                     Rectangle {
@@ -99,8 +106,13 @@ component ListPane inherits Rectangle {
                     }
                 }
 
-                for bookmark in BookmarksBridge.rows: BookmarkListRow {
+                for bookmark[index] in BookmarksBridge.rows: BookmarkListRow {
                     bookmark: bookmark;
+                    reveal(top, tall) => {
+                        // The first row goes right to the top, so what is above the list shows.
+                        list.content-y = index == 0 ? 0px
+                            : clamp(list.content-y, -top, list.visible-height - top - tall);
+                    }
                     pressed => {
                         root.pressed();
                     }
@@ -136,8 +148,10 @@ component TrashPane inherits Rectangle {
         icon: @image-url("../../assets/icons/trash.svg");
         title: BookmarksBridge.empty-text;
     }
-    if BookmarksBridge.trash.length > 0: ScrollView {
+    if BookmarksBridge.trash.length > 0: trashed := ScrollView {
         VerticalLayout {
+            x: 0px;
+            width: min(trashed.visible-width, ListMetrics.max-width);
             alignment: start;
             for item in BookmarksBridge.trash: Rectangle {
                 height: 56px;
@@ -203,9 +217,44 @@ export component BookmarksScreen inherits Rectangle {
     // The detail pane leaves the header too little room for button labels.
     property <bool> crowded: BookmarksBridge.pane-open && self.width < 1100px;
 
-    // Holds the keyboard once a row is pressed, so Escape and select-all act on the list.
+    // Slint's own copy puts the text on the system clipboard. Sized to nothing,
+    // as a long address would otherwise give it a long width.
+    copier := TextInput {
+        x: 0px;
+        y: 0px;
+        width: 0px;
+        height: 0px;
+        visible: false;
+        read-only: true;
+    }
+    property <int> copy-request: BookmarksBridge.copy-request;
+    changed copy-request => {
+        copier.text = BookmarksBridge.copy-text;
+        copier.select-all();
+        copier.copy();
+        copier.clear-selection();
+    }
+
+    // Holds the keyboard on arrival and once a row is pressed, so keys act on the list.
     keys := FocusScope {
+        init => {
+            self.focus();
+        }
         key-pressed(event) => {
+            if !root.in-trash && !event.modifiers.control && !event.modifiers.meta && !event.modifiers.alt {
+                if event.text == Key.UpArrow || event.text == Key.DownArrow {
+                    BookmarksBridge.move-cursor(event.text == Key.UpArrow ? -1 : 1);
+                    return accept;
+                }
+                if event.text == Key.Return {
+                    BookmarksBridge.open-cursor();
+                    return accept;
+                }
+                if event.text == " " {
+                    BookmarksBridge.press-cursor();
+                    return accept;
+                }
+            }
             if event.text == Key.Escape && BookmarksBridge.selected-count > 0 {
                 BookmarksBridge.clear-selection();
                 return accept;
@@ -260,6 +309,11 @@ export component BookmarksScreen inherits Rectangle {
                             scope: BookmarksBridge.search-everywhere ? 1 : 0;
                             scope-picked(index) => {
                                 BookmarksBridge.set-search-scope(index == 1);
+                            }
+                            leads-down: true;
+                            leave-down => {
+                                keys.focus();
+                                BookmarksBridge.enter-list();
                             }
                         }
                     }

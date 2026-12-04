@@ -93,6 +93,8 @@ pub struct RowData {
     pub collection_id: String,
     pub tone: String,
     pub openable: bool,
+    /// Where a search found the bookmark when the title, tags and host do not show it.
+    pub snippet: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -106,6 +108,10 @@ pub struct CollectionData {
     pub hidden: bool,
     /// Hidden itself, or under a collection that is.
     pub dimmed: bool,
+    /// Has subcollections that are not archived.
+    pub has_children: bool,
+    /// Shows its subcollections in the sidebar.
+    pub expanded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -149,6 +155,8 @@ pub struct Inputs<'a> {
     pub hidden: &'a HashSet<String>,
     pub trash: &'a [TrashItem],
     pub view: &'a BookmarkView,
+    /// Collections whose subcollections the sidebar shows.
+    pub expanded: &'a HashSet<String>,
     pub query: &'a str,
     pub scope: SearchScope,
     pub tag: Option<&'a str>,
@@ -312,6 +320,13 @@ pub fn tree_order(collections: &[&CoreBookmarkCollection]) -> Vec<(String, i32)>
     out
 }
 
+/// `id` and every collection above it, for the sidebar to open the way to it.
+pub fn path_to(collections: &[&CoreBookmarkCollection], id: &str) -> Vec<String> {
+    let mut path = ancestor_ids(&pairs(collections), id);
+    path.push(id.to_string());
+    path
+}
+
 fn name_in(collections: &[&CoreBookmarkCollection], id: &str) -> String {
     collections.iter().find(|entry| entry.id == id).map_or_else(
         || DEFAULT_BOOKMARK_COLLECTION_NAME.to_string(),
@@ -468,6 +483,13 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         |bookmark: &CoreBookmark| resolve_collection_id(Some(bookmark.collection_id.clone()));
     let in_all = |id: &str| !away.contains(id) && !left_out.contains(id);
 
+    let parents = resolved_parents(&pairs(&collections));
+    let with_children: HashSet<&str> = parents
+        .iter()
+        .filter(|(child, _)| !away.contains(*child))
+        .filter_map(|(_, parent)| parent.as_deref())
+        .collect();
+
     let mut counts: HashMap<String, i32> = HashMap::new();
     for bookmark in &live {
         *counts.entry(home(bookmark)).or_default() += 1;
@@ -484,28 +506,24 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             tone: bookmark_collection_tone(&owned, id),
             hidden,
             dimmed: left_out.contains(id),
+            has_children: with_children.contains(id),
+            expanded: with_children.contains(id) && inputs.expanded.contains(id),
         }
     };
 
     let ordered = tree_order(&collections);
-    let parents = resolved_parents(&pairs(&collections));
-    // The viewed collection and its ancestors, whose children the sidebar lists.
-    let open: HashSet<String> = match inputs.view {
-        BookmarkView::Collection(id) => ancestor_ids(&pairs(&collections), id)
-            .into_iter()
-            .chain([id.clone()])
-            .collect(),
-        BookmarkView::All | BookmarkView::Trash => HashSet::new(),
-    };
-    let mut sidebar: Vec<CollectionData> = ordered
-        .iter()
-        .filter(|(id, depth)| {
-            let revealed = *depth == 0
-                || matches!(parents.get(id), Some(Some(parent)) if open.contains(parent));
-            revealed && !away.contains(id)
-        })
-        .map(|(id, depth)| data(id, *depth))
-        .collect();
+    // Tree order puts every parent before its children, so one pass knows whether a parent is listed.
+    let mut listed: HashSet<&str> = HashSet::new();
+    let mut sidebar: Vec<CollectionData> = Vec::new();
+    for (id, depth) in &ordered {
+        let revealed = *depth == 0
+            || matches!(parents.get(id), Some(Some(parent))
+                if listed.contains(parent.as_str()) && inputs.expanded.contains(parent));
+        if revealed && !away.contains(id) {
+            listed.insert(id.as_str());
+            sidebar.push(data(id, *depth));
+        }
+    }
     // The default collection exists for every account, written or not.
     if !collections.iter().any(|entry| entry.id == default) {
         sidebar.insert(0, data(&default, 0));
@@ -549,6 +567,9 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             })
         })
         .collect();
+    // "All" and a search everywhere mix collections, so each row names its own.
+    let mixed = everywhere || *inputs.view == BookmarkView::All;
+    let needle = inputs.query.trim().to_lowercase();
     let order = order_bookmarks(
         &shown
             .iter()
@@ -575,10 +596,16 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             } else {
                 default.clone()
             };
-            let mut detail = host(&bookmark.url);
-            if !bookmark.tags.is_empty() {
-                detail.push_str(&format!("  \u{b7}  {}", bookmark.tags.join(", ")));
+            let site = host(&bookmark.url);
+            let mut parts = Vec::new();
+            if mixed {
+                parts.push(name_in(&collections, &filed));
             }
+            parts.push(site.clone());
+            if !bookmark.tags.is_empty() {
+                parts.push(bookmark.tags.join(", "));
+            }
+            let detail = parts.join("  \u{b7}  ");
             RowData {
                 id: bookmark.id.clone(),
                 title: bookmark.title.clone(),
@@ -586,24 +613,46 @@ pub fn build(inputs: &Inputs) -> Snapshot {
                 tone: bookmark_collection_tone(&owned, &filed),
                 collection_id: filed,
                 openable: is_web_url(&bookmark.url),
+                snippet: if searching {
+                    search_snippet(bookmark, &site, &needle)
+                } else {
+                    String::new()
+                },
             }
         })
         .collect();
 
-    let cards = if *inputs.view == BookmarkView::All && !searching && inputs.tag.is_none() {
-        sidebar
+    let cards = match inputs.view {
+        _ if searching || inputs.tag.is_some() => Vec::new(),
+        BookmarkView::All => sidebar
             .iter()
-            .filter(|entry| entry.depth == 0)
+            .filter(|entry| entry.depth == 0 && in_all(&entry.id))
             .cloned()
-            .collect()
-    } else {
-        Vec::new()
+            .collect(),
+        // An archived collection's subcollections are archived with it, and still shown inside it.
+        BookmarkView::Collection(viewed) => ordered
+            .iter()
+            .filter(|(id, _)| {
+                matches!(parents.get(id), Some(Some(parent)) if parent == viewed)
+                    && (!away.contains(id) || away.contains(viewed))
+            })
+            .map(|(id, _)| data(id, 0))
+            .collect(),
+        BookmarkView::Trash => Vec::new(),
     };
-    let (title, collection_archived) = match inputs.view {
+    let (mut title, collection_archived) = match inputs.view {
         BookmarkView::All => ("All bookmarks".to_string(), false),
         BookmarkView::Trash => ("Trash".to_string(), false),
         BookmarkView::Collection(id) => (name_in(&collections, id), away.contains(id)),
     };
+    if searching && *inputs.view != BookmarkView::Trash {
+        let quoted = format!("\u{201c}{}\u{201d}", inputs.query.trim());
+        title = if mixed {
+            format!("Results for {quoted}")
+        } else {
+            format!("Results for {quoted} in {title}")
+        };
+    }
     let empty_text = match inputs.view {
         BookmarkView::Trash => "The trash is empty",
         _ if searching || inputs.tag.is_some() => "No bookmarks match that search.",
@@ -634,6 +683,58 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         empty_text,
         collection_archived,
     }
+}
+
+/// Characters of context a snippet keeps before the match; the row elides what runs past its end.
+const SNIPPET_LEAD: usize = 30;
+const SNIPPET_TAIL: usize = 120;
+
+/// Why a search found `bookmark`, when the row's title, host and tags do not
+/// show it: the full address, or the notes around the match.
+fn search_snippet(bookmark: &CoreBookmark, site: &str, needle: &str) -> String {
+    let shown = |text: &str| text.to_lowercase().contains(needle);
+    if needle.is_empty() || shown(&bookmark.title) || bookmark.tags.iter().any(|tag| shown(tag)) {
+        return String::new();
+    }
+    if shown(&bookmark.url) && !shown(site) {
+        return bookmark.url.clone();
+    }
+    excerpt(&bookmark.notes, needle).unwrap_or_default()
+}
+
+/// `text` on one line around the first match of `needle` (already lower case),
+/// with ellipses where it was cut.
+fn excerpt(text: &str, needle: &str) -> Option<String> {
+    let flat: Vec<char> = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .collect();
+    // Lowering can change a character's length, so map each lowered byte back to its character.
+    let mut lowered = String::new();
+    let mut owner: Vec<usize> = Vec::new();
+    for (index, character) in flat.iter().enumerate() {
+        for low in character.to_lowercase() {
+            let before = lowered.len();
+            lowered.push(low);
+            owner.resize(owner.len() + lowered.len() - before, index);
+        }
+    }
+    let at = lowered.find(needle)?;
+    let first = owner[at];
+    let last = owner[at + needle.len() - 1];
+    let start = first.saturating_sub(SNIPPET_LEAD);
+    let end = (last + 1 + SNIPPET_TAIL).min(flat.len());
+    let mut out = String::new();
+    if start > 0 {
+        out.push('\u{2026}');
+    }
+    out.extend(&flat[start..end]);
+    if end < flat.len() {
+        out.push('\u{2026}');
+    }
+    Some(out)
 }
 
 /// `tags` with what was typed added, commas separating several. A tag already
@@ -779,6 +880,39 @@ pub fn detail(bookmark: &CoreBookmark) -> DetailData {
         collection_id: resolve_collection_id(Some(bookmark.collection_id.clone())),
         openable: is_web_url(&bookmark.url),
     }
+}
+
+/// What two addresses are compared by: the scheme and host in lower case and a
+/// trailing slash dropped, as neither changes the page. The path keeps its case.
+fn address_key(url: &str) -> String {
+    let normalized = normalize_url(url);
+    let (scheme, rest) = normalized
+        .split_once("://")
+        .unwrap_or(("", normalized.as_str()));
+    let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let tail = if tail.contains(['?', '#']) {
+        tail
+    } else {
+        tail.strip_suffix('/').unwrap_or(tail)
+    };
+    format!(
+        "{}://{}{tail}",
+        scheme.to_ascii_lowercase(),
+        authority.to_lowercase()
+    )
+}
+
+/// Another bookmark already holding `url`, `own` being the one being edited.
+pub fn same_address<'a>(
+    mut bookmarks: impl Iterator<Item = &'a CoreBookmark>,
+    url: &str,
+    own: &str,
+) -> Option<&'a CoreBookmark> {
+    if !is_web_url(url) {
+        return None;
+    }
+    let wanted = address_key(url);
+    bookmarks.find(|entry| entry.id != own && address_key(&entry.url) == wanted)
 }
 
 /// The address as it is stored, or the sentence to show when it is not a web page.

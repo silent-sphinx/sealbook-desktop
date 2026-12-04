@@ -301,7 +301,11 @@ export struct BookmarkRow {
     collection-id: string,
     tone: color,
     openable: bool,
+    // Where a search found it, when the title, host and tags do not show that.
+    snippet: string,
     picked: bool,
+    // The row the keyboard is on.
+    current: bool,
 }
 
 export struct BookmarkCollectionItem {
@@ -312,6 +316,8 @@ export struct BookmarkCollectionItem {
     tone: color,
     hidden: bool,
     dimmed: bool,
+    has-children: bool,
+    expanded: bool,
 }
 
 export struct BookmarkTrashRow {
@@ -578,13 +584,22 @@ export struct NoteBlock {
     placeholder: string,
     // Part of a selection of whole blocks.
     selected: bool,
+    // Holds a match of the text being searched for.
+    found: bool,
 }
 
 export enum NoteKey {
     enter, backspace, delete, up, down, tab, move-up, move-down,
-    bold, italic, strike, code, link, undo, redo, escape,
+    bold, italic, strike, code, undo, redo, escape,
     select-up, select-down, select-left, select-right,
     select-all, copy, cut,
+    doc-start, doc-end,
+}
+
+export struct NoteHeading {
+    id: int,
+    level: int,
+    text: string,
 }
 
 export struct NoteCommand {

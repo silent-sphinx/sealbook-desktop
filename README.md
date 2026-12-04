@@ -1,17 +1,27 @@
 # Sealbook Desktop
 
-A native macOS prototype of the Sealbook, written in Rust with [Slint](https://slint.dev) 1.19.
+A quantum-ready native desktop client for Sealbook, written in Rust. Save, edit, and work offline on your Contacts, Calendar, Notes, Bookmarks and More.
 
-## Requirements
+> [!IMPORTANT]
+> Sealbook Desktop is currently in beta.
+> 
+> This beta build is designed for macOS, it is also compatible with Windows and Linux but these operating systems are currently untested and will lack some features.
 
-- macOS on Apple Silicon. Intel works too; see below.
+![A screenshot of the Sealbook Desktop contacts page.](Overview.png)
+
+> [!IMPORTANT]
+> This is a client only. A working [sealbook](https://github.com/silent-sphinx/sealbook) server is required for operation. Host your own today!
+
+## Development
+
+- macOS on Apple Silicon. Intel works too.
 - Xcode Command Line Tools: `xcode-select --install`
 - A current stable Rust toolchain: `rustup update stable`. It was built with rustc 1.100.
 
 No other setup is needed. The Inter font, the icons and the placeholder photos are all in `assets/`,
 so the app doesn't depend on fonts installed on the machine.
 
-## Build and run
+### Build and run
 
 ```sh
 cargo run            # debug build
@@ -19,13 +29,7 @@ cargo run --release  # smoother resizing
 cargo test           # display rules, mock data and state changes
 ```
 
-### Intel Macs
-
-For a universal binary, build both targets and join them with
-`lipo -create -output sealbook-desktop target/{aarch64,x86_64}-apple-darwin/release/sealbook-desktop`.
-The Intel build has not been tried here, because the target isn't installed on this machine.
-
-## Package a DMG
+### Package a DMG (for macOS)
 
 ```sh
 ./scripts/package-macos.sh
