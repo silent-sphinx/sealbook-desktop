@@ -403,6 +403,67 @@ fn dragging_near_the_bottom_edge_scrolls_the_bookmark_list() {
 }
 
 #[test]
+fn the_bookmark_list_has_the_keyboard_on_arrival_and_scrolls_to_its_row() {
+    use crate::BookmarkRow;
+    use slint::platform::{Key, WindowEvent};
+    use slint::Model;
+
+    const WIDTH: usize = 1200;
+    const HEIGHT: usize = 800;
+    let (screen, ui) = headless_window();
+    ui.show().unwrap();
+    screen.set_size(slint::PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
+    ui.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    ui.global::<AuthBridge>().set_step(AuthStep::Main);
+    ui.global::<ShellBridge>().set_route(Route::Bookmarks);
+    let bridge = ui.global::<BookmarksBridge>();
+    let rows = Rc::new(VecModel::from(
+        (0..60)
+            .map(|n| BookmarkRow {
+                title: format!("Bookmark {n}").into(),
+                ..Default::default()
+            })
+            .collect::<Vec<_>>(),
+    ));
+    bridge.set_rows(ModelRc::from(rows.clone()));
+    let heard: Rc<RefCell<Vec<String>>> = Rc::default();
+    let log = heard.clone();
+    bridge.on_move_cursor(move |delta| log.borrow_mut().push(format!("move {delta}")));
+    let log = heard.clone();
+    bridge.on_open_cursor(move || log.borrow_mut().push("open".into()));
+    let log = heard.clone();
+    bridge.on_press_cursor(move || log.borrow_mut().push("press".into()));
+
+    let mut pixels = vec![Rgb8Pixel::default(); WIDTH * HEIGHT];
+    let mut picture = || {
+        for _ in 0..3 {
+            slint::platform::update_timers_and_animations();
+            screen.request_redraw();
+            screen.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, WIDTH);
+            });
+        }
+        pixels.clone()
+    };
+    let top = picture();
+
+    for key in [Key::DownArrow, Key::UpArrow, Key::Return, Key::Space] {
+        let text: slint::SharedString = key.into();
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    }
+    assert_eq!(*heard.borrow(), ["move 1", "move -1", "open", "press"]);
+
+    let mut far = rows.row_data(50).unwrap();
+    far.current = true;
+    rows.set_row_data(50, far);
+    assert!(picture() != top, "the list should have scrolled to the row");
+}
+
+#[test]
 fn dragging_near_the_bottom_edge_scrolls_the_task_list() {
     use crate::{TaskRow, TasksBridge};
 

@@ -58,6 +58,8 @@ pub struct BookmarkState {
     scope: SearchScope,
     tag: Option<String>,
     picked: HashSet<String>,
+    /// The row the keyboard is on.
+    cursor: Option<String>,
     /// Where a Shift-click selects from.
     anchor: Option<String>,
     /// The ids listed, in order.
@@ -303,6 +305,7 @@ impl Controller {
         state.listed = snapshot.rows.iter().map(|row| row.id.clone()).collect();
         let listed: HashSet<&String> = state.listed.iter().collect();
         state.picked.retain(|id| listed.contains(id));
+        state.cursor = state.cursor.take().filter(|id| listed.contains(id));
         *state.history.borrow_mut() = snapshot.tags.iter().map(|(name, _)| name.clone()).collect();
 
         let mut detail = match &state.pane {
@@ -346,8 +349,14 @@ impl Controller {
                 .filter(|entry| state.picked.contains(&entry.id)),
         );
 
-        self.bookmarks
-            .show(&ui, &state.view.key(), &snapshot, &state.picked, dark);
+        self.bookmarks.show(
+            &ui,
+            &state.view.key(),
+            &snapshot,
+            &state.picked,
+            state.cursor.as_deref(),
+            dark,
+        );
         self.bookmarks.show_sorts(&ui, sort);
         let bridge = ui.global::<BookmarksBridge>();
         bridge.set_targets(list(targets));
@@ -501,6 +510,7 @@ impl Controller {
     }
 
     pub(super) fn select_bookmark(&mut self, id: String) {
+        self.bookmark_state.cursor = Some(id.clone());
         self.bookmark_state.pane = Pane::Open(id);
         self.bookmark_state.reload_detail = true;
         self.refresh_bookmarks();
@@ -543,8 +553,38 @@ impl Controller {
         }
     }
 
+    /// Moves the keyboard's row up or down, stopping at either end. With no row
+    /// yet, either key starts at the top.
+    fn move_bookmark_cursor(&mut self, delta: i32) {
+        let state = &mut self.bookmark_state;
+        let Some(last) = state.listed.len().checked_sub(1) else {
+            return;
+        };
+        let next = state
+            .cursor
+            .as_ref()
+            .and_then(|id| state.listed.iter().position(|each| each == id))
+            .map_or(0, |at| at.saturating_add_signed(delta as isize).min(last));
+        state.cursor = Some(state.listed[next].clone());
+        self.refresh_bookmarks();
+    }
+
+    fn open_cursor_bookmark(&self) {
+        if let Some(id) = &self.bookmark_state.cursor {
+            self.open_bookmark_link(id);
+        }
+    }
+
+    /// Does what clicking the keyboard's row would.
+    fn press_cursor_bookmark(&mut self) {
+        if let Some(id) = self.bookmark_state.cursor.clone() {
+            self.press_bookmark(id, false, false);
+        }
+    }
+
     fn pick_bookmark(&mut self, id: String, shift: bool) {
         let state = &mut self.bookmark_state;
+        state.cursor = Some(id.clone());
         let at = |wanted: &str| state.listed.iter().position(|each| each == wanted);
         let range = state
             .anchor
@@ -1234,6 +1274,9 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_toggle_expanded, |c, id| c
         .toggle_collection_expanded(&id));
     on!(on_go_home, |c| c.bookmarks_home());
+    on!(on_move_cursor, |c, delta| c.move_bookmark_cursor(delta));
+    on!(on_open_cursor, |c| c.open_cursor_bookmark());
+    on!(on_press_cursor, |c| c.press_cursor_bookmark());
     on!(on_set_search, |c, query| c
         .set_bookmark_search(query.into()));
     on!(on_set_search_scope, |c, everywhere| c
@@ -1384,6 +1427,54 @@ mod tests {
         controller.select_bookmark_view("all");
         controller.select_bookmark_view("assessment");
         assert!(listed().contains(&"assessment".to_string()));
+    }
+
+    #[test]
+    fn the_keyboard_walks_the_list_and_opens_the_row_it_is_on() {
+        let (_screen, ui) = headless_window();
+        let mut controller = Controller::new(
+            &ui,
+            Source::Demo(Box::new(crate::demo::data())),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        controller.refresh_bookmarks();
+        let bridge = ui.global::<BookmarksBridge>();
+        let current = || -> Vec<String> {
+            bridge
+                .get_rows()
+                .iter()
+                .filter(|row| row.current)
+                .map(|row| row.id.to_string())
+                .collect()
+        };
+        let listed: Vec<String> = bridge
+            .get_rows()
+            .iter()
+            .map(|row| row.id.to_string())
+            .collect();
+        assert!(current().is_empty());
+
+        controller.move_bookmark_cursor(-1);
+        assert_eq!(current(), [listed[0].clone()]);
+        controller.move_bookmark_cursor(-1);
+        assert_eq!(current(), [listed[0].clone()], "stops at the top");
+        controller.move_bookmark_cursor(1);
+        assert_eq!(current(), [listed[1].clone()]);
+        for _ in &listed {
+            controller.move_bookmark_cursor(1);
+        }
+        assert_eq!(current(), [listed.last().unwrap().clone()]);
+
+        controller.press_cursor_bookmark();
+        assert!(bridge.get_pane_open());
+        assert_eq!(bridge.get_open_id(), listed.last().unwrap().as_str());
+
+        controller.select_bookmark_view("trash");
+        controller.select_bookmark_view("teaching");
+        assert!(current().is_empty(), "a row no longer listed is let go");
     }
 
     #[test]

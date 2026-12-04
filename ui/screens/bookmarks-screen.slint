@@ -99,8 +99,13 @@ component ListPane inherits Rectangle {
                     }
                 }
 
-                for bookmark in BookmarksBridge.rows: BookmarkListRow {
+                for bookmark[index] in BookmarksBridge.rows: BookmarkListRow {
                     bookmark: bookmark;
+                    reveal(top, tall) => {
+                        // The first row goes right to the top, so what is above the list shows.
+                        list.content-y = index == 0 ? 0px
+                            : clamp(list.content-y, -top, list.visible-height - top - tall);
+                    }
                     pressed => {
                         root.pressed();
                     }
@@ -221,9 +226,26 @@ export component BookmarksScreen inherits Rectangle {
         copier.clear-selection();
     }
 
-    // Holds the keyboard once a row is pressed, so Escape and select-all act on the list.
+    // Holds the keyboard on arrival and once a row is pressed, so keys act on the list.
     keys := FocusScope {
+        init => {
+            self.focus();
+        }
         key-pressed(event) => {
+            if !root.in-trash && !event.modifiers.control && !event.modifiers.meta && !event.modifiers.alt {
+                if event.text == Key.UpArrow || event.text == Key.DownArrow {
+                    BookmarksBridge.move-cursor(event.text == Key.UpArrow ? -1 : 1);
+                    return accept;
+                }
+                if event.text == Key.Return {
+                    BookmarksBridge.open-cursor();
+                    return accept;
+                }
+                if event.text == " " {
+                    BookmarksBridge.press-cursor();
+                    return accept;
+                }
+            }
             if event.text == Key.Escape && BookmarksBridge.selected-count > 0 {
                 BookmarksBridge.clear-selection();
                 return accept;

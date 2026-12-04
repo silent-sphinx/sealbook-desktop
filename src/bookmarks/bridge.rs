@@ -109,6 +109,7 @@ impl BookmarksView {
         view_key: &str,
         snapshot: &Snapshot,
         picked: &HashSet<String>,
+        cursor: Option<&str>,
         dark: bool,
     ) {
         self.rows.apply(
@@ -124,6 +125,7 @@ impl BookmarksView {
                     openable: row.openable,
                     snippet: row.snippet.as_str().into(),
                     picked: picked.contains(&row.id),
+                    current: cursor == Some(row.id.as_str()),
                 })
                 .collect(),
         );

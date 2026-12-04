@@ -75,6 +75,9 @@ export global BookmarksBridge {
     callback pick-tag(string);
 
     callback new-bookmark();
+    callback move-cursor(int);
+    callback open-cursor();
+    callback press-cursor();
     callback press-row(string, bool, bool);
     callback pick-row(string, bool);
     callback select-all();

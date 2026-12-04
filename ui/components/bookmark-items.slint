@@ -58,6 +58,15 @@ export component BookmarkListRow inherits Rectangle {
     in property <BookmarkRow> bookmark;
     // Told to take the keyboard, so Escape and select-all reach the list.
     callback pressed();
+    // Asks the list to scroll this row into view, as (top, height).
+    callback reveal(length, length);
+
+    property <bool> current: root.bookmark.current;
+    changed current => {
+        if self.current {
+            root.reveal(root.y, root.height);
+        }
+    }
 
     property <bool> selecting: BookmarksBridge.selected-count > 0;
     property <bool> hovered: touch.has-hover || dot.hovered || open-button.hovered || copy-button.hovered
@@ -67,7 +76,7 @@ export component BookmarkListRow inherits Rectangle {
     height: root.bookmark.snippet == "" ? 60px : 78px;
     background: root.bookmark.picked ? Theme.accent.with-alpha(0.12)
         : BookmarksBridge.pane-open && BookmarksBridge.open-id == root.bookmark.id ? Theme.accent-soft
-        : root.hovered ? Theme.hover : transparent;
+        : root.hovered || root.current ? Theme.hover : transparent;
 
     touch := DragTouch {
         key: root.bookmark.id;
@@ -192,6 +201,12 @@ export component BookmarkListRow inherits Rectangle {
         create(name) => {
             BookmarksBridge.move-bookmark-new(root.bookmark.id, name);
         }
+    }
+
+    if root.current: Rectangle {
+        x: 0px;
+        width: 3px;
+        background: Theme.accent;
     }
 
     HDivider {

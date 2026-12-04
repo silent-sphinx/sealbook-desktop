@@ -304,6 +304,8 @@ export struct BookmarkRow {
     // Where a search found it, when the title, host and tags do not show that.
     snippet: string,
     picked: bool,
+    // The row the keyboard is on.
+    current: bool,
 }
 
 export struct BookmarkCollectionItem {
