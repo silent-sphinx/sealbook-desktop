@@ -88,7 +88,7 @@ component ListPane inherits Rectangle {
                     padding-bottom: 4px;
                     spacing: 8px;
                     SectionLabel {
-                        text: "COLLECTIONS";
+                        text: BookmarksBridge.view-key == "all" ? "COLLECTIONS" : "SUBCOLLECTIONS";
                     }
                     CardGrid { }
                     Rectangle {

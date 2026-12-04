@@ -64,7 +64,7 @@ export component BookmarkListRow inherits Rectangle {
         || move-button.hovered
         || edit-button.hovered || trash-button.hovered;
 
-    height: 60px;
+    height: root.bookmark.snippet == "" ? 60px : 78px;
     background: root.bookmark.picked ? Theme.accent.with-alpha(0.12)
         : BookmarksBridge.pane-open && BookmarksBridge.open-id == root.bookmark.id ? Theme.accent-soft
         : root.hovered ? Theme.hover : transparent;
@@ -110,6 +110,12 @@ export component BookmarkListRow inherits Rectangle {
             Text {
                 text: root.bookmark.detail;
                 color: Theme.mute;
+                font-size: Theme.text-xs;
+                overflow: elide;
+            }
+            if root.bookmark.snippet != "": Text {
+                text: root.bookmark.snippet;
+                color: Theme.faint;
                 font-size: Theme.text-xs;
                 overflow: elide;
             }

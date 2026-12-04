@@ -38,6 +38,8 @@ fn item(collection: &CollectionData, dark: bool) -> BookmarkCollectionItem {
         tone: tone(&collection.tone, dark),
         hidden: collection.hidden,
         dimmed: collection.dimmed,
+        has_children: collection.has_children,
+        expanded: collection.expanded,
     }
 }
 
@@ -120,6 +122,7 @@ impl BookmarksView {
                     collection_id: row.collection_id.as_str().into(),
                     tone: tone(&row.tone, dark),
                     openable: row.openable,
+                    snippet: row.snippet.as_str().into(),
                     picked: picked.contains(&row.id),
                 })
                 .collect(),

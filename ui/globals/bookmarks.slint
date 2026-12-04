@@ -65,6 +65,8 @@ export global BookmarksBridge {
     in property <[[AccentOption]]> palette;
 
     callback select-view(string);
+    // Shows or hides a collection's subcollections in the sidebar.
+    callback toggle-expanded(string);
     callback go-home();
     callback set-search(string);
     callback set-search-scope(bool);

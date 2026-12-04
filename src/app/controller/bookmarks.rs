@@ -66,6 +66,11 @@ pub struct BookmarkState {
     reload_detail: bool,
     /// Fields kept from an earlier session, put in the pane the next time it reloads.
     restored: Option<model::Form>,
+    /// Collections whose subcollections the sidebar shows.
+    expanded: HashSet<String>,
+    /// The collection last opened in the sidebar for being viewed, so the way
+    /// to a newly viewed one opens once and can then be closed.
+    revealed: Option<String>,
     renaming: String,
     adding_under: String,
     colouring: Option<String>,
@@ -261,6 +266,14 @@ impl Controller {
                 state.view = BookmarkView::All;
             }
         }
+        match &state.view {
+            BookmarkView::Collection(id) if state.revealed.as_ref() != Some(id) => {
+                state.expanded.extend(model::path_to(&data.collections, id));
+                state.revealed = Some(id.clone());
+            }
+            BookmarkView::Collection(_) => {}
+            BookmarkView::All | BookmarkView::Trash => state.revealed = None,
+        }
         let build = |state: &BookmarkState| {
             model::build(&model::Inputs {
                 bookmarks: &data.bookmarks,
@@ -268,6 +281,7 @@ impl Controller {
                 hidden: &data.hidden,
                 trash: &data.trash,
                 view: &state.view,
+                expanded: &state.expanded,
                 query: &state.query,
                 scope: state.scope,
                 tag: state.tag.as_deref(),
@@ -356,6 +370,14 @@ impl Controller {
         state.anchor = None;
         if state.view == BookmarkView::Trash {
             state.pane = Pane::Closed;
+        }
+        self.refresh_bookmarks();
+    }
+
+    fn toggle_collection_expanded(&mut self, id: &str) {
+        let expanded = &mut self.bookmark_state.expanded;
+        if !expanded.remove(id) {
+            expanded.insert(id.to_string());
         }
         self.refresh_bookmarks();
     }
@@ -930,6 +952,7 @@ impl Controller {
         if under != "top" {
             // A subcollection's field sits under its parent, which must be open.
             self.bookmark_state.view = BookmarkView::Collection(under.clone());
+            self.bookmark_state.expanded.insert(under.clone());
         }
         self.bookmark_state.renaming.clear();
         self.bookmark_state.adding_under = under;
@@ -1208,6 +1231,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let index = |value: i32| usize::try_from(value).unwrap_or(0);
 
     on!(on_select_view, |c, key| c.select_bookmark_view(&key));
+    on!(on_toggle_expanded, |c, id| c
+        .toggle_collection_expanded(&id));
     on!(on_go_home, |c| c.bookmarks_home());
     on!(on_set_search, |c, query| c
         .set_bookmark_search(query.into()));
@@ -1316,6 +1341,50 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
 mod tests {
     use super::super::lock_tests::headless_window;
     use super::super::*;
+    use slint::Model;
+
+    #[test]
+    fn viewing_a_subcollection_opens_the_way_to_it_until_closed() {
+        let (_screen, ui) = headless_window();
+        let mut controller = Controller::new(
+            &ui,
+            Source::Demo(Box::new(crate::demo::data())),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        let bridge = ui.global::<BookmarksBridge>();
+        let listed = || -> Vec<String> {
+            bridge
+                .get_collections()
+                .iter()
+                .map(|entry| entry.id.to_string())
+                .collect()
+        };
+        assert!(!listed().contains(&"assessment".to_string()));
+
+        controller.select_bookmark_view("assessment");
+        assert!(listed().contains(&"assessment".to_string()));
+        let teaching = bridge
+            .get_collections()
+            .iter()
+            .find(|entry| entry.id == "teaching")
+            .unwrap();
+        assert!(teaching.has_children && teaching.expanded);
+
+        controller.toggle_collection_expanded("teaching");
+        assert!(!listed().contains(&"assessment".to_string()));
+        controller.refresh_bookmarks();
+        assert!(
+            !listed().contains(&"assessment".to_string()),
+            "a refresh keeps it closed"
+        );
+
+        controller.select_bookmark_view("all");
+        controller.select_bookmark_view("assessment");
+        assert!(listed().contains(&"assessment".to_string()));
+    }
 
     #[test]
     fn copying_a_bookmark_hands_its_url_to_the_clipboard() {

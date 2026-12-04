@@ -301,6 +301,8 @@ export struct BookmarkRow {
     collection-id: string,
     tone: color,
     openable: bool,
+    // Where a search found it, when the title, host and tags do not show that.
+    snippet: string,
     picked: bool,
 }
 
@@ -312,6 +314,8 @@ export struct BookmarkCollectionItem {
     tone: color,
     hidden: bool,
     dimmed: bool,
+    has-children: bool,
+    expanded: bool,
 }
 
 export struct BookmarkTrashRow {
