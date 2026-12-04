@@ -77,6 +77,7 @@ export component BookmarkDetail inherits Rectangle {
 
     changed url => {
         root.sync();
+        BookmarksBridge.address-edited(root.url);
     }
 
     changed notes => {
@@ -140,6 +141,33 @@ export component BookmarkDetail inherits Rectangle {
                     text <=> root.url;
                     accepted => {
                         root.save();
+                    }
+                }
+                if BookmarksBridge.duplicate-id != "": HorizontalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: BookmarksBridge.duplicate-text;
+                        horizontal-stretch: 1;
+                        color: Theme.mute;
+                        font-size: Theme.text-xs;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: "Open it";
+                        color: open-touch.has-hover ? Theme.text : Theme.accent;
+                        font-size: Theme.text-xs;
+                        font-weight: Theme.weight-medium;
+                        accessible-role: button;
+                        accessible-label: self.text;
+                        accessible-action-default => {
+                            BookmarksBridge.open-duplicate();
+                        }
+                        open-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                BookmarksBridge.open-duplicate();
+                            }
+                        }
                     }
                 }
                 TextField {

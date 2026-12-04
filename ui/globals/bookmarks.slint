@@ -50,6 +50,11 @@ export global BookmarksBridge {
     in property <string> detail-heading;
     in property <bool> detail-openable;
     in property <string> detail-error;
+    // Another bookmark with the pane's address, and the sentence saying where; both empty if none.
+    in property <string> duplicate-id;
+    in property <string> duplicate-text;
+    callback address-edited(string);
+    callback open-duplicate();
 
     // The collection being renamed in the sidebar, and where a new one is being named: "" nowhere, "top", or a parent's id.
     in property <string> renaming-id;

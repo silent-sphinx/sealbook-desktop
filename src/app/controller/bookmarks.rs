@@ -380,6 +380,8 @@ impl Controller {
         bridge.set_renaming_id(state.renaming.as_str().into());
         bridge.set_adding_under(state.adding_under.as_str().into());
         self.bookmarks.show_detail(&ui, detail.as_ref(), reload);
+        let typed = bridge.get_typing().url;
+        self.show_duplicate_address(&typed);
     }
 
     fn select_bookmark_view(&mut self, key: &str) {
@@ -579,6 +581,52 @@ impl Controller {
         state.tag = None;
         state.picked.clear();
         state.anchor = None;
+        self.select_bookmark(id);
+    }
+
+    /// Says in the pane when its address is saved on another bookmark.
+    fn show_duplicate_address(&self, url: &str) {
+        let data = self.source.bookmark_data();
+        let own = match &self.bookmark_state.pane {
+            Pane::Closed => None,
+            Pane::New(_) => Some(""),
+            Pane::Open(id) => Some(id.as_str()),
+        };
+        let found = own.and_then(|own| {
+            let live = data
+                .bookmarks
+                .iter()
+                .copied()
+                .filter(|entry| !data.hidden.contains(&entry.id));
+            model::same_address(live, url, own)
+        });
+        let (id, text) = found.map_or_else(Default::default, |bookmark| {
+            let home = resolve_collection_id(Some(bookmark.collection_id.clone()));
+            let text = format!("Already saved in {}.", data.collection_name(&home));
+            (bookmark.id.clone(), text)
+        });
+        self.with_bookmarks(|bridge| {
+            bridge.set_duplicate_id(id.into());
+            bridge.set_duplicate_text(text.into());
+        });
+    }
+
+    fn open_duplicate_address(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let bridge = ui.global::<BookmarksBridge>();
+        let id = bridge.get_duplicate_id().to_string();
+        if id.is_empty() {
+            return;
+        }
+        // A new bookmark holding only the address has nothing worth asking about.
+        let typing = bridge.get_typing();
+        if matches!(self.bookmark_state.pane, Pane::New(_))
+            && typing.title.trim().is_empty()
+            && typing.notes.trim().is_empty()
+            && typing.tags.row_count() == 0
+        {
+            self.bookmark_state.pane = Pane::Closed;
+        }
         self.select_bookmark(id);
     }
 
@@ -1361,6 +1409,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_open_detail, |c, id| c.select_bookmark(id.into()));
     on!(on_close_detail, |c| c.close_bookmark_detail());
     on!(on_cancel_detail, |c| c.discard_bookmark_pane());
+    on!(on_address_edited, |c, url| c.show_duplicate_address(&url));
+    on!(on_open_duplicate, |c| c.open_duplicate_address());
     on!(on_save_bookmark, |c, form| c.save_bookmark(form));
     on!(on_open_link, |c, id| c.open_bookmark_link(&id));
     on!(on_copy_url, |c, id| c.copy_bookmark_url(&id));
@@ -1600,6 +1650,53 @@ mod tests {
         controller.discard_bookmark_pane();
         assert!(!bridge.get_pane_open(), "Cancel does not ask");
         assert!(!bridge.get_confirm_open());
+    }
+
+    #[test]
+    fn a_new_bookmark_with_a_saved_address_offers_the_saved_one() {
+        let (_screen, ui) = headless_window();
+        let data = crate::demo::data();
+        let saved = data
+            .bookmarks
+            .iter()
+            .find(|entry| entry.id == "timetable")
+            .unwrap()
+            .url
+            .clone();
+        let mut controller = Controller::new(
+            &ui,
+            Source::Demo(Box::new(data)),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        let bridge = ui.global::<BookmarksBridge>();
+
+        controller.select_bookmark("timetable".into());
+        assert_eq!(bridge.get_duplicate_id(), "", "its own address");
+
+        controller.new_bookmark();
+        let mut typing = bridge.get_typing();
+        typing.url = saved.as_str().into();
+        bridge.set_typing(typing);
+        controller.show_duplicate_address(&saved);
+        assert_eq!(bridge.get_duplicate_id(), "timetable");
+        assert_eq!(bridge.get_duplicate_text(), "Already saved in Teaching.");
+
+        controller.open_duplicate_address();
+        assert!(!bridge.get_confirm_open());
+        assert_eq!(bridge.get_open_id(), "timetable");
+        assert_eq!(bridge.get_duplicate_id(), "");
+
+        controller.new_bookmark();
+        let mut typing = bridge.get_typing();
+        typing.url = saved.as_str().into();
+        typing.title = "Mine".into();
+        bridge.set_typing(typing);
+        controller.show_duplicate_address(&saved);
+        controller.open_duplicate_address();
+        assert!(bridge.get_confirm_open(), "a typed title is not dropped");
     }
 
     #[test]

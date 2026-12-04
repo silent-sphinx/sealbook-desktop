@@ -850,3 +850,27 @@ fn an_excerpt_is_cut_around_the_match_on_character_boundaries() {
     );
     assert_eq!(excerpt("nothing here", "needle"), None);
 }
+
+#[test]
+fn an_address_already_saved_is_found_despite_how_it_was_typed() {
+    let items = [bookmark("a", "A", "https://example.com/Guide")];
+    let found = |url: &str, own: &str| same_address(items.iter(), url, own).map(|e| e.id.as_str());
+    for same in [
+        "https://example.com/Guide",
+        "example.com/Guide",
+        " HTTPS://Example.COM/Guide/ ",
+    ] {
+        assert_eq!(found(same, ""), Some("a"), "{same}");
+    }
+    for other in [
+        "https://example.com/guide",
+        "http://example.com/Guide",
+        "https://www.example.com/Guide",
+        "https://example.com/Guide?page=2",
+        "https://example.com",
+        "",
+    ] {
+        assert_eq!(found(other, ""), None, "{other}");
+    }
+    assert_eq!(found("example.com/Guide", "a"), None, "not its own double");
+}

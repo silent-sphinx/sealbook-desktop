@@ -19,6 +19,11 @@ import { SectionLabel } from "../components/section-label.slint";
 import { HDivider } from "../components/divider.slint";
 import { Centred } from "../components/centred.slint";
 
+// Rows stop growing here, so a row's buttons stay near its title in a wide window.
+global ListMetrics {
+    out property <length> max-width: 880px;
+}
+
 component Strip inherits Rectangle {
     in property <string> text;
     in property <string> action;
@@ -80,6 +85,8 @@ component ListPane inherits Rectangle {
             mouse-drag-pan-enabled: false;
 
             VerticalLayout {
+                x: 0px;
+                width: min(list.visible-width, ListMetrics.max-width);
                 alignment: start;
 
                 if BookmarksBridge.cards.length > 0: VerticalLayout {
@@ -141,8 +148,10 @@ component TrashPane inherits Rectangle {
         icon: @image-url("../../assets/icons/trash.svg");
         title: BookmarksBridge.empty-text;
     }
-    if BookmarksBridge.trash.length > 0: ScrollView {
+    if BookmarksBridge.trash.length > 0: trashed := ScrollView {
         VerticalLayout {
+            x: 0px;
+            width: min(trashed.visible-width, ListMetrics.max-width);
             alignment: start;
             for item in BookmarksBridge.trash: Rectangle {
                 height: 56px;

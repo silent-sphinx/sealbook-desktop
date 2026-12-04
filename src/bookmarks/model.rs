@@ -882,6 +882,39 @@ pub fn detail(bookmark: &CoreBookmark) -> DetailData {
     }
 }
 
+/// What two addresses are compared by: the scheme and host in lower case and a
+/// trailing slash dropped, as neither changes the page. The path keeps its case.
+fn address_key(url: &str) -> String {
+    let normalized = normalize_url(url);
+    let (scheme, rest) = normalized
+        .split_once("://")
+        .unwrap_or(("", normalized.as_str()));
+    let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let tail = if tail.contains(['?', '#']) {
+        tail
+    } else {
+        tail.strip_suffix('/').unwrap_or(tail)
+    };
+    format!(
+        "{}://{}{tail}",
+        scheme.to_ascii_lowercase(),
+        authority.to_lowercase()
+    )
+}
+
+/// Another bookmark already holding `url`, `own` being the one being edited.
+pub fn same_address<'a>(
+    mut bookmarks: impl Iterator<Item = &'a CoreBookmark>,
+    url: &str,
+    own: &str,
+) -> Option<&'a CoreBookmark> {
+    if !is_web_url(url) {
+        return None;
+    }
+    let wanted = address_key(url);
+    bookmarks.find(|entry| entry.id != own && address_key(&entry.url) == wanted)
+}
+
 /// The address as it is stored, or the sentence to show when it is not a web page.
 pub fn checked_url(url: &str) -> Result<String, String> {
     let url = url.trim();
