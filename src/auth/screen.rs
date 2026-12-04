@@ -31,7 +31,7 @@ use crate::{AppWindow, AuthBridge, AuthStep};
 struct Pending {
     state: LocalState,
     password: Zeroizing<String>,
-    phrase: String,
+    phrase: Zeroizing<String>,
     positions: Vec<usize>,
     wrong: u32,
 }

@@ -15,7 +15,7 @@ use super::{phrase_print, secret_clipboard, toast, with_controller, Controller};
 use crate::{DialogKind, ShellBridge};
 
 pub(super) struct PhraseCheck {
-    phrase: String,
+    phrase: Zeroizing<String>,
     positions: Vec<usize>,
     wrong: u32,
     /// Answers the vault, which is waiting on it. Dropping it declines.
@@ -29,7 +29,7 @@ impl Controller {
     pub(super) fn confirmed_rotation(&mut self, revoke: Vec<Uuid>) -> KeyChange {
         let (verdict, receiver) = oneshot::channel();
         self.phrase_check = Some(PhraseCheck {
-            phrase: String::new(),
+            phrase: Zeroizing::default(),
             positions: Vec::new(),
             wrong: 0,
             verdict: Some(verdict),
@@ -48,6 +48,7 @@ impl Controller {
     }
 
     fn show_phrase_to_check(&mut self, phrase: String) {
+        let phrase = Zeroizing::new(phrase);
         let Some(check) = &mut self.phrase_check else {
             return;
         };

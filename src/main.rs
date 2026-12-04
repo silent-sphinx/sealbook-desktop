@@ -11,6 +11,7 @@ mod calendar;
 mod contacts;
 mod demo;
 mod display;
+mod files;
 mod images;
 mod notes;
 mod overview;

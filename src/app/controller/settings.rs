@@ -26,6 +26,8 @@ use super::tasks::{read_import, MAX_IMPORT_BYTES};
 use super::{sign_out, toast, with_controller, Controller, Shared, Source, CURRENT};
 use crate::auth::{flows, hand_over, secret, touch_id, trust};
 use crate::contacts::books;
+use crate::files;
+use crate::images;
 use crate::settings::model;
 use crate::{
     AppWindow, DeviceRow, FeatureRow, ImportFolderRow, MenuItem, NoticeTone, Route, SettingsBridge,
@@ -154,14 +156,17 @@ fn pick_text(
             return;
         };
         let name = file.file_name();
-        let too_large = std::fs::metadata(file.path()).is_ok_and(|meta| meta.len() > limit);
-        let text = if too_large {
-            Err(format!(
+        let path = file.path().to_path_buf();
+        let text = match images::off_thread(move || files::read_capped(&path, limit)).await {
+            Some(Ok(Some(bytes))) => {
+                String::from_utf8(bytes).map_err(|_| "That file is not text.".to_string())
+            }
+            Some(Ok(None)) => Err(format!(
                 "Import files must be {} MB or smaller.",
                 limit / (1024 * 1024)
-            ))
-        } else {
-            String::from_utf8(file.read().await).map_err(|_| "That file is not text.".to_string())
+            )),
+            Some(Err(error)) => Err(format!("Could not read \"{name}\": {error}")),
+            None => Err(format!("Could not read \"{name}\".")),
         };
         with_controller(|controller| match text {
             Ok(text) => done(controller, name, text),
@@ -1791,20 +1796,25 @@ impl Controller {
                 return;
             };
             let name = file.file_name();
-            // Checked before reading, so a huge file is never held in memory.
-            let too_large = std::fs::metadata(file.path())
-                .is_ok_and(|meta| meta.len() > MAX_IMPORT_BYTES as u64);
-            if too_large {
-                with_controller(|c| {
-                    c.settings_notice(
-                        SettingsPage::Tasks,
-                        NoticeTone::Error,
-                        "Import files must be 32 MB or smaller.",
-                    )
-                });
-                return;
-            }
-            let bytes = file.read().await;
+            let path = file.path().to_path_buf();
+            let read =
+                images::off_thread(move || files::read_capped(&path, MAX_IMPORT_BYTES as u64))
+                    .await;
+            let bytes = match read {
+                Some(Ok(Some(bytes))) => Ok(bytes),
+                Some(Ok(None)) => Err("Import files must be 32 MB or smaller.".to_string()),
+                Some(Err(error)) => Err(format!("Could not read \"{name}\": {error}")),
+                None => Err(format!("Could not read \"{name}\".")),
+            };
+            let bytes = match bytes {
+                Ok(bytes) => bytes,
+                Err(message) => {
+                    with_controller(|c| {
+                        c.settings_notice(SettingsPage::Tasks, NoticeTone::Error, &message)
+                    });
+                    return;
+                }
+            };
             with_controller(|c| c.review_task_import(&name, &bytes));
         });
     }

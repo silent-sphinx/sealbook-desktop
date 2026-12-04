@@ -1,6 +1,8 @@
 //! Adding and resizing photos.
 
 use super::*;
+use crate::files;
+use crate::images;
 
 /// A photo's name as its alt text, without what would end the markdown early.
 pub(super) fn alt_for(name: &str) -> String {
@@ -65,21 +67,26 @@ impl Controller {
                 return;
             };
             let name = file.file_name();
-            // Checked before reading, so a huge file is never taken into memory.
-            let size = std::fs::metadata(file.path()).map(|metadata| metadata.len());
-            match size {
-                Ok(size) if size <= attachments::max_size() => {}
-                Ok(_) => {
+            let path = file.path().to_path_buf();
+            let read =
+                images::off_thread(move || files::read_capped(&path, attachments::max_size()))
+                    .await;
+            let bytes = match read {
+                Some(Ok(Some(bytes))) => bytes,
+                Some(Ok(None)) => {
                     let message = attachments::oversized_message(&[name]).unwrap_or_default();
                     toast(&ui, &message, true);
                     return;
                 }
-                Err(error) => {
+                Some(Err(error)) => {
                     toast(&ui, &format!("Could not read \"{name}\": {error}"), true);
                     return;
                 }
-            }
-            let bytes = file.read().await;
+                None => {
+                    toast(&ui, &format!("Could not read \"{name}\"."), true);
+                    return;
+                }
+            };
             with_controller(|controller| controller.attach_photo(note, after, name, bytes));
         });
     }

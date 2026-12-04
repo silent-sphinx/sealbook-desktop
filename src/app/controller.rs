@@ -59,6 +59,7 @@ use crate::contacts::model::{self, View, ViewState};
 use crate::contacts::partial_date;
 use crate::contacts::photo;
 use crate::demo::DemoData;
+use crate::files;
 use crate::images;
 use crate::notes::bridge::NotesViewModels;
 use crate::overview::bridge::OverviewView;
@@ -1107,26 +1108,28 @@ impl Controller {
                     .file_name()
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_else(|| "file".into());
-                let size = std::fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
-                if size > attachments::max_size() {
-                    oversized.push(name);
-                    continue;
-                }
                 let mime = attachments::mime_for(&path);
                 let wants_preview = attachments::is_image(mime);
                 let read = images::off_thread({
                     let path = path.clone();
                     move || {
-                        let bytes = std::fs::read(&path)?;
+                        let Some(bytes) = files::read_capped(&path, attachments::max_size())?
+                        else {
+                            return Ok(None);
+                        };
                         let preview = wants_preview
                             .then(|| attachments::preview(&bytes))
                             .flatten();
-                        Ok::<_, std::io::Error>((bytes, preview))
+                        Ok::<_, std::io::Error>(Some((bytes, preview)))
                     }
                 })
                 .await;
                 let (bytes, preview) = match read {
-                    Some(Ok(read)) => read,
+                    Some(Ok(Some(read))) => read,
+                    Some(Ok(None)) => {
+                        oversized.push(name);
+                        continue;
+                    }
                     Some(Err(error)) => {
                         failure = Some(format!("Could not read \"{name}\": {error}"));
                         break;
@@ -1735,8 +1738,15 @@ impl Controller {
             else {
                 return;
             };
-            let bytes = file.read().await;
-            let prepared = images::off_thread(move || photo::avatar_uri(&bytes)).await;
+            let path = file.path().to_path_buf();
+            let prepared = images::off_thread(move || {
+                match files::read_capped(&path, photo::MAX_BYTES as u64) {
+                    Ok(Some(bytes)) => photo::avatar_uri(&bytes),
+                    Ok(None) => Err(photo::TOO_LARGE.into()),
+                    Err(error) => Err(format!("Could not read that picture: {error}")),
+                }
+            })
+            .await;
             with_controller(|controller| {
                 controller.photo_prepared(
                     prepared.unwrap_or_else(|| Err("Could not prepare the picture.".into())),

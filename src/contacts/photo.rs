@@ -14,12 +14,14 @@ use crate::images::{self, Refusal};
 const SIZE: u32 = 256;
 const QUALITY: u8 = 82;
 /// Files larger than this are refused before decoding.
-const MAX_BYTES: usize = 25 * 1024 * 1024;
+pub const MAX_BYTES: usize = 25 * 1024 * 1024;
+
+pub const TOO_LARGE: &str = "That picture is too large. Choose one under 25 MB.";
 
 /// Centre-crops to a square, scales to 256 by 256 and encodes as a JPEG data URI.
 pub fn avatar_uri(bytes: &[u8]) -> Result<String, String> {
     if bytes.len() > MAX_BYTES {
-        return Err("That picture is too large. Choose one under 25 MB.".into());
+        return Err(TOO_LARGE.into());
     }
     let picture = images::decode(bytes, images::FULL).map_err(|refusal| match refusal {
         Refusal::TooLarge => "That picture's dimensions are too large. Choose a smaller one.",
