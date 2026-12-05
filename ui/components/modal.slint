@@ -5,6 +5,8 @@ import { Theme } from "../theme.slint";
 export component Modal inherits Rectangle {
     in property <length> card-width: 440px;
     in property <bool> dismissable: true;
+    // Off for a card that a stray click should not lose; Escape still dismisses.
+    in property <bool> scrim-dismisses: true;
     callback dismiss();
 
     background: black.with-alpha(0.5);
@@ -30,7 +32,7 @@ export component Modal inherits Rectangle {
         // Swallows clicks so nothing behind the modal can be pressed.
         TouchArea {
             clicked => {
-                if root.dismissable {
+                if root.dismissable && root.scrim-dismisses {
                     root.dismiss();
                 }
             }

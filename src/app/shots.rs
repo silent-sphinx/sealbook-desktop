@@ -765,3 +765,67 @@ pub fn add_device(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformErr
     );
     ui.run()
 }
+
+/// `sealbook-desktop --onboarding-shots <dir>` writes each step of the first-run
+/// setup, in dark and light, at the default and the smallest window height.
+pub fn onboarding(
+    ui: &AppWindow,
+    dir: PathBuf,
+    controller: &Shared,
+) -> Result<(), slint::PlatformError> {
+    use crate::OnboardingBridge;
+
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
+    let weak = ui.as_weak();
+    let controller = std::rc::Rc::clone(controller);
+    let mut pending: Option<String> = None;
+    let mut passes = [(true, false), (false, false), (false, true)].into_iter();
+    let mut pass = None;
+    let mut taken = 0;
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(600),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let bridge = ui.global::<OnboardingBridge>();
+            if let Some(name) = pending.take() {
+                slint::platform::update_timers_and_animations();
+                if let Err(error) = save(&ui, &dir, &name) {
+                    eprintln!("{error}");
+                }
+                if bridge.get_last() {
+                    pass = None;
+                } else {
+                    bridge.invoke_next();
+                }
+            }
+            if pass.is_none() {
+                let Some((dark, small)) = passes.next() else {
+                    let _ = slint::quit_event_loop();
+                    return;
+                };
+                pass = Some((dark, small));
+                taken = 0;
+                theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+                if small {
+                    ui.window().set_size(slint::LogicalSize::new(1100.0, 640.0));
+                }
+                controller.borrow_mut().open_onboarding();
+            }
+            let Some((dark, small)) = pass else { return };
+            // One typed name and one empty row on the containers step.
+            if bridge.get_step() == crate::OnboardingStep::Containers {
+                bridge.invoke_add_name("contacts".into());
+                bridge.invoke_edit_name("contacts".into(), 0, "Family".into());
+                bridge.invoke_add_name("contacts".into());
+            }
+            taken += 1;
+            let mode = if dark { "dark" } else { "light" };
+            let size = if small { "-small" } else { "" };
+            pending = Some(format!("welcome-{mode}{size}-{taken}"));
+        },
+    );
+    ui.run()
+}

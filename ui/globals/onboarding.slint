@@ -1,0 +1,37 @@
+import { FeatureRow } from "settings.slint";
+
+export enum OnboardingStep { welcome, features, contacts, containers, import, clients }
+
+// One feature's new containers, as typed so far.
+export struct NameSection { key: string, title: string, note: string, example: string, add-label: string, label: string, names: [string] }
+export struct ImportOffer { key: string, title: string, text: string, button: string }
+
+// The first-run setup. The host holds the choices and writes them at the end.
+export global OnboardingBridge {
+    in property <bool> open;
+    in property <OnboardingStep> step;
+    in property <string> title;
+    in property <string> position;
+    in property <bool> first;
+    in property <bool> last;
+    in property <bool> busy;
+    in property <string> error;
+    in property <string> username;
+    in property <string> finish-label;
+    in property <[FeatureRow]> features;
+    in property <bool> detailed;
+    in property <[NameSection]> sections;
+    in property <[ImportOffer]> imports;
+
+    callback next();
+    callback back();
+    callback skip();
+    callback set-feature(string, bool);
+    callback set-detailed(bool);
+    callback add-name(string);
+    callback edit-name(string, int, string);
+    callback remove-name(string, int);
+    // Finishes, then opens that feature's import page.
+    callback finish-and-import(string);
+    callback open-link(string);
+}

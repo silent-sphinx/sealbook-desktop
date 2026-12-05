@@ -44,6 +44,8 @@ import { SearchBridge } from "globals/search.slint";
 import { SearchPalette } from "components/search-palette.slint";
 import { AddDeviceBridge } from "globals/add-device.slint";
 import { AddDeviceModal } from "components/add-device-modal.slint";
+import { OnboardingBridge } from "globals/onboarding.slint";
+import { OnboardingDialog } from "components/onboarding-dialog.slint";
 
 export { Palette }
 export { AppInfo } from "globals/app-info.slint";
@@ -61,6 +63,7 @@ export { CalendarBridge } from "globals/calendar.slint";
 export { OverviewBridge } from "globals/overview.slint";
 export { SearchBridge } from "globals/search.slint";
 export { AddDeviceBridge, AddDeviceStage } from "globals/add-device.slint";
+export { OnboardingBridge, OnboardingStep, NameSection, ImportOffer } from "globals/onboarding.slint";
 export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData, TaskRow, TaskListItem, TaskForm, MenuItem, BookmarkRow, BookmarkCollectionItem, BookmarkForm, CalChip, CalTask, CalCell, CalBlock, CalColumn, CalMiniCell, CalMiniMonth, CalendarItem, CalEntry, EventForm, BulkFields, BulkRow, NoteRow, NotebookItem, NoteTrashRow, TrashRow, NoteCrumb, NoteBlockKind, NoteCell, NoteBlock, NoteTableAction, OverviewStat, OverviewEvent, OverviewDay, OverviewTask, OverviewTaskGroup, OverviewDate, OverviewRecent, SearchKind, SearchRow } from "models.slint";
 
 export component AppWindow inherits Window {
@@ -89,7 +92,7 @@ export component AppWindow inherits Window {
         || TasksBridge.colour-open || TasksBridge.due-open || BookmarksBridge.confirm-open || TasksBridge.confirm-open
         || CalendarBridge.dialog-open || CalendarBridge.editor-open || CalendarBridge.data-open || CalendarBridge.confirm-open
         || NotesBridge.dialog != NotesDialog.none || ContactsBridge.picker-open || ContactsBridge.book-editor-open
-        || ContactsBridge.viewer-open || AddDeviceBridge.open || ShellBridge.dialog != DialogKind.none;
+        || ContactsBridge.viewer-open || AddDeviceBridge.open || OnboardingBridge.open || ShellBridge.dialog != DialogKind.none;
 
     // Leaving a screen closes its fields without a focus change, so a note title
     // being typed is saved from here.
@@ -486,6 +489,11 @@ export component AppWindow inherits Window {
     }
 
     if AuthBridge.step == AuthStep.main && SearchBridge.open: SearchPalette {
+        width: root.width;
+        height: root.height;
+    }
+
+    if AuthBridge.step == AuthStep.main && OnboardingBridge.open: OnboardingDialog {
         width: root.width;
         height: root.height;
     }

@@ -34,6 +34,14 @@ struct Pending {
     phrase: Zeroizing<String>,
     positions: Vec<usize>,
     wrong: u32,
+    purpose: PhraseFor,
+}
+
+/// Why a phrase is being shown. Only a new account goes on to the first-run setup.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PhraseFor {
+    NewAccount,
+    Recovery,
 }
 
 /// A request to join an account that another device has yet to approve.
@@ -259,7 +267,16 @@ impl Auth {
         });
     }
 
-    fn show_phrase(&mut self, registered: Registered, password: Zeroizing<String>, intro: &str) {
+    fn show_phrase(
+        &mut self,
+        registered: Registered,
+        password: Zeroizing<String>,
+        purpose: PhraseFor,
+    ) {
+        let intro = match purpose {
+            PhraseFor::NewAccount => REGISTER_INTRO,
+            PhraseFor::Recovery => RECOVER_INTRO,
+        };
         let positions = phrase_check_positions(registered.phrase.split_whitespace().count());
         let words = registered
             .phrase
@@ -273,6 +290,7 @@ impl Auth {
             phrase: registered.phrase,
             positions,
             wrong: 0,
+            purpose,
         });
         self.with_bridge(|bridge| {
             bridge.set_busy(false);
@@ -472,7 +490,7 @@ fn register(auth: &Shared, server: &str, username: &str, password: &str, confirm
         match reply.await {
             Ok(Ok(registered)) => {
                 auth.borrow_mut()
-                    .show_phrase(registered, password, REGISTER_INTRO)
+                    .show_phrase(registered, password, PhraseFor::NewAccount)
             }
             Ok(Err(error)) => failed(
                 &auth,
@@ -524,9 +542,10 @@ fn recover(
     let auth = Rc::clone(auth);
     let _ = slint::spawn_local(async move {
         match reply.await {
-            Ok(Ok(recovered)) => auth
-                .borrow_mut()
-                .show_phrase(recovered, password, RECOVER_INTRO),
+            Ok(Ok(recovered)) => {
+                auth.borrow_mut()
+                    .show_phrase(recovered, password, PhraseFor::Recovery)
+            }
             Ok(Err(error)) => failed(
                 &auth,
                 error,
@@ -796,14 +815,27 @@ fn confirm_words(auth: &Shared, typed: [String; 3]) {
             }
             return;
         }
-        (pending.state.clone(), pending.password.clone())
+        (
+            pending.state.clone(),
+            pending.password.clone(),
+            pending.purpose,
+        )
     };
     auth.borrow().start();
     let reply = auth.borrow().vault.adopt(adoption.0, hand_over(adoption.1));
     let auth = Rc::clone(auth);
     let _ = slint::spawn_local(async move {
         match reply.await {
-            Ok(Ok(entry)) => auth.borrow_mut().enter_app(entry),
+            Ok(Ok(entry)) => {
+                // Before the app opens, which is when the controller looks for it.
+                let marked = (adoption.2 == PhraseFor::NewAccount)
+                    .then(|| crate::onboarding::mark(&auth.borrow().data_root, &entry));
+                // Not worth refusing a new account its vault over.
+                if let Some(Err(error)) = marked {
+                    eprintln!("remember the first-run setup: {error}");
+                }
+                auth.borrow_mut().enter_app(entry);
+            }
             Ok(Err(error)) => auth.borrow().fail(&describe(&error)),
             Err(_) => auth
                 .borrow()

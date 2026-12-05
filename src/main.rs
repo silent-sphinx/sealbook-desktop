@@ -14,6 +14,7 @@ mod display;
 mod files;
 mod images;
 mod notes;
+mod onboarding;
 mod overview;
 mod search;
 mod settings;
@@ -82,6 +83,7 @@ fn main() -> Result<(), slint::PlatformError> {
             "--tasks-shots",
             "--search-shots",
             "--add-device-shots",
+            "--onboarding-shots",
         ]
         .iter()
         .any(|name| flag_value(name).is_some());
@@ -204,6 +206,8 @@ fn main() -> Result<(), slint::PlatformError> {
         app::shots::search(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--add-device-shots") {
         app::shots::add_device(&ui, dir)
+    } else if let Some(dir) = flag_value("--onboarding-shots") {
+        app::shots::onboarding(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--overview-shots") {
         app::shots::overview(&ui, dir, &controller)
     } else {
@@ -249,6 +253,7 @@ fn drive_plan() -> Option<app::drive::Plan> {
             "search" => app::drive::Mode::Search,
             "add-device" => app::drive::Mode::AddDevice,
             "drafts" => app::drive::Mode::Drafts,
+            "onboarding" => app::drive::Mode::Onboarding,
             _ => app::drive::Mode::SignIn,
         },
         server: server.clone(),

@@ -8,7 +8,7 @@ use sealbook_vault::VaultEvent;
 use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
 use slint::platform::{Clipboard, Platform, WindowAdapter};
 use slint::Rgb8Pixel;
-use slint::{ComponentHandle, ModelRc};
+use slint::{ComponentHandle, Model, ModelRc};
 
 use super::*;
 use crate::contacts::edit::Relation;
@@ -588,4 +588,111 @@ fn previewing_an_accent_shows_it_until_the_pointer_leaves() {
     assert_ne!(theme.get_accent(), chosen);
     controller.preview_accent("");
     assert_eq!(theme.get_accent(), chosen);
+}
+
+#[test]
+fn setup_comes_back_after_a_lock_until_it_is_skipped() {
+    let (_screen, ui) = headless_window();
+    let root = std::env::temp_dir().join(format!("sealbook-setup-lock-{}", std::process::id()));
+    let account = AccountEntry {
+        account_id: new_id().parse().unwrap(),
+        server: "https://vault.example".into(),
+        username: "ada".into(),
+    };
+    std::fs::create_dir_all(sealbook_vault::store::Store::account_dir(
+        &root,
+        account.account_id,
+    ))
+    .unwrap();
+    let mut controller = Controller::new(
+        &ui,
+        Source::Live(Arc::default()),
+        None,
+        Some(root.clone()),
+        ViewState::default(),
+        false,
+    );
+    controller.account = Some(account.clone());
+    let setup = ui.global::<crate::OnboardingBridge>();
+
+    controller.offer_onboarding();
+    assert!(!setup.get_open());
+
+    crate::onboarding::mark(&root, &account).unwrap();
+    controller.offer_onboarding();
+    assert!(setup.get_open());
+
+    controller.on_vault_event(VaultEvent::Locked);
+    assert!(!setup.get_open());
+    assert!(crate::onboarding::is_pending(&root, &account));
+
+    controller.account = Some(account.clone());
+    controller.offer_onboarding();
+    onboarding::wire(&ui, &Rc::new(RefCell::new(controller)));
+    setup.invoke_skip();
+    assert!(!setup.get_open());
+    assert!(!crate::onboarding::is_pending(&root, &account));
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn setup_takes_typed_names_and_closes_on_escape() {
+    use slint::platform::{Key, WindowEvent};
+
+    let (screen, ui) = headless_window();
+    ui.show().unwrap();
+    screen.set_size(slint::PhysicalSize::new(1200, 800));
+    let draw = || {
+        let mut pixels = vec![Rgb8Pixel::default(); 1200 * 800];
+        slint::platform::update_timers_and_animations();
+        screen.request_redraw();
+        screen.draw_if_needed(|renderer| {
+            renderer.render(&mut pixels, 1200);
+        });
+    };
+    let press = |text: SharedString| {
+        ui.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        ui.window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+        draw();
+    };
+    let controller = Rc::new(RefCell::new(Controller::new(
+        &ui,
+        Source::Live(Arc::default()),
+        None,
+        None,
+        ViewState::default(),
+        false,
+    )));
+    onboarding::wire(&ui, &controller);
+    ui.global::<AuthBridge>().set_step(AuthStep::Main);
+    controller.borrow_mut().open_onboarding();
+    let setup = ui.global::<crate::OnboardingBridge>();
+    for _ in 0..3 {
+        setup.invoke_next();
+        draw();
+    }
+
+    setup.invoke_add_name("contacts".into());
+    draw();
+    for letter in "Family".chars() {
+        press(letter.to_string().into());
+    }
+    press(Key::Return.into());
+    for letter in "Work".chars() {
+        press(letter.to_string().into());
+    }
+    let names = || {
+        let section = setup.get_sections().row_data(0).unwrap();
+        section.names.iter().collect::<Vec<_>>()
+    };
+    // Rows are pushed when one is added or removed, which is what reads back the typing.
+    setup.invoke_add_name("contacts".into());
+    draw();
+    assert_eq!(names(), ["Family", "Work", ""]);
+
+    press(Key::Escape.into());
+    assert!(!setup.get_open());
 }

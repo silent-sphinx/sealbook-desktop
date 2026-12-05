@@ -1,0 +1,341 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { OnboardingBridge, OnboardingStep } from "../globals/onboarding.slint";
+import { Modal } from "modal.slint";
+import { TextField } from "text-field.slint";
+import { IconButton } from "icon-button.slint";
+import { Centred } from "centred.slint";
+import { HDivider } from "divider.slint";
+import { Prose, SettingsList, SettingsRow, SettingsOption, SettingsButton, Switch, ButtonKind } from "settings-kit.slint";
+
+component Body inherits Prose {
+    font-size: Theme.text-sm;
+}
+
+component Heading inherits Text {
+    color: Theme.text;
+    font-size: Theme.text-sm;
+    font-weight: Theme.weight-semibold;
+}
+
+// A named client or import source, with room for a button underneath.
+component Card inherits Rectangle {
+    in property <string> title;
+    in property <string> meta;
+    in property <string> text;
+
+    border-radius: 12px;
+    border-width: 1px;
+    border-color: Theme.divider;
+    background: Theme.panel-tint;
+
+    VerticalLayout {
+        padding: 14px;
+        spacing: 6px;
+        HorizontalLayout {
+            spacing: 12px;
+            Heading {
+                text: root.title;
+                horizontal-stretch: 1;
+            }
+            if root.meta != "": Text {
+                text: root.meta;
+                color: Theme.mute;
+                font-size: Theme.text-2xs;
+                vertical-alignment: center;
+            }
+        }
+        Prose {
+            text: root.text;
+        }
+        @children
+    }
+}
+
+export component OnboardingDialog inherits Modal {
+    card-width: 560px;
+    scrim-dismisses: false;
+    dismissable: !OnboardingBridge.busy;
+    dismiss => {
+        OnboardingBridge.skip();
+    }
+
+    // A step change destroys the focused field, which would leave Escape with nowhere to go.
+    property <OnboardingStep> step: OnboardingBridge.step;
+    changed step => {
+        root.take-focus();
+    }
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 24px;
+            padding-top: 18px;
+            padding-bottom: 14px;
+            Text {
+                text: OnboardingBridge.title;
+                color: Theme.text;
+                font-size: Theme.text-base;
+                font-weight: Theme.weight-semibold;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+        }
+        Rectangle {
+            height: 1px;
+            HDivider { }
+        }
+
+        // Rebuilt per step, so each one starts scrolled to the top.
+        Rectangle {
+            height: min(440px, root.height - 200px);
+            for shown in [OnboardingBridge.step]: ScrollView {
+                width: parent.width;
+                height: parent.height;
+                content-width: self.visible-width;
+
+                VerticalLayout {
+                    alignment: start;
+                    padding: 24px;
+                    spacing: 16px;
+
+                    if shown == OnboardingStep.welcome: VerticalLayout {
+                        spacing: 14px;
+                        Body {
+                            text: "Your account is ready" + (OnboardingBridge.username == "" ? "" : ", " + OnboardingBridge.username) + ". Everything you put in Sealbook is sealed on this device before it leaves, so the server stores your contacts, events and notes without ever being able to read them.";
+                        }
+                        Body {
+                            text: "That is also why the recovery words you just wrote down matter: they are the only way back into the vault if you forget your password. Nobody can reset it for you.";
+                        }
+                        Body {
+                            text: "The next few steps set up the parts you want to use. Every one of them can be changed later in Settings, so nothing here is final.";
+                        }
+                    }
+
+                    if shown == OnboardingStep.features: VerticalLayout {
+                        spacing: 16px;
+                        Body {
+                            text: "Turning one off hides its tab on every device signed in to this account. Nothing is deleted, and you can turn it back on in Settings at any time.";
+                        }
+                        SettingsList {
+                            for feature[index] in OnboardingBridge.features: SettingsRow {
+                                first: index == 0;
+                                label: feature.label;
+                                description: feature.description;
+                                Centred {
+                                    Switch {
+                                        label: feature.label + " enabled";
+                                        checked: feature.enabled;
+                                        enabled: !feature.locked;
+                                        toggled => {
+                                            OnboardingBridge.set-feature(feature.key, !feature.enabled);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if shown == OnboardingStep.contacts: VerticalLayout {
+                        spacing: 16px;
+                        Body {
+                            text: "Basic keeps the address book to the usual fields. Detailed turns it into a personal relationship manager, with sections for how you met, interests, work history, family and life events. Switching back later hides those sections without deleting anything.";
+                        }
+                        SettingsList {
+                            SettingsOption {
+                                first: true;
+                                label: "Basic";
+                                description: "Names, channels, dates, socials, work, address and notes.";
+                                checked: !OnboardingBridge.detailed;
+                                selected => {
+                                    OnboardingBridge.set-detailed(false);
+                                }
+                            }
+                            SettingsOption {
+                                label: "Detailed";
+                                description: "Everything in basic, plus the relationship sections.";
+                                checked: OnboardingBridge.detailed;
+                                selected => {
+                                    OnboardingBridge.set-detailed(true);
+                                }
+                            }
+                        }
+                    }
+
+                    if shown == OnboardingStep.containers: VerticalLayout {
+                        spacing: 22px;
+                        Body {
+                            text: "Name as many as you like, or none at all. You can add and rename them from the sidebar later.";
+                        }
+                        for section in OnboardingBridge.sections: VerticalLayout {
+                            spacing: 8px;
+                            VerticalLayout {
+                                spacing: 2px;
+                                Heading {
+                                    text: section.title;
+                                }
+                                Prose {
+                                    text: section.note;
+                                    font-size: Theme.text-2xs;
+                                }
+                            }
+                            for name[index] in section.names: HorizontalLayout {
+                                spacing: 8px;
+                                field := TextField {
+                                    horizontal-stretch: 1;
+                                    placeholder: section.example;
+                                    text: name;
+                                    edited(text) => {
+                                        OnboardingBridge.edit-name(section.key, index, text);
+                                    }
+                                    accepted => {
+                                        OnboardingBridge.add-name(section.key);
+                                    }
+                                    init => {
+                                        if name == "" {
+                                            self.focus-field();
+                                        }
+                                    }
+                                }
+                                Centred {
+                                    IconButton {
+                                        icon: @image-url("../../assets/icons/close.svg");
+                                        label: "Remove this " + section.label;
+                                        clicked => {
+                                            OnboardingBridge.remove-name(section.key, index);
+                                        }
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                alignment: start;
+                                SettingsButton {
+                                    text: section.add-label;
+                                    small: true;
+                                    clicked => {
+                                        OnboardingBridge.add-name(section.key);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if shown == OnboardingStep.import: VerticalLayout {
+                        spacing: 12px;
+                        Body {
+                            text: "You do not have to start from an empty vault. Sealbook reads the formats the apps you are leaving already export.";
+                        }
+                        for offer in OnboardingBridge.imports: Card {
+                            title: offer.title;
+                            text: offer.text;
+                            HorizontalLayout {
+                                alignment: start;
+                                SettingsButton {
+                                    text: offer.button;
+                                    small: true;
+                                    enabled: !OnboardingBridge.busy;
+                                    clicked => {
+                                        OnboardingBridge.finish-and-import(offer.key);
+                                    }
+                                }
+                            }
+                        }
+                        Prose {
+                            text: "Importing lives in Settings, so you can also come back to it whenever the export from your old app is ready.";
+                        }
+                    }
+
+                    if shown == OnboardingStep.clients: VerticalLayout {
+                        spacing: 12px;
+                        Body {
+                            text: "One account covers every client. Each device gets its own keys through pairing, so adding a phone never means handing your password to it.";
+                        }
+                        Card {
+                            title: "Android";
+                            meta: "Available";
+                            text: "The full vault on your phone, with contacts, calendars and offline access. Pair it from Add device rather than typing your password again.";
+                            HorizontalLayout {
+                                alignment: start;
+                                SettingsButton {
+                                    text: "Get Android";
+                                    small: true;
+                                    clicked => {
+                                        OnboardingBridge.open-link("https://github.com/silent-sphinx/sealbook-android");
+                                    }
+                                }
+                            }
+                        }
+                        Card {
+                            title: "Command line";
+                            meta: "Available";
+                            text: "Ships with the server, for scripting and bulk import or export.";
+                            HorizontalLayout {
+                                alignment: start;
+                                SettingsButton {
+                                    text: "Get the command line";
+                                    small: true;
+                                    clicked => {
+                                        OnboardingBridge.open-link("https://github.com/silent-sphinx/sealbook");
+                                    }
+                                }
+                            }
+                        }
+                        Card {
+                            title: "iOS";
+                            meta: "Planned";
+                            text: "Not yet started.";
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            HDivider { }
+        }
+        VerticalLayout {
+            padding: 16px;
+            padding-left: 24px;
+            padding-right: 24px;
+            spacing: 10px;
+            if OnboardingBridge.error != "": Prose {
+                text: OnboardingBridge.error;
+                color: Theme.danger;
+                accessible-role: text;
+                accessible-label: self.text;
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: OnboardingBridge.position;
+                    color: Theme.mute;
+                    font-size: Theme.text-2xs;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                SettingsButton {
+                    text: OnboardingBridge.first ? "Skip setup" : "Skip the rest";
+                    enabled: !OnboardingBridge.busy;
+                    clicked => {
+                        OnboardingBridge.skip();
+                    }
+                }
+                if !OnboardingBridge.first: SettingsButton {
+                    text: "Back";
+                    enabled: !OnboardingBridge.busy;
+                    clicked => {
+                        OnboardingBridge.back();
+                    }
+                }
+                SettingsButton {
+                    text: OnboardingBridge.last ? OnboardingBridge.finish-label : OnboardingBridge.first ? "Get started" : "Next";
+                    kind: ButtonKind.primary;
+                    enabled: !OnboardingBridge.busy;
+                    clicked => {
+                        OnboardingBridge.next();
+                    }
+                }
+            }
+        }
+    }
+}

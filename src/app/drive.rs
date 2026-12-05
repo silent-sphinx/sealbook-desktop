@@ -9,7 +9,8 @@
 //! With `SEALBOOK_DRIVE_WRONG_PASSWORD` set, `join` first offers that password.
 //! `--drive add-device ...` is the other end of `join`: it approves the code in
 //! `SEALBOOK_DRIVE_CODE`, with `SEALBOOK_DRIVE_WRONG_PASSWORD` first when that
-//! is set.
+//! is set. `--drive onboarding ...` registers, then works the first-run setup,
+//! including a lock part way through. Every other run skips the setup.
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -18,9 +19,9 @@ use slint::{ComponentHandle, Model};
 
 use super::shots::save;
 use crate::{
-    AddDeviceBridge, AddDeviceStage, AppWindow, AuthBridge, AuthStep, CalendarBridge,
-    ContactsBridge, DialogKind, Route, SettingsBridge, SettingsPage, ShellBridge, TasksBridge,
-    Theme,
+    AddDeviceBridge, AddDeviceStage, AppWindow, AuthBridge, AuthStep, BookmarksBridge,
+    CalendarBridge, ContactsBridge, DialogKind, NotesBridge, OnboardingBridge, Route,
+    SettingsBridge, SettingsPage, ShellBridge, TasksBridge, Theme,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -85,6 +86,8 @@ pub enum Mode {
     /// what came back; `leave` quits with the forms open, and `check` only
     /// reports, for a run after that.
     Drafts,
+    /// Registers, then works the first-run setup.
+    Onboarding,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -198,7 +201,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                     );
                     phase = Phase::Submitted;
                 }
-                Phase::Start if plan.mode == Mode::Register => {
+                Phase::Start if matches!(plan.mode, Mode::Register | Mode::Onboarding) => {
                     auth.set_step(AuthStep::Register);
                     let _ = save(&ui, &plan.dir, "1-register");
                     auth.invoke_register(server, user, password, plan.password.as_str().into());
@@ -296,7 +299,9 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                     }
                 }
                 Phase::Scripting => {
-                    let finished = if plan.mode == Mode::AddDevice {
+                    let finished = if plan.mode == Mode::Onboarding {
+                        onboarding_step(&ui, &plan, script)
+                    } else if plan.mode == Mode::AddDevice {
                         add_device_step(&ui, &plan, &mut wrong_password, script)
                     } else if plan.mode == Mode::Search {
                         search_step(&ui, &plan.dir, script)
@@ -350,6 +355,15 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                         );
                         let _ = save(&ui, &plan.dir, "4-main");
                         let shell = ui.global::<ShellBridge>();
+                        let setup = ui.global::<OnboardingBridge>();
+                        println!("drive: first-run setup open {}", setup.get_open());
+                        if plan.mode == Mode::Onboarding {
+                            phase = Phase::Scripting;
+                            return;
+                        }
+                        if setup.get_open() {
+                            setup.invoke_skip();
+                        }
                         // The app lands on the Overview; the other runs look at their screens
                         // from Contacts.
                         if plan.mode != Mode::Overview {
@@ -420,6 +434,126 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
         },
     );
     ui.run()
+}
+
+fn onboarding_names(ui: &AppWindow) {
+    let setup = ui.global::<OnboardingBridge>();
+    for (key, name) in [
+        ("contacts", "Family"),
+        ("calendar", "Personal"),
+        ("notes", "Journal"),
+        ("bookmarks", "Reading list"),
+    ] {
+        setup.invoke_add_name(key.into());
+        setup.invoke_edit_name(key.into(), 0, name.into());
+    }
+}
+
+/// Makes the choices a run checks: tasks off, detailed contacts, a container each.
+fn onboarding_choose(ui: &AppWindow) {
+    let setup = ui.global::<OnboardingBridge>();
+    setup.invoke_next();
+    setup.invoke_set_feature("tasks".into(), false);
+    setup.invoke_next();
+    setup.invoke_set_detailed(true);
+    setup.invoke_next();
+    onboarding_names(ui);
+}
+
+fn onboarding_report(ui: &AppWindow, label: &str) {
+    let setup = ui.global::<OnboardingBridge>();
+    println!(
+        "drive: {label}: auth {} open {} title {:?} position {:?} error {:?}",
+        ui.global::<AuthBridge>().get_step() as i32,
+        setup.get_open(),
+        setup.get_title(),
+        setup.get_position(),
+        setup.get_error(),
+    );
+}
+
+fn onboarding_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
+    let setup = ui.global::<OnboardingBridge>();
+    let shell = ui.global::<ShellBridge>();
+    let unlock = || {
+        ui.global::<AuthBridge>().invoke_unlock(
+            plan.server.as_str().into(),
+            plan.username.as_str().into(),
+            plan.password.as_str().into(),
+        );
+    };
+    let shot = |name: &str| {
+        let _ = save(ui, &plan.dir, name);
+    };
+    match step {
+        0 => {
+            onboarding_report(ui, "start");
+            onboarding_choose(ui);
+        }
+        2 => {
+            shot("o1-containers");
+            shell.invoke_lock();
+        }
+        6 => {
+            onboarding_report(ui, "locked part way");
+            unlock();
+        }
+        16 => {
+            onboarding_report(ui, "unlocked again");
+            onboarding_choose(ui);
+        }
+        18 => {
+            setup.invoke_next();
+            shot("o2-import");
+            setup.invoke_finish_and_import("contacts".into());
+        }
+        28 => {
+            let settings = ui.global::<SettingsBridge>();
+            onboarding_report(ui, "finished");
+            println!(
+                "drive: route settings {} on contacts page {} tasks shown {} detailed {}",
+                shell.get_route() == Route::Settings,
+                settings.get_page() == SettingsPage::Contacts,
+                settings.get_show_tasks(),
+                shell.get_contacts_detailed(),
+            );
+            let books: Vec<String> = ui
+                .global::<ContactsBridge>()
+                .get_books()
+                .iter()
+                .map(|item| item.name.to_string())
+                .collect();
+            let calendars: Vec<String> = ui
+                .global::<CalendarBridge>()
+                .get_calendars()
+                .iter()
+                .map(|item| item.name.to_string())
+                .collect();
+            let notebooks: Vec<String> = ui
+                .global::<NotesBridge>()
+                .get_notebooks()
+                .iter()
+                .map(|item| item.name.to_string())
+                .collect();
+            let collections: Vec<String> = ui
+                .global::<BookmarksBridge>()
+                .get_collections()
+                .iter()
+                .map(|item| item.name.to_string())
+                .collect();
+            println!("drive: books {books:?} calendars {calendars:?}");
+            println!("drive: notebooks {notebooks:?} collections {collections:?}");
+            shot("o3-finished");
+            shell.invoke_lock();
+        }
+        32 => unlock(),
+        42 => {
+            onboarding_report(ui, "unlocked after finishing");
+            return true;
+        }
+        _ => {}
+    }
+    false
 }
 
 /// Starts a new contact and a new task and types into each without saving.

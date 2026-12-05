@@ -31,6 +31,7 @@ mod drafts;
 pub(crate) mod lock_tests;
 mod network;
 pub(crate) mod notes;
+mod onboarding;
 mod overview;
 mod phrase;
 pub(crate) mod phrase_print;
@@ -167,6 +168,7 @@ pub struct Controller {
     phrase_clipboard: secret_clipboard::SecretClipboard,
     /// Takes a copied phrase back off the clipboard.
     phrase_clipboard_timer: slint::Timer,
+    onboarding: Option<onboarding::Wizard>,
 }
 
 pub type Shared = Rc<RefCell<Controller>>;
@@ -221,6 +223,7 @@ impl Controller {
             phrase_check: None,
             phrase_clipboard: secret_clipboard::SecretClipboard::default(),
             phrase_clipboard_timer: slint::Timer::default(),
+            onboarding: None,
         }
     }
 
@@ -545,6 +548,7 @@ impl Controller {
                 self.editing = None;
                 self.close_viewer();
                 self.close_leftovers();
+                self.close_onboarding();
                 self.network = network::NetworkState::default();
                 self.reset_settings();
                 self.reset_add_device();
@@ -2158,6 +2162,7 @@ pub fn signed_in(entry: AccountEntry) {
             let mut controller = controller.borrow_mut();
             controller.account = Some(entry);
             controller.show_username();
+            controller.offer_onboarding();
         }
     });
 }
@@ -2227,6 +2232,7 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
 
 /// Connects the Contacts screen's callbacks to the controller.
 pub fn wire(ui: &AppWindow, controller: &Shared) {
+    onboarding::wire(ui, controller);
     wire_shell(ui, controller);
     crate::app::choices::wire(ui);
     tasks::wire(ui, controller);
