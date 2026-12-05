@@ -8,16 +8,19 @@
 //! startup, and the event id travels in the request identifier rather than in
 //! a thread that the quit ended.
 
+#[cfg(any(target_os = "macos", test))]
 const PREFIX: &str = "sealbook-reminder:";
 
 /// The identifier a reminder is posted under. `lead` keeps two alerts for one
 /// occurrence apart, since a second one under the same identifier replaces the first.
+#[cfg(any(target_os = "macos", test))]
 pub fn request_id(event_id: &str, lead: i32) -> String {
     format!("{PREFIX}{lead}:{event_id}")
 }
 
 /// The event a reminder's identifier names, or `None` for one that is not a
 /// reminder of ours.
+#[cfg(any(target_os = "macos", test))]
 pub fn event_of(request_id: &str) -> Option<&str> {
     let (lead, event_id) = request_id.strip_prefix(PREFIX)?.split_once(':')?;
     lead.parse::<i32>().ok()?;
