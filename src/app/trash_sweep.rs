@@ -1,5 +1,6 @@
-//! When to delete for good what has been in the trash past the retention
-//! period. The vault does the deleting; this decides how often to ask.
+//! How often to ask the vault for a sweep: deleting for good what has been in
+//! the trash past the retention period, or stored photos nothing names. The
+//! vault does the deleting.
 
 use std::time::{Duration, Instant};
 
@@ -29,9 +30,9 @@ impl SweepSchedule {
         self.not_before = Some(now + AFTER_SWEEP);
     }
 
-    pub fn finished(&mut self, result: &Result<usize, VaultError>, now: Instant) {
+    pub fn finished<T>(&mut self, result: &Result<T, VaultError>, now: Instant) {
         let wait = match result {
-            Ok(_) | Err(VaultError::Unopened(_)) => AFTER_SWEEP,
+            Ok(_) | Err(VaultError::Unopened(_) | VaultError::UnreadReferences(_)) => AFTER_SWEEP,
             Err(_) => RETRY,
         };
         self.not_before = Some(now + wait);
@@ -58,9 +59,11 @@ mod tests {
     fn a_passing_failure_is_retried_sooner_than_an_unopened_item() {
         let now = Instant::now();
         let mut schedule = SweepSchedule::default();
-        schedule.finished(&Err(VaultError::NotSynced), now);
+        schedule.finished::<usize>(&Err(VaultError::NotSynced), now);
         assert!(schedule.due(now + RETRY));
-        schedule.finished(&Err(VaultError::Unopened(1)), now);
+        schedule.finished::<usize>(&Err(VaultError::Unopened(1)), now);
+        assert!(!schedule.due(now + RETRY));
+        schedule.finished::<usize>(&Err(VaultError::UnreadReferences(1)), now);
         assert!(!schedule.due(now + RETRY));
     }
 }
