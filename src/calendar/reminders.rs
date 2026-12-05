@@ -190,36 +190,48 @@ impl Scheduler {
 const APP_ID: &str = "app.sealbook.desktop";
 
 /// Raises a system notification, off the UI thread since the platform call
-/// can block. Clicking it opens the event; the thread waits for that click, or
+/// can block. Clicking it opens the event. On macOS the delegate in
+/// `notification_clicks` sees the click; elsewhere the thread waits for it, or
 /// for the notification to go away.
-pub fn notify(title: String, body: String, event_id: String) {
+pub fn notify(title: String, body: String, event_id: String, lead: i32) {
     std::thread::spawn(move || {
         #[cfg(target_os = "macos")]
-        if !allowed_on_macos() {
-            return;
+        {
+            if allowed_on_macos() {
+                super::notification_clicks::post(&title, &body, &event_id, lead);
+            }
         }
-        let mut notification = notify_rust::Notification::new();
-        notification.appname("Sealbook").summary(&title).body(&body);
-        // Windows shows a toast only for an id it knows, which a Start menu shortcut carries.
-        #[cfg(target_os = "windows")]
-        notification.app_id(APP_ID);
-        // Linux takes the icon and name from the desktop entry.
-        #[cfg(all(unix, not(target_os = "macos")))]
-        notification
-            .icon("sealbook")
-            .hint(notify_rust::Hint::DesktopEntry("sealbook".into()));
-        let shown = notification.show();
-        match shown {
-            Ok(handle) => handle.wait_for_action(|action| {
-                if action == "default" {
-                    let _ = slint::invoke_from_event_loop(move || {
-                        crate::app::controller::reminder_clicked(event_id);
-                    });
-                }
-            }),
-            Err(error) => eprintln!("could not show a reminder: {error}"),
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = lead;
+            show_and_wait(&title, &body, event_id);
         }
     });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn show_and_wait(title: &str, body: &str, event_id: String) {
+    let mut notification = notify_rust::Notification::new();
+    notification.appname("Sealbook").summary(title).body(body);
+    // Windows shows a toast only for an id it knows, which a Start menu shortcut carries.
+    #[cfg(target_os = "windows")]
+    notification.app_id(APP_ID);
+    // Linux takes the icon and name from the desktop entry.
+    #[cfg(unix)]
+    notification
+        .icon("sealbook")
+        .hint(notify_rust::Hint::DesktopEntry("sealbook".into()));
+    let shown = notification.show();
+    match shown {
+        Ok(handle) => handle.wait_for_action(|action| {
+            if action == "default" {
+                let _ = slint::invoke_from_event_loop(move || {
+                    crate::app::controller::reminder_clicked(event_id);
+                });
+            }
+        }),
+        Err(error) => eprintln!("could not show a reminder: {error}"),
+    }
 }
 
 /// Takes Sealbook's reminders out of Notification Center, for a lock, since the

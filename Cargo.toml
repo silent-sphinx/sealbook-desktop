@@ -39,9 +39,10 @@ objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWorkspace"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSDistributedNotificationCenter", "NSNotification", "NSOperation", "NSString"] }
 block2 = "0.6"
-# Clears reminders from Notification Center at lock; notify-rust can only close one
-# through a handle its click wait has taken. notify-rust already depends on it.
+# Posts reminders and clears them from Notification Center at lock. notify-rust
+# already depends on both; the second gives the delegate that opens a clicked one.
 mac-usernotifications = "0.3"
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationRequest", "UNNotificationResponse", "UNUserNotificationCenter"] }
 
 [build-dependencies]
 slint-build = "1.19"
