@@ -6,8 +6,19 @@ use sealbook_vault::{SyncStatus, VaultEvent};
 
 use crate::BannerKind;
 
+/// Whether the session began with nothing saved here, so every tab would look
+/// emptied until the first round brings the vault down.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FirstRead {
+    /// No snapshot yet this session.
+    Unknown,
+    Waiting,
+    Done,
+}
+
 pub struct Status {
     sync: SyncStatus,
+    first_read: FirstRead,
     sign_in_needed: bool,
     /// `Some(upgrade)` while the account owes a key rotation.
     rotation_owed: Option<bool>,
@@ -19,6 +30,7 @@ impl Default for Status {
     fn default() -> Self {
         Self {
             sync: SyncStatus::Starting,
+            first_read: FirstRead::Unknown,
             sign_in_needed: false,
             rotation_owed: None,
             pending: 0,
@@ -32,13 +44,28 @@ impl Status {
     pub fn apply(&mut self, event: &VaultEvent) -> bool {
         match event {
             VaultEvent::Snapshot {
-                pending, failed, ..
+                model,
+                pending,
+                failed,
+                ..
             } => {
-                let changed = (self.pending, self.failed) != (*pending, *failed);
+                let mut changed = (self.pending, self.failed) != (*pending, *failed);
                 (self.pending, self.failed) = (*pending, *failed);
+                if self.first_read == FirstRead::Unknown {
+                    if model.is_empty() {
+                        self.first_read = FirstRead::Waiting;
+                        changed = true;
+                    } else {
+                        self.first_read = FirstRead::Done;
+                    }
+                }
                 changed
             }
             VaultEvent::Sync(status) => {
+                // Offline, halted or done: the round is over either way, and
+                // the banner says why the tabs are still empty.
+                let round_over = !matches!(status, SyncStatus::Starting | SyncStatus::Syncing);
+                let read = round_over && self.end_first_read();
                 // A round that completes proves the session is good again.
                 if matches!(status, SyncStatus::Synced) {
                     self.sign_in_needed = false;
@@ -46,11 +73,16 @@ impl Status {
                 }
                 let changed = &self.sync != status;
                 self.sync = status.clone();
-                changed
+                changed || read
             }
-            VaultEvent::SignInNeeded => !std::mem::replace(&mut self.sign_in_needed, true),
+            // Neither lets a round run, so the first one is not coming.
+            VaultEvent::SignInNeeded => {
+                let read = self.end_first_read();
+                !std::mem::replace(&mut self.sign_in_needed, true) || read
+            }
             VaultEvent::RotationOwed { upgrade } => {
-                self.rotation_owed.replace(*upgrade) != Some(*upgrade)
+                let read = self.end_first_read();
+                self.rotation_owed.replace(*upgrade) != Some(*upgrade) || read
             }
             VaultEvent::Locked => {
                 *self = Self::default();
@@ -58,6 +90,17 @@ impl Status {
             }
             VaultEvent::Notice(_) => false,
         }
+    }
+
+    /// Says whether a wait for the first read was ended.
+    fn end_first_read(&mut self) -> bool {
+        std::mem::replace(&mut self.first_read, FirstRead::Done) == FirstRead::Waiting
+    }
+
+    /// The session began with nothing saved here and the first round is
+    /// still bringing the vault down.
+    pub fn first_read(&self) -> bool {
+        self.first_read == FirstRead::Waiting
     }
 
     pub fn clear_sign_in_needed(&mut self) {
@@ -134,7 +177,11 @@ impl Status {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
+    use sealbook_core::{LocalObject, LocalVault, Outbox};
+    use sealbook_vault::{ChangeSet, VaultModel};
 
     fn kind(status: &Status) -> i32 {
         status.banner().0 as i32
@@ -181,6 +228,85 @@ mod tests {
         assert_eq!(kind(&status), BannerKind::Untrusted as i32);
         status.apply(&VaultEvent::Sync(SyncStatus::Syncing));
         assert_eq!(kind(&status), BannerKind::None as i32);
+    }
+
+    fn snapshot(model: VaultModel) -> VaultEvent {
+        VaultEvent::Snapshot {
+            model: Arc::new(model),
+            changes: ChangeSet {
+                changes: Vec::new(),
+                everything: true,
+            },
+            pending: 0,
+            failed: 0,
+        }
+    }
+
+    fn filled() -> VaultModel {
+        let note = LocalObject {
+            id: "n1".into(),
+            content_type: "application/sealbook.note+json".into(),
+            revision: 1,
+            tombstone: false,
+            payload: r#"{"@type":"Note","version":1,"title":"t","body":""}"#.into(),
+        };
+        let vault = LocalVault {
+            version: 1,
+            latest_revision: 1,
+            key_epoch: 1,
+            objects: vec![note],
+        };
+        let model = VaultModel::rebuild(&vault, &Outbox::default());
+        assert!(!model.is_empty());
+        model
+    }
+
+    #[test]
+    fn an_empty_start_waits_for_the_first_round_to_end() {
+        let mut status = Status::default();
+        assert!(status.apply(&snapshot(VaultModel::default())));
+        assert!(status.first_read());
+        status.apply(&VaultEvent::Sync(SyncStatus::Syncing));
+        assert!(status.first_read());
+        assert!(status.apply(&VaultEvent::Sync(SyncStatus::Synced)));
+        assert!(!status.first_read());
+        // Emptied later, it is not the first read again.
+        status.apply(&snapshot(VaultModel::default()));
+        assert!(!status.first_read());
+    }
+
+    #[test]
+    fn a_vault_saved_here_opens_without_a_wait() {
+        let mut status = Status::default();
+        status.apply(&snapshot(filled()));
+        assert!(!status.first_read());
+        status.apply(&snapshot(VaultModel::default()));
+        assert!(!status.first_read());
+    }
+
+    #[test]
+    fn a_round_that_cannot_run_ends_the_wait() {
+        for event in [
+            VaultEvent::Sync(SyncStatus::Offline),
+            VaultEvent::Sync(SyncStatus::Untrusted),
+            VaultEvent::Sync(SyncStatus::Halted("x".into())),
+            VaultEvent::SignInNeeded,
+            VaultEvent::RotationOwed { upgrade: false },
+        ] {
+            let mut status = Status::default();
+            status.apply(&snapshot(VaultModel::default()));
+            assert!(status.apply(&event));
+            assert!(!status.first_read());
+        }
+    }
+
+    #[test]
+    fn locking_starts_the_next_session_unknown() {
+        let mut status = Status::default();
+        status.apply(&snapshot(filled()));
+        status.apply(&VaultEvent::Locked);
+        status.apply(&snapshot(VaultModel::default()));
+        assert!(status.first_read());
     }
 
     #[test]

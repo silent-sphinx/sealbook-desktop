@@ -33,6 +33,7 @@ import { BookEditor } from "components/book-editor.slint";
 import { AuthScreen } from "screens/auth-screen.slint";
 import { NavRail } from "components/nav-rail.slint";
 import { AmbientGlow } from "components/glow.slint";
+import { FirstRead } from "components/first-read.slint";
 import { Sidebar } from "components/sidebar.slint";
 import { TopBar } from "components/top-bar.slint";
 import { BulkBar } from "components/bulk-bar.slint";
@@ -111,7 +112,12 @@ export component AppWindow inherits Window {
         height: root.height;
     }
 
-    if AuthBridge.step == AuthStep.main: VerticalLayout {
+    if AuthBridge.step == AuthStep.main && ShellBridge.first-read: FirstRead {
+        width: root.width;
+        height: root.height;
+    }
+
+    if AuthBridge.step == AuthStep.main && !ShellBridge.first-read: VerticalLayout {
         if ShellBridge.banner-kind != BannerKind.none: Banner { }
 
         HorizontalLayout {

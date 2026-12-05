@@ -674,6 +674,7 @@ impl Controller {
         shell.set_outbox_text(self.status.outbox_text().into());
         shell.set_outbox_failed(self.status.failed() as i32);
         shell.set_syncing(self.status.syncing());
+        shell.set_first_read(self.status.first_read());
         self.show_attachments_access();
     }
 

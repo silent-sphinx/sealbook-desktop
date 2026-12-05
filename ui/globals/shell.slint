@@ -11,6 +11,8 @@ export global ShellBridge {
     in property <string> outbox-text;
     in property <int> outbox-failed;
     in property <bool> syncing;
+    // The session began with nothing saved here and the first round is still bringing the vault down.
+    in property <bool> first-read;
 
     // Which screen the rail has open. The controller keeps every view's data current, except the Overview, which it only draws while shown.
     in-out property <Route> route: Route.overview;
