@@ -120,7 +120,7 @@ impl Controller {
                     }
                 );
                 let (title, body) = alert.notice(self.reminders.unlocked);
-                notify(title, body, alert.key.0);
+                notify(title, body, alert.key.0, alert.key.1);
             }
         }
         // The queue reaches a week ahead, so it rolls forward as time passes.

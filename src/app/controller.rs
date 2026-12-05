@@ -26,6 +26,7 @@ mod add_device;
 mod bookmarks;
 mod calendar;
 mod calendar_data;
+mod certificate;
 mod drafts;
 #[cfg(test)]
 pub(crate) mod lock_tests;
@@ -141,6 +142,11 @@ pub struct Controller {
     reminders: reminders::Reminders,
     task_state: tasks::TaskState,
     trash_sweep: SweepSchedule,
+    /// Paces asking within a session; the vault keeps the once-a-day rule
+    /// across restarts.
+    attachment_sweep: SweepSchedule,
+    /// The certificate the trust dialog is asking about.
+    certificate: Option<certificate::Presented>,
     /// The address book a trash confirmation is asking about.
     book_to_trash: Option<String>,
     state: ViewState,
@@ -205,6 +211,8 @@ impl Controller {
             reminders: reminders::Reminders::new(),
             task_state: tasks::TaskState::default(),
             trash_sweep: SweepSchedule::default(),
+            attachment_sweep: SweepSchedule::default(),
+            certificate: None,
             book_to_trash: None,
             state,
             editing: None,
@@ -556,6 +564,7 @@ impl Controller {
                 self.state = ViewState::default();
                 self.lock_tasks();
                 self.trash_sweep = SweepSchedule::default();
+                self.attachment_sweep = SweepSchedule::default();
                 self.bookmark_state = bookmarks::BookmarkState::default();
                 self.lock_notes();
                 self.calendar.locked();
@@ -583,6 +592,7 @@ impl Controller {
             VaultEvent::Notice(message) => toast(&self.ui, &message, false),
             VaultEvent::Sync(SyncStatus::Synced) => {
                 self.sweep_trash_if_due();
+                self.sweep_attachments_if_due();
                 if !self.calendar.synced {
                     self.calendar.synced = true;
                     let on_calendar = self.ui.upgrade().is_some_and(|ui| {
@@ -628,6 +638,35 @@ impl Controller {
         });
     }
 
+    /// Asks the vault to delete stored photos and files nothing names. The
+    /// vault answers at once, without a read, when it swept in the last day.
+    fn sweep_attachments_if_due(&mut self) {
+        let now = Instant::now();
+        if !self.attachment_sweep.due(now) {
+            return;
+        }
+        let (Some(vault), Source::Live(_)) = (&self.vault, &self.source) else {
+            return;
+        };
+        self.attachment_sweep.started(now);
+        let reply = vault.sweep_attachments();
+        let _ = slint::spawn_local(async move {
+            let Ok(result) = reply.await else { return };
+            match &result {
+                Ok(Some(count)) => eprintln!("attachment sweep: {count} deleted"),
+                Ok(None) => {}
+                // The session ended, and the next one has its own schedule.
+                Err(VaultError::NotUnlocked | VaultError::Gone) => return,
+                Err(error) => eprintln!("attachment sweep: {error}"),
+            }
+            with_controller(|controller| {
+                controller
+                    .attachment_sweep
+                    .finished(&result, Instant::now());
+            });
+        });
+    }
+
     fn show_status(&self) {
         // The count of unsent changes can move while the dialog is open.
         self.show_sign_out_warning();
@@ -639,6 +678,7 @@ impl Controller {
         shell.set_outbox_text(self.status.outbox_text().into());
         shell.set_outbox_failed(self.status.failed() as i32);
         shell.set_syncing(self.status.syncing());
+        shell.set_first_read(self.status.first_read());
         self.show_attachments_access();
     }
 
@@ -693,6 +733,7 @@ impl Controller {
     /// be of another account, and drops the text it was showing.
     fn close_leftovers(&mut self) {
         self.close_picker();
+        self.certificate = None;
         self.book_to_trash = None;
         self.pending_trash = None;
         self.pending_nav = None;
@@ -2242,6 +2283,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     calendar_data::wire(ui, controller);
     settings::wire(ui, controller);
     phrase::wire(ui, controller);
+    certificate::wire(ui, controller);
     reminders::wire(controller);
     network::wire(ui, controller);
     overview::wire(ui, controller);

@@ -6,8 +6,8 @@ import { FormButton } from "form-button.slint";
 import { Modal } from "modal.slint";
 import { ConfirmDialog } from "confirm-dialog.slint";
 
-// The modal the vault's state or a confirmation can ask for: signing in again, rotating the key, the new phrase that gives,
-// signing out, deleting for good, trashing a selection and choosing a book to move one to.
+// The modal the vault's state or a confirmation can ask for: signing in again, trusting a changed certificate, rotating the
+// key, the new phrase that gives, signing out, deleting for good, trashing a selection and choosing a book to move one to.
 export component DialogHost inherits Rectangle {
     in-out property <string> password;
     in-out property <bool> copied;
@@ -23,6 +23,11 @@ export component DialogHost inherits Rectangle {
     property <DialogKind> kind: ShellBridge.dialog;
     property <bool> confirms: kind == DialogKind.sign-out || kind == DialogKind.purge-contact || kind == DialogKind.trash-contacts || kind == DialogKind.trash-contact || kind == DialogKind.discard-edit || kind == DialogKind.delete-attachment || kind == DialogKind.trash-book;
     property <int> ticked: ContactsBridge.checked-count;
+    property <string> certificate-text: ShellBridge.certificate-public
+        ? ShellBridge.certificate-server + " now presents a certificate from a public authority instead of the one you trusted before. That is expected if the server was moved behind a reverse proxy or given a public certificate. If you continue, the public authorities vouch for it from now on. If nobody changed it, cancel."
+        : ShellBridge.certificate-was-pinned
+        ? ShellBridge.certificate-server + " is not presenting the certificate you trusted before. That is normal if you renewed or replaced it yourself. If you did not, someone may be pretending to be your server. Sync is stopped until you decide, and your saved data is still here."
+        : ShellBridge.certificate-server + " no longer presents a certificate from a public authority. That is expected if you moved it to a certificate you made yourself: compare this fingerprint with the one your server reports. If nobody changed it, someone may be pretending to be your server.";
 
     if root.confirms: ConfirmDialog {
         title: kind == DialogKind.purge-contact ? (ContactsBridge.detail.is-book ? "Delete this address book for good" : "Delete this contact for good")
@@ -85,17 +90,45 @@ export component DialogHost inherits Rectangle {
             spacing: 14px;
 
             Text {
-                text: ShellBridge.dialog == DialogKind.reconnect ? "Sign in again" : ShellBridge.dialog == DialogKind.rotation ? "Rotate the account key" : "Your new recovery phrase";
+                text: ShellBridge.dialog == DialogKind.reconnect ? "Sign in again" : ShellBridge.dialog == DialogKind.rotation ? "Rotate the account key" : ShellBridge.dialog == DialogKind.certificate ? "This server's certificate has changed" : "Your new recovery phrase";
                 color: Theme.text;
                 font-size: Theme.text-base;
                 font-weight: Theme.weight-semibold;
             }
 
             Text {
-                text: ShellBridge.dialog == DialogKind.reconnect ? "Your session ended. Enter your password to carry on syncing. Your saved data is still here." : ShellBridge.dialog == DialogKind.rotation ? "This replaces the key that protects your data and issues a new recovery phrase. Your other devices pick it up on their own. It can take a moment." : ShellBridge.dialog == DialogKind.phrase ? (ShellBridge.phrase-checking ? "Type these words from the list you wrote down. If you cancel now, nothing is changed and your old phrase keeps working." : "Write these 24 words down, in order. They replace your old phrase, which stops working once you confirm them on the next step. They are shown once.") : "Choose where the selected contacts should go.";
+                text: ShellBridge.dialog == DialogKind.reconnect ? "Your session ended. Enter your password to carry on syncing. Your saved data is still here." : ShellBridge.dialog == DialogKind.certificate ? root.certificate-text : ShellBridge.dialog == DialogKind.rotation ? "This replaces the key that protects your data and issues a new recovery phrase. Your other devices pick it up on their own. It can take a moment." : ShellBridge.dialog == DialogKind.phrase ? (ShellBridge.phrase-checking ? "Type these words from the list you wrote down. If you cancel now, nothing is changed and your old phrase keeps working." : "Write these 24 words down, in order. They replace your old phrase, which stops working once you confirm them on the next step. They are shown once.") : "Choose where the selected contacts should go.";
                 color: Theme.mute;
                 font-size: Theme.text-sm;
                 wrap: word-wrap;
+            }
+
+            if ShellBridge.dialog == DialogKind.certificate: Rectangle {
+                border-radius: Theme.radius-lg;
+                border-width: 1px;
+                border-color: Theme.danger.with-alpha(0.4);
+                background: Theme.surface;
+
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 6px;
+
+                    Text {
+                        text: "SHA-256 FINGERPRINT";
+                        color: Theme.mute;
+                        font-size: Theme.text-2xs;
+                        font-weight: Theme.weight-semibold;
+                        letter-spacing: Theme.label-tracking;
+                    }
+
+                    Text {
+                        text: ShellBridge.certificate-fingerprint;
+                        color: Theme.text;
+                        font-size: Theme.text-sm;
+                        letter-spacing: 0.4px;
+                        wrap: word-wrap;
+                    }
+                }
             }
 
             if ShellBridge.dialog == DialogKind.reconnect: TextField {
@@ -201,12 +234,14 @@ export component DialogHost inherits Rectangle {
                     }
                 }
                 FormButton {
-                    width: ShellBridge.dialog == DialogKind.phrase ? 200px : 140px;
-                    text: ShellBridge.dialog == DialogKind.reconnect ? (ShellBridge.dialog-busy ? "Signing in..." : "Sign in") : ShellBridge.dialog == DialogKind.rotation ? (ShellBridge.dialog-busy ? "Rotating..." : "Rotate key") : ShellBridge.phrase-checking ? (ShellBridge.dialog-busy ? "Rotating..." : "Confirm and rotate") : "I have written it down";
+                    width: ShellBridge.dialog == DialogKind.phrase || ShellBridge.dialog == DialogKind.certificate ? 200px : 140px;
+                    text: ShellBridge.dialog == DialogKind.reconnect ? (ShellBridge.dialog-busy ? "Signing in..." : "Sign in") : ShellBridge.dialog == DialogKind.certificate ? (ShellBridge.dialog-busy ? "Trusting..." : "Trust the new certificate") : ShellBridge.dialog == DialogKind.rotation ? (ShellBridge.dialog-busy ? "Rotating..." : "Rotate key") : ShellBridge.phrase-checking ? (ShellBridge.dialog-busy ? "Rotating..." : "Confirm and rotate") : "I have written it down";
                     enabled: !ShellBridge.dialog-busy;
                     clicked => {
                         if ShellBridge.dialog == DialogKind.reconnect {
                             ShellBridge.reconnect(root.password);
+                        } else if ShellBridge.dialog == DialogKind.certificate {
+                            ShellBridge.accept-certificate();
                         } else if ShellBridge.dialog == DialogKind.rotation {
                             ShellBridge.rotate();
                         } else if ShellBridge.phrase-checking {

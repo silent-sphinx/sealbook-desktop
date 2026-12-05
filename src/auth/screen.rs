@@ -403,11 +403,23 @@ fn sign_in(
     let reply = auth
         .borrow()
         .vault
-        .unlock(account.clone(), hand_over(password));
+        .unlock(account.clone(), hand_over(password.clone()));
     let auth = Rc::clone(auth);
     let _ = slint::spawn_local(async move {
         match reply.await {
             Ok(Ok(entry)) => auth.borrow_mut().enter_app(entry),
+            // Only an unlock with nothing saved waits for the server, so this
+            // is the one place the lock screen hears of a changed certificate.
+            Ok(Err(VaultError::UntrustedCertificate)) => {
+                let server = account.server.clone();
+                offer_trust(
+                    &auth,
+                    &server,
+                    Box::new(move |auth| {
+                        sign_in(auth, &account.server, &account.username, password, source)
+                    }),
+                );
+            }
             Ok(Err(VaultError::Store(StoreError::WrongPassword)))
                 if source == PasswordSource::TouchId =>
             {
@@ -710,6 +722,11 @@ fn failed(auth: &Shared, error: ClientError, server: &str, retry: Retry) {
     if !(error.is_untrusted_certificate() && server.starts_with("https://")) {
         return auth.borrow().fail(&error.to_string());
     }
+    offer_trust(auth, server, retry);
+}
+
+/// Shows the certificate `server` presents, for a yes that runs `retry`.
+fn offer_trust(auth: &Shared, server: &str, retry: Retry) {
     let back = auth
         .borrow()
         .ui
@@ -759,23 +776,23 @@ fn trust_server(auth: &Shared) {
     let Some(prompt) = auth.borrow_mut().prompt.take() else {
         return;
     };
-    // A publicly trusted certificate was refused only because a pin stood in
-    // its way, so the pin goes and the public roots take over.
-    let saved = if prompt.public {
-        trust::forget(&auth.borrow().data_root, &prompt.server)
-    } else {
-        trust::save(&auth.borrow().data_root, &prompt.server, &prompt.cert)
+    let saved = trust::accept(
+        &auth.borrow().data_root,
+        &prompt.server,
+        prompt.cert,
+        prompt.public,
+    );
+    let pinned = match saved {
+        Ok(pinned) => pinned,
+        Err(message) => {
+            auth.borrow().with_bridge(|bridge| {
+                bridge.set_step(prompt.back);
+                bridge.set_error(format!("Could not save that choice: {message}").into());
+            });
+            return;
+        }
     };
-    if let Err(message) = saved {
-        auth.borrow().with_bridge(|bridge| {
-            bridge.set_step(prompt.back);
-            bridge.set_error(format!("Could not save that choice: {message}").into());
-        });
-        return;
-    }
-    auth.borrow()
-        .trust
-        .set((!prompt.public).then_some(prompt.cert));
+    auth.borrow().trust.set(pinned);
     auth.borrow().with_bridge(|bridge| {
         bridge.set_error("".into());
         bridge.set_step(prompt.back);

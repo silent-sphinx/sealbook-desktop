@@ -103,6 +103,7 @@ impl Controller {
         let Some(ui) = self.ui.upgrade() else { return };
         if self.search.index.is_some()
             || ui.global::<AuthBridge>().get_step() != AuthStep::Main
+            || self.status.first_read()
             || ui.get_dialog_showing()
         {
             return;

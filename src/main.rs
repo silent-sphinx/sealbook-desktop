@@ -186,6 +186,9 @@ fn main() -> Result<(), slint::PlatformError> {
             .borrow_mut()
             .configure_device(prefs, system_dark, Some(idle));
         app::system_lock::install(&ui, &controller);
+        // Before the event loop runs, which is when the app finishes launching.
+        #[cfg(target_os = "macos")]
+        calendar::notification_clicks::install();
     } else {
         app::click_away::install(&ui, &controller);
     }

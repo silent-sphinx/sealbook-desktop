@@ -1,7 +1,7 @@
-export enum BannerKind { none, offline, halted, sign-in, rotation }
+export enum BannerKind { none, offline, halted, sign-in, rotation, untrusted }
 export struct AccentOption { key: string, label: string, color: color }
 export enum Route { contacts, overview, calendar, notes, bookmarks, tasks, settings }
-export enum DialogKind { none, reconnect, rotation, phrase, sign-out, purge-contact, trash-contacts, trash-contact, discard-edit, delete-attachment, trash-book }
+export enum DialogKind { none, reconnect, rotation, phrase, sign-out, purge-contact, trash-contacts, trash-contact, discard-edit, delete-attachment, trash-book, certificate }
 
 // What the window frame shows: the sync banner, the outbox summary and the dialogs the vault's state can ask for. The host owns every decision.
 export global ShellBridge {
@@ -11,6 +11,8 @@ export global ShellBridge {
     in property <string> outbox-text;
     in property <int> outbox-failed;
     in property <bool> syncing;
+    // The session began with nothing saved here and the first round is still bringing the vault down.
+    in property <bool> first-read;
 
     // Which screen the rail has open. The controller keeps every view's data current, except the Overview, which it only draws while shown.
     in-out property <Route> route: Route.overview;
@@ -26,6 +28,14 @@ export global ShellBridge {
     in property <bool> phrase-checking;
     // "Word 7" and so on, one for each word the person types back.
     in property <[string]> phrase-check-labels;
+
+    // The certificate the server now presents, for a yes or a no.
+    in property <string> certificate-server;
+    in property <string> certificate-fingerprint;
+    // True when it is from a public authority, so trusting it drops the saved certificate.
+    in property <bool> certificate-public;
+    // True when this device had saved the certificate the server used to present.
+    in property <bool> certificate-was-pinned;
 
     // What signing out of this device would lose, shown before it is confirmed.
     in property <string> sign-out-text;
@@ -58,6 +68,9 @@ export global ShellBridge {
     in property <string> toast-action-label;
     callback toast-action();
     callback reconnect(string);
+    // Fetches the certificate the server presents and asks about it.
+    callback review-certificate();
+    callback accept-certificate();
     callback rotate();
     callback set-theme-index(int);
     callback set-auto-lock-index(int);
