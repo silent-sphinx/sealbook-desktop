@@ -87,6 +87,10 @@ impl Status {
         }
         match &self.sync {
             SyncStatus::Halted(reason) => (BannerKind::Halted, format!("Sync stopped: {reason}")),
+            SyncStatus::Untrusted => (
+                BannerKind::Untrusted,
+                "Sync stopped: the server's certificate is not one this device trusts.".into(),
+            ),
             SyncStatus::Offline => (
                 BannerKind::Offline,
                 "You are offline. Changes are saved here and will sync when the server is back."
@@ -168,6 +172,15 @@ mod tests {
         let (banner, text) = status.banner();
         assert_eq!(banner as i32, BannerKind::Halted as i32);
         assert!(text.contains("bad manifest"));
+    }
+
+    #[test]
+    fn an_untrusted_certificate_offers_a_review_until_sync_starts_again() {
+        let mut status = Status::default();
+        status.apply(&VaultEvent::Sync(SyncStatus::Untrusted));
+        assert_eq!(kind(&status), BannerKind::Untrusted as i32);
+        status.apply(&VaultEvent::Sync(SyncStatus::Syncing));
+        assert_eq!(kind(&status), BannerKind::None as i32);
     }
 
     #[test]

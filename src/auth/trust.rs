@@ -54,6 +54,25 @@ pub fn forget(root: &Path, server: &str) -> Result<(), String> {
     write(root, &all)
 }
 
+/// Records a person's yes to the certificate `server` presented, and answers
+/// the pin to trust from now on. One that chains to a public root was refused
+/// only because a pin stood in its way, so the pin goes and the public roots
+/// take over: pinning its leaf would refuse it again at every renewal.
+pub fn accept(
+    root: &Path,
+    server: &str,
+    cert: CertificateDer<'static>,
+    public: bool,
+) -> Result<Option<CertificateDer<'static>>, String> {
+    if public {
+        forget(root, server)?;
+        Ok(None)
+    } else {
+        save(root, server, &cert)?;
+        Ok(Some(cert))
+    }
+}
+
 /// Writes a temporary file and renames it, so a crash cannot leave half a file
 /// that would forget every other server.
 fn write(root: &Path, all: &BTreeMap<String, String>) -> Result<(), String> {
@@ -135,6 +154,25 @@ mod tests {
             standing(&dir, "https://b.example"),
             Standing::Pinned(second)
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn accepting_a_public_certificate_drops_the_pin_and_a_private_one_replaces_it() {
+        let dir = scratch("accept");
+        let old = CertificateDer::from(vec![1]);
+        let new = CertificateDer::from(vec![2]);
+        save(&dir, "https://a.example", &old).unwrap();
+        assert_eq!(
+            accept(&dir, "https://a.example", new.clone(), false).unwrap(),
+            Some(new.clone())
+        );
+        assert_eq!(
+            standing(&dir, "https://a.example"),
+            Standing::Pinned(new.clone())
+        );
+        assert_eq!(accept(&dir, "https://a.example", new, true).unwrap(), None);
+        assert_eq!(standing(&dir, "https://a.example"), Standing::Unknown);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

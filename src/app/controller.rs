@@ -26,6 +26,7 @@ mod add_device;
 mod bookmarks;
 mod calendar;
 mod calendar_data;
+mod certificate;
 mod drafts;
 #[cfg(test)]
 pub(crate) mod lock_tests;
@@ -143,6 +144,8 @@ pub struct Controller {
     /// Paces asking within a session; the vault keeps the once-a-day rule
     /// across restarts.
     attachment_sweep: SweepSchedule,
+    /// The certificate the trust dialog is asking about.
+    certificate: Option<certificate::Presented>,
     /// The address book a trash confirmation is asking about.
     book_to_trash: Option<String>,
     state: ViewState,
@@ -207,6 +210,7 @@ impl Controller {
             task_state: tasks::TaskState::default(),
             trash_sweep: SweepSchedule::default(),
             attachment_sweep: SweepSchedule::default(),
+            certificate: None,
             book_to_trash: None,
             state,
             editing: None,
@@ -724,6 +728,7 @@ impl Controller {
     /// be of another account, and drops the text it was showing.
     fn close_leftovers(&mut self) {
         self.close_picker();
+        self.certificate = None;
         self.book_to_trash = None;
         self.pending_trash = None;
         self.pending_nav = None;
@@ -2271,6 +2276,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     calendar_data::wire(ui, controller);
     settings::wire(ui, controller);
     phrase::wire(ui, controller);
+    certificate::wire(ui, controller);
     reminders::wire(controller);
     network::wire(ui, controller);
     overview::wire(ui, controller);

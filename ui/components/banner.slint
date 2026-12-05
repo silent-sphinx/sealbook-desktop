@@ -4,7 +4,8 @@ import { BannerKind, DialogKind, ShellBridge } from "../globals/shell.slint";
 // A strip across the top of the window saying why sync is not running, with the one thing that can be done about it.
 export component Banner inherits Rectangle {
     height: 40px;
-    background: ShellBridge.banner-kind == BannerKind.halted ? Theme.danger.with-alpha(0.16) : Theme.accent-soft;
+    property <bool> danger: ShellBridge.banner-kind == BannerKind.halted || ShellBridge.banner-kind == BannerKind.untrusted;
+    background: root.danger ? Theme.danger.with-alpha(0.16) : Theme.accent-soft;
 
     HorizontalLayout {
         padding-left: 16px;
@@ -13,7 +14,7 @@ export component Banner inherits Rectangle {
 
         Text {
             text: ShellBridge.banner-text;
-            color: ShellBridge.banner-kind == BannerKind.halted ? Theme.danger : Theme.text;
+            color: root.danger ? Theme.danger : Theme.text;
             font-size: Theme.text-sm;
             vertical-alignment: center;
             overflow: elide;
@@ -28,7 +29,7 @@ export component Banner inherits Rectangle {
             background: action-touch.has-hover ? Theme.pressed : Theme.hover;
 
             action-label := Text {
-                text: ShellBridge.banner-kind == BannerKind.sign-in ? "Sign in" : ShellBridge.banner-kind == BannerKind.rotation ? "Rotate key" : "Try again";
+                text: ShellBridge.banner-kind == BannerKind.sign-in ? "Sign in" : ShellBridge.banner-kind == BannerKind.rotation ? "Rotate key" : ShellBridge.banner-kind == BannerKind.untrusted ? "Review" : "Try again";
                 color: Theme.text;
                 font-size: Theme.text-sm;
                 font-weight: Theme.weight-medium;
@@ -43,6 +44,8 @@ export component Banner inherits Rectangle {
                         ShellBridge.open-dialog(DialogKind.reconnect);
                     } else if ShellBridge.banner-kind == BannerKind.rotation {
                         ShellBridge.open-dialog(DialogKind.rotation);
+                    } else if ShellBridge.banner-kind == BannerKind.untrusted {
+                        ShellBridge.review-certificate();
                     } else {
                         ShellBridge.sync-now();
                     }
