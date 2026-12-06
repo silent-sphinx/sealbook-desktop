@@ -62,6 +62,7 @@ component Crumbs inherits HorizontalLayout {
 
     Text {
         text: "Drive";
+        horizontal-stretch: 0;
         color: DriveBridge.crumbs.length == 0 ? Theme.text : Theme.accent;
         font-size: Theme.text-sm;
         vertical-alignment: center;
@@ -73,6 +74,7 @@ component Crumbs inherits HorizontalLayout {
         }
     }
     for crumb[index] in DriveBridge.crumbs: HorizontalLayout {
+        horizontal-stretch: 0;
         spacing: 6px;
         Text {
             text: "/";
@@ -93,6 +95,9 @@ component Crumbs inherits HorizontalLayout {
                 }
             }
         }
+    }
+    Rectangle {
+        horizontal-stretch: 1;
     }
 }
 

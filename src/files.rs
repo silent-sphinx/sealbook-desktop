@@ -25,6 +25,24 @@ pub fn read_capped(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
     Ok((bytes.len() as u64 <= limit).then_some(bytes))
 }
 
+/// Marks a file that came from outside the machine, so macOS asks before it runs
+/// a program or opens a document from one. Best effort: a volume without
+/// extended attributes just goes without.
+#[cfg(target_os = "macos")]
+pub fn quarantine(path: &Path) {
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let value = format!("0081;{stamp:x};Sealbook;");
+    let _ = std::process::Command::new("/usr/bin/xattr")
+        .args(["-w", "com.apple.quarantine", &value])
+        .arg(path)
+        .output();
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn quarantine(_path: &Path) {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -51,5 +69,19 @@ mod tests {
         #[cfg(unix)]
         assert!(read_capped(Path::new("/dev/zero"), 4).is_err());
         assert!(read_capped(Path::new("/no/such/file"), 4).is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_quarantined_file_carries_the_mark() {
+        let path = temp("quarantine", b"x");
+        quarantine(&path);
+        let out = std::process::Command::new("/usr/bin/xattr")
+            .args(["-p", "com.apple.quarantine"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).contains("Sealbook"));
+        std::fs::remove_file(path).unwrap();
     }
 }

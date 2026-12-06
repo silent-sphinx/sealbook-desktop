@@ -9,8 +9,8 @@ use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, Zoned};
 use sealbook_core::{
     resolve_collection_id, task_agenda, CoreAddressBook, CoreBookmark, CoreBookmarkCollection,
-    CoreCalendar, CoreCalendarEvent, CoreContact, CoreContactDateKind, CoreNote, CoreNotebook,
-    CoreTask, CoreTaskAgendaItem, CoreTaskList,
+    CoreCalendar, CoreCalendarEvent, CoreContact, CoreContactDateKind, CoreDriveFile, CoreNote,
+    CoreNotebook, CoreTask, CoreTaskAgendaItem, CoreTaskList,
 };
 use sealbook_vault::calendar::{agenda_days, AgendaDay, AgendaEntry};
 
@@ -64,6 +64,7 @@ pub struct Inputs<'a> {
     pub notebooks: Vec<&'a CoreNotebook>,
     pub bookmarks: Vec<&'a CoreBookmark>,
     pub collections: Vec<&'a CoreBookmarkCollection>,
+    pub files: Vec<&'a CoreDriveFile>,
 }
 
 /// Leaves out records filed in an archived container or one hidden from the
@@ -114,6 +115,7 @@ fn in_overview<'a>(inputs: &Inputs<'a>) -> Inputs<'a> {
             })
             .collect(),
         collections: inputs.collections.clone(),
+        files: inputs.files.clone(),
     }
 }
 
@@ -124,6 +126,7 @@ pub struct Features {
     pub notes: bool,
     pub bookmarks: bool,
     pub tasks: bool,
+    pub drive: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -199,6 +202,7 @@ pub struct Overview {
     pub more_dates: usize,
     pub notes: Vec<RecentRowData>,
     pub bookmarks: Vec<RecentRowData>,
+    pub files: Vec<RecentRowData>,
 }
 
 /// A date on a contact that comes round soon.
@@ -320,6 +324,18 @@ pub fn recent_notes<'a>(notes: &[&'a CoreNote], limit: usize) -> Vec<&'a CoreNot
     sorted.sort_by_cached_key(|note| {
         std::cmp::Reverse(instant(
             note.updated_at.as_deref().or(note.created_at.as_deref()),
+        ))
+    });
+    sorted.truncate(limit);
+    sorted
+}
+
+/// The files changed most recently, newest first.
+pub fn recent_files<'a>(files: &[&'a CoreDriveFile], limit: usize) -> Vec<&'a CoreDriveFile> {
+    let mut sorted = files.to_vec();
+    sorted.sort_by_cached_key(|file| {
+        std::cmp::Reverse(instant(
+            file.updated_at.as_deref().or(file.created_at.as_deref()),
         ))
     });
     sorted.truncate(limit);
@@ -668,6 +684,39 @@ pub fn build(
                         .created_at
                         .as_deref()
                         .or(bookmark.updated_at.as_deref()),
+                    zone,
+                ),
+            })
+            .collect();
+    }
+
+    if features.drive {
+        let week_ago = now
+            .timestamp()
+            .checked_sub(Span::new().hours(7 * 24))
+            .unwrap_or(Timestamp::MIN);
+        let this_week = inputs
+            .files
+            .iter()
+            .filter(|file| instant(file.created_at.as_deref()).is_some_and(|at| at >= week_ago))
+            .count();
+        overview.stats.push(StatData {
+            key: "drive",
+            label: "Files",
+            value: inputs.files.len(),
+            detail: format!("{this_week} added this week"),
+            warn: false,
+        });
+        overview.files = recent_files(&inputs.files, RECENT_LIMIT)
+            .into_iter()
+            .map(|file| RecentRowData {
+                id: file.id.clone(),
+                title: file.name.clone(),
+                detail: crate::drive::model::format_size(
+                    file.file.as_ref().map_or(0, |entry| entry.byte_size),
+                ),
+                date: short_date(
+                    file.updated_at.as_deref().or(file.created_at.as_deref()),
                     zone,
                 ),
             })

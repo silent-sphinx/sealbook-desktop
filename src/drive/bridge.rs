@@ -127,7 +127,7 @@ impl DriveView {
         let bridge = ui.global::<DriveBridge>();
         bridge.set_view_key(view_key.into());
         bridge.set_title(snapshot.title.as_str().into());
-        bridge.set_file_count(snapshot.file_count);
+        bridge.set_root_file_count(snapshot.root_file_count);
         bridge.set_trash_count(trash_count);
         bridge.set_empty_text(snapshot.empty_text.as_str().into());
     }

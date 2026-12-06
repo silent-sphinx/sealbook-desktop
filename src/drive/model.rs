@@ -99,7 +99,7 @@ pub struct Snapshot {
     pub rows: Vec<RowData>,
     pub folders: Vec<FolderData>,
     pub trash: Vec<TrashData>,
-    pub file_count: i32,
+    pub root_file_count: i32,
     pub empty_text: String,
 }
 
@@ -375,7 +375,7 @@ pub fn build(inputs: &Inputs) -> Snapshot {
 
     let mut snapshot = Snapshot {
         folders: shown_folders,
-        file_count: visible_files.len() as i32,
+        root_file_count: per_folder.get(&root).copied().unwrap_or(0) as i32,
         ..Snapshot::default()
     };
 
@@ -561,4 +561,123 @@ pub fn may_move_folder(
         return true;
     }
     sealbook_core::may_reparent(&items, id, Some(parent))
+}
+
+/// One file of a folder download, and the folder names from the downloaded
+/// folder down to the one that holds it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ExportItem {
+    pub dir: Vec<String>,
+    pub file_id: String,
+}
+
+/// Every file under `id`, folders first-found first. The downloaded folder's own
+/// name is the first segment, so the copy on disk is a folder of the same name.
+pub fn export_plan(
+    folders: &[&CoreDriveFolder],
+    files: &[&CoreDriveFile],
+    hidden: &HashSet<String>,
+    id: &str,
+) -> Vec<ExportItem> {
+    let items = pairs(folders, hidden);
+    let known = live(folders, hidden);
+    let root = default_drive_folder_id();
+    let held: HashSet<String> = if id == root {
+        known.keys().cloned().collect()
+    } else {
+        sealbook_core::subtree_ids(&items, id).into_iter().collect()
+    };
+    // The top of the drive has no name of its own to put on disk.
+    let skip = if id == root {
+        0
+    } else {
+        path_to(folders, hidden, id).len().saturating_sub(1)
+    };
+    let mut out = Vec::new();
+    for folder in tree_order(folders, hidden)
+        .into_iter()
+        .map(|(folder, _)| folder)
+        .filter(|folder| held.contains(folder))
+    {
+        let dir: Vec<String> = path_to(folders, hidden, &folder)
+            .into_iter()
+            .skip(skip)
+            .map(|crumb| crumb.name)
+            .collect();
+        let mut inside: Vec<&&CoreDriveFile> = files
+            .iter()
+            .filter(|file| !hidden.contains(&file.id) && container_of(file, &known) == folder)
+            .collect();
+        inside.sort_by_cached_key(|file| file.name.to_lowercase());
+        out.extend(inside.into_iter().map(|file| ExportItem {
+            dir: dir.clone(),
+            file_id: file.id.clone(),
+        }));
+    }
+    // A folder at the top level that is not in the tree order (the root itself) holds
+    // the files whose folder is gone.
+    if id == root && !known.contains_key(&root) {
+        let mut loose: Vec<&&CoreDriveFile> = files
+            .iter()
+            .filter(|file| !hidden.contains(&file.id) && container_of(file, &known) == root)
+            .collect();
+        loose.sort_by_cached_key(|file| file.name.to_lowercase());
+        out.extend(loose.into_iter().map(|file| ExportItem {
+            dir: Vec::new(),
+            file_id: file.id.clone(),
+        }));
+    }
+    out
+}
+
+/// What a file can be shown as in the app. Anything else is opened by the system.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewKind {
+    Image,
+    Text,
+    External,
+}
+
+/// The largest picture fetched whole to be shown: it is held decoded, four bytes a pixel.
+pub const IMAGE_PREVIEW_LIMIT: u64 = 32 * 1024 * 1024;
+
+/// How much of a text file is read. Longer ones show their start, and say so.
+pub const TEXT_PREVIEW_LIMIT: usize = 512 * 1024;
+
+const IMAGE_TYPES: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+const TEXT_TYPES: [&str; 24] = [
+    "txt", "md", "markdown", "csv", "tsv", "json", "log", "toml", "yaml", "yml", "xml", "ini",
+    "cfg", "conf", "rs", "py", "js", "ts", "css", "sh", "sql", "tex", "rtf", "html",
+];
+
+/// Chosen from the name, since the stored type is whatever the uploading device
+/// said. SVG is text, never drawn, and `.html` shows as its source.
+pub fn preview_kind(name: &str, size: u64) -> PreviewKind {
+    let extension = name
+        .rsplit_once('.')
+        .map_or("", |(_, ext)| ext)
+        .to_lowercase();
+    if IMAGE_TYPES.contains(&extension.as_str()) && size <= IMAGE_PREVIEW_LIMIT {
+        PreviewKind::Image
+    } else if TEXT_TYPES.contains(&extension.as_str()) || extension == "svg" {
+        PreviewKind::Text
+    } else {
+        PreviewKind::External
+    }
+}
+
+/// The text a file's first bytes hold, or `None` when they are not text. A cut
+/// through the middle of a character at the end of a truncated read is dropped
+/// rather than refused.
+pub fn text_of(bytes: &[u8], truncated: bool) -> Option<String> {
+    if bytes[..bytes.len().min(8192)].contains(&0) {
+        return None;
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(text) => Some(text.to_string()),
+        Err(error) if truncated && error.error_len().is_none() => {
+            Some(String::from_utf8_lossy(&bytes[..error.valid_up_to()]).into_owned())
+        }
+        Err(_) => None,
+    }
 }

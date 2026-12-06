@@ -3,8 +3,10 @@
 
 use jiff::civil::date;
 use sealbook_core::{
-    address_book_parse, bookmark_collection_parse, bookmark_parse, contact_parse, event_parse,
-    note_parse, notebook_parse, task_list_parse, task_parse, CoreContactDate,
+    address_book_parse, bookmark_collection_parse, bookmark_parse, contact_parse,
+    default_drive_folder_id, drive_file_parse, drive_file_write, event_parse, note_parse,
+    notebook_parse, task_list_parse, task_parse, CoreContactDate, CoreDriveFile,
+    CoreDriveFileDraft, CoreNoteAttachment,
 };
 
 use super::*;
@@ -29,6 +31,7 @@ fn everything() -> Features {
         notes: true,
         bookmarks: true,
         tasks: true,
+        drive: true,
     }
 }
 
@@ -314,6 +317,7 @@ fn the_stats_count_what_changed_lately_and_dates_are_worded() {
             "1 date this week",
             "1 edited today",
             "1 saved this week",
+            "0 added this week",
         ]
     );
     let dates: Vec<(&str, &str, bool)> = overview
@@ -346,7 +350,10 @@ fn a_feature_that_is_off_has_no_tile_and_an_empty_card() {
     };
     let overview = build(&inputs, features, &now(), ZONE);
     let keys: Vec<&str> = overview.stats.iter().map(|stat| stat.key).collect();
-    assert_eq!(keys, ["calendar", "contacts", "notes", "bookmarks"]);
+    assert_eq!(
+        keys,
+        ["calendar", "contacts", "notes", "bookmarks", "drive"]
+    );
     assert!(overview.task_groups.is_empty());
 }
 
@@ -446,6 +453,7 @@ fn records_in_archived_or_hidden_containers_are_left_out() {
             ("contacts", 1),
             ("notes", 1),
             ("bookmarks", 1),
+            ("drive", 0),
         ]
     );
     let task_ids: Vec<&str> = overview
@@ -468,4 +476,54 @@ fn records_in_archived_or_hidden_containers_are_left_out() {
         .map(|row| row.id.as_str())
         .collect();
     assert_eq!(bookmark_ids, ["open"]);
+}
+
+fn drive_file(id: &str, name: &str, updated: &str, size: u64) -> CoreDriveFile {
+    let entry = CoreNoteAttachment {
+        id: format!("blob-{id}"),
+        filename: name.into(),
+        byte_size: size,
+        adk: "key".into(),
+        content_hash: "hash".into(),
+        chunk_size: 4_194_304,
+        chunk_count: 1,
+        extra: "{}".into(),
+        ..Default::default()
+    };
+    let raw = drive_file_write(
+        &CoreDriveFileDraft {
+            name: name.into(),
+            folder_id: default_drive_folder_id(),
+            file: Some(entry),
+            ..Default::default()
+        },
+        updated,
+    )
+    .unwrap();
+    drive_file_parse(id, &raw)
+}
+
+#[test]
+fn recent_files_are_the_latest_changed_with_their_size() {
+    let files = [
+        drive_file("old", "old.txt", "2026-01-01T00:00:00Z", 10),
+        drive_file("new", "new.bin", "2026-11-20T00:00:00Z", 2_048),
+    ];
+    let inputs = Inputs {
+        files: files.iter().collect(),
+        ..Inputs::default()
+    };
+    let overview = build(&inputs, everything(), &now(), ZONE);
+    let rows: Vec<(&str, &str)> = overview
+        .files
+        .iter()
+        .map(|row| (row.id.as_str(), row.detail.as_str()))
+        .collect();
+    assert_eq!(rows, [("new", "2.0 KB"), ("old", "10 B")]);
+    let tile = overview
+        .stats
+        .iter()
+        .find(|stat| stat.key == "drive")
+        .unwrap();
+    assert_eq!((tile.label, tile.value), ("Files", 2));
 }

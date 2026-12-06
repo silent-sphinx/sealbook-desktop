@@ -138,6 +138,7 @@ export component OverviewScreen inherits Rectangle {
     property <int> dates-slot: tasks-slot + (SettingsBridge.show-tasks ? 1 : 0);
     property <int> notes-slot: dates-slot + (SettingsBridge.show-contacts ? 1 : 0);
     property <int> bookmarks-slot: notes-slot + (SettingsBridge.show-notes ? 1 : 0);
+    property <int> files-slot: bookmarks-slot + (SettingsBridge.show-bookmarks ? 1 : 0);
 
     scroll := ScrollView {
         HorizontalLayout {
@@ -174,6 +175,7 @@ export component OverviewScreen inherits Rectangle {
                             : stat.key == "tasks" ? @image-url("../../assets/icons/tasks.svg")
                             : stat.key == "contacts" ? @image-url("../../assets/icons/user.svg")
                             : stat.key == "notes" ? @image-url("../../assets/icons/page.svg")
+                            : stat.key == "drive" ? @image-url("../../assets/icons/folder.svg")
                             : @image-url("../../assets/icons/bookmark.svg");
                         clicked => {
                             OverviewBridge.open-feature(stat.key);
@@ -386,6 +388,30 @@ export component OverviewScreen inherits Rectangle {
                             rows: OverviewBridge.bookmarks;
                             opened(id) => {
                                 OverviewBridge.open-bookmark(id);
+                            }
+                        }
+                    }
+
+                    if SettingsBridge.show-drive: OverviewCard {
+                        row: floor(root.files-slot / root.columns);
+                        col: mod(root.files-slot, root.columns);
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        title: "Recent files";
+                        icon: @image-url("../../assets/icons/folder.svg");
+                        open-label: "Drive";
+                        opened => {
+                            OverviewBridge.open-feature("drive");
+                        }
+
+                        if OverviewBridge.files.length == 0: OverviewQuiet {
+                            text: "No files yet.";
+                        }
+                        RecentRows {
+                            rows: OverviewBridge.files;
+                            opened(id) => {
+                                OverviewBridge.open-file(id);
                             }
                         }
                     }

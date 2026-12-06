@@ -123,6 +123,7 @@ impl OverviewView {
         bridge.set_more_dates(count(overview.more_dates));
         bridge.set_notes(list(overview.notes.iter().map(recent).collect()));
         bridge.set_bookmarks(list(overview.bookmarks.iter().map(recent).collect()));
+        bridge.set_files(list(overview.files.iter().map(recent).collect()));
         self.shown = Some((overview, dark));
     }
 }
