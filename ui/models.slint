@@ -663,7 +663,7 @@ export struct OverviewRecent {
     date: string,
 }
 
-export enum SearchKind { contact, event, note, bookmark, task }
+export enum SearchKind { contact, event, note, bookmark, task, file }
 
 // One result in the search palette. `heading` is set on the first row of each group.
 export struct SearchRow {
@@ -673,4 +673,44 @@ export struct SearchRow {
     title: string,
     snippet: string,
     detail: string,
+}
+
+export struct DriveRow {
+    id: string,
+    name: string,
+    is-folder: bool,
+    kind: string,
+    size: string,
+    modified: string,
+    // Where a search found it, empty inside a folder.
+    place: string,
+    thumbnail: image,
+    has-thumbnail: bool,
+    picked: bool,
+}
+
+export struct DriveFolderItem {
+    id: string,
+    name: string,
+    count: int,
+    depth: int,
+    has-children: bool,
+    expanded: bool,
+}
+
+export struct DriveCrumb {
+    id: string,
+    name: string,
+}
+
+export struct DriveTransfer {
+    id: string,
+    name: string,
+    upload: bool,
+    // 0 to 1.
+    fraction: float,
+    status: string,
+    failed: bool,
+    // Still moving, so it can be cancelled.
+    active: bool,
 }

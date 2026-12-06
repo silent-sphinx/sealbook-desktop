@@ -28,6 +28,7 @@ mod calendar;
 mod calendar_data;
 mod certificate;
 mod drafts;
+mod drive;
 #[cfg(test)]
 pub(crate) mod lock_tests;
 mod network;
@@ -61,6 +62,7 @@ use crate::contacts::model::{self, View, ViewState};
 use crate::contacts::partial_date;
 use crate::contacts::photo;
 use crate::demo::DemoData;
+use crate::drive::bridge::DriveView;
 use crate::files;
 use crate::images;
 use crate::notes::bridge::NotesViewModels;
@@ -128,6 +130,8 @@ pub struct Controller {
     tasks: TasksView,
     bookmarks: BookmarksView,
     bookmark_state: bookmarks::BookmarkState,
+    drive: DriveView,
+    drive_state: drive::DriveState,
     notes: NotesViewModels,
     note_state: notes::NoteState,
     overview: OverviewView,
@@ -200,6 +204,8 @@ impl Controller {
             tasks: TasksView::new(ui),
             bookmarks: BookmarksView::new(ui),
             bookmark_state: bookmarks::BookmarkState::default(),
+            drive: DriveView::new(ui),
+            drive_state: drive::DriveState::default(),
             notes: NotesViewModels::new(ui),
             note_state: notes::NoteState::default(),
             overview: OverviewView::default(),
@@ -465,6 +471,7 @@ impl Controller {
         self.refresh();
         self.refresh_tasks();
         self.refresh_bookmarks();
+        self.refresh_drive();
         self.refresh_notes();
         self.refresh_calendar();
         self.show_username();
@@ -512,6 +519,11 @@ impl Controller {
                     || changes.touches(CorePayloadKind::BookmarkCollection)
                 {
                     self.refresh_bookmarks();
+                }
+                if changes.touches(CorePayloadKind::DriveFile)
+                    || changes.touches(CorePayloadKind::DriveFolder)
+                {
+                    self.refresh_drive();
                 }
                 if changes.touches(CorePayloadKind::Note)
                     || changes.touches(CorePayloadKind::Notebook)
@@ -566,6 +578,7 @@ impl Controller {
                 self.trash_sweep = SweepSchedule::default();
                 self.attachment_sweep = SweepSchedule::default();
                 self.bookmark_state = bookmarks::BookmarkState::default();
+                self.drive_locked();
                 self.lock_notes();
                 self.calendar.locked();
                 self.calendar_view.reset();
@@ -590,6 +603,7 @@ impl Controller {
                 }
             }
             VaultEvent::Notice(message) => toast(&self.ui, &message, false),
+            VaultEvent::Transfer(_) => self.drive_event(&event),
             VaultEvent::Sync(SyncStatus::Synced) => {
                 self.sweep_trash_if_due();
                 self.sweep_attachments_if_due();
@@ -2278,6 +2292,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     crate::app::choices::wire(ui);
     tasks::wire(ui, controller);
     bookmarks::wire(ui, controller);
+    drive::wire(ui, controller);
     notes::wire(ui, controller);
     calendar::wire(ui, controller);
     calendar_data::wire(ui, controller);
@@ -2638,6 +2653,12 @@ fn report(
 #[cfg(debug_assertions)]
 pub fn drive_upload(paths: Vec<PathBuf>) {
     with_controller(|controller| controller.upload_paths(paths));
+}
+
+/// For the debug driver: uploads files, or a folder's tree, into the open Drive folder.
+#[cfg(debug_assertions)]
+pub fn drive_files_upload(paths: Vec<PathBuf>, as_folder: bool) {
+    with_controller(|controller| controller.debug_upload_to_drive(paths, as_folder));
 }
 
 /// For the debug driver, which has no file picker to press.

@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use super::idle::{CHOICES_MINUTES, DEFAULT_MINUTES};
 use super::theme::ThemeMode;
 use crate::bookmarks::model::{sort_from_key, sort_key};
+use crate::drive::model::SORTS as DRIVE_SORTS;
 use crate::notes::model::NoteSort;
 
 const FILE_NAME: &str = "device-prefs.json";
@@ -28,6 +29,10 @@ pub struct DevicePrefs {
     pub note_table: bool,
     /// The open note's headings listed beside it.
     pub note_outline: bool,
+    /// How Drive orders a folder: one of `drive::model::SORTS`.
+    pub drive_sort: &'static str,
+    /// Drive shows files as tiles rather than rows.
+    pub drive_grid: bool,
 }
 
 impl Default for DevicePrefs {
@@ -39,6 +44,8 @@ impl Default for DevicePrefs {
             note_sort: NoteSort::default(),
             note_table: false,
             note_outline: false,
+            drive_sort: DRIVE_SORTS[0].0,
+            drive_grid: false,
         }
     }
 }
@@ -90,6 +97,15 @@ impl DevicePrefs {
                 .get("noteOutline")
                 .and_then(Value::as_bool)
                 .unwrap_or(defaults.note_outline),
+            drive_sort: object
+                .get("driveSort")
+                .and_then(Value::as_str)
+                .and_then(|key| DRIVE_SORTS.iter().find(|(each, _)| *each == key))
+                .map_or(defaults.drive_sort, |(key, _)| *key),
+            drive_grid: object
+                .get("driveGrid")
+                .and_then(Value::as_bool)
+                .unwrap_or(defaults.drive_grid),
         }
     }
 
@@ -107,6 +123,8 @@ impl DevicePrefs {
             "noteSort": self.note_sort.key(),
             "noteTable": self.note_table,
             "noteOutline": self.note_outline,
+            "driveSort": self.drive_sort,
+            "driveGrid": self.drive_grid,
         })
         .to_string()
     }
@@ -136,6 +154,8 @@ mod tests {
                     note_sort: NoteSort::TitleDescending,
                     note_table: true,
                     note_outline: true,
+                    drive_sort: "largest",
+                    drive_grid: true,
                 };
                 assert_eq!(DevicePrefs::parse(&prefs.to_json()), prefs);
             }
@@ -185,6 +205,8 @@ mod tests {
             note_sort: NoteSort::CreatedOldest,
             note_table: true,
             note_outline: false,
+            drive_sort: "newest",
+            drive_grid: false,
         };
         prefs.save(&dir).unwrap();
         assert_eq!(DevicePrefs::load(&dir), prefs);

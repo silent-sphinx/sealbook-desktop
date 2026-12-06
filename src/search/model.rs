@@ -6,9 +6,9 @@ use std::collections::HashSet;
 use sealbook_core::{
     resolve_address_book_id, resolve_collection_id, resolve_notebook_id, resolve_task_list_id,
     CoreAccountSettings, CoreAddressBook, CoreBookName, CoreBookmark, CoreBookmarkCollection,
-    CoreCalendar, CoreCalendarEvent, CoreContact, CoreContactSource, CoreNote, CoreNotebook,
-    CoreSearchContainer, CoreSearchHit, CoreSearchKind, CoreSearchSource, CoreTask, CoreTaskList,
-    VaultIndex,
+    CoreCalendar, CoreCalendarEvent, CoreContact, CoreContactSource, CoreDriveFile,
+    CoreDriveFolder, CoreNote, CoreNotebook, CoreSearchContainer, CoreSearchHit, CoreSearchKind,
+    CoreSearchSource, CoreTask, CoreTaskList, VaultIndex,
 };
 
 use crate::{bookmarks, notes, tasks};
@@ -29,6 +29,8 @@ pub struct Inputs<'a> {
     pub collections: Vec<&'a CoreBookmarkCollection>,
     pub tasks: Vec<&'a CoreTask>,
     pub task_lists: Vec<&'a CoreTaskList>,
+    pub drive_files: Vec<&'a CoreDriveFile>,
+    pub drive_folders: Vec<&'a CoreDriveFolder>,
 }
 
 #[derive(Default)]
@@ -158,6 +160,24 @@ fn indexed(inputs: &Inputs, settings: &CoreAccountSettings) -> Indexed {
         }
     }
 
+    if settings.is_enabled("drive") {
+        for file in &inputs.drive_files {
+            out.add(CoreSearchKind::File, &file.id, &file.raw);
+        }
+        let none = HashSet::new();
+        let root = sealbook_core::default_drive_folder_id();
+        out.name(CoreSearchKind::File, &root, "Drive");
+        for folder in &inputs.drive_folders {
+            let mut path = vec!["Drive".to_string()];
+            path.extend(
+                crate::drive::model::path_to(&inputs.drive_folders, &none, &folder.id)
+                    .into_iter()
+                    .map(|crumb| crumb.name),
+            );
+            out.name(CoreSearchKind::File, &folder.id, &path.join(" / "));
+        }
+    }
+
     out
 }
 
@@ -189,6 +209,7 @@ fn heading(kind: CoreSearchKind) -> &'static str {
         CoreSearchKind::Note => "Notes",
         CoreSearchKind::Bookmark => "Bookmarks",
         CoreSearchKind::Task => "Tasks",
+        CoreSearchKind::File => "Files",
     }
 }
 

@@ -11,6 +11,7 @@ mod calendar;
 mod contacts;
 mod demo;
 mod display;
+mod drive;
 mod files;
 mod images;
 mod notes;
@@ -247,6 +248,7 @@ fn drive_plan() -> Option<app::drive::Plan> {
             "tasks" => app::drive::Mode::Tasks,
             "trash" => app::drive::Mode::Trash,
             "bookmarks" => app::drive::Mode::Bookmarks,
+            "files" => app::drive::Mode::Files,
             "parity" => app::drive::Mode::Parity,
             "network" => app::drive::Mode::Network,
             "calendar" => app::drive::Mode::Calendar,

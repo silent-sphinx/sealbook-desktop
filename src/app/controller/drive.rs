@@ -1,0 +1,1222 @@
+//! The Drive screen's half of the controller: what it shows and the writes and
+//! transfers its actions start.
+
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use sealbook_core::{
+    default_drive_folder_id, CoreDriveFile, CoreDriveFileDraft, CoreDriveFolder,
+    CoreDriveFolderDraft, CorePayloadKind,
+};
+use sealbook_vault::edits::new_id;
+use sealbook_vault::transfers::{
+    Direction, DownloadTarget, DriveUpload, TransferInfo, TransferState,
+};
+use sealbook_vault::{trash, VaultEvent};
+use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+
+use super::{report, toast, with_controller, Controller, Shared, Source};
+use crate::app::trash_list::forever_prompt;
+use crate::contacts::attachments::reference_of;
+use crate::drive::bridge::menu;
+use crate::drive::model::{self, DriveView, TrashItem, SORTS};
+use crate::drive::thumbnail;
+use crate::{images, AppWindow, Choice, DriveBridge, DriveTransfer};
+
+/// What a confirmation is about to do.
+#[derive(Clone, Debug)]
+enum Pending {
+    Trash(String),
+    Purge(Vec<String>),
+    Open(String),
+}
+
+#[derive(Default)]
+pub struct DriveState {
+    view: DriveView,
+    query: String,
+    expanded: HashSet<String>,
+    /// The folder being renamed in the sidebar, or where a new one is named.
+    renaming: String,
+    adding_under: String,
+    /// The row being renamed in the list.
+    renaming_row: String,
+    pending: Option<Pending>,
+    notice: String,
+    transfers: Vec<TransferInfo>,
+    thumbnails: HashMap<String, SharedPixelBuffer<Rgba8Pixel>>,
+    fetching: HashSet<String>,
+    move_id: String,
+    move_request: i32,
+    usage: String,
+}
+
+/// The vault's drive, wherever the data on screen comes from.
+struct DriveData<'a> {
+    files: Vec<&'a CoreDriveFile>,
+    folders: Vec<&'a CoreDriveFolder>,
+    hidden: HashSet<String>,
+    trash: Vec<TrashItem>,
+}
+
+impl Source {
+    fn drive_data(&self) -> DriveData<'_> {
+        match self {
+            Source::Demo(_) => DriveData {
+                files: Vec::new(),
+                folders: Vec::new(),
+                hidden: HashSet::new(),
+                trash: Vec::new(),
+            },
+            Source::Live(vault) => DriveData {
+                files: vault.drive_files().collect(),
+                folders: vault.drive_folders().collect(),
+                hidden: trash::hidden(vault),
+                trash: trash::roots(vault, jiff::Timestamp::now().as_second())
+                    .into_iter()
+                    .filter(|root| {
+                        matches!(
+                            root.kind,
+                            CorePayloadKind::DriveFile | CorePayloadKind::DriveFolder
+                        )
+                    })
+                    .map(|root| TrashItem {
+                        id: root.id,
+                        days_left: root.days_left,
+                        contained: root.contained,
+                    })
+                    .collect(),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RowAction {
+    Open,
+    Download,
+    Rename,
+    MoveTo,
+    Trash,
+}
+
+const FILE_MENU: [(RowAction, &str); 5] = [
+    (RowAction::Open, "Open"),
+    (RowAction::Download, "Download\u{2026}"),
+    (RowAction::Rename, "Rename"),
+    (RowAction::MoveTo, "Move to\u{2026}"),
+    (RowAction::Trash, "Move to trash"),
+];
+
+const FOLDER_MENU: [(RowAction, &str); 4] = [
+    (RowAction::Open, "Open"),
+    (RowAction::Rename, "Rename"),
+    (RowAction::MoveTo, "Move to\u{2026}"),
+    (RowAction::Trash, "Move to trash"),
+];
+
+fn transfer_row(info: &TransferInfo) -> DriveTransfer {
+    let (status, failed) = match &info.state {
+        TransferState::Queued => ("Waiting".to_string(), false),
+        TransferState::Running => (
+            format!("{}%", percent(info.chunks_done, info.chunks_total)),
+            false,
+        ),
+        TransferState::Failed(reason) => (reason.clone(), true),
+        TransferState::Done => ("Done".into(), false),
+        TransferState::Cancelled => ("Cancelled".into(), false),
+    };
+    DriveTransfer {
+        id: info.id.to_string().into(),
+        name: info.name.as_str().into(),
+        upload: info.direction == Direction::Upload,
+        fraction: if info.chunks_total == 0 {
+            0.0
+        } else {
+            info.chunks_done as f32 / info.chunks_total as f32
+        },
+        status: status.into(),
+        failed,
+        active: matches!(info.state, TransferState::Queued | TransferState::Running),
+    }
+}
+
+fn percent(done: u32, total: u32) -> u32 {
+    if total == 0 {
+        0
+    } else {
+        (u64::from(done) * 100 / u64::from(total)) as u32
+    }
+}
+
+impl Controller {
+    fn with_drive(&self, apply: impl FnOnce(&DriveBridge<'_>)) {
+        if let Some(ui) = self.ui.upgrade() {
+            apply(&ui.global::<DriveBridge>());
+        }
+    }
+
+    pub(super) fn refresh_drive(&mut self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let sort = self.prefs.drive_sort;
+        let grid = self.prefs.drive_grid;
+        let data = self.source.drive_data();
+        let state = &mut self.drive_state;
+
+        // A folder trashed on another device leaves the view on its parent.
+        if let DriveView::Folder(id) = &state.view {
+            if *id != default_drive_folder_id()
+                && !data
+                    .folders
+                    .iter()
+                    .any(|folder| folder.id == *id && !data.hidden.contains(&folder.id))
+            {
+                state.view = DriveView::default();
+            }
+        }
+        if let DriveView::Folder(id) = &state.view {
+            let items: Vec<(String, Option<String>)> = data
+                .folders
+                .iter()
+                .map(|folder| (folder.id.clone(), folder.parent_id.clone()))
+                .collect();
+            state
+                .expanded
+                .extend(sealbook_core::ancestor_ids(&items, id));
+        }
+        let snapshot = model::build(&model::Inputs {
+            files: &data.files,
+            folders: &data.folders,
+            hidden: &data.hidden,
+            trash: &data.trash,
+            view: &state.view,
+            expanded: &state.expanded,
+            query: &state.query,
+            sort,
+        });
+        let trash_count = data.trash.len() as i32;
+        let wanted: Vec<String> = snapshot
+            .rows
+            .iter()
+            .filter(|row| row.previewable && !state.thumbnails.contains_key(&row.id))
+            .map(|row| row.id.clone())
+            .collect();
+
+        let targets: Vec<Choice> = if state.move_id.is_empty() {
+            Vec::new()
+        } else {
+            let moving: Vec<String> = data
+                .folders
+                .iter()
+                .filter(|folder| folder.id == state.move_id)
+                .map(|folder| folder.id.clone())
+                .collect();
+            let current = data
+                .files
+                .iter()
+                .find(|file| file.id == state.move_id)
+                .map(|file| model::container_of(file, &known_folders(&data)))
+                .or_else(|| {
+                    data.folders
+                        .iter()
+                        .find(|folder| folder.id == state.move_id)
+                        .map(|folder| {
+                            folder
+                                .parent_id
+                                .clone()
+                                .unwrap_or_else(default_drive_folder_id)
+                        })
+                });
+            model::targets(&data.folders, &data.hidden, &moving)
+                .into_iter()
+                .map(|target| Choice {
+                    key: target.id.as_str().into(),
+                    label: target.name.as_str().into(),
+                    depth: target.depth,
+                    current: current.as_deref() == Some(target.id.as_str()),
+                    ..Default::default()
+                })
+                .collect()
+        };
+
+        self.drive.show(
+            &ui,
+            &state.view.key(),
+            &snapshot,
+            &state.thumbnails,
+            trash_count,
+        );
+        self.drive.show_sorts(&ui, sort);
+        self.drive.show_transfers(
+            state
+                .transfers
+                .iter()
+                .rev()
+                .map(transfer_row)
+                .collect::<Vec<_>>(),
+        );
+        let bridge = ui.global::<DriveBridge>();
+        bridge.set_query(state.query.as_str().into());
+        bridge.set_grid(grid);
+        bridge.set_notice(state.notice.as_str().into());
+        bridge.set_renaming_id(state.renaming.as_str().into());
+        bridge.set_adding_under(state.adding_under.as_str().into());
+        bridge.set_renaming_row(state.renaming_row.as_str().into());
+        bridge.set_usage_text(state.usage.as_str().into());
+        bridge.set_targets(ModelRc::new(VecModel::from(targets)));
+        bridge.set_move_id(state.move_id.as_str().into());
+        if bridge.get_move_request() != state.move_request {
+            bridge.set_move_request(state.move_request);
+        }
+        drop(data);
+        self.fetch_thumbnails(wanted);
+    }
+
+    /// Fetches and decodes the thumbnails of `ids`, a few at a time.
+    fn fetch_thumbnails(&mut self, ids: Vec<String>) {
+        let Some(vault) = self.vault.clone() else {
+            return;
+        };
+        for id in ids {
+            if self.drive_state.fetching.len() >= 4 || self.drive_state.fetching.contains(&id) {
+                continue;
+            }
+            let reference = {
+                let data = self.source.drive_data();
+                data.files
+                    .iter()
+                    .find(|file| file.id == id)
+                    .and_then(|file| file.preview.as_ref())
+                    .and_then(reference_of)
+            };
+            let Some(reference) = reference else { continue };
+            self.drive_state.fetching.insert(id.clone());
+            let vault = vault.clone();
+            let _ = slint::spawn_local(async move {
+                let pixels = match vault.attachment(reference).await {
+                    Ok(Ok(bytes)) => images::off_thread(move || {
+                        images::decode(&bytes, images::SMALL)
+                            .ok()
+                            .map(images::to_pixels)
+                    })
+                    .await
+                    .flatten(),
+                    _ => None,
+                };
+                with_controller(|controller| {
+                    controller.drive_state.fetching.remove(&id);
+                    if let Some(pixels) = pixels {
+                        controller.drive_state.thumbnails.insert(id, pixels);
+                    }
+                    controller.refresh_drive();
+                });
+            });
+        }
+    }
+
+    pub(super) fn drive_locked(&mut self) {
+        self.drive_state = DriveState::default();
+    }
+
+    pub(super) fn on_drive_transfer(&mut self, info: TransferInfo) {
+        let state = &mut self.drive_state;
+        let at = state.transfers.iter().position(|each| each.id == info.id);
+        let finished = matches!(info.state, TransferState::Done | TransferState::Cancelled);
+        match (at, finished) {
+            (Some(at), true) => {
+                state.transfers.remove(at);
+            }
+            (Some(at), false) => state.transfers[at] = info,
+            (None, false) => state.transfers.push(info),
+            (None, true) => {}
+        }
+        // Progress is the common case: leave the lists alone.
+        if let Some(ui) = self.ui.upgrade() {
+            let rows = self
+                .drive_state
+                .transfers
+                .iter()
+                .rev()
+                .map(transfer_row)
+                .collect::<Vec<_>>();
+            self.drive.show_transfers(rows);
+            let _ = ui;
+        }
+    }
+
+    /// Shows the folder holding a file, with no search narrowing it.
+    pub(super) fn focus_drive_file(&mut self, id: &str) {
+        let data = self.source.drive_data();
+        let folder = data
+            .files
+            .iter()
+            .find(|file| file.id == id)
+            .map(|file| model::container_of(file, &known_folders(&data)));
+        drop(data);
+        if let Some(folder) = folder {
+            self.select_drive_view(&folder);
+        }
+    }
+
+    fn select_drive_view(&mut self, key: &str) {
+        let state = &mut self.drive_state;
+        state.view = DriveView::from_key(key);
+        state.query.clear();
+        state.renaming_row.clear();
+        self.refresh_drive();
+    }
+
+    fn toggle_drive_expanded(&mut self, id: &str) {
+        let expanded = &mut self.drive_state.expanded;
+        if !expanded.remove(id) {
+            expanded.insert(id.to_string());
+        }
+        self.refresh_drive();
+    }
+
+    fn drive_home(&mut self) {
+        self.select_drive_view(&default_drive_folder_id());
+    }
+
+    fn set_drive_search(&mut self, query: String) {
+        self.drive_state.query = query;
+        self.refresh_drive();
+    }
+
+    fn pick_drive_sort(&mut self, index: usize) {
+        if let Some((key, _)) = SORTS.get(index) {
+            self.prefs.drive_sort = key;
+            self.save_prefs();
+            self.refresh_drive();
+        }
+    }
+
+    fn toggle_drive_grid(&mut self) {
+        self.prefs.drive_grid = !self.prefs.drive_grid;
+        self.save_prefs();
+        self.refresh_drive();
+    }
+
+    /// The folder new files and folders go into.
+    fn drive_folder_here(&self) -> String {
+        match &self.drive_state.view {
+            DriveView::Folder(id) => id.clone(),
+            DriveView::Trash => default_drive_folder_id(),
+        }
+    }
+
+    fn can_transfer(&self) -> bool {
+        if self.vault.is_none() {
+            toast(&self.ui, "This is demo data, so it can't be changed.", true);
+            return false;
+        }
+        if self.status.offline() {
+            toast(
+                &self.ui,
+                "Files need the server. Try again once you are online.",
+                true,
+            );
+            return false;
+        }
+        true
+    }
+
+    fn pick_files_to_upload(&self) {
+        if !self.can_transfer() {
+            return;
+        }
+        let folder = self.drive_folder_here();
+        let _ = slint::spawn_local(async move {
+            let Some(files) = rfd::AsyncFileDialog::new()
+                .set_title("Upload files")
+                .pick_files()
+                .await
+            else {
+                return;
+            };
+            let paths = files.iter().map(|file| file.path().to_path_buf()).collect();
+            with_controller(|controller| controller.upload_drive_files(paths, folder));
+        });
+    }
+
+    fn pick_folder_to_upload(&self) {
+        if !self.can_transfer() {
+            return;
+        }
+        let folder = self.drive_folder_here();
+        let _ = slint::spawn_local(async move {
+            let Some(dir) = rfd::AsyncFileDialog::new()
+                .set_title("Upload a folder")
+                .pick_folder()
+                .await
+            else {
+                return;
+            };
+            let path = dir.path().to_path_buf();
+            with_controller(|controller| controller.upload_drive_folder(path, folder));
+        });
+    }
+
+    /// Queues each file, with a thumbnail made first for a picture.
+    pub(crate) fn upload_drive_files(&self, paths: Vec<PathBuf>, folder: String) {
+        let Some(vault) = self.vault.clone() else {
+            return;
+        };
+        let ui = self.ui.clone();
+        let _ = slint::spawn_local(async move {
+            for path in paths {
+                if let Err(error) = queue_upload(&vault, path.clone(), &folder).await {
+                    let name = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    toast(&ui, &format!("Could not upload \"{name}\": {error}"), true);
+                }
+            }
+        });
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn debug_upload_to_drive(&self, paths: Vec<PathBuf>, as_folder: bool) {
+        let folder = self.drive_folder_here();
+        if as_folder {
+            for path in paths {
+                self.upload_drive_folder(path, folder.clone());
+            }
+        } else {
+            self.upload_drive_files(paths, folder);
+        }
+    }
+
+    /// Recreates a folder's tree in the drive and queues every file in it.
+    /// Links and anything that is not a plain file or folder are left out, so
+    /// a link cannot lead the upload out of the chosen folder.
+    fn upload_drive_folder(&self, dir: PathBuf, parent: String) {
+        let Some(vault) = self.vault.clone() else {
+            return;
+        };
+        let ui = self.ui.clone();
+        let _ = slint::spawn_local(async move {
+            let Some(listing) = images::off_thread({
+                let dir = dir.clone();
+                move || list_tree(&dir)
+            })
+            .await
+            else {
+                return;
+            };
+            let Tree {
+                folders,
+                files,
+                skipped,
+            } = listing;
+            // One edit makes every folder, so none is missing when a file lands.
+            let mut ids: HashMap<PathBuf, String> = HashMap::new();
+            let top = new_id();
+            ids.insert(PathBuf::new(), top.clone());
+            let top_name = dir
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "Folder".into());
+            let mut made = vec![(top, top_name, parent.clone())];
+            for relative in &folders {
+                let id = new_id();
+                let above = relative.parent().map(Path::to_path_buf).unwrap_or_default();
+                let Some(above) = ids.get(&above).cloned() else {
+                    continue;
+                };
+                let name = relative
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                ids.insert(relative.clone(), id.clone());
+                made.push((id, name, above));
+            }
+            let reply = vault.edit(move |ctx| {
+                made.iter()
+                    .map(|(id, name, parent)| {
+                        ctx.editor.drive_folder(
+                            id,
+                            &CoreDriveFolderDraft {
+                                name: name.clone(),
+                                parent_id: Some(parent.clone()),
+                                ..Default::default()
+                            },
+                        )
+                    })
+                    .collect()
+            });
+            match reply.await {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => {
+                    toast(&ui, &format!("Could not make the folders: {error}"), true);
+                    return;
+                }
+                Err(_) => return,
+            }
+            for relative in files {
+                let above = relative.parent().map(Path::to_path_buf).unwrap_or_default();
+                let Some(folder) = ids.get(&above).cloned() else {
+                    continue;
+                };
+                if let Err(error) = queue_upload(&vault, dir.join(&relative), &folder).await {
+                    toast(
+                        &ui,
+                        &format!("Could not upload \"{}\": {error}", relative.display()),
+                        true,
+                    );
+                }
+            }
+            if skipped > 0 {
+                toast(
+                    &ui,
+                    &format!("{skipped} link or special file(s) were left out."),
+                    false,
+                );
+            }
+        });
+    }
+
+    fn drive_row_menu(&self, id: &str) -> Vec<(RowAction, &'static str)> {
+        let data = self.source.drive_data();
+        if data.files.iter().any(|file| file.id == id) {
+            FILE_MENU.to_vec()
+        } else {
+            FOLDER_MENU.to_vec()
+        }
+    }
+
+    fn drive_row_menu_chosen(&mut self, id: String, index: usize) {
+        let Some((action, _)) = self.drive_row_menu(&id).get(index).copied() else {
+            return;
+        };
+        match action {
+            RowAction::Open => self.open_drive_row(id),
+            RowAction::Download => self.download_drive_file(id),
+            RowAction::Rename => {
+                self.drive_state.renaming.clear();
+                self.drive_state.renaming_row = id;
+                self.refresh_drive();
+            }
+            RowAction::MoveTo => {
+                self.drive_state.move_id = id;
+                self.drive_state.move_request += 1;
+                self.refresh_drive();
+            }
+            RowAction::Trash => self.ask_trash_drive(id),
+        }
+    }
+
+    fn drive_folder_menu(&self, _id: &str) -> Vec<(String, bool)> {
+        vec![
+            ("Open".into(), false),
+            ("New subfolder".into(), false),
+            ("Rename".into(), false),
+            ("Move to\u{2026}".into(), false),
+            ("Move to trash".into(), true),
+        ]
+    }
+
+    fn drive_folder_menu_chosen(&mut self, id: String, index: usize) {
+        match index {
+            0 => self.select_drive_view(&id),
+            1 => {
+                self.drive_state.expanded.insert(id.clone());
+                self.drive_state.renaming.clear();
+                self.drive_state.adding_under = id;
+                self.refresh_drive();
+            }
+            2 => {
+                if let Some(ui) = self.ui.upgrade() {
+                    ui.set_sidebar_open(true);
+                }
+                self.drive_state.adding_under.clear();
+                self.drive_state.renaming = id;
+                self.refresh_drive();
+            }
+            3 => {
+                self.drive_state.move_id = id;
+                self.drive_state.move_request += 1;
+                self.refresh_drive();
+            }
+            4 => self.ask_trash_drive(id),
+            _ => {}
+        }
+    }
+
+    fn open_drive_row(&mut self, id: String) {
+        let data = self.source.drive_data();
+        let file = data.files.iter().find(|file| file.id == id).copied();
+        let Some(file) = file else {
+            drop(data);
+            self.select_drive_view(&id);
+            return;
+        };
+        let risky = model::runs_programs(&file.name);
+        drop(data);
+        if risky {
+            self.drive_state.pending = Some(Pending::Open(id));
+            self.show_drive_confirm(
+                "Open this file?",
+                "This kind of file can run programs on your computer. Only open it if you trust where it came from.",
+                "Open anyway",
+            );
+        } else {
+            self.open_drive_file(&id);
+        }
+    }
+
+    /// Decrypts a copy into a private folder and hands it to the system.
+    fn open_drive_file(&self, id: &str) {
+        let Some(vault) = self.vault.clone() else {
+            return;
+        };
+        if !self.can_transfer() {
+            return;
+        }
+        let data = self.source.drive_data();
+        let Some(file) = data.files.iter().find(|file| file.id == id) else {
+            return;
+        };
+        let Some(reference) = file.file.as_ref().and_then(reference_of) else {
+            toast(&self.ui, "This file cannot be opened on this device.", true);
+            return;
+        };
+        let name = file.name.clone();
+        drop(data);
+        let ui = self.ui.clone();
+        let _ = slint::spawn_local(async move {
+            match vault
+                .drive_download(name, reference, DownloadTarget::Open)
+                .await
+            {
+                Ok(Ok(path)) => {
+                    if let Err(error) = open::that_detached(&path) {
+                        toast(&ui, &format!("Could not open the file: {error}"), true);
+                    }
+                }
+                Ok(Err(error)) => toast(&ui, &format!("Could not open the file: {error}"), true),
+                Err(_) => toast(&ui, "The vault is not running.", true),
+            }
+        });
+    }
+
+    fn download_drive_file(&self, id: String) {
+        let Some(vault) = self.vault.clone() else {
+            return;
+        };
+        if !self.can_transfer() {
+            return;
+        }
+        let data = self.source.drive_data();
+        let Some(file) = data.files.iter().find(|file| file.id == id) else {
+            return;
+        };
+        let Some(reference) = file.file.as_ref().and_then(reference_of) else {
+            toast(
+                &self.ui,
+                "This file cannot be downloaded on this device.",
+                true,
+            );
+            return;
+        };
+        let name = file.name.clone();
+        drop(data);
+        let ui = self.ui.clone();
+        let _ = slint::spawn_local(async move {
+            let Some(dir) = rfd::AsyncFileDialog::new()
+                .set_title("Save to")
+                .pick_folder()
+                .await
+            else {
+                return;
+            };
+            match vault
+                .drive_download(
+                    name.clone(),
+                    reference,
+                    DownloadTarget::Export {
+                        dir: dir.path().to_path_buf(),
+                    },
+                )
+                .await
+            {
+                Ok(Ok(path)) => {
+                    let saved = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or(name);
+                    toast(&ui, &format!("Saved {saved}"), false);
+                }
+                Ok(Err(error)) => toast(&ui, &format!("Could not save the file: {error}"), true),
+                Err(_) => toast(&ui, "The vault is not running.", true),
+            }
+        });
+    }
+
+    fn rename_drive_item(&mut self, id: String, name: String) {
+        self.drive_state.renaming_row.clear();
+        self.drive_state.renaming.clear();
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            self.refresh_drive();
+            return;
+        }
+        self.write(
+            "rename in drive",
+            move |ctx| {
+                if let Some(file) = ctx.model.drive_files().find(|file| file.id == id) {
+                    if file.name == name {
+                        return Ok(Vec::new());
+                    }
+                    let mut draft = file.draft();
+                    draft.name = name;
+                    return Ok(vec![ctx.editor.drive_file(&id, &draft)?]);
+                }
+                if let Some(folder) = ctx.model.drive_folders().find(|folder| folder.id == id) {
+                    if folder.name == name {
+                        return Ok(Vec::new());
+                    }
+                    let mut draft = folder.draft();
+                    draft.name = name;
+                    return Ok(vec![ctx.editor.drive_folder(&id, &draft)?]);
+                }
+                Ok(Vec::new())
+            },
+            report(&self.ui, "rename it"),
+        );
+        self.refresh_drive();
+    }
+
+    fn move_drive_item(&mut self, id: String, target: String) {
+        self.drive_state.move_id.clear();
+        self.write(
+            "move in drive",
+            move |ctx| {
+                if let Some(file) = ctx.model.drive_files().find(|file| file.id == id) {
+                    let mut draft: CoreDriveFileDraft = file.draft();
+                    draft.folder_id = target;
+                    return Ok(vec![ctx.editor.drive_file(&id, &draft)?]);
+                }
+                if let Some(folder) = ctx.model.drive_folders().find(|folder| folder.id == id) {
+                    let hidden = trash::hidden(ctx.model);
+                    let folders: Vec<&CoreDriveFolder> = ctx.model.drive_folders().collect();
+                    if !model::may_move_folder(&folders, &hidden, &id, &target) {
+                        return Err(sealbook_core::CoreError::malformed(
+                            "A folder cannot be moved into itself.",
+                        ));
+                    }
+                    let mut draft = folder.draft();
+                    draft.parent_id = Some(target);
+                    return Ok(vec![ctx.editor.drive_folder(&id, &draft)?]);
+                }
+                Ok(Vec::new())
+            },
+            report(&self.ui, "move it"),
+        );
+        self.refresh_drive();
+    }
+
+    fn start_adding_drive_folder(&mut self, under: String) {
+        if under != "top" {
+            self.drive_state.expanded.insert(under.clone());
+        }
+        self.drive_state.renaming.clear();
+        self.drive_state.adding_under = under;
+        self.refresh_drive();
+    }
+
+    fn commit_new_drive_folder(&mut self, name: String) {
+        let under = std::mem::take(&mut self.drive_state.adding_under);
+        let name = name.trim().to_string();
+        if !under.is_empty() && !name.is_empty() {
+            let parent = if under == "top" {
+                // From the toolbar it means the open folder, from the sidebar's plus the top.
+                None
+            } else {
+                Some(under)
+            };
+            let id = new_id();
+            self.write(
+                "add folder",
+                move |ctx| {
+                    Ok(vec![ctx.editor.drive_folder(
+                        &id,
+                        &CoreDriveFolderDraft {
+                            name,
+                            parent_id: parent,
+                            ..Default::default()
+                        },
+                    )?])
+                },
+                report(&self.ui, "add the folder"),
+            );
+        }
+        self.refresh_drive();
+    }
+
+    fn cancel_drive_naming(&mut self) {
+        let state = &mut self.drive_state;
+        state.renaming.clear();
+        state.renaming_row.clear();
+        state.adding_under.clear();
+        self.refresh_drive();
+    }
+
+    fn show_drive_confirm(&self, title: &str, body: &str, confirm: &str) {
+        self.with_drive(|bridge| {
+            bridge.set_confirm_title(title.into());
+            bridge.set_confirm_body(body.into());
+            bridge.set_confirm_text(confirm.into());
+            bridge.set_confirm_open(true);
+        });
+    }
+
+    fn close_drive_confirm(&mut self) {
+        self.drive_state.pending = None;
+        self.with_drive(|bridge| {
+            bridge.set_confirm_open(false);
+            bridge.set_confirm_title("".into());
+            bridge.set_confirm_body("".into());
+        });
+    }
+
+    fn ask_trash_drive(&mut self, id: String) {
+        self.drive_state.pending = Some(Pending::Trash(id));
+        self.confirm_drive_dialog();
+    }
+
+    fn ask_purge_drive(&mut self, ids: Vec<String>, everything: bool) {
+        let (title, body, confirm) = forever_prompt(everything);
+        self.drive_state.pending = Some(Pending::Purge(ids));
+        self.show_drive_confirm(title, body, confirm);
+    }
+
+    fn ask_empty_drive_trash(&mut self) {
+        let ids: Vec<String> = self
+            .source
+            .drive_data()
+            .trash
+            .iter()
+            .map(|item| item.id.clone())
+            .collect();
+        if !ids.is_empty() {
+            self.ask_purge_drive(ids, true);
+        }
+    }
+
+    /// Trashing is undoable, so it needs no question.
+    fn confirm_drive_dialog(&mut self) {
+        let Some(pending) = self.drive_state.pending.take() else {
+            return;
+        };
+        match pending {
+            Pending::Trash(id) => {
+                self.write(
+                    "trash from drive",
+                    move |ctx| {
+                        Ok(trash::trash(&ctx.editor, ctx.model, &id, ctx.now)?
+                            .into_iter()
+                            .collect())
+                    },
+                    report(&self.ui, "move it to the trash"),
+                );
+                toast(
+                    &self.ui,
+                    "Moved to the trash. It can be restored for 30 days.",
+                    false,
+                );
+            }
+            Pending::Purge(ids) => {
+                self.write(
+                    "delete from drive for good",
+                    move |ctx| Ok(crate::app::trash_list::purge_writes(ctx, &ids)),
+                    report(&self.ui, "delete it"),
+                );
+            }
+            Pending::Open(id) => self.open_drive_file(&id),
+        }
+        self.close_drive_confirm();
+        self.refresh_drive();
+    }
+
+    fn restore_drive_item(&self, id: String) {
+        self.write(
+            "restore from drive",
+            move |ctx| crate::app::trash_list::restore_writes(ctx, &id),
+            report(&self.ui, "restore it"),
+        );
+    }
+
+    fn cancel_drive_transfer(&self, id: &str) {
+        if let (Some(vault), Ok(id)) = (&self.vault, id.parse()) {
+            vault.drive_cancel(id);
+        }
+    }
+
+    fn retry_drive_transfer(&self, id: &str) {
+        if let (Some(vault), Ok(id)) = (&self.vault, id.parse()) {
+            vault.drive_retry(id);
+        }
+    }
+
+    fn clear_drive_transfer(&mut self, id: &str) {
+        self.drive_state
+            .transfers
+            .retain(|info| info.id.to_string() != id);
+        self.refresh_drive();
+    }
+
+    /// Reads what the account stores, for the line under the folders.
+    pub(super) fn refresh_drive_usage(&self) {
+        let Some(vault) = self.vault.clone() else {
+            return;
+        };
+        let _ = slint::spawn_local(async move {
+            let text = match vault.attachment_usage().await {
+                Ok(Ok(usage)) => match usage.max_bytes {
+                    Some(max) => format!(
+                        "{} of {} used",
+                        model::format_size(usage.bytes),
+                        model::format_size(max)
+                    ),
+                    None => format!("{} stored", model::format_size(usage.bytes)),
+                },
+                _ => String::new(),
+            };
+            with_controller(|controller| {
+                controller.drive_state.usage = text;
+                controller.refresh_drive();
+            });
+        });
+    }
+
+    pub(super) fn drive_event(&mut self, event: &VaultEvent) {
+        if let VaultEvent::Transfer(info) = event {
+            let done = info.state == TransferState::Done;
+            self.on_drive_transfer(info.clone());
+            if done {
+                self.refresh_drive_usage();
+            }
+        }
+    }
+}
+
+fn known_folders<'a>(data: &DriveData<'a>) -> HashMap<String, &'a CoreDriveFolder> {
+    let root = default_drive_folder_id();
+    data.folders
+        .iter()
+        .filter(|folder| folder.id != root && !data.hidden.contains(&folder.id))
+        .map(|folder| (folder.id.clone(), *folder))
+        .collect()
+}
+
+/// Reads `path` for its thumbnail when it is a picture, then queues it.
+async fn queue_upload(
+    vault: &sealbook_vault::VaultHandle,
+    path: PathBuf,
+    folder: &str,
+) -> Result<(), String> {
+    let mime = thumbnail::mime_for(&path);
+    let preview = if mime.starts_with("image/") && mime != "image/svg+xml" {
+        images::off_thread({
+            let path = path.clone();
+            move || {
+                let bytes = crate::files::read_capped(&path, 64 * 1024 * 1024)
+                    .ok()
+                    .flatten()?;
+                thumbnail::make(&bytes)
+            }
+        })
+        .await
+        .flatten()
+        .map(
+            |(bytes, width, height)| sealbook_vault::transfers::DrivePreview {
+                bytes,
+                mime_type: "image/jpeg".into(),
+                width,
+                height,
+            },
+        )
+    } else {
+        None
+    };
+    let request = DriveUpload {
+        path,
+        folder_id: folder.to_string(),
+        name: None,
+        mime_type: mime.to_string(),
+        preview,
+    };
+    match vault.drive_upload(request).await {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(error)) => Err(error.to_string()),
+        Err(_) => Err("The vault is not running.".into()),
+    }
+}
+
+/// The folders and files under a chosen folder, relative to it.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Tree {
+    /// Parents come before the folders inside them.
+    pub folders: Vec<PathBuf>,
+    pub files: Vec<PathBuf>,
+    /// Links and special files, which are never followed.
+    pub skipped: usize,
+}
+
+/// Lists `root` without following links, and without reading special files
+/// such as pipes and devices, which can block forever.
+pub(crate) fn list_tree(root: &Path) -> Tree {
+    let mut tree = Tree::default();
+    let mut pending = vec![PathBuf::new()];
+    while let Some(relative) = pending.pop() {
+        let Ok(entries) = std::fs::read_dir(root.join(&relative)) else {
+            continue;
+        };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let Ok(kind) = entry.file_type() else {
+                tree.skipped += 1;
+                continue;
+            };
+            let path = relative.join(entry.file_name());
+            if kind.is_symlink() {
+                tree.skipped += 1;
+            } else if kind.is_dir() {
+                tree.folders.push(path.clone());
+                pending.push(path);
+            } else if kind.is_file() {
+                tree.files.push(path);
+            } else {
+                tree.skipped += 1;
+            }
+        }
+    }
+    tree.folders.sort_by_key(|path| path.components().count());
+    tree
+}
+
+pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
+    let bridge = ui.global::<DriveBridge>();
+    macro_rules! on {
+        ($setter:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
+            let shared = Rc::clone(controller);
+            bridge.$setter(move |$($arg),*| {
+                #[allow(unused_mut)]
+                let mut $c = shared.borrow_mut();
+                $body
+            });
+        }};
+    }
+    let index = |value: i32| usize::try_from(value).unwrap_or(0);
+
+    on!(on_select_view, |c, key| c.select_drive_view(&key));
+    on!(on_toggle_expanded, |c, id| c.toggle_drive_expanded(&id));
+    on!(on_go_home, |c| c.drive_home());
+    on!(on_set_search, |c, query| c.set_drive_search(query.into()));
+    on!(on_pick_sort, |c, row| c.pick_drive_sort(index(row)));
+    on!(on_toggle_grid, |c| c.toggle_drive_grid());
+    on!(on_upload_files, |c| c.pick_files_to_upload());
+    on!(on_upload_folder, |c| c.pick_folder_to_upload());
+    on!(on_start_add, |c, under| c
+        .start_adding_drive_folder(under.into()));
+    on!(on_commit_add, |c, name| c
+        .commit_new_drive_folder(name.into()));
+    on!(on_start_rename, |c, id| {
+        c.drive_state.renaming_row = id.into();
+        c.refresh_drive()
+    });
+    on!(on_commit_rename, |c, id, name| c
+        .rename_drive_item(id.into(), name.into()));
+    on!(on_cancel_naming, |c| c.cancel_drive_naming());
+    on!(on_open_row, |c, id| c.open_drive_row(id.into()));
+    on!(on_row_menu_chosen, |c, id, row| c
+        .drive_row_menu_chosen(id.into(), index(row)));
+    on!(on_folder_menu_chosen, |c, id, row| c
+        .drive_folder_menu_chosen(id.into(), index(row)));
+    on!(on_move_to, |c, id, target| c
+        .move_drive_item(id.into(), target.into()));
+    on!(on_dismiss_notice, |c| {
+        c.drive_state.notice.clear();
+        c.refresh_drive()
+    });
+    on!(on_cancel_transfer, |c, id| c.cancel_drive_transfer(&id));
+    on!(on_retry_transfer, |c, id| c.retry_drive_transfer(&id));
+    on!(on_clear_transfer, |c, id| c.clear_drive_transfer(&id));
+    on!(on_restore, |c, id| c.restore_drive_item(id.into()));
+    on!(on_ask_purge, |c, id| c
+        .ask_purge_drive(vec![id.into()], false));
+    on!(on_ask_empty_trash, |c| c.ask_empty_drive_trash());
+    on!(on_confirm, |c| c.confirm_drive_dialog());
+    on!(on_cancel_confirm, |c| c.close_drive_confirm());
+
+    let shared = Rc::clone(controller);
+    bridge.on_row_menu(move |id| {
+        let menu_items = shared.borrow().drive_row_menu(&id);
+        menu(
+            menu_items
+                .into_iter()
+                .map(|(action, label)| (label.to_string(), action == RowAction::Trash)),
+        )
+    });
+    let shared = Rc::clone(controller);
+    bridge.on_folder_menu(move |id| {
+        let items = shared.borrow().drive_folder_menu(&id);
+        menu(items)
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tree_lists_folders_before_what_is_in_them_and_skips_links() {
+        let dir = std::env::temp_dir().join(format!("sealbook-tree-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let root = dir.as_path();
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        std::fs::write(root.join("top.txt"), b"1").unwrap();
+        std::fs::write(root.join("a/b/deep.txt"), b"2").unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc", root.join("out")).unwrap();
+            std::os::unix::fs::symlink(root.join("a"), root.join("loop")).unwrap();
+        }
+        let tree = list_tree(root);
+        assert_eq!(tree.folders, vec![PathBuf::from("a"), PathBuf::from("a/b")]);
+        let mut files = tree.files.clone();
+        files.sort();
+        assert_eq!(
+            files,
+            vec![PathBuf::from("a/b/deep.txt"), PathBuf::from("top.txt")]
+        );
+        #[cfg(unix)]
+        assert_eq!(tree.skipped, 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_transfer_shows_its_progress_or_why_it_stopped() {
+        let info = |state| TransferInfo {
+            id: uuid::Uuid::nil(),
+            direction: Direction::Upload,
+            name: "a.bin".into(),
+            bytes_total: 10,
+            chunks_done: 1,
+            chunks_total: 4,
+            state,
+        };
+        let running = transfer_row(&info(TransferState::Running));
+        assert_eq!(running.status.as_str(), "25%");
+        assert!(running.active && !running.failed);
+        let failed = transfer_row(&info(TransferState::Failed("offline".into())));
+        assert!(failed.failed && !failed.active);
+        assert_eq!(failed.status.as_str(), "offline");
+    }
+}

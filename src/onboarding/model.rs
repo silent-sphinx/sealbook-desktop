@@ -4,7 +4,7 @@ use sealbook_client::{
     DEFAULT_ADDRESS_BOOK_NAME, DEFAULT_BOOKMARK_COLLECTION_NAME, DEFAULT_CALENDAR_NAME,
     DEFAULT_NOTEBOOK_NAME, DEFAULT_TASK_LIST_NAME,
 };
-use sealbook_core::{settings_with_feature, CoreAccountSettings};
+use sealbook_core::{settings_with_feature, CoreAccountSettings, DEFAULT_DRIVE_FOLDER_NAME};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Step {
@@ -41,7 +41,7 @@ impl FeatureCopy {
     }
 }
 
-const COPY: [FeatureCopy; 5] = [
+const COPY: [FeatureCopy; 6] = [
     FeatureCopy {
         key: "contacts",
         blurb: "Address books, with names, numbers, emails, addresses and dates.",
@@ -81,6 +81,16 @@ const COPY: [FeatureCopy; 5] = [
         existing: DEFAULT_BOOKMARK_COLLECTION_NAME,
         example: "Reading list",
         import: "Accepts the HTML file a browser exports, or a Sealbook JSON backup.",
+    },
+    FeatureCopy {
+        key: "drive",
+        blurb: "Files and photos in folders, encrypted before they leave this device.",
+        containers: "Folders",
+        singular: "folder",
+        article: "a",
+        existing: DEFAULT_DRIVE_FOLDER_NAME,
+        example: "Receipts",
+        import: "",
     },
     FeatureCopy {
         key: "tasks",
@@ -248,7 +258,14 @@ mod tests {
     #[test]
     fn the_last_feature_stays_on() {
         let mut draft = draft();
-        for key in ["contacts", "calendar", "notes", "bookmarks", "tasks"] {
+        for key in [
+            "contacts",
+            "calendar",
+            "notes",
+            "bookmarks",
+            "drive",
+            "tasks",
+        ] {
             draft.set_feature(key, false);
         }
         assert_eq!(draft.enabled().count(), 1);

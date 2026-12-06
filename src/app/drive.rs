@@ -88,6 +88,9 @@ pub enum Mode {
     Drafts,
     /// Registers, then works the first-run setup.
     Onboarding,
+    /// Signs in, then works Drive: uploads a picture, a text file, a multi-chunk
+    /// file and a folder tree, then views, renames, moves, trashes and restores.
+    Files,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -315,6 +318,8 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                         calendar_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Bookmarks {
                         bookmarks_step(&ui, &plan.dir, script)
+                    } else if plan.mode == Mode::Files {
+                        files_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Trash {
                         trash_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Tasks {
@@ -404,6 +409,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                                 | Mode::Tasks
                                 | Mode::Trash
                                 | Mode::Bookmarks
+                                | Mode::Files
                                 | Mode::Calendar
                                 | Mode::Notes
                                 | Mode::NotesEdit
@@ -2728,6 +2734,169 @@ fn notes_edit_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 bridge.get_note_blocks().row_count(),
                 bridge.get_commands().row_count()
             );
+            return true;
+        }
+        _ => {}
+    }
+    false
+}
+
+fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    use crate::DriveBridge;
+    let bridge = ui.global::<DriveBridge>();
+    let report = |label: &str| {
+        let rows: Vec<String> = bridge
+            .get_rows()
+            .iter()
+            .map(|row| {
+                format!(
+                    "{}{} [{}] {} thumb {}",
+                    row.name,
+                    if row.is_folder { "/" } else { "" },
+                    row.kind,
+                    row.size,
+                    row.has_thumbnail
+                )
+            })
+            .collect();
+        let transfers: Vec<String> = bridge
+            .get_transfers()
+            .iter()
+            .map(|each| {
+                format!(
+                    "{} {:.2} {} failed {}",
+                    each.name, each.fraction, each.status, each.failed
+                )
+            })
+            .collect();
+        let folders: Vec<String> = bridge
+            .get_folders()
+            .iter()
+            .map(|each| {
+                format!(
+                    "{}{} ({})",
+                    "> ".repeat(each.depth as usize),
+                    each.name,
+                    each.count
+                )
+            })
+            .collect();
+        println!(
+            "drive: {label}: title {:?} files {} trash {} rows {rows:?} folders {folders:?} transfers {transfers:?} usage {:?} notice {:?}",
+            bridge.get_title(),
+            bridge.get_file_count(),
+            bridge.get_trash_count(),
+            bridge.get_usage_text(),
+            bridge.get_notice()
+        );
+    };
+    let row_id = |part: &str| {
+        bridge
+            .get_rows()
+            .iter()
+            .find(|row| row.name.contains(part))
+            .map(|row| row.id)
+            .unwrap_or_default()
+    };
+    let folder_id = |name: &str| {
+        bridge
+            .get_folders()
+            .iter()
+            .find(|each| each.name == name)
+            .map(|each| each.id)
+            .unwrap_or_default()
+    };
+    // Chooses a row's menu entry by its label.
+    let choose = |id: slint::SharedString, label: &str| {
+        let labels: Vec<String> = bridge
+            .invoke_row_menu(id.clone())
+            .iter()
+            .map(|item| item.label.to_string())
+            .collect();
+        println!("drive: menu {labels:?}");
+        if let Some(index) = labels.iter().position(|each| each == label) {
+            bridge.invoke_row_menu_chosen(id, index as i32);
+        }
+    };
+    match step {
+        0 => {
+            ui.global::<ShellBridge>().set_route(Route::Drive);
+            report("start");
+            let picture = dir.join("sunset.png");
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_fn(900, 600, |x, y| {
+                image::Rgba([(x / 4) as u8, (y / 3) as u8, 160, 255])
+            })
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+            std::fs::write(&picture, png.get_ref()).unwrap();
+            let text = dir.join("notes.txt");
+            std::fs::write(&text, "met at the engine works").unwrap();
+            let big = dir.join("big.bin");
+            std::fs::write(
+                &big,
+                (0..9_500_000u32)
+                    .map(|n| (n * 31) as u8)
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap();
+            let tree = dir.join("Holiday");
+            std::fs::create_dir_all(tree.join("Day 2")).unwrap();
+            std::fs::write(tree.join("plan.md"), "# plan").unwrap();
+            std::fs::write(tree.join("Day 2/map.txt"), "turn left").unwrap();
+            crate::app::controller::drive_files_upload(vec![picture, text, big], false);
+            crate::app::controller::drive_files_upload(vec![tree], true);
+        }
+        1..=5 => report("uploading"),
+        6 => {
+            report("uploaded");
+            let _ = save(ui, dir, "files-1-list");
+            bridge.invoke_toggle_grid();
+        }
+        8 => {
+            report("grid");
+            let _ = save(ui, dir, "files-2-grid");
+            bridge.invoke_select_view(folder_id("Holiday"));
+        }
+        9 => {
+            report("holiday");
+            let _ = save(ui, dir, "files-3-folder");
+            bridge.invoke_go_home();
+        }
+        10 => {
+            bridge.invoke_start_rename(row_id("notes"));
+            let _ = save(ui, dir, "files-4-renaming");
+            bridge.invoke_commit_rename(row_id("notes"), "journal.txt".into());
+        }
+        11 => {
+            report("renamed");
+            bridge.invoke_move_to(row_id("journal"), folder_id("Holiday"));
+        }
+        12 => {
+            report("moved");
+            choose(row_id("sunset"), "Move to trash");
+        }
+        13 => {
+            bridge.invoke_confirm();
+        }
+        14 => {
+            report("trashed");
+            bridge.invoke_select_view("trash".into());
+        }
+        15 => {
+            report("trash");
+            let _ = save(ui, dir, "files-5-trash");
+            let id = bridge
+                .get_trash()
+                .row_data(0)
+                .map(|row| row.id)
+                .unwrap_or_default();
+            bridge.invoke_restore(id);
+        }
+        16 => {
+            bridge.invoke_go_home();
+            report("restored");
+            let _ = save(ui, dir, "files-6-restored");
             return true;
         }
         _ => {}

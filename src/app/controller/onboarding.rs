@@ -109,6 +109,7 @@ impl Controller {
         let imports: Vec<ImportOffer> = wizard
             .draft
             .enabled()
+            .filter(|copy| !copy.import.is_empty())
             .map(|copy| {
                 let label = model::feature_label(copy.key);
                 ImportOffer {
@@ -323,6 +324,13 @@ fn writes(ctx: &EditContext<'_>, draft: &Draft) -> Result<Vec<PendingWrite>, Cor
             "bookmarks" => ctx.editor.bookmark_collection(
                 &id,
                 &CoreBookmarkCollectionDraft {
+                    name,
+                    ..Default::default()
+                },
+            )?,
+            "drive" => ctx.editor.drive_folder(
+                &id,
+                &sealbook_core::CoreDriveFolderDraft {
                     name,
                     ..Default::default()
                 },
