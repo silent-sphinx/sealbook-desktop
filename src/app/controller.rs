@@ -2228,6 +2228,8 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
     let shared = Rc::clone(controller);
     shell.on_sync_now(move || shared.borrow().sync_now());
     let shared = Rc::clone(controller);
+    shell.on_account_menu_opened(move || shared.borrow().refresh_drive_usage());
+    let shared = Rc::clone(controller);
     shell.on_set_theme_index(move |index| shared.borrow_mut().choose_theme(index));
     let shared = Rc::clone(controller);
     shell.on_set_auto_lock_index(move |index| shared.borrow_mut().choose_auto_lock(index));

@@ -385,3 +385,17 @@ fn a_cut_character_at_the_end_of_a_partial_read_is_dropped() {
     // The same bytes in a file that is not cut short are damaged.
     assert_eq!(text_of(cut, false), None);
 }
+
+#[test]
+fn storage_reads_against_the_limit_and_has_no_bar_without_one() {
+    assert_eq!(
+        storage_summary(2_500_000_000, Some(10_000_000_000)),
+        ("2.5 GB of 10.0 GB".to_string(), Some(0.25))
+    );
+    assert_eq!(
+        storage_summary(1_500, None),
+        ("1.5 KB used · No limit".to_string(), None)
+    );
+    assert_eq!(storage_summary(20, Some(10)).1, Some(1.0));
+    assert_eq!(storage_summary(0, Some(0)).1, Some(1.0));
+}

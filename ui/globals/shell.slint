@@ -14,6 +14,13 @@ export global ShellBridge {
     // The session began with nothing saved here and the first round is still bringing the vault down.
     in property <bool> first-read;
 
+    // Files stored on the server, for the account menu. Empty until the server has answered.
+    in property <string> storage-text;
+    // How full the account's storage is, 0 to 1, when the server sets a limit.
+    in property <bool> storage-limited;
+    in property <float> storage-fraction;
+    callback account-menu-opened();
+
     // Which screen the rail has open. The controller keeps every view's data current, except the Overview, which it only draws while shown.
     in-out property <Route> route: Route.overview;
 

@@ -216,6 +216,25 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
+/// What the account menu says about stored files, and how full its bar is.
+/// There is no bar when the server sets no limit.
+pub fn storage_summary(bytes: u64, max: Option<u64>) -> (String, Option<f32>) {
+    match max {
+        Some(max) => {
+            let fraction = if max == 0 {
+                1.0
+            } else {
+                (bytes as f64 / max as f64).clamp(0.0, 1.0) as f32
+            };
+            (
+                format!("{} of {}", format_size(bytes), format_size(max)),
+                Some(fraction),
+            )
+        }
+        None => (format!("{} used · No limit", format_size(bytes)), None),
+    }
+}
+
 fn extension(name: &str) -> String {
     name.rsplit_once('.')
         .map(|(_, extension)| extension.to_ascii_lowercase())

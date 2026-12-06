@@ -1223,24 +1223,36 @@ impl Controller {
         self.refresh_drive();
     }
 
-    /// Reads what the account stores, for the line under the folders.
+    /// Reads what the account stores, for the line under the folders and the account menu.
     pub(super) fn refresh_drive_usage(&self) {
         let Some(vault) = self.vault.clone() else {
             return;
         };
         let _ = slint::spawn_local(async move {
-            let text = match vault.attachment_usage().await {
-                Ok(Ok(usage)) => match usage.max_bytes {
-                    Some(max) => format!(
-                        "{} of {} used",
-                        model::format_size(usage.bytes),
-                        model::format_size(max)
-                    ),
-                    None => format!("{} stored", model::format_size(usage.bytes)),
-                },
-                _ => String::new(),
+            let usage = match vault.attachment_usage().await {
+                Ok(Ok(usage)) => usage,
+                Ok(Err(error)) => {
+                    eprintln!("storage usage: {error}");
+                    return;
+                }
+                Err(_) => return,
             };
+            let text = match usage.max_bytes {
+                Some(max) => format!(
+                    "{} of {} used",
+                    model::format_size(usage.bytes),
+                    model::format_size(max)
+                ),
+                None => format!("{} stored", model::format_size(usage.bytes)),
+            };
+            let (storage_text, fraction) = model::storage_summary(usage.bytes, usage.max_bytes);
             with_controller(|controller| {
+                if let Some(ui) = controller.ui.upgrade() {
+                    let shell = ui.global::<ShellBridge>();
+                    shell.set_storage_text(storage_text.into());
+                    shell.set_storage_limited(fraction.is_some());
+                    shell.set_storage_fraction(fraction.unwrap_or(0.0));
+                }
                 controller.drive_state.usage = text;
                 controller.refresh_drive();
             });
