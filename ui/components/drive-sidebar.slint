@@ -15,7 +15,7 @@ component FolderRow inherits VerticalLayout {
 
     property <bool> active: DriveBridge.view-key == root.folder.id;
     property <bool> renaming: DriveBridge.renaming-id == root.folder.id;
-    property <length> indent: root.folder.depth * 16px;
+    property <length> indent: (root.folder.depth + 1) * 16px;
 
     spacing: 2px;
 
@@ -184,9 +184,9 @@ export component DriveSidebar inherits Rectangle {
                     }
 
                     SidebarRow {
-                        icon: @image-url("../../assets/icons/home.svg");
-                        label: "All files";
-                        count: DriveBridge.file-count;
+                        icon: @image-url("../../assets/icons/folder.svg");
+                        label: "Drive";
+                        count: DriveBridge.root-file-count;
                         active: DriveBridge.view-key != "trash" && DriveBridge.crumbs.length == 0;
                         clicked => {
                             DriveBridge.go-home();
@@ -197,13 +197,16 @@ export component DriveSidebar inherits Rectangle {
                         folder: folder;
                     }
 
-                    if DriveBridge.adding-under == "top": NameInput {
-                        placeholder: "Folder name";
-                        commit(name) => {
-                            DriveBridge.commit-add(name);
-                        }
-                        cancel => {
-                            DriveBridge.cancel-naming();
+                    if DriveBridge.adding-under == "top": HorizontalLayout {
+                        padding-left: 16px;
+                        NameInput {
+                            placeholder: "Folder name";
+                            commit(name) => {
+                                DriveBridge.commit-add(name);
+                            }
+                            cancel => {
+                                DriveBridge.cancel-naming();
+                            }
                         }
                     }
                 }

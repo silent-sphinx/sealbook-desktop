@@ -25,6 +25,7 @@ fn route_of(feature: &str) -> Option<Route> {
         "calendar" => Some(Route::Calendar),
         "notes" => Some(Route::Notes),
         "bookmarks" => Some(Route::Bookmarks),
+        "drive" => Some(Route::Drive),
         "tasks" => Some(Route::Tasks),
         _ => None,
     }
@@ -48,6 +49,7 @@ impl Controller {
                 notebooks: data.notebooks.iter().collect(),
                 bookmarks: data.bookmarks.iter().collect(),
                 collections: data.bookmark_collections.iter().collect(),
+                files: Vec::new(),
             },
             Source::Live(vault) => {
                 let hidden: HashSet<String> = trash::hidden(vault);
@@ -69,6 +71,7 @@ impl Controller {
                         .bookmark_collections()
                         .filter(|item| shown(&item.id))
                         .collect(),
+                    files: vault.drive_files().filter(|item| shown(&item.id)).collect(),
                 }
             }
         }
@@ -87,6 +90,7 @@ impl Controller {
             notes: settings.is_enabled("notes"),
             bookmarks: settings.is_enabled("bookmarks"),
             tasks: settings.is_enabled("tasks"),
+            drive: settings.is_enabled("drive"),
         };
         let mut overview = model::build(
             &self.overview_inputs(),
@@ -127,6 +131,12 @@ impl Controller {
     fn open_overview_contact(&mut self, id: &str) {
         self.go_to(Route::Contacts);
         self.open_linked(id);
+    }
+
+    /// Shows the folder the file is in, with the file there to open.
+    fn open_overview_file(&mut self, id: &str) {
+        self.go_to(Route::Drive);
+        self.focus_drive_file(id);
     }
 
     fn open_overview_note(&mut self, id: String) {
@@ -179,6 +189,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     bridge.on_open_note(move |id| shared.borrow_mut().open_overview_note(id.into()));
     let shared = Rc::clone(controller);
     bridge.on_open_bookmark(move |id| shared.borrow_mut().open_overview_bookmark(id.into()));
+    let shared = Rc::clone(controller);
+    bridge.on_open_file(move |id| shared.borrow_mut().open_overview_file(&id));
 
     let shared = Rc::downgrade(controller);
     let clock = slint::Timer::default();

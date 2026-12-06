@@ -10,7 +10,7 @@ export global DriveBridge {
     in property <string> title;
     // "trash" or a folder's id, the root's for the top level.
     in property <string> view-key;
-    in property <int> file-count;
+    in property <int> root-file-count;
     in property <int> trash-count;
     in property <string> empty-text;
     in-out property <string> query;
@@ -30,6 +30,17 @@ export global DriveBridge {
     // A row being renamed in the list, by id.
     in property <string> renaming-row;
     in property <string> notice;
+
+    // The in-app viewer over a picture or a text file.
+    in property <bool> viewer-open;
+    in property <string> viewer-name;
+    in property <bool> viewer-loading;
+    in property <bool> viewer-failed;
+    in property <bool> viewer-has-image;
+    in property <image> viewer-image;
+    in property <string> viewer-text;
+    // Says when only the start of a long file is shown.
+    in property <string> viewer-note;
 
     in property <bool> confirm-open;
     in property <string> confirm-title;
@@ -57,6 +68,9 @@ export global DriveBridge {
     callback folder-menu-chosen(string, int);
     callback move-to(string, string);
     callback dismiss-notice();
+    callback close-viewer();
+    callback download-viewer();
+    callback open-viewer-external();
 
     callback cancel-transfer(string);
     callback retry-transfer(string);

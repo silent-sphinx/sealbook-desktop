@@ -13,6 +13,7 @@ export global OverviewBridge {
     in property <int> more-dates;
     in property <[OverviewRecent]> notes;
     in property <[OverviewRecent]> bookmarks;
+    in property <[OverviewRecent]> files;
 
     // The screen has come into view, so the day and the overdue line are brought up to date.
     callback shown();
@@ -23,4 +24,6 @@ export global OverviewBridge {
     callback open-note(string);
     // A web address opens in the browser; anything else opens on the Bookmarks screen.
     callback open-bookmark(string);
+    // Shows the file in its folder on the Drive screen.
+    callback open-file(string);
 }

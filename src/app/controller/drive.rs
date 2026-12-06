@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use sealbook_core::{
     default_drive_folder_id, CoreDriveFile, CoreDriveFileDraft, CoreDriveFolder,
@@ -11,7 +12,7 @@ use sealbook_core::{
 };
 use sealbook_vault::edits::new_id;
 use sealbook_vault::transfers::{
-    Direction, DownloadTarget, DriveUpload, TransferInfo, TransferState,
+    safe_file_name, Direction, DownloadTarget, DriveUpload, TransferInfo, TransferState,
 };
 use sealbook_vault::{trash, VaultEvent};
 use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
@@ -22,7 +23,7 @@ use crate::contacts::attachments::reference_of;
 use crate::drive::bridge::menu;
 use crate::drive::model::{self, DriveView, TrashItem, SORTS};
 use crate::drive::thumbnail;
-use crate::{images, AppWindow, Choice, DriveBridge, DriveTransfer};
+use crate::{images, AppWindow, Choice, DriveBridge, DriveTransfer, Route, ShellBridge};
 
 /// What a confirmation is about to do.
 #[derive(Clone, Debug)]
@@ -50,6 +51,18 @@ pub struct DriveState {
     move_id: String,
     move_request: i32,
     usage: String,
+    /// The file in the viewer, for its save and open-elsewhere buttons.
+    viewer_id: String,
+}
+
+/// Names the latest viewer request, so a slow fetch cannot fill a viewer that was
+/// closed or reopened on another file. Global, so a lock does not restart it.
+static VIEWER: AtomicU32 = AtomicU32::new(0);
+
+enum Viewed {
+    Image(SharedPixelBuffer<Rgba8Pixel>),
+    Text { text: String, truncated: bool },
+    Failed,
 }
 
 /// The vault's drive, wherever the data on screen comes from.
@@ -109,8 +122,9 @@ const FILE_MENU: [(RowAction, &str); 5] = [
     (RowAction::Trash, "Move to trash"),
 ];
 
-const FOLDER_MENU: [(RowAction, &str); 4] = [
+const FOLDER_MENU: [(RowAction, &str); 5] = [
     (RowAction::Open, "Open"),
+    (RowAction::Download, "Download\u{2026}"),
     (RowAction::Rename, "Rename"),
     (RowAction::MoveTo, "Move to\u{2026}"),
     (RowAction::Trash, "Move to trash"),
@@ -317,6 +331,7 @@ impl Controller {
 
     pub(super) fn drive_locked(&mut self) {
         self.drive_state = DriveState::default();
+        self.close_drive_viewer();
     }
 
     pub(super) fn on_drive_transfer(&mut self, info: TransferInfo) {
@@ -403,6 +418,26 @@ impl Controller {
         match &self.drive_state.view {
             DriveView::Folder(id) => id.clone(),
             DriveView::Trash => default_drive_folder_id(),
+        }
+    }
+
+    /// A file or folder dropped on the window goes into the open folder, and only
+    /// on the Drive screen, outside the trash.
+    pub(crate) fn dropped_file(&mut self, path: PathBuf) {
+        let on_drive = self
+            .ui
+            .upgrade()
+            .is_some_and(|ui| ui.global::<ShellBridge>().get_route() == Route::Drive);
+        if !on_drive || matches!(self.drive_state.view, DriveView::Trash) || !self.can_transfer() {
+            return;
+        }
+        let folder = self.drive_folder_here();
+        // `metadata` follows a link, so a dropped link is judged by what it points at,
+        // as a picked file is.
+        match std::fs::metadata(&path) {
+            Ok(meta) if meta.is_dir() => self.upload_drive_folder(path, folder),
+            Ok(meta) if meta.is_file() => self.upload_drive_files(vec![path], folder),
+            _ => {}
         }
     }
 
@@ -594,7 +629,14 @@ impl Controller {
         };
         match action {
             RowAction::Open => self.open_drive_row(id),
-            RowAction::Download => self.download_drive_file(id),
+            RowAction::Download => {
+                let is_file = self.source.drive_data().files.iter().any(|f| f.id == id);
+                if is_file {
+                    self.download_drive_file(id)
+                } else {
+                    self.download_drive_folder(id)
+                }
+            }
             RowAction::Rename => {
                 self.drive_state.renaming.clear();
                 self.drive_state.renaming_row = id;
@@ -613,6 +655,7 @@ impl Controller {
         vec![
             ("Open".into(), false),
             ("New subfolder".into(), false),
+            ("Download\u{2026}".into(), false),
             ("Rename".into(), false),
             ("Move to\u{2026}".into(), false),
             ("Move to trash".into(), true),
@@ -628,7 +671,8 @@ impl Controller {
                 self.drive_state.adding_under = id;
                 self.refresh_drive();
             }
-            2 => {
+            2 => self.download_drive_folder(id),
+            3 => {
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_sidebar_open(true);
                 }
@@ -636,12 +680,12 @@ impl Controller {
                 self.drive_state.renaming = id;
                 self.refresh_drive();
             }
-            3 => {
+            4 => {
                 self.drive_state.move_id = id;
                 self.drive_state.move_request += 1;
                 self.refresh_drive();
             }
-            4 => self.ask_trash_drive(id),
+            5 => self.ask_trash_drive(id),
             _ => {}
         }
     }
@@ -664,7 +708,130 @@ impl Controller {
                 "Open anyway",
             );
         } else {
-            self.open_drive_file(&id);
+            let (name, size) = (
+                file.name.clone(),
+                file.file.as_ref().map_or(0, |f| f.byte_size),
+            );
+            match model::preview_kind(&name, size) {
+                model::PreviewKind::External => self.open_drive_file(&id),
+                kind => self.view_drive_file(id, name, kind),
+            }
+        }
+    }
+
+    /// Shows a picture or a text file over the screen. A picture is fetched whole and
+    /// checked first; a text file shows its start, which is never taken for the file.
+    fn view_drive_file(&mut self, id: String, name: String, kind: model::PreviewKind) {
+        let Some(vault) = self.vault.clone() else {
+            return;
+        };
+        if !self.can_transfer() {
+            return;
+        }
+        let data = self.source.drive_data();
+        let entry = data
+            .files
+            .iter()
+            .find(|file| file.id == id)
+            .and_then(|file| file.file.clone());
+        drop(data);
+        let size = entry.as_ref().map_or(0, |entry| entry.byte_size);
+        let Some(reference) = entry.as_ref().and_then(reference_of) else {
+            toast(&self.ui, "This file cannot be opened on this device.", true);
+            return;
+        };
+        let request = VIEWER.fetch_add(1, Ordering::SeqCst) + 1;
+        self.drive_state.viewer_id = id;
+        if let Some(ui) = self.ui.upgrade() {
+            let bridge = ui.global::<DriveBridge>();
+            bridge.set_viewer_name(name.clone().into());
+            bridge.set_viewer_loading(true);
+            bridge.set_viewer_failed(false);
+            bridge.set_viewer_has_image(false);
+            bridge.set_viewer_text("".into());
+            bridge.set_viewer_note("".into());
+            bridge.set_viewer_open(true);
+        }
+        let _ = slint::spawn_local(async move {
+            let viewed = match kind {
+                model::PreviewKind::Image => {
+                    match vault
+                        .drive_download(name, reference, DownloadTarget::Open)
+                        .await
+                    {
+                        Ok(Ok(path)) => {
+                            let decoded = images::off_thread({
+                                let path = path.clone();
+                                move || {
+                                    let bytes = crate::files::read_capped(
+                                        &path,
+                                        model::IMAGE_PREVIEW_LIMIT,
+                                    )
+                                    .ok()
+                                    .flatten()?;
+                                    images::decode(&bytes, images::FULL)
+                                        .ok()
+                                        .map(images::to_pixels)
+                                }
+                            })
+                            .await
+                            .flatten();
+                            // The copy was only for this; nothing stays decrypted on disk.
+                            let _ = std::fs::remove_file(&path);
+                            decoded.map_or(Viewed::Failed, Viewed::Image)
+                        }
+                        _ => Viewed::Failed,
+                    }
+                }
+                _ => match vault
+                    .drive_preview(reference, model::TEXT_PREVIEW_LIMIT)
+                    .await
+                {
+                    Ok(Ok(bytes)) => {
+                        let truncated = size > bytes.len() as u64;
+                        match model::text_of(&bytes, truncated) {
+                            Some(text) => Viewed::Text { text, truncated },
+                            None => Viewed::Failed,
+                        }
+                    }
+                    _ => Viewed::Failed,
+                },
+            };
+            with_controller(|controller| controller.finish_drive_viewer(request, viewed));
+        });
+    }
+
+    fn finish_drive_viewer(&mut self, request: u32, viewed: Viewed) {
+        if VIEWER.load(Ordering::SeqCst) != request {
+            return;
+        }
+        let Some(ui) = self.ui.upgrade() else { return };
+        let bridge = ui.global::<DriveBridge>();
+        bridge.set_viewer_loading(false);
+        match viewed {
+            Viewed::Image(pixels) => {
+                bridge.set_viewer_image(slint::Image::from_rgba8(pixels));
+                bridge.set_viewer_has_image(true);
+            }
+            Viewed::Text { text, truncated } => {
+                bridge.set_viewer_text(text.into());
+                if truncated {
+                    bridge.set_viewer_note("Showing the start of this file.".into());
+                }
+            }
+            Viewed::Failed => bridge.set_viewer_failed(true),
+        }
+    }
+
+    fn close_drive_viewer(&mut self) {
+        VIEWER.fetch_add(1, Ordering::SeqCst);
+        self.drive_state.viewer_id.clear();
+        if let Some(ui) = self.ui.upgrade() {
+            let bridge = ui.global::<DriveBridge>();
+            bridge.set_viewer_open(false);
+            bridge.set_viewer_image(slint::Image::default());
+            bridge.set_viewer_has_image(false);
+            bridge.set_viewer_text("".into());
         }
     }
 
@@ -693,6 +860,7 @@ impl Controller {
                 .await
             {
                 Ok(Ok(path)) => {
+                    crate::files::quarantine(&path);
                     if let Err(error) = open::that_detached(&path) {
                         toast(&ui, &format!("Could not open the file: {error}"), true);
                     }
@@ -744,6 +912,7 @@ impl Controller {
                 .await
             {
                 Ok(Ok(path)) => {
+                    crate::files::quarantine(&path);
                     let saved = path
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned())
@@ -752,6 +921,79 @@ impl Controller {
                 }
                 Ok(Err(error)) => toast(&ui, &format!("Could not save the file: {error}"), true),
                 Err(_) => toast(&ui, "The vault is not running.", true),
+            }
+        });
+    }
+
+    /// Saves every file under a folder into a folder of the same name, recreating
+    /// the tree. A file that fails is counted and the rest go on.
+    fn download_drive_folder(&self, id: String) {
+        let Some(vault) = self.vault.clone() else {
+            return;
+        };
+        if !self.can_transfer() {
+            return;
+        }
+        let data = self.source.drive_data();
+        let plan = model::export_plan(&data.folders, &data.files, &data.hidden, &id);
+        let jobs: Vec<(Vec<String>, String, _)> = plan
+            .into_iter()
+            .filter_map(|item| {
+                let file = data.files.iter().find(|file| file.id == item.file_id)?;
+                let reference = file.file.as_ref().and_then(reference_of)?;
+                Some((item.dir, file.name.clone(), reference))
+            })
+            .collect();
+        drop(data);
+        if jobs.is_empty() {
+            toast(
+                &self.ui,
+                "There is nothing in that folder to download.",
+                false,
+            );
+            return;
+        }
+        let ui = self.ui.clone();
+        let _ = slint::spawn_local(async move {
+            let Some(base) = rfd::AsyncFileDialog::new()
+                .set_title("Save to")
+                .pick_folder()
+                .await
+            else {
+                return;
+            };
+            let total = jobs.len();
+            toast(&ui, &format!("Downloading {total} file(s)\u{2026}"), false);
+            let mut failed = 0;
+            for (segments, name, reference) in jobs {
+                let mut dir = base.path().to_path_buf();
+                dir.extend(segments.iter().map(|part| safe_file_name(part)));
+                let saved = if std::fs::create_dir_all(&dir).is_ok() {
+                    match vault
+                        .drive_download(name, reference, DownloadTarget::Export { dir })
+                        .await
+                    {
+                        Ok(Ok(path)) => {
+                            crate::files::quarantine(&path);
+                            true
+                        }
+                        _ => false,
+                    }
+                } else {
+                    false
+                };
+                if !saved {
+                    failed += 1;
+                }
+            }
+            if failed == 0 {
+                toast(&ui, &format!("Saved {total} file(s)."), false);
+            } else {
+                toast(
+                    &ui,
+                    &format!("Saved {} of {total}; {failed} failed.", total - failed),
+                    true,
+                );
             }
         });
     }
@@ -1143,6 +1385,15 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_dismiss_notice, |c| {
         c.drive_state.notice.clear();
         c.refresh_drive()
+    });
+    on!(on_close_viewer, |c| c.close_drive_viewer());
+    on!(on_download_viewer, |c| {
+        let id = c.drive_state.viewer_id.clone();
+        c.download_drive_file(id)
+    });
+    on!(on_open_viewer_external, |c| {
+        let id = c.drive_state.viewer_id.clone();
+        c.open_drive_file(&id)
     });
     on!(on_cancel_transfer, |c, id| c.cancel_drive_transfer(&id));
     on!(on_retry_transfer, |c, id| c.retry_drive_transfer(&id));

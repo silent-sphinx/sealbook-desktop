@@ -2784,7 +2784,7 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         println!(
             "drive: {label}: title {:?} files {} trash {} rows {rows:?} folders {folders:?} transfers {transfers:?} usage {:?} notice {:?}",
             bridge.get_title(),
-            bridge.get_file_count(),
+            bridge.get_root_file_count(),
             bridge.get_trash_count(),
             bridge.get_usage_text(),
             bridge.get_notice()
@@ -2897,7 +2897,46 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             bridge.invoke_go_home();
             report("restored");
             let _ = save(ui, dir, "files-6-restored");
-            return true;
+            bridge.invoke_open_row(row_id("sunset"));
+        }
+        17..=22 => {
+            // Saved on the step the picture is up, and closed on the next.
+            println!(
+                "drive: viewer open {} loading {} failed {} image {}",
+                bridge.get_viewer_open(),
+                bridge.get_viewer_loading(),
+                bridge.get_viewer_failed(),
+                bridge.get_viewer_has_image()
+            );
+            if !bridge.get_viewer_loading() || step == 22 {
+                let _ = save(ui, dir, "files-7-image");
+            }
+        }
+        23 => {
+            bridge.invoke_close_viewer();
+            bridge.invoke_select_view(folder_id("Holiday"));
+        }
+        24 => {
+            bridge.invoke_open_row(row_id("plan"));
+        }
+        25..=31 => {
+            println!(
+                "drive: viewer open {} loading {} failed {} note {:?} text {:?}",
+                bridge.get_viewer_open(),
+                bridge.get_viewer_loading(),
+                bridge.get_viewer_failed(),
+                bridge.get_viewer_note(),
+                bridge
+                    .get_viewer_text()
+                    .chars()
+                    .take(40)
+                    .collect::<String>()
+            );
+            if !bridge.get_viewer_loading() || step == 31 {
+                let _ = save(ui, dir, "files-8-text");
+                bridge.invoke_close_viewer();
+                return true;
+            }
         }
         _ => {}
     }

@@ -260,3 +260,80 @@ fn sizes_read_as_decimal_units_and_names_are_judged_by_extension() {
     // A name cannot pass as one type by looking like it.
     assert!(runs_programs("photo.png.command"));
 }
+
+#[test]
+fn a_folder_download_keeps_the_tree_below_the_folder() {
+    let root = default_drive_folder_id();
+    let holiday = folder("holiday", "Holiday", Some(&root));
+    let day2 = folder("day2", "Day 2", Some("holiday"));
+    let other = folder("other", "Other", Some(&root));
+    let plan = file("plan", "plan.md", "holiday", 1, false);
+    let map = file("map", "map.txt", "day2", 1, false);
+    let stray = file("stray", "stray.txt", "other", 1, false);
+    let folders = [&holiday, &day2, &other];
+    let files = [&plan, &map, &stray];
+
+    let got = export_plan(&folders, &files, &HashSet::new(), "holiday");
+    assert_eq!(
+        got,
+        vec![
+            ExportItem {
+                dir: vec!["Holiday".into()],
+                file_id: "plan".into()
+            },
+            ExportItem {
+                dir: vec!["Holiday".into(), "Day 2".into()],
+                file_id: "map".into()
+            },
+        ]
+    );
+}
+
+#[test]
+fn a_download_of_the_top_leaves_out_trashed_files_and_names_no_root() {
+    let root = default_drive_folder_id();
+    let docs = folder("docs", "Docs", Some(&root));
+    let kept = file("kept", "a.txt", "docs", 1, false);
+    let gone = file("gone", "b.txt", "docs", 1, false);
+    let loose = file("loose", "c.txt", "missing", 1, false);
+    let hidden: HashSet<String> = ["gone".to_string()].into();
+
+    let got = export_plan(&[&docs], &[&kept, &gone, &loose], &hidden, &root);
+    let ids: Vec<(&[String], &str)> = got
+        .iter()
+        .map(|item| (item.dir.as_slice(), item.file_id.as_str()))
+        .collect();
+    assert_eq!(
+        ids,
+        vec![(&["Docs".to_string()][..], "kept"), (&[][..], "loose")]
+    );
+}
+
+#[test]
+fn a_preview_is_chosen_from_the_name_and_size() {
+    assert_eq!(preview_kind("Sunset.PNG", 1_000), PreviewKind::Image);
+    assert_eq!(
+        preview_kind("huge.jpg", IMAGE_PREVIEW_LIMIT + 1),
+        PreviewKind::External
+    );
+    assert_eq!(preview_kind("notes.md", 10_000_000_000), PreviewKind::Text);
+    assert_eq!(preview_kind("logo.svg", 10), PreviewKind::Text);
+    assert_eq!(preview_kind("setup.exe", 10), PreviewKind::External);
+    assert_eq!(preview_kind("README", 10), PreviewKind::External);
+}
+
+#[test]
+fn text_is_refused_when_it_is_not_text() {
+    assert_eq!(text_of("héllo".as_bytes(), false).as_deref(), Some("héllo"));
+    assert_eq!(text_of(b"a\0b", false), None);
+    assert_eq!(text_of(&[0xff, 0xfe, b'a'], false), None);
+}
+
+#[test]
+fn a_cut_character_at_the_end_of_a_partial_read_is_dropped() {
+    let whole = "caf\u{e9}".as_bytes();
+    let cut = &whole[..whole.len() - 1];
+    assert_eq!(text_of(cut, true).as_deref(), Some("caf"));
+    // The same bytes in a file that is not cut short are damaged.
+    assert_eq!(text_of(cut, false), None);
+}

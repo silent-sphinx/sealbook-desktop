@@ -54,6 +54,11 @@ impl Shortcuts {
                     }
                 }
             }
+            // Dropped files carry no position, so they go to the open folder.
+            E::DroppedFile(path) => {
+                let path = path.clone();
+                soon_with(controller, move |controller| controller.dropped_file(path));
+            }
             _ => {}
         }
         EventResult::Propagate
@@ -62,6 +67,17 @@ impl Shortcuts {
 
 /// Deferred, so the window's event hook never reaches into a busy controller.
 fn soon(controller: &Shared, act: fn(&mut Controller)) {
+    let controller = Rc::downgrade(controller);
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        if let Some(controller) = controller.upgrade() {
+            if let Ok(mut controller) = controller.try_borrow_mut() {
+                act(&mut controller);
+            }
+        }
+    });
+}
+
+fn soon_with(controller: &Shared, act: impl FnOnce(&mut Controller) + 'static) {
     let controller = Rc::downgrade(controller);
     slint::Timer::single_shot(Duration::ZERO, move || {
         if let Some(controller) = controller.upgrade() {
