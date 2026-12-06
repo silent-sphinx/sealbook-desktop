@@ -82,6 +82,7 @@ fn build_with(
         view: &view,
         expanded,
         query,
+        search_in_folder: false,
         sort,
     })
 }
@@ -211,6 +212,53 @@ fn a_search_spans_folders_and_says_where_each_match_lives() {
 }
 
 #[test]
+fn a_search_in_the_current_folder_keeps_to_it_and_the_folders_inside() {
+    let root = default_drive_folder_id();
+    let folders = [
+        folder("a", "Taxes", None),
+        folder("b", "Receipts 2026", Some("a")),
+        folder("c", "Receipts old", None),
+    ];
+    let files = [
+        file("x", "receipt-inner.pdf", "b", 1, false),
+        file("y", "receipt-here.pdf", "a", 1, false),
+        file("z", "receipt-top.pdf", &root, 1, false),
+    ];
+    let files: Vec<&CoreDriveFile> = files.iter().collect();
+    let folders: Vec<&CoreDriveFolder> = folders.iter().collect();
+    let none = HashSet::new();
+    let search = |view: DriveView, search_in_folder: bool| {
+        super::model::build(&Inputs {
+            files: &files,
+            folders: &folders,
+            hidden: &none,
+            trash: &[],
+            view: &view,
+            expanded: &none,
+            query: "receipt",
+            search_in_folder,
+            sort: "name",
+        })
+    };
+
+    let here = search(DriveView::Folder("a".into()), true);
+    assert_eq!(
+        names(&here),
+        ["Receipts 2026", "receipt-here.pdf", "receipt-inner.pdf"]
+    );
+    assert_eq!(here.title, "Search in Taxes: receipt");
+
+    let everywhere = search(DriveView::Folder("a".into()), false);
+    assert_eq!(everywhere.rows.len(), 5);
+    assert_eq!(everywhere.title, "Search: receipt");
+
+    // At the top level the open folder is all of Drive.
+    let top = search(DriveView::default(), true);
+    assert_eq!(top.rows.len(), 5);
+    assert_eq!(top.title, "Search: receipt");
+}
+
+#[test]
 fn only_a_file_with_a_preview_is_asked_for_a_thumbnail() {
     let root = default_drive_folder_id();
     let files = [
@@ -336,4 +384,18 @@ fn a_cut_character_at_the_end_of_a_partial_read_is_dropped() {
     assert_eq!(text_of(cut, true).as_deref(), Some("caf"));
     // The same bytes in a file that is not cut short are damaged.
     assert_eq!(text_of(cut, false), None);
+}
+
+#[test]
+fn storage_reads_against_the_limit_and_has_no_bar_without_one() {
+    assert_eq!(
+        storage_summary(2_500_000_000, Some(10_000_000_000)),
+        ("2.5 GB of 10.0 GB".to_string(), Some(0.25))
+    );
+    assert_eq!(
+        storage_summary(1_500, None),
+        ("1.5 KB used · No limit".to_string(), None)
+    );
+    assert_eq!(storage_summary(20, Some(10)).1, Some(1.0));
+    assert_eq!(storage_summary(0, Some(0)).1, Some(1.0));
 }

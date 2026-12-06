@@ -111,6 +111,8 @@ pub struct Inputs<'a> {
     pub view: &'a DriveView,
     pub expanded: &'a HashSet<String>,
     pub query: &'a str,
+    /// Keeps a search to the open folder and the folders inside it.
+    pub search_in_folder: bool,
     pub sort: &'a str,
 }
 
@@ -211,6 +213,25 @@ pub fn format_size(bytes: u64) -> String {
         format!("{value:.0} {}", UNITS[unit])
     } else {
         format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+/// What the account menu says about stored files, and how full its bar is.
+/// There is no bar when the server sets no limit.
+pub fn storage_summary(bytes: u64, max: Option<u64>) -> (String, Option<f32>) {
+    match max {
+        Some(max) => {
+            let fraction = if max == 0 {
+                1.0
+            } else {
+                (bytes as f64 / max as f64).clamp(0.0, 1.0) as f32
+            };
+            (
+                format!("{} of {}", format_size(bytes), format_size(max)),
+                Some(fraction),
+            )
+        }
+        None => (format!("{} used · No limit", format_size(bytes)), None),
     }
 }
 
@@ -420,14 +441,22 @@ pub fn build(inputs: &Inputs) -> Snapshot {
 
     let needle = inputs.query.trim().to_lowercase();
     if !needle.is_empty() {
+        let scoped = inputs.search_in_folder && current != root;
+        let items = pairs(inputs.folders, inputs.hidden);
+        let under_current = |id: &str| ancestor_ids(&items, id).contains(&current);
         let mut folders: Vec<RowData> = order
             .iter()
+            .filter(|(id, _)| !scoped || under_current(id))
             .filter(|(id, _)| known[id].name.to_lowercase().contains(&needle))
             .map(|(id, _)| folder_row(inputs, &known, id, &per_folder, &child_counts, true))
             .collect();
         let matched: Vec<&CoreDriveFile> = visible_files
             .iter()
             .copied()
+            .filter(|file| {
+                let place = container_of(file, &known);
+                !scoped || place == current || under_current(&place)
+            })
             .filter(|file| file.name.to_lowercase().contains(&needle))
             .collect();
         snapshot.rows.append(&mut folders);
@@ -439,7 +468,15 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             ));
             snapshot.rows.push(file_row(file, place));
         }
-        snapshot.title = format!("Search: {}", inputs.query.trim());
+        snapshot.title = if scoped {
+            format!(
+                "Search in {}: {}",
+                known[&current].name,
+                inputs.query.trim()
+            )
+        } else {
+            format!("Search: {}", inputs.query.trim())
+        };
         snapshot.empty_text = "Nothing matches".into();
         return snapshot;
     }

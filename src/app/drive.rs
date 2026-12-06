@@ -2851,7 +2851,7 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         6 => {
             report("uploaded");
             let _ = save(ui, dir, "files-1-list");
-            bridge.invoke_toggle_grid();
+            bridge.invoke_set_grid(true);
         }
         8 => {
             report("grid");

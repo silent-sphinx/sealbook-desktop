@@ -12,6 +12,7 @@ import { ToolButton } from "../components/tool-button.slint";
 import { PrimaryButton } from "../components/primary-button.slint";
 import { FormButton } from "../components/form-button.slint";
 import { SearchField } from "../components/search-field.slint";
+import { Segmented } from "../components/segmented.slint";
 import { SectionLabel } from "../components/section-label.slint";
 import { HDivider } from "../components/divider.slint";
 import { Centred } from "../components/centred.slint";
@@ -229,14 +230,21 @@ export component DriveScreen inherits Rectangle {
                         edited(text) => {
                             DriveBridge.set-search(text);
                         }
+                        scopes: ["Current folder", "Everywhere"];
+                        scope: DriveBridge.search-everywhere ? 1 : 0;
+                        scope-picked(index) => {
+                            DriveBridge.set-search-scope(index == 1);
+                        }
                     }
                 }
                 if !root.in-trash: Centred {
-                    ToolButton {
-                        text: DriveBridge.grid ? "Grid" : "List";
-                        icon: @image-url("../../assets/icons/fill.svg");
-                        clicked => {
-                            DriveBridge.toggle-grid();
+                    Segmented {
+                        width: 130px;
+                        height: 28px;
+                        labels: ["Grid", "Table"];
+                        current: DriveBridge.grid ? 0 : 1;
+                        picked(index) => {
+                            DriveBridge.set-grid(index == 0);
                         }
                     }
                 }

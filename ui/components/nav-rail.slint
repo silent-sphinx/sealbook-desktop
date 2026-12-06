@@ -91,8 +91,59 @@ component RailButton inherits Rectangle {
     }
 }
 
+component MenuDivider inherits Rectangle {
+    height: 9px;
+    Rectangle {
+        height: 1px;
+        background: Theme.divider;
+    }
+}
+
+component MenuRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    callback clicked();
+
+    height: 32px;
+    border-radius: Theme.radius-md;
+    background: touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+        Icon {
+            source: root.icon;
+            size: 16px;
+            tint: touch.has-hover ? Theme.text : Theme.mute;
+        }
+        Text {
+            text: root.label;
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 export component NavRail inherits Rectangle {
     in property <string> account-initial;
+
+    function open-account-menu() {
+        ShellBridge.account-menu-opened();
+        account-menu.show();
+    }
 
     width: Theme.rail-width;
 
@@ -225,17 +276,17 @@ export component NavRail inherits Rectangle {
             accessible-role: button;
             accessible-label: "Account menu";
             accessible-action-default => {
-                account-menu.show();
+                root.open-account-menu();
             }
             Activate {
                 activated => {
-                    account-menu.show();
+                    root.open-account-menu();
                 }
             }
             account-touch := TouchArea {
                 mouse-cursor: pointer;
                 clicked => {
-                    account-menu.show();
+                    root.open-account-menu();
                 }
             }
             Rectangle {
@@ -258,9 +309,10 @@ export component NavRail inherits Rectangle {
         }
     }
 
+    // Hangs beside the avatar, its foot level with the avatar's.
     account-menu := PopupWindow {
-        x: root.width;
-        y: root.height - 150px;
+        x: root.width + 4px;
+        y: root.height - self.height - 12px;
         width: 260px;
 
         Rectangle {
@@ -273,39 +325,110 @@ export component NavRail inherits Rectangle {
             drop-shadow-offset-y: Theme.shadow-popover-offset;
 
             VerticalLayout {
-                padding: 8px;
-                spacing: 2px;
+                padding: 6px;
+                spacing: 0px;
 
-                Text {
-                    text: ShellBridge.outbox-text;
-                    color: ShellBridge.outbox-failed > 0 ? Theme.danger : Theme.mute;
-                    font-size: Theme.text-xs;
-                    wrap: word-wrap;
-                    height: 28px;
-                    vertical-alignment: center;
-                    horizontal-alignment: left;
-                }
-
-                for entry in [{ label: "Sync now", action: 0 }, { label: "Sign out...", action: 1 }]: Rectangle {
-                    height: 32px;
-                    border-radius: Theme.radius-md;
-                    background: row-touch.has-hover ? Theme.hover : transparent;
+                HorizontalLayout {
+                    padding: 8px;
+                    spacing: 10px;
+                    Rectangle {
+                        width: 32px;
+                        height: 32px;
+                        border-radius: 16px;
+                        background: Theme.accent-soft;
+                        Text {
+                            text: root.account-initial;
+                            color: Theme.accent;
+                            font-size: Theme.text-xs;
+                            font-weight: Theme.weight-semibold;
+                        }
+                    }
                     Text {
-                        x: 8px;
-                        text: entry.label;
+                        text: SettingsBridge.username;
                         color: Theme.text;
                         font-size: Theme.text-sm;
+                        font-weight: Theme.weight-semibold;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
-                    row-touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            if entry.action == 0 {
-                                ShellBridge.sync-now();
-                            } else {
-                                ShellBridge.open-dialog(DialogKind.sign-out);
+                }
+
+                MenuDivider { }
+
+                VerticalLayout {
+                    padding: 8px;
+                    spacing: 8px;
+
+                    if ShellBridge.storage-text != "": VerticalLayout {
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: "Storage";
+                                color: Theme.mute;
+                                font-size: Theme.text-xs;
+                                font-weight: Theme.weight-medium;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: ShellBridge.storage-text;
+                                color: Theme.text;
+                                font-size: Theme.text-xs;
+                                horizontal-alignment: right;
+                                overflow: elide;
                             }
                         }
+                        if ShellBridge.storage-limited: Rectangle {
+                            height: 6px;
+                            border-radius: 3px;
+                            background: Theme.divider;
+                            Rectangle {
+                                x: 0;
+                                width: max(parent.height, parent.width * ShellBridge.storage-fraction);
+                                height: parent.height;
+                                border-radius: parent.border-radius;
+                                background: ShellBridge.storage-fraction >= 0.9 ? Theme.danger
+                                    : ShellBridge.storage-fraction >= 0.75 ? Theme.warning : Theme.accent;
+                            }
+                        }
+                    }
+
+                    if ShellBridge.outbox-text != "": HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                border-radius: 4px;
+                                background: ShellBridge.outbox-failed > 0 ? Theme.danger
+                                    : ShellBridge.syncing ? Theme.accent : Theme.success;
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            text: ShellBridge.outbox-text;
+                            color: ShellBridge.outbox-failed > 0 ? Theme.danger : Theme.mute;
+                            font-size: Theme.text-xs;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                MenuDivider { }
+
+                MenuRow {
+                    icon: @image-url("../../assets/icons/refresh.svg");
+                    label: "Sync now";
+                    clicked => {
+                        ShellBridge.sync-now();
+                    }
+                }
+                MenuRow {
+                    icon: @image-url("../../assets/icons/arrow-right.svg");
+                    label: "Sign out…";
+                    clicked => {
+                        ShellBridge.open-dialog(DialogKind.sign-out);
                     }
                 }
             }
