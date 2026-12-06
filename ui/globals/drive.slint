@@ -14,6 +14,8 @@ export global DriveBridge {
     in property <int> trash-count;
     in property <string> empty-text;
     in-out property <string> query;
+    // False while a search keeps to the open folder and the folders inside it.
+    in property <bool> search-everywhere: true;
     in property <[MenuItem]> sort-items;
     in property <string> usage-text;
     // Draws files as thumbnails instead of rows.
@@ -52,7 +54,8 @@ export global DriveBridge {
     callback go-home();
     callback set-search(string);
     callback pick-sort(int);
-    callback toggle-grid();
+    callback set-search-scope(bool);
+    callback set-grid(bool);
 
     callback upload-files();
     callback upload-folder();

@@ -111,6 +111,8 @@ pub struct Inputs<'a> {
     pub view: &'a DriveView,
     pub expanded: &'a HashSet<String>,
     pub query: &'a str,
+    /// Keeps a search to the open folder and the folders inside it.
+    pub search_in_folder: bool,
     pub sort: &'a str,
 }
 
@@ -420,14 +422,22 @@ pub fn build(inputs: &Inputs) -> Snapshot {
 
     let needle = inputs.query.trim().to_lowercase();
     if !needle.is_empty() {
+        let scoped = inputs.search_in_folder && current != root;
+        let items = pairs(inputs.folders, inputs.hidden);
+        let under_current = |id: &str| ancestor_ids(&items, id).contains(&current);
         let mut folders: Vec<RowData> = order
             .iter()
+            .filter(|(id, _)| !scoped || under_current(id))
             .filter(|(id, _)| known[id].name.to_lowercase().contains(&needle))
             .map(|(id, _)| folder_row(inputs, &known, id, &per_folder, &child_counts, true))
             .collect();
         let matched: Vec<&CoreDriveFile> = visible_files
             .iter()
             .copied()
+            .filter(|file| {
+                let place = container_of(file, &known);
+                !scoped || place == current || under_current(&place)
+            })
             .filter(|file| file.name.to_lowercase().contains(&needle))
             .collect();
         snapshot.rows.append(&mut folders);
@@ -439,7 +449,15 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             ));
             snapshot.rows.push(file_row(file, place));
         }
-        snapshot.title = format!("Search: {}", inputs.query.trim());
+        snapshot.title = if scoped {
+            format!(
+                "Search in {}: {}",
+                known[&current].name,
+                inputs.query.trim()
+            )
+        } else {
+            format!("Search: {}", inputs.query.trim())
+        };
         snapshot.empty_text = "Nothing matches".into();
         return snapshot;
     }

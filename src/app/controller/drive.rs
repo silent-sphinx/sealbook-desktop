@@ -37,6 +37,8 @@ enum Pending {
 pub struct DriveState {
     view: DriveView,
     query: String,
+    /// Keeps a search to the open folder and the folders inside it.
+    search_in_folder: bool,
     expanded: HashSet<String>,
     /// The folder being renamed in the sidebar, or where a new one is named.
     renaming: String,
@@ -207,6 +209,7 @@ impl Controller {
             view: &state.view,
             expanded: &state.expanded,
             query: &state.query,
+            search_in_folder: state.search_in_folder,
             sort,
         });
         let trash_count = data.trash.len() as i32;
@@ -272,6 +275,7 @@ impl Controller {
         );
         let bridge = ui.global::<DriveBridge>();
         bridge.set_query(state.query.as_str().into());
+        bridge.set_search_everywhere(!state.search_in_folder);
         bridge.set_grid(grid);
         bridge.set_notice(state.notice.as_str().into());
         bridge.set_renaming_id(state.renaming.as_str().into());
@@ -407,8 +411,16 @@ impl Controller {
         }
     }
 
-    fn toggle_drive_grid(&mut self) {
-        self.prefs.drive_grid = !self.prefs.drive_grid;
+    fn set_drive_search_scope(&mut self, everywhere: bool) {
+        self.drive_state.search_in_folder = !everywhere;
+        self.refresh_drive();
+    }
+
+    fn set_drive_grid(&mut self, grid: bool) {
+        if self.prefs.drive_grid == grid {
+            return;
+        }
+        self.prefs.drive_grid = grid;
         self.save_prefs();
         self.refresh_drive();
     }
@@ -1361,7 +1373,9 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_go_home, |c| c.drive_home());
     on!(on_set_search, |c, query| c.set_drive_search(query.into()));
     on!(on_pick_sort, |c, row| c.pick_drive_sort(index(row)));
-    on!(on_toggle_grid, |c| c.toggle_drive_grid());
+    on!(on_set_search_scope, |c, everywhere| c
+        .set_drive_search_scope(everywhere));
+    on!(on_set_grid, |c, grid| c.set_drive_grid(grid));
     on!(on_upload_files, |c| c.pick_files_to_upload());
     on!(on_upload_folder, |c| c.pick_folder_to_upload());
     on!(on_start_add, |c, under| c
