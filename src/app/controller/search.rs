@@ -29,6 +29,7 @@ fn row(data: RowData) -> SearchRow {
             CoreSearchKind::Note => SearchKind::Note,
             CoreSearchKind::Bookmark => SearchKind::Bookmark,
             CoreSearchKind::Task => SearchKind::Task,
+            CoreSearchKind::File => SearchKind::File,
         },
         id: data.id.into(),
         heading: data.heading.into(),
@@ -56,6 +57,7 @@ impl Controller {
                 collections: data.bookmark_collections.iter().collect(),
                 tasks: data.tasks.iter().collect(),
                 task_lists: data.task_lists.iter().collect(),
+                ..Inputs::default()
             },
             Source::Live(vault) => {
                 let hidden = trash::hidden(vault);
@@ -77,6 +79,11 @@ impl Controller {
                         .collect(),
                     tasks: vault.tasks().filter(|item| shown(&item.id)).collect(),
                     task_lists: vault.task_lists().filter(|item| shown(&item.id)).collect(),
+                    drive_files: vault.drive_files().filter(|item| shown(&item.id)).collect(),
+                    drive_folders: vault
+                        .drive_folders()
+                        .filter(|item| shown(&item.id))
+                        .collect(),
                 }
             }
         }
@@ -239,6 +246,10 @@ impl Controller {
                 self.focus_bookmark(id);
             }
             CoreSearchKind::Task => self.open_overview_task(id),
+            CoreSearchKind::File => {
+                self.go_to(Route::Drive);
+                self.focus_drive_file(&id);
+            }
         }
     }
 }

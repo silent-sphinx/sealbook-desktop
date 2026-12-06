@@ -1,0 +1,348 @@
+import { Theme } from "../theme.slint";
+import { DriveBridge } from "../globals/drive.slint";
+import { DriveRow, DriveTransfer } from "../models.slint";
+import { Icon } from "icon.slint";
+import { IconButton } from "icon-button.slint";
+import { HDivider } from "divider.slint";
+import { Centred } from "centred.slint";
+import { ContextMenu } from "context-menu.slint";
+import { NameInput } from "sidebar-parts.slint";
+
+component KindIcon inherits Rectangle {
+    in property <DriveRow> entry;
+    in property <length> size: 20px;
+
+    width: root.size + 8px;
+
+    if root.entry.has-thumbnail: Image {
+        width: root.size + 8px;
+        height: root.size + 8px;
+        source: root.entry.thumbnail;
+        image-fit: cover;
+    }
+    if !root.entry.has-thumbnail: Icon {
+        x: 4px;
+        source: root.entry.is-folder ? @image-url("../../assets/icons/folder.svg")
+            : root.entry.kind == "Image" ? @image-url("../../assets/icons/image.svg")
+            : @image-url("../../assets/icons/file.svg");
+        size: root.size;
+        tint: root.entry.is-folder ? Theme.accent : Theme.mute;
+    }
+}
+
+// One folder or file in the list.
+export component DriveListRow inherits Rectangle {
+    in property <DriveRow> entry;
+
+    property <bool> hovered: touch.has-hover || download.hovered || more.hovered;
+    property <bool> renaming: DriveBridge.renaming-row == root.entry.id;
+
+    height: 48px;
+    background: root.hovered ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.entry.name + ", " + root.entry.kind + (root.entry.is-folder ? "" : ", " + root.entry.size);
+    accessible-action-default => {
+        DriveBridge.open-row(root.entry.id);
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            if root.entry.is-folder {
+                DriveBridge.open-row(root.entry.id);
+            }
+        }
+        double-clicked => {
+            if !root.entry.is-folder {
+                DriveBridge.open-row(root.entry.id);
+            }
+        }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                menu.items = DriveBridge.row-menu(root.entry.id);
+                menu.open-at(self.mouse-x, self.mouse-y);
+            }
+        }
+    }
+
+    menu := ContextMenu {
+        x: 0;
+        y: 0;
+        chosen(index) => {
+            DriveBridge.row-menu-chosen(root.entry.id, index);
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: 12px;
+        spacing: 12px;
+
+        Centred {
+            KindIcon {
+                entry: root.entry;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            if !root.renaming: Text {
+                text: root.entry.name;
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                overflow: elide;
+            }
+            if root.renaming: NameInput {
+                initial: root.entry.name;
+                placeholder: "Name";
+                commit(name) => {
+                    DriveBridge.commit-rename(root.entry.id, name);
+                }
+                cancel => {
+                    DriveBridge.cancel-naming();
+                }
+            }
+            if root.entry.place != "" && !root.renaming: Text {
+                text: root.entry.place;
+                color: Theme.faint;
+                font-size: Theme.text-xs;
+                overflow: elide;
+            }
+        }
+        Text {
+            width: 90px;
+            text: root.entry.kind;
+            color: Theme.mute;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 80px;
+            text: root.entry.size;
+            color: Theme.mute;
+            font-size: Theme.text-xs;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 120px;
+            text: root.entry.modified;
+            color: Theme.faint;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Centred {
+            download := IconButton {
+                visible: !root.entry.is-folder;
+                opacity: root.hovered ? 1 : 0;
+                icon: @image-url("../../assets/icons/download.svg");
+                label: "Download";
+                size: 28px;
+                clicked => {
+                    DriveBridge.row-menu-chosen(root.entry.id, 1);
+                }
+            }
+        }
+        Centred {
+            more := Rectangle {
+                property <bool> hovered: more-touch.has-hover;
+                width: 28px;
+                height: 28px;
+                border-radius: Theme.radius-md;
+                opacity: root.hovered ? 1 : 0;
+                background: self.hovered ? Theme.hover : transparent;
+                accessible-role: button;
+                accessible-label: "More";
+                Text {
+                    text: "\u{2026}";
+                    color: Theme.mute;
+                    font-size: Theme.text-base;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                more-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        menu.items = DriveBridge.row-menu(root.entry.id);
+                        menu.open-at(root.width - 60px, root.height - 4px);
+                    }
+                }
+            }
+        }
+    }
+    HDivider {
+        y: parent.height - 1px;
+    }
+}
+
+// One folder or file as a tile.
+export component DriveTile inherits Rectangle {
+    in property <DriveRow> entry;
+
+    height: 150px;
+    border-radius: Theme.radius-lg;
+    background: touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.entry.name;
+    accessible-action-default => {
+        DriveBridge.open-row(root.entry.id);
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            if root.entry.is-folder {
+                DriveBridge.open-row(root.entry.id);
+            }
+        }
+        double-clicked => {
+            if !root.entry.is-folder {
+                DriveBridge.open-row(root.entry.id);
+            }
+        }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                menu.items = DriveBridge.row-menu(root.entry.id);
+                menu.open-at(self.mouse-x, self.mouse-y);
+            }
+        }
+    }
+
+    menu := ContextMenu {
+        x: 0;
+        y: 0;
+        chosen(index) => {
+            DriveBridge.row-menu-chosen(root.entry.id, index);
+        }
+    }
+
+    VerticalLayout {
+        padding: 8px;
+        spacing: 6px;
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: Theme.radius-md;
+            background: Theme.hover;
+            clip: true;
+            if root.entry.has-thumbnail: Image {
+                width: 100%;
+                height: 100%;
+                source: root.entry.thumbnail;
+                image-fit: cover;
+            }
+            if !root.entry.has-thumbnail: Icon {
+                source: root.entry.is-folder ? @image-url("../../assets/icons/folder.svg")
+                    : root.entry.kind == "Image" ? @image-url("../../assets/icons/image.svg")
+                    : @image-url("../../assets/icons/file.svg");
+                size: 36px;
+                tint: root.entry.is-folder ? Theme.accent : Theme.faint;
+            }
+        }
+        if DriveBridge.renaming-row != root.entry.id: Text {
+            text: root.entry.name;
+            color: Theme.text;
+            font-size: Theme.text-xs;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        if DriveBridge.renaming-row == root.entry.id: NameInput {
+            initial: root.entry.name;
+            placeholder: "Name";
+            commit(name) => {
+                DriveBridge.commit-rename(root.entry.id, name);
+            }
+            cancel => {
+                DriveBridge.cancel-naming();
+            }
+        }
+        Text {
+            text: root.entry.is-folder ? root.entry.size : root.entry.kind + " \u{b7} " + root.entry.size;
+            color: Theme.faint;
+            font-size: Theme.text-2xs;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// A transfer in progress or stopped, with its cancel or retry.
+export component TransferRow inherits Rectangle {
+    in property <DriveTransfer> transfer;
+
+    height: 44px;
+
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
+        spacing: 12px;
+        Centred {
+            Icon {
+                source: root.transfer.upload ? @image-url("../../assets/icons/arrow-right.svg") : @image-url("../../assets/icons/download.svg");
+                rotation: root.transfer.upload ? -90deg : 0deg;
+                tint: root.transfer.failed ? Theme.danger : Theme.mute;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: root.transfer.name;
+                color: Theme.text;
+                font-size: Theme.text-xs;
+                overflow: elide;
+            }
+            if !root.transfer.failed: Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.hover;
+                Rectangle {
+                    x: 0px;
+                    width: parent.width * clamp(root.transfer.fraction, 0, 1);
+                    border-radius: 2px;
+                    background: Theme.accent;
+                }
+            }
+            if root.transfer.failed: Text {
+                text: root.transfer.status;
+                color: Theme.danger;
+                font-size: Theme.text-2xs;
+                overflow: elide;
+            }
+        }
+        if !root.transfer.failed: Text {
+            width: 90px;
+            text: root.transfer.status;
+            color: Theme.mute;
+            font-size: Theme.text-2xs;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        if root.transfer.failed && root.transfer.upload: Centred {
+            IconButton {
+                icon: @image-url("../../assets/icons/refresh.svg");
+                label: "Try again";
+                size: 24px;
+                clicked => {
+                    DriveBridge.retry-transfer(root.transfer.id);
+                }
+            }
+        }
+        Centred {
+            IconButton {
+                icon: @image-url("../../assets/icons/close.svg");
+                label: root.transfer.active ? "Cancel" : "Dismiss";
+                size: 24px;
+                clicked => {
+                    if root.transfer.active || root.transfer.failed {
+                        DriveBridge.cancel-transfer(root.transfer.id);
+                    } else {
+                        DriveBridge.clear-transfer(root.transfer.id);
+                    }
+                }
+            }
+        }
+    }
+}

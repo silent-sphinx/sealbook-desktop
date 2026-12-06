@@ -5225,6 +5225,7 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "time",
+ "tokio",
  "uuid",
  "webpki-roots",
  "zeroize",
@@ -5321,6 +5322,7 @@ dependencies = [
 name = "sealbook-vault"
 version = "3.0.0"
 dependencies = [
+ "base64 0.22.1",
  "directories",
  "fd-lock",
  "jiff",

@@ -1,0 +1,328 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { DriveBridge } from "../globals/drive.slint";
+import { DriveSidebar } from "../components/drive-sidebar.slint";
+import { DriveListRow, DriveTile, TransferRow } from "../components/drive-items.slint";
+import { TrashPane } from "../components/trash-pane.slint";
+import { ChoiceMenu } from "../components/choice-menu.slint";
+import { Menu } from "../components/menu.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { PaneHeader } from "../components/pane-header.slint";
+import { ToolButton } from "../components/tool-button.slint";
+import { PrimaryButton } from "../components/primary-button.slint";
+import { FormButton } from "../components/form-button.slint";
+import { SearchField } from "../components/search-field.slint";
+import { SectionLabel } from "../components/section-label.slint";
+import { HDivider } from "../components/divider.slint";
+import { Centred } from "../components/centred.slint";
+
+component Strip inherits Rectangle {
+    in property <string> text;
+    in property <string> action;
+    callback acted();
+
+    height: 40px;
+    background: Theme.accent-faint;
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
+        spacing: 12px;
+        Text {
+            text: root.text;
+            horizontal-stretch: 1;
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.action;
+            color: action-touch.has-hover ? Theme.text : Theme.accent;
+            font-size: Theme.text-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            action-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.acted();
+                }
+            }
+        }
+    }
+    HDivider {
+        y: parent.height - 1px;
+    }
+}
+
+// Where the open folder sits, each name a way back up.
+component Crumbs inherits HorizontalLayout {
+    height: 32px;
+    padding-left: Theme.gutter;
+    spacing: 6px;
+
+    Text {
+        text: "Drive";
+        color: DriveBridge.crumbs.length == 0 ? Theme.text : Theme.accent;
+        font-size: Theme.text-sm;
+        vertical-alignment: center;
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                DriveBridge.go-home();
+            }
+        }
+    }
+    for crumb[index] in DriveBridge.crumbs: HorizontalLayout {
+        spacing: 6px;
+        Text {
+            text: "/";
+            color: Theme.faint;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+        }
+        Text {
+            text: crumb.name;
+            color: index == DriveBridge.crumbs.length - 1 ? Theme.text : Theme.accent;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+            overflow: elide;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    DriveBridge.select-view(crumb.id);
+                }
+            }
+        }
+    }
+}
+
+component ColumnHeads inherits Rectangle {
+    height: 28px;
+    HorizontalLayout {
+        padding-left: Theme.gutter + 32px;
+        padding-right: 12px + 28px + 28px + 24px;
+        spacing: 12px;
+        Text {
+            text: "Name";
+            horizontal-stretch: 1;
+            color: Theme.faint;
+            font-size: Theme.text-2xs;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 90px;
+            text: "Kind";
+            color: Theme.faint;
+            font-size: Theme.text-2xs;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 80px;
+            text: "Size";
+            color: Theme.faint;
+            font-size: Theme.text-2xs;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 120px;
+            text: "Modified";
+            color: Theme.faint;
+            font-size: Theme.text-2xs;
+            vertical-alignment: center;
+        }
+    }
+    HDivider {
+        y: parent.height - 1px;
+    }
+}
+
+component TileGrid inherits Rectangle {
+    property <int> columns: max(2, floor(self.width / 160px));
+    property <int> rows: ceil(DriveBridge.rows.length / root.columns);
+    property <length> cell-width: (self.width - 2 * Theme.gutter) / root.columns;
+
+    height: root.rows * 158px + 16px;
+
+    for row[index] in DriveBridge.rows: DriveTile {
+        x: Theme.gutter + mod(index, root.columns) * root.cell-width;
+        y: 8px + floor(index / root.columns) * 158px;
+        width: root.cell-width - 8px;
+        entry: row;
+    }
+}
+
+component ListPane inherits Rectangle {
+    if DriveBridge.rows.length > 0: ScrollView {
+        mouse-drag-pan-enabled: false;
+        VerticalLayout {
+            alignment: start;
+            if !DriveBridge.grid: ColumnHeads { }
+            if !DriveBridge.grid: VerticalLayout {
+                for row in DriveBridge.rows: DriveListRow {
+                    entry: row;
+                }
+            }
+            if DriveBridge.grid: TileGrid { }
+        }
+    }
+    if DriveBridge.rows.length == 0: EmptyState {
+        icon: @image-url("../../assets/icons/folder.svg");
+        title: DriveBridge.empty-text;
+    }
+}
+
+export component DriveScreen inherits Rectangle {
+    in property <bool> sidebar-open: true;
+    callback toggle-sidebar();
+
+    property <bool> in-trash: DriveBridge.view-key == "trash";
+
+    HorizontalLayout {
+        if root.sidebar-open: DriveSidebar {
+            toggle-sidebar => {
+                root.toggle-sidebar();
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+
+            PaneHeader {
+                title: DriveBridge.title;
+                count: root.in-trash ? DriveBridge.trash-count : DriveBridge.rows.length;
+
+                show-sidebar-toggle: !root.sidebar-open;
+                toggle-sidebar => {
+                    root.toggle-sidebar();
+                }
+                if !root.in-trash: Centred {
+                    PrimaryButton {
+                        text: "Upload";
+                        icon: @image-url("../../assets/icons/plus.svg");
+                        clicked => {
+                            upload-menu.open();
+                        }
+                    }
+                    upload-menu := Menu {
+                        width: 0px;
+                        height: 0px;
+                        items: [{ label: "Files…" }, { label: "Folder…" }];
+                        chosen(index) => {
+                            if index == 0 {
+                                DriveBridge.upload-files();
+                            } else {
+                                DriveBridge.upload-folder();
+                            }
+                        }
+                    }
+                }
+                if !root.in-trash: Centred {
+                    SearchField {
+                        placeholder: "Search Drive";
+                        text <=> DriveBridge.query;
+                        edited(text) => {
+                            DriveBridge.set-search(text);
+                        }
+                    }
+                }
+                if !root.in-trash: Centred {
+                    ToolButton {
+                        text: DriveBridge.grid ? "Grid" : "List";
+                        icon: @image-url("../../assets/icons/fill.svg");
+                        clicked => {
+                            DriveBridge.toggle-grid();
+                        }
+                    }
+                }
+                if !root.in-trash: Centred {
+                    ToolButton {
+                        text: "Sort";
+                        icon: @image-url("../../assets/icons/sort.svg");
+                        clicked => {
+                            sort-menu.open();
+                        }
+                    }
+                    sort-menu := Menu {
+                        width: 0px;
+                        height: 0px;
+                        items: DriveBridge.sort-items;
+                        chosen(index) => {
+                            DriveBridge.pick-sort(index);
+                        }
+                    }
+                }
+                if root.in-trash && DriveBridge.trash.length > 0: Centred {
+                    FormButton {
+                        width: 120px;
+                        height: 28px;
+                        text: "Empty trash";
+                        secondary: true;
+                        clicked => {
+                            DriveBridge.ask-empty-trash();
+                        }
+                    }
+                }
+            }
+
+            if !root.in-trash && DriveBridge.query == "": Crumbs { }
+
+            if DriveBridge.notice != "": Strip {
+                text: DriveBridge.notice;
+                action: "Dismiss";
+                acted => {
+                    DriveBridge.dismiss-notice();
+                }
+            }
+
+            if !root.in-trash: ListPane {
+                vertical-stretch: 1;
+            }
+            if root.in-trash: TrashPane {
+                vertical-stretch: 1;
+                rows: DriveBridge.trash;
+                restore(id) => {
+                    DriveBridge.restore(id);
+                }
+                purge(id) => {
+                    DriveBridge.ask-purge(id);
+                }
+            }
+
+            if DriveBridge.transfers.length > 0: VerticalLayout {
+                HDivider { }
+                Rectangle {
+                    height: min(DriveBridge.transfers.length, 3) * 44px;
+                    ScrollView {
+                        mouse-drag-pan-enabled: false;
+                        VerticalLayout {
+                            alignment: start;
+                            for transfer in DriveBridge.transfers: TransferRow {
+                                transfer: transfer;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Zero-sized and placed under the header, where the row menu's "Move to" opens.
+    }
+
+    move-menu := ChoiceMenu {
+        x: parent.width - 260px;
+        y: Theme.bar-height;
+        width: 0px;
+        height: 0px;
+        heading: "Move to";
+        items: DriveBridge.targets;
+        footer-field: false;
+        chosen(key) => {
+            DriveBridge.move-to(DriveBridge.move-id, key);
+        }
+    }
+    property <int> move-request: DriveBridge.move-request;
+    changed move-request => {
+        move-menu.open();
+    }
+}

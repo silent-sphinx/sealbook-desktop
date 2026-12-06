@@ -427,6 +427,7 @@ impl Controller {
             bridge.set_show_calendar(on("calendar"));
             bridge.set_show_notes(on("notes"));
             bridge.set_show_bookmarks(on("bookmarks"));
+            bridge.set_show_drive(on("drive"));
             bridge.set_show_tasks(on("tasks"));
         });
         let Some(ui) = self.ui.upgrade() else { return };
@@ -436,6 +437,7 @@ impl Controller {
             ("calendar", Route::Calendar),
             ("notes", Route::Notes),
             ("bookmarks", Route::Bookmarks),
+            ("drive", Route::Drive),
             ("tasks", Route::Tasks),
         ];
         let shell = ui.global::<ShellBridge>();

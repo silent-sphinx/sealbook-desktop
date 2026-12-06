@@ -6,6 +6,7 @@ import { AuthBridge, AuthStep } from "globals/auth.slint";
 import { ShellBridge, BannerKind, DialogKind, AccentOption, Route } from "globals/shell.slint";
 import { TasksBridge } from "globals/tasks.slint";
 import { BookmarksBridge } from "globals/bookmarks.slint";
+import { DriveBridge } from "globals/drive.slint";
 import { NotesBridge, NotesDialog } from "globals/notes.slint";
 import { NotesScreen } from "screens/notes-screen.slint";
 import { NoteDialog } from "components/note-dialogs.slint";
@@ -18,6 +19,7 @@ import { CalendarEditor } from "components/calendar-editor.slint";
 import { CalendarDataDialog } from "components/calendar-data-dialog.slint";
 import { ConfirmDialog } from "components/confirm-dialog.slint";
 import { BookmarksScreen } from "screens/bookmarks-screen.slint";
+import { DriveScreen } from "screens/drive-screen.slint";
 import { TasksScreen } from "screens/tasks-screen.slint";
 import { OverviewBridge } from "globals/overview.slint";
 import { OverviewScreen } from "screens/overview-screen.slint";
@@ -58,6 +60,7 @@ export { ShellBridge, BannerKind, DialogKind, AccentOption, Route } from "global
 export { SettingsBridge, SettingsPage, SettingsModal, NoticeTone, DeviceRow, FeatureRow, ImportFolderRow } from "globals/settings.slint";
 export { TasksBridge } from "globals/tasks.slint";
 export { BookmarksBridge } from "globals/bookmarks.slint";
+export { DriveBridge } from "globals/drive.slint";
 export { ChoiceFilter } from "components/choice-menu.slint";
 export { NotesBridge, NotesDialog } from "globals/notes.slint";
 export { CalendarBridge } from "globals/calendar.slint";
@@ -65,7 +68,7 @@ export { OverviewBridge } from "globals/overview.slint";
 export { SearchBridge } from "globals/search.slint";
 export { AddDeviceBridge, AddDeviceStage } from "globals/add-device.slint";
 export { OnboardingBridge, OnboardingStep, NameSection, ImportOffer } from "globals/onboarding.slint";
-export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData, TaskRow, TaskListItem, TaskForm, MenuItem, BookmarkRow, BookmarkCollectionItem, BookmarkForm, CalChip, CalTask, CalCell, CalBlock, CalColumn, CalMiniCell, CalMiniMonth, CalendarItem, CalEntry, EventForm, BulkFields, BulkRow, NoteRow, NotebookItem, NoteTrashRow, TrashRow, NoteCrumb, NoteBlockKind, NoteCell, NoteBlock, NoteTableAction, OverviewStat, OverviewEvent, OverviewDay, OverviewTask, OverviewTaskGroup, OverviewDate, OverviewRecent, SearchKind, SearchRow } from "models.slint";
+export { AddressBookItem, ContactRow, ContactDetail, LinkedPerson, ChannelRow, AvatarData, TaskRow, TaskListItem, TaskForm, MenuItem, BookmarkRow, BookmarkCollectionItem, BookmarkForm, CalChip, CalTask, CalCell, CalBlock, CalColumn, CalMiniCell, CalMiniMonth, CalendarItem, CalEntry, EventForm, BulkFields, BulkRow, NoteRow, NotebookItem, NoteTrashRow, TrashRow, NoteCrumb, NoteBlockKind, NoteCell, NoteBlock, NoteTableAction, OverviewStat, OverviewEvent, OverviewDay, OverviewTask, OverviewTaskGroup, OverviewDate, OverviewRecent, SearchKind, SearchRow, DriveRow, DriveFolderItem, DriveCrumb, DriveTransfer } from "models.slint";
 
 export component AppWindow inherits Window {
     in property <string> account-initial;
@@ -90,7 +93,7 @@ export component AppWindow inherits Window {
 
     // A dialog is up, which search must not open over. Names every overlay below.
     out property <bool> dialog-showing: SettingsBridge.modal != SettingsModal.none || BookmarksBridge.colour-open
-        || TasksBridge.colour-open || TasksBridge.due-open || BookmarksBridge.confirm-open || TasksBridge.confirm-open
+        || TasksBridge.colour-open || TasksBridge.due-open || BookmarksBridge.confirm-open || DriveBridge.confirm-open || TasksBridge.confirm-open
         || CalendarBridge.dialog-open || CalendarBridge.editor-open || CalendarBridge.data-open || CalendarBridge.confirm-open
         || NotesBridge.dialog != NotesDialog.none || ContactsBridge.picker-open || ContactsBridge.book-editor-open
         || ContactsBridge.viewer-open || AddDeviceBridge.open || OnboardingBridge.open || ShellBridge.dialog != DialogKind.none;
@@ -343,6 +346,13 @@ export component AppWindow inherits Window {
                 root.notes-archived-expanded = !root.notes-archived-expanded;
             }
         }
+        if ShellBridge.route == Route.drive: DriveScreen {
+            horizontal-stretch: 1;
+            sidebar-open: root.sidebar-open;
+            toggle-sidebar => {
+                root.sidebar-open = !root.sidebar-open;
+            }
+        }
         if ShellBridge.route == Route.bookmarks: BookmarksScreen {
             horizontal-stretch: 1;
             sidebar-open: root.sidebar-open;
@@ -410,6 +420,21 @@ export component AppWindow inherits Window {
         }
         dismiss => {
             BookmarksBridge.cancel-confirm();
+        }
+    }
+
+    if AuthBridge.step == AuthStep.main && DriveBridge.confirm-open: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: DriveBridge.confirm-title;
+        body: DriveBridge.confirm-body;
+        confirm-text: DriveBridge.confirm-text;
+        danger: true;
+        confirm => {
+            DriveBridge.confirm();
+        }
+        dismiss => {
+            DriveBridge.cancel-confirm();
         }
     }
 

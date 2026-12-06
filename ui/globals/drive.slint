@@ -1,0 +1,70 @@
+import { DriveRow, DriveFolderItem, DriveCrumb, DriveTransfer, TrashRow, Choice, MenuItem } from "../models.slint";
+
+// What the Drive screen shows and the actions it can take. The host owns every decision.
+export global DriveBridge {
+    in property <[DriveRow]> rows;
+    in property <[DriveFolderItem]> folders;
+    in property <[DriveCrumb]> crumbs;
+    in property <[TrashRow]> trash;
+    in property <[DriveTransfer]> transfers;
+    in property <string> title;
+    // "trash" or a folder's id, the root's for the top level.
+    in property <string> view-key;
+    in property <int> file-count;
+    in property <int> trash-count;
+    in property <string> empty-text;
+    in-out property <string> query;
+    in property <[MenuItem]> sort-items;
+    in property <string> usage-text;
+    // Draws files as thumbnails instead of rows.
+    in property <bool> grid;
+
+    // The folders a row can be moved to, and which row the menu is for.
+    in property <[Choice]> targets;
+    in property <string> move-id;
+    in property <int> move-request;
+
+    // The folder being renamed in the sidebar, and where a new one is being named: "" nowhere, "top", or a parent's id.
+    in property <string> renaming-id;
+    in property <string> adding-under;
+    // A row being renamed in the list, by id.
+    in property <string> renaming-row;
+    in property <string> notice;
+
+    in property <bool> confirm-open;
+    in property <string> confirm-title;
+    in property <string> confirm-body;
+    in property <string> confirm-text;
+
+    callback select-view(string);
+    callback toggle-expanded(string);
+    callback go-home();
+    callback set-search(string);
+    callback pick-sort(int);
+    callback toggle-grid();
+
+    callback upload-files();
+    callback upload-folder();
+    callback start-add(string);
+    callback commit-add(string);
+    callback start-rename(string);
+    callback commit-rename(string, string);
+    callback cancel-naming();
+    callback open-row(string);
+    callback row-menu(string) -> [MenuItem];
+    callback row-menu-chosen(string, int);
+    callback folder-menu(string) -> [MenuItem];
+    callback folder-menu-chosen(string, int);
+    callback move-to(string, string);
+    callback dismiss-notice();
+
+    callback cancel-transfer(string);
+    callback retry-transfer(string);
+    callback clear-transfer(string);
+
+    callback restore(string);
+    callback ask-purge(string);
+    callback ask-empty-trash();
+    callback confirm();
+    callback cancel-confirm();
+}
