@@ -17,6 +17,8 @@ use pointer::unless_link;
 use save::merge_from;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
+
+use crate::app::menu::{sectioned, Section, Tone};
 #[cfg(test)]
 use table::resize_columns;
 use table::{exact_height, table_action_for, table_menu, MenuAction};
@@ -34,7 +36,7 @@ mod find;
 use crate::app::controller::{toast, with_controller, Controller, Shared};
 use crate::contacts::attachments;
 use crate::contacts::bridge::decode_photo;
-use crate::notes::bridge::{column_edges, menu, Photo};
+use crate::notes::bridge::{column_edges, Photo};
 use crate::notes::editor::autosave::Autosave;
 use crate::notes::editor::doc::BlockKind;
 use crate::notes::editor::marks::{self, Mark};

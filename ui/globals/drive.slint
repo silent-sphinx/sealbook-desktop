@@ -1,4 +1,5 @@
-import { DriveRow, DriveFolderItem, DriveCrumb, DriveTransfer, TrashRow, Choice, MenuItem } from "../models.slint";
+import { AccentOption } from "shell.slint";
+import { DriveRow, DriveFolderItem, DriveCrumb, DriveTransfer, TrashRow, Choice, MenuItem, DriveInfo, DriveFact } from "../models.slint";
 
 // What the Drive screen shows and the actions it can take. The host owns every decision.
 export global DriveBridge {
@@ -24,10 +25,34 @@ export global DriveBridge {
     // Draws files as thumbnails instead of rows.
     in property <bool> grid;
 
-    // The folders a row can be moved to, and which row the menu is for.
+    // Where "Move to" can send the rows the menu was opened for, and the ticked ones.
     in property <[Choice]> targets;
-    in property <string> move-id;
+    in property <[Choice]> bulk-targets;
     in property <int> move-request;
+
+    in property <int> selected-count;
+
+    // The properties pane beside the list.
+    in property <bool> info-open;
+    in property <DriveInfo> info;
+    in property <[DriveFact]> info-facts;
+    // How many tiles a row of the grid holds, for the arrow keys. Set by the grid.
+    in-out property <int> grid-columns: 2;
+
+    // The row or folder under the pointer while something is dragged, "" otherwise.
+    in-out property <string> drag-id;
+    in-out property <string> drag-label;
+    in-out property <length> drag-x;
+    in-out property <length> drag-y;
+    // "top" or a folder's id, and the part of the screen it was found in.
+    in-out property <string> drop-target;
+    in-out property <string> drop-place;
+    // Where the list and the folder tree can be seen, and a count of their scrolls, during a drag.
+    in-out property <length> list-top;
+    in-out property <length> list-bottom;
+    in-out property <length> tree-top;
+    in-out property <length> tree-bottom;
+    in-out property <int> drag-scrolls;
 
     // The folder being renamed in the sidebar, and where a new one is being named: "" nowhere, "top", or a parent's id.
     in property <string> renaming-id;
@@ -46,6 +71,11 @@ export global DriveBridge {
     in property <string> viewer-text;
     // Says when only the start of a long file is shown.
     in property <string> viewer-note;
+
+    // The colour dialog for a top-level folder.
+    in property <bool> colour-open;
+    in property <string> colour-current;
+    in property <[[AccentOption]]> palette;
 
     in property <bool> confirm-open;
     in property <string> confirm-title;
@@ -73,6 +103,28 @@ export global DriveBridge {
     callback folder-menu(string) -> [MenuItem];
     callback folder-menu-chosen(string, int);
     callback move-to(string, string);
+    callback move-chosen(string);
+    // Takes the id and whether it is a list row, and returns what to write by the pointer.
+    callback drag-started(string, bool) -> string;
+    callback can-drop(string) -> bool;
+    callback dropped(string);
+    callback press-row(string, bool, bool);
+    callback pick-row(string, bool);
+    callback select-all();
+    callback clear-selection();
+    callback move-cursor(int);
+    callback open-cursor();
+    callback press-cursor();
+    callback trash-picked();
+    callback bulk-move(string);
+    callback bulk-move-new(string);
+    callback bulk-download();
+    callback download(string);
+    callback toggle-info();
+    // Shows the folder holding what the pane describes.
+    callback show-info-place();
+    callback pick-colour(string);
+    callback close-colour();
     callback dismiss-notice();
     callback close-viewer();
     callback download-viewer();

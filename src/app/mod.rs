@@ -11,6 +11,7 @@ pub mod keyed_model;
 pub mod lifecycle;
 pub mod menu;
 pub mod prefs;
+pub mod selection;
 pub mod shortcuts;
 pub mod shots;
 pub mod status;

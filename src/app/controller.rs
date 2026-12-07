@@ -45,7 +45,7 @@ pub(crate) mod tasks;
 
 use super::accents::{ACCENTS_DARK, ACCENTS_LIGHT, DEFAULT_ACCENT};
 use super::idle::{self, Idle};
-use super::menu::sectioned;
+use super::menu::{self as menus, sectioned};
 use super::prefs::DevicePrefs;
 use super::status::Status;
 use super::theme::{self, ThemeMode};
@@ -99,7 +99,25 @@ enum RowAction {
     Restore,
     Purge,
     BulkArchive,
+    BulkRestore,
     BulkTrash,
+}
+
+impl RowAction {
+    fn tone(self) -> menus::Tone {
+        match self {
+            Self::Trash | Self::Purge | Self::BulkTrash => menus::Tone::Danger,
+            Self::Archive | Self::BulkArchive => menus::Tone::Caution,
+            _ => menus::Tone::Plain,
+        }
+    }
+
+    fn section(self) -> menus::Section {
+        match self {
+            Self::Edit => menus::Section::Change,
+            _ => menus::Section::Remove,
+        }
+    }
 }
 
 /// Puts a failed book write in the editor, or in a toast when a menu asked for it.
@@ -918,56 +936,51 @@ impl Controller {
 
     /// The row menu's entries for one card: the whole selection's when the card
     /// is part of a larger one, else that card's own.
-    fn row_actions(&self, id: &str) -> Vec<(String, bool, RowAction)> {
+    fn row_actions(&self, id: &str) -> Vec<(RowAction, String)> {
         let count = self.state.checked.len();
         if count > 1 && self.state.checked.iter().any(|checked| checked == id) {
             let noun = format!("{count} contacts");
             let archive = if self.state.view == View::ArchivedContacts {
-                format!("Restore {noun} from archive")
+                (
+                    RowAction::BulkRestore,
+                    format!("Restore {noun} from archive"),
+                )
             } else {
-                format!("Archive {noun}")
+                (RowAction::BulkArchive, format!("Archive {noun}"))
             };
-            return vec![
-                (archive, false, RowAction::BulkArchive),
-                (format!("Delete {noun}"), true, RowAction::BulkTrash),
-            ];
+            return vec![archive, (RowAction::BulkTrash, format!("Delete {noun}"))];
         }
         let Some(card) = self.card(id) else {
             return Vec::new();
         };
         if card.trashed_at.is_some() {
             return vec![
-                ("Restore contact".into(), false, RowAction::Restore),
-                ("Delete for good".into(), true, RowAction::Purge),
+                (RowAction::Restore, "Restore contact".into()),
+                (RowAction::Purge, "Delete for good".into()),
             ];
         }
         let archive = if card.archived {
-            "Restore from archive"
+            (RowAction::Restore, "Restore from archive".into())
         } else {
-            "Archive contact"
+            (RowAction::Archive, "Archive contact".into())
         };
         vec![
-            ("Edit contact".into(), false, RowAction::Edit),
-            (archive.into(), false, RowAction::Archive),
-            ("Delete contact".into(), true, RowAction::Trash),
+            (RowAction::Edit, "Edit contact".into()),
+            archive,
+            (RowAction::Trash, "Delete contact".into()),
         ]
     }
 
     fn row_menu(&self, id: &str) -> ModelRc<MenuItem> {
-        let items: Vec<MenuItem> = self
-            .row_actions(id)
-            .into_iter()
-            .map(|(label, danger, _)| MenuItem {
-                label: label.into(),
-                danger,
-                ..Default::default()
-            })
-            .collect();
-        ModelRc::new(VecModel::from(items))
+        sectioned(
+            self.row_actions(id)
+                .into_iter()
+                .map(|(action, label)| (label, action.tone(), action.section())),
+        )
     }
 
     fn row_chosen(&mut self, id: &str, index: usize) {
-        let Some((_, _, action)) = self.row_actions(id).get(index).cloned() else {
+        let Some((action, _)) = self.row_actions(id).get(index).cloned() else {
             return;
         };
         let guarded = matches!(
@@ -987,7 +1000,7 @@ impl Controller {
                 self.refresh();
                 self.open_dialog(DialogKind::PurgeContact);
             }
-            RowAction::BulkArchive => self.bulk_archive(),
+            RowAction::BulkArchive | RowAction::BulkRestore => self.bulk_archive(),
             RowAction::BulkTrash => self.open_dialog(DialogKind::TrashContacts),
         }
     }
@@ -2720,4 +2733,27 @@ pub fn event_sink() -> EventSink {
             });
         });
     })
+}
+
+#[cfg(test)]
+mod row_action_tests {
+    use super::*;
+
+    #[test]
+    fn archiving_a_contact_is_a_caution_and_deleting_it_a_danger() {
+        assert_eq!(RowAction::Archive.tone(), menus::Tone::Caution);
+        assert_eq!(RowAction::BulkArchive.tone(), menus::Tone::Caution);
+        for danger in [RowAction::Trash, RowAction::Purge, RowAction::BulkTrash] {
+            assert_eq!(danger.tone(), menus::Tone::Danger, "{danger:?}");
+        }
+    }
+
+    #[test]
+    fn restoring_a_contact_is_plain_and_editing_sits_apart_from_removing() {
+        for plain in [RowAction::Restore, RowAction::BulkRestore, RowAction::Edit] {
+            assert_eq!(plain.tone(), menus::Tone::Plain, "{plain:?}");
+        }
+        assert_eq!(RowAction::Edit.section(), menus::Section::Change);
+        assert_eq!(RowAction::Trash.section(), menus::Section::Remove);
+    }
 }

@@ -687,6 +687,11 @@ export struct DriveRow {
     thumbnail: image,
     has-thumbnail: bool,
     picked: bool,
+    // The row the keyboard is on.
+    current: bool,
+    // A folder's colour, when its top-level folder has one.
+    tone: color,
+    has-tone: bool,
 }
 
 export struct DriveFolderItem {
@@ -696,6 +701,8 @@ export struct DriveFolderItem {
     depth: int,
     has-children: bool,
     expanded: bool,
+    tone: color,
+    has-tone: bool,
 }
 
 export struct DriveCrumb {
@@ -713,4 +720,25 @@ export struct DriveTransfer {
     failed: bool,
     // Still moving, so it can be cancelled.
     active: bool,
+}
+
+// What the info pane says about its subject.
+export struct DriveFact {
+    label: string,
+    value: string,
+}
+
+export struct DriveInfo {
+    // Empty for several things or the whole drive.
+    id: string,
+    title: string,
+    is-folder: bool,
+    kind: string,
+    tone: color,
+    has-tone: bool,
+    thumbnail: image,
+    has-thumbnail: bool,
+    can-open: bool,
+    can-download: bool,
+    several: bool,
 }

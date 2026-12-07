@@ -62,6 +62,32 @@ pub(super) enum MenuAction {
     SelectColumns,
 }
 
+impl MenuAction {
+    pub(super) fn tone(self) -> Tone {
+        match self {
+            Self::Act(TableAction::DeleteRow | TableAction::DeleteColumn | TableAction::Delete) => {
+                Tone::Danger
+            }
+            _ => Tone::Plain,
+        }
+    }
+
+    pub(super) fn section(self) -> Section {
+        match self {
+            Self::Act(
+                TableAction::InsertRow
+                | TableAction::InsertRowAbove
+                | TableAction::InsertColumn
+                | TableAction::InsertColumnLeft,
+            ) => Section::Create,
+            Self::Act(TableAction::DeleteRow | TableAction::DeleteColumn | TableAction::Delete) => {
+                Section::Remove
+            }
+            _ => Section::Change,
+        }
+    }
+}
+
 /// What a cell's or a grip's menu offers for the selected cells. Only what can
 /// be done is listed.
 pub(super) fn table_menu(state: TableState) -> Vec<(&'static str, MenuAction)> {

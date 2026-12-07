@@ -15,6 +15,10 @@ use sealbook_core::{
     CoreRecurrence, CoreRecurrenceFrequency, CoreTask, CoreTaskDraft, CoreTaskList,
     CoreTaskListDraft,
 };
+use sealbook_core::{
+    default_drive_folder_id, drive_file_parse, drive_file_write, drive_folder_parse,
+    drive_folder_write, CoreDriveFile, CoreDriveFileDraft, CoreDriveFolder, CoreDriveFolderDraft,
+};
 
 pub struct DemoData {
     pub contacts: Vec<CoreContact>,
@@ -27,6 +31,10 @@ pub struct DemoData {
     pub task_lists: Vec<CoreTaskList>,
     pub bookmarks: Vec<CoreBookmark>,
     pub bookmark_collections: Vec<CoreBookmarkCollection>,
+    pub drive_folders: Vec<CoreDriveFolder>,
+    pub drive_files: Vec<CoreDriveFile>,
+    /// Drive items shown in the trash instead of their folders.
+    pub drive_trashed: Vec<String>,
 }
 
 const FIELD_NOTES: &str = "# Field notes
@@ -517,6 +525,9 @@ pub fn data() -> DemoData {
         task_lists: demo_task_lists(),
         bookmarks: demo_bookmarks(),
         bookmark_collections: demo_bookmark_collections(),
+        drive_folders: demo_drive_folders(),
+        drive_files: demo_drive_files(),
+        drive_trashed: vec!["old-draft".into()],
     }
 }
 
@@ -786,6 +797,99 @@ fn demo_bookmark_collections() -> Vec<CoreBookmarkCollection> {
         bookmark_collection_parse(
             id,
             &bookmark_collection_write(&draft, CREATED).expect("a demo collection is valid"),
+        )
+    })
+    .collect()
+}
+
+fn demo_drive_folders() -> Vec<CoreDriveFolder> {
+    [
+        ("projects", "Projects", None, Some("#7aa2f7")),
+        ("seminars", "Seminars", Some("projects"), None),
+        ("receipts", "Receipts", None, None),
+        ("travel", "Travel", None, Some("#ff9e64")),
+    ]
+    .into_iter()
+    .map(|(id, name, parent, color)| {
+        let draft = CoreDriveFolderDraft {
+            name: name.into(),
+            parent_id: parent.map(str::to_string),
+            color: color.map(str::to_string),
+            ..Default::default()
+        };
+        drive_folder_parse(
+            id,
+            &drive_folder_write(&draft, CREATED).expect("a demo folder is valid"),
+        )
+    })
+    .collect()
+}
+
+fn demo_drive_files() -> Vec<CoreDriveFile> {
+    let root = default_drive_folder_id();
+    [
+        (
+            "handbook",
+            "Handbook.pdf",
+            root.as_str(),
+            "application/pdf",
+            2_400_000,
+        ),
+        (
+            "budget",
+            "Budget 2026.xlsx",
+            "projects",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            86_000,
+        ),
+        ("agenda", "Agenda.md", "seminars", "text/markdown", 3_200),
+        (
+            "slides",
+            "Slides.pptx",
+            "seminars",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            14_500_000,
+        ),
+        (
+            "invoice",
+            "Invoice 0412.pdf",
+            "receipts",
+            "application/pdf",
+            120_000,
+        ),
+        ("itinerary", "Itinerary.txt", "travel", "text/plain", 1_800),
+        ("photo", "Harbour.jpg", "travel", "image/jpeg", 4_800_000),
+        (
+            "old-draft",
+            "Old draft.docx",
+            root.as_str(),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            41_000,
+        ),
+    ]
+    .into_iter()
+    .map(|(id, name, folder, mime, size)| {
+        let draft = CoreDriveFileDraft {
+            name: name.into(),
+            folder_id: folder.into(),
+            file: Some(CoreNoteAttachment {
+                id: format!("00000000-0000-0000-0000-{:012}", id.len()),
+                filename: name.into(),
+                mime_type: mime.into(),
+                byte_size: size,
+                adk: "key".into(),
+                content_hash: "hash".into(),
+                chunk_size: 4_194_304,
+                chunk_count: 1,
+                extra: "{}".into(),
+                ..Default::default()
+            }),
+            preview: None,
+            raw: None,
+        };
+        drive_file_parse(
+            id,
+            &drive_file_write(&draft, CREATED).expect("a demo file is valid"),
         )
     })
     .collect()

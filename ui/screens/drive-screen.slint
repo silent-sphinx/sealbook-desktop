@@ -15,7 +15,11 @@ import { SearchField } from "../components/search-field.slint";
 import { Segmented } from "../components/segmented.slint";
 import { SectionLabel } from "../components/section-label.slint";
 import { HDivider } from "../components/divider.slint";
+import { BulkBar } from "../components/bulk-bar.slint";
 import { Centred } from "../components/centred.slint";
+import { DriveDropProbe, DriveDragScroll } from "../components/drive-drag.slint";
+import { DragGhost } from "../components/drag-ghost.slint";
+import { DriveInfoPane } from "../components/drive-info.slint";
 
 component Strip inherits Rectangle {
     in property <string> text;
@@ -108,6 +112,10 @@ component Crumbs inherits HorizontalLayout {
                 DriveBridge.go-home();
             }
         }
+        DriveDropProbe {
+            key: "top";
+            place: "crumb";
+        }
     }
     for crumb[index] in DriveBridge.crumbs: HorizontalLayout {
         horizontal-stretch: 0;
@@ -130,6 +138,10 @@ component Crumbs inherits HorizontalLayout {
                     DriveBridge.select-view(crumb.id);
                 }
             }
+            DriveDropProbe {
+                key: crumb.id;
+                place: "crumb";
+            }
         }
     }
     Rectangle {
@@ -138,8 +150,13 @@ component Crumbs inherits HorizontalLayout {
 }
 
 component ColumnHeads inherits Rectangle {
+    // The same width at which a row drops these columns.
+    property <bool> narrow: self.width < 620px;
+
     height: 28px;
     HorizontalLayout {
+        x: 0;
+        width: parent.width;
         padding-left: Theme.gutter + 32px;
         padding-right: 12px + 28px + 28px + 24px;
         spacing: 12px;
@@ -150,7 +167,7 @@ component ColumnHeads inherits Rectangle {
             font-size: Theme.text-2xs;
             vertical-alignment: center;
         }
-        Text {
+        if !root.narrow: Text {
             width: 90px;
             text: "Kind";
             color: Theme.faint;
@@ -165,7 +182,7 @@ component ColumnHeads inherits Rectangle {
             horizontal-alignment: right;
             vertical-alignment: center;
         }
-        Text {
+        if !root.narrow: Text {
             width: 120px;
             text: "Modified";
             color: Theme.faint;
@@ -179,32 +196,71 @@ component ColumnHeads inherits Rectangle {
 }
 
 component TileGrid inherits Rectangle {
+    callback pressed();
+    callback reveal(length, length);
     property <int> columns: max(2, floor(self.width / 160px));
     property <int> rows: ceil(DriveBridge.rows.length / root.columns);
     property <length> cell-width: (self.width - 2 * Theme.gutter) / root.columns;
 
     height: root.rows * 158px + 16px;
 
+    init => {
+        DriveBridge.grid-columns = root.columns;
+    }
+    changed columns => {
+        DriveBridge.grid-columns = self.columns;
+    }
+
     for row[index] in DriveBridge.rows: DriveTile {
         x: Theme.gutter + mod(index, root.columns) * root.cell-width;
         y: 8px + floor(index / root.columns) * 158px;
         width: root.cell-width - 8px;
         entry: row;
+        pressed => {
+            root.pressed();
+        }
+        reveal(top, tall) => {
+            root.reveal(top, tall);
+        }
     }
 }
 
 component ListPane inherits Rectangle {
-    if DriveBridge.rows.length > 0: ScrollView {
-        mouse-drag-pan-enabled: false;
-        VerticalLayout {
-            alignment: start;
-            if !DriveBridge.grid: ColumnHeads { }
-            if !DriveBridge.grid: VerticalLayout {
-                for row in DriveBridge.rows: DriveListRow {
-                    entry: row;
+    callback pressed();
+
+    if DriveBridge.rows.length > 0: Rectangle {
+        list := ScrollView {
+            mouse-drag-pan-enabled: false;
+            VerticalLayout {
+                alignment: start;
+                if !DriveBridge.grid: ColumnHeads { }
+                if !DriveBridge.grid: VerticalLayout {
+                    for row[index] in DriveBridge.rows: DriveListRow {
+                        entry: row;
+                        pressed => {
+                            root.pressed();
+                        }
+                        reveal(top, tall) => {
+                            // Rows start under the column heads, which the first row scrolls back into view.
+                            list.content-y = index == 0 ? 0px
+                                : clamp(list.content-y, -top - 28px, list.visible-height - top - tall - 28px);
+                        }
+                    }
+                }
+                if DriveBridge.grid: TileGrid {
+                    pressed => {
+                        root.pressed();
+                    }
+                    reveal(top, tall) => {
+                        list.content-y = clamp(list.content-y, -top + 8px, list.visible-height - top - tall);
+                    }
                 }
             }
-            if DriveBridge.grid: TileGrid { }
+        }
+        DriveDragScroll {
+            place: "list";
+            content-y <=> list.content-y;
+            limit: min(0px, list.visible-height - list.content-height);
         }
     }
     if DriveBridge.rows.length == 0: EmptyState {
@@ -218,144 +274,259 @@ export component DriveScreen inherits Rectangle {
     callback toggle-sidebar();
 
     property <bool> in-trash: DriveBridge.view-key == "trash";
+    property <bool> info-shown: DriveBridge.info-open && !self.in-trash;
+    // The info pane leaves the header too little room for button labels.
+    property <bool> crowded: self.info-shown && self.width < 1200px;
+    // With the sidebar open too, even the title runs out of room.
+    property <bool> cramped: self.crowded && root.sidebar-open && self.width < 1100px;
 
-    HorizontalLayout {
-        if root.sidebar-open: DriveSidebar {
-            toggle-sidebar => {
-                root.toggle-sidebar();
+    // Holds the keyboard on arrival and once a row is pressed, so keys act on the list.
+    keys := FocusScope {
+        init => {
+            self.focus();
+        }
+        key-pressed(event) => {
+            if event.text == Key.Escape && DriveBridge.selected-count > 0 {
+                DriveBridge.clear-selection();
+                return accept;
             }
+            if event.text == Key.Escape && self.has-focus && root.info-shown {
+                DriveBridge.toggle-info();
+                return accept;
+            }
+            // A text field inside the screen keeps its own keys.
+            if !self.has-focus || root.in-trash {
+                return reject;
+            }
+            if event.modifiers.control {
+                if event.text == "i" {
+                    DriveBridge.toggle-info();
+                    return accept;
+                }
+                if event.text == "a" {
+                    DriveBridge.select-all();
+                    return accept;
+                }
+                if event.text == Key.Backspace {
+                    DriveBridge.trash-picked();
+                    return accept;
+                }
+                return reject;
+            }
+            if event.modifiers.meta || event.modifiers.alt {
+                return reject;
+            }
+            if event.text == Key.UpArrow || event.text == Key.DownArrow {
+                DriveBridge.move-cursor((event.text == Key.UpArrow ? -1 : 1) * (DriveBridge.grid ? DriveBridge.grid-columns : 1));
+                return accept;
+            }
+            if DriveBridge.grid && (event.text == Key.LeftArrow || event.text == Key.RightArrow) {
+                DriveBridge.move-cursor(event.text == Key.LeftArrow ? -1 : 1);
+                return accept;
+            }
+            if event.text == Key.Return {
+                DriveBridge.open-cursor();
+                return accept;
+            }
+            if event.text == " " {
+                DriveBridge.press-cursor();
+                return accept;
+            }
+            if event.text == Key.Delete {
+                DriveBridge.trash-picked();
+                return accept;
+            }
+            return reject;
         }
 
-        VerticalLayout {
-            horizontal-stretch: 1;
-
-            PaneHeader {
-                title: DriveBridge.title;
-                count: root.in-trash ? DriveBridge.trash-count : DriveBridge.rows.length;
-
-                show-sidebar-toggle: !root.sidebar-open;
+        HorizontalLayout {
+            if root.sidebar-open: DriveSidebar {
                 toggle-sidebar => {
                     root.toggle-sidebar();
                 }
-                if !root.in-trash: Centred {
-                    PrimaryButton {
-                        text: "Upload";
-                        icon: @image-url("../../assets/icons/plus.svg");
-                        clicked => {
-                            upload-menu.open();
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+
+                PaneHeader {
+                    title: DriveBridge.title;
+                    count: root.cramped ? -1 : root.in-trash ? DriveBridge.trash-count : DriveBridge.rows.length;
+
+                    show-sidebar-toggle: !root.sidebar-open;
+                    toggle-sidebar => {
+                        root.toggle-sidebar();
+                    }
+                    if !root.in-trash: Centred {
+                        PrimaryButton {
+                            text: "Upload";
+                            compact: root.crowded;
+                            icon: @image-url("../../assets/icons/plus.svg");
+                            clicked => {
+                                upload-menu.open();
+                            }
+                        }
+                        upload-menu := Menu {
+                            width: 0px;
+                            height: 0px;
+                            items: [{ label: "Files…" }, { label: "Folder…" }];
+                            chosen(index) => {
+                                if index == 0 {
+                                    DriveBridge.upload-files();
+                                } else {
+                                    DriveBridge.upload-folder();
+                                }
+                            }
                         }
                     }
-                    upload-menu := Menu {
-                        width: 0px;
-                        height: 0px;
-                        items: [{ label: "Files…" }, { label: "Folder…" }];
-                        chosen(index) => {
-                            if index == 0 {
-                                DriveBridge.upload-files();
-                            } else {
-                                DriveBridge.upload-folder();
+                    if !root.in-trash: Centred {
+                        SearchField {
+                            placeholder: root.cramped ? "Search" : "Search Drive";
+                            compact: root.cramped;
+                            text <=> DriveBridge.query;
+                            edited(text) => {
+                                DriveBridge.set-search(text);
+                            }
+                            scopes: ["Current folder", "Everywhere"];
+                            scope: DriveBridge.search-everywhere ? 1 : 0;
+                            scope-picked(index) => {
+                                DriveBridge.set-search-scope(index == 1);
+                            }
+                        }
+                    }
+                    if !root.in-trash: Centred {
+                        Segmented {
+                            width: root.cramped ? 108px : 130px;
+                            height: 28px;
+                            labels: ["Grid", "Table"];
+                            current: DriveBridge.grid ? 0 : 1;
+                            picked(index) => {
+                                DriveBridge.set-grid(index == 0);
+                            }
+                        }
+                    }
+                    if !root.in-trash: Centred {
+                        ToolButton {
+                            text: "Sort";
+                            compact: root.crowded;
+                            icon: @image-url("../../assets/icons/sort.svg");
+                            clicked => {
+                                sort-menu.open();
+                            }
+                        }
+                        sort-menu := Menu {
+                            width: 0px;
+                            height: 0px;
+                            items: DriveBridge.sort-items;
+                            chosen(index) => {
+                                DriveBridge.pick-sort(index);
+                            }
+                        }
+                    }
+                    if !root.in-trash: Centred {
+                        ToolButton {
+                            text: "Info";
+                            icon: @image-url("../../assets/icons/info.svg");
+                            compact: root.crowded;
+                            active: DriveBridge.info-open;
+                            clicked => {
+                                DriveBridge.toggle-info();
+                            }
+                        }
+                    }
+                    if root.in-trash && DriveBridge.trash.length > 0: Centred {
+                        FormButton {
+                            width: 120px;
+                            height: 28px;
+                            text: "Empty trash";
+                            secondary: true;
+                            clicked => {
+                                DriveBridge.ask-empty-trash();
                             }
                         }
                     }
                 }
-                if !root.in-trash: Centred {
-                    SearchField {
-                        placeholder: "Search Drive";
-                        text <=> DriveBridge.query;
-                        edited(text) => {
-                            DriveBridge.set-search(text);
-                        }
-                        scopes: ["Current folder", "Everywhere"];
-                        scope: DriveBridge.search-everywhere ? 1 : 0;
-                        scope-picked(index) => {
-                            DriveBridge.set-search-scope(index == 1);
-                        }
-                    }
-                }
-                if !root.in-trash: Centred {
-                    Segmented {
-                        width: 130px;
-                        height: 28px;
-                        labels: ["Grid", "Table"];
-                        current: DriveBridge.grid ? 0 : 1;
-                        picked(index) => {
-                            DriveBridge.set-grid(index == 0);
-                        }
-                    }
-                }
-                if !root.in-trash: Centred {
-                    ToolButton {
-                        text: "Sort";
-                        icon: @image-url("../../assets/icons/sort.svg");
-                        clicked => {
-                            sort-menu.open();
-                        }
-                    }
-                    sort-menu := Menu {
-                        width: 0px;
-                        height: 0px;
-                        items: DriveBridge.sort-items;
-                        chosen(index) => {
-                            DriveBridge.pick-sort(index);
-                        }
-                    }
-                }
-                if root.in-trash && DriveBridge.trash.length > 0: Centred {
-                    FormButton {
-                        width: 120px;
-                        height: 28px;
-                        text: "Empty trash";
-                        secondary: true;
-                        clicked => {
-                            DriveBridge.ask-empty-trash();
-                        }
-                    }
-                }
-            }
 
-            if !root.in-trash && DriveBridge.query == "": Crumbs { }
-
-            if DriveBridge.notice != "": Strip {
-                text: DriveBridge.notice;
-                action: "Dismiss";
-                acted => {
-                    DriveBridge.dismiss-notice();
+                if !root.in-trash && DriveBridge.selected-count > 0: BulkBar {
+                    count: DriveBridge.selected-count;
+                    total: DriveBridge.rows.length;
+                    move-heading: "Move to";
+                    move-choices: DriveBridge.bulk-targets;
+                    create-label: "New folder";
+                    more-items: [{ label: "Download…" }];
+                    clear => {
+                        DriveBridge.clear-selection();
+                    }
+                    toggle-all => {
+                        DriveBridge.select-all();
+                    }
+                    move-to(id) => {
+                        DriveBridge.bulk-move(id);
+                    }
+                    move-new(name) => {
+                        DriveBridge.bulk-move-new(name);
+                    }
+                    more-chosen(index) => {
+                        DriveBridge.bulk-download();
+                    }
+                    trash => {
+                        DriveBridge.trash-picked();
+                    }
                 }
-            }
 
-            if !root.in-trash: ListPane {
-                vertical-stretch: 1;
-            }
-            if root.in-trash: TrashPane {
-                vertical-stretch: 1;
-                rows: DriveBridge.trash;
-                restore(id) => {
-                    DriveBridge.restore(id);
-                }
-                purge(id) => {
-                    DriveBridge.ask-purge(id);
-                }
-            }
+                if !root.in-trash && DriveBridge.query == "": Crumbs { }
 
-            if DriveBridge.transfers.length > 0: VerticalLayout {
-                HDivider { }
-                if DriveBridge.upload-summary != "": UploadControls { }
-                Rectangle {
-                    height: min(DriveBridge.transfers.length, 3) * 44px;
-                    ScrollView {
-                        mouse-drag-pan-enabled: false;
-                        VerticalLayout {
-                            alignment: start;
-                            for transfer in DriveBridge.transfers: TransferRow {
-                                transfer: transfer;
+                if DriveBridge.notice != "": Strip {
+                    text: DriveBridge.notice;
+                    action: "Dismiss";
+                    acted => {
+                        DriveBridge.dismiss-notice();
+                    }
+                }
+
+                if !root.in-trash: ListPane {
+                    vertical-stretch: 1;
+                    pressed => {
+                        keys.focus();
+                    }
+                }
+                if root.in-trash: TrashPane {
+                    vertical-stretch: 1;
+                    rows: DriveBridge.trash;
+                    restore(id) => {
+                        DriveBridge.restore(id);
+                    }
+                    purge(id) => {
+                        DriveBridge.ask-purge(id);
+                    }
+                }
+
+                if DriveBridge.transfers.length > 0: VerticalLayout {
+                    HDivider { }
+                    if DriveBridge.upload-summary != "": UploadControls { }
+                    Rectangle {
+                        height: min(DriveBridge.transfers.length, 3) * 44px;
+                        ScrollView {
+                            mouse-drag-pan-enabled: false;
+                            VerticalLayout {
+                                alignment: start;
+                                for transfer in DriveBridge.transfers: TransferRow {
+                                    transfer: transfer;
+                                }
                             }
                         }
                     }
                 }
             }
+
+            if root.info-shown: DriveInfoPane { }
         }
+    }
 
-        // Zero-sized and placed under the header, where the row menu's "Move to" opens.
+    if DriveBridge.drag-id != "": DragGhost {
+        x: DriveBridge.drag-x - root.absolute-position.x + 12px;
+        y: DriveBridge.drag-y - root.absolute-position.y + 12px;
+        label: DriveBridge.drag-label;
     }
 
     move-menu := ChoiceMenu {
@@ -367,8 +538,19 @@ export component DriveScreen inherits Rectangle {
         items: DriveBridge.targets;
         footer-field: false;
         chosen(key) => {
-            DriveBridge.move-to(DriveBridge.move-id, key);
+            DriveBridge.move-chosen(key);
         }
+    }
+    // A dialog takes the keyboard with it when it goes.
+    property <bool> dialog-open: DriveBridge.colour-open || DriveBridge.confirm-open || DriveBridge.viewer-open;
+    changed dialog-open => {
+        if !self.dialog-open {
+            keys.focus();
+        }
+    }
+    // The pane's own close button holds the keyboard as the pane goes.
+    changed info-shown => {
+        keys.focus();
     }
     property <int> move-request: DriveBridge.move-request;
     changed move-request => {

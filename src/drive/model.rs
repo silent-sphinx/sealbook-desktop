@@ -7,6 +7,7 @@ use sealbook_core::{
     ancestor_ids, default_drive_folder_id, resolved_parents, CoreDriveFile, CoreDriveFolder,
 };
 
+use crate::contacts::books::PALETTE;
 use crate::display::format_timestamp;
 
 /// Sort keys and what the menu calls them. Folders always come first.
@@ -59,6 +60,8 @@ pub struct RowData {
     pub place: String,
     /// The file has a thumbnail blob to fetch.
     pub previewable: bool,
+    /// A folder's colour as hex, if its top-level folder has one.
+    pub tone: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +72,7 @@ pub struct FolderData {
     pub count: i32,
     pub has_children: bool,
     pub expanded: bool,
+    pub tone: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,6 +182,35 @@ pub fn tree_order(folders: &[&CoreDriveFolder], hidden: &HashSet<String>) -> Vec
         }
     }
     out
+}
+
+/// The colour each folder shows: its top-level folder's own. A folder under a
+/// trashed or missing parent counts as top level, and an uncoloured one is absent.
+pub fn tones(folders: &[&CoreDriveFolder], hidden: &HashSet<String>) -> HashMap<String, String> {
+    let known = live(folders, hidden);
+    let mut out = HashMap::new();
+    let mut inherited: Option<String> = None;
+    // Tree order puts a top-level folder right before everything inside it.
+    for (id, depth) in tree_order(folders, hidden) {
+        if depth == 0 {
+            inherited = known[&id]
+                .color
+                .as_deref()
+                .map(str::trim)
+                .filter(|color| !color.is_empty())
+                .map(str::to_string);
+        }
+        if let Some(color) = &inherited {
+            out.insert(id, color.clone());
+        }
+    }
+    out
+}
+
+pub fn is_top_level(folders: &[&CoreDriveFolder], hidden: &HashSet<String>, id: &str) -> bool {
+    tree_order(folders, hidden)
+        .iter()
+        .any(|(folder, depth)| folder == id && *depth == 0)
 }
 
 /// The names from the top level down to `id`, root excluded.
@@ -320,6 +353,7 @@ fn file_row(file: &CoreDriveFile, place: String) -> RowData {
         modified: modified_text(file),
         place,
         previewable: file.preview.is_some(),
+        tone: None,
     }
 }
 
@@ -374,6 +408,8 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         *child_counts.entry(parent).or_default() += 1;
     }
 
+    let tones = tones(inputs.folders, inputs.hidden);
+
     // The sidebar shows a folder when every ancestor is open.
     let mut shown_folders = Vec::new();
     for (id, depth) in &order {
@@ -391,6 +427,7 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             count: per_folder.get(id).copied().unwrap_or(0) as i32,
             has_children: child_counts.contains_key(id),
             expanded: inputs.expanded.contains(id),
+            tone: tones.get(id).cloned(),
         });
     }
 
@@ -448,7 +485,10 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             .iter()
             .filter(|(id, _)| !scoped || under_current(id))
             .filter(|(id, _)| known[id].name.to_lowercase().contains(&needle))
-            .map(|(id, _)| folder_row(inputs, &known, id, &per_folder, &child_counts, true))
+            .map(|(id, _)| RowData {
+                tone: tones.get(id).cloned(),
+                ..folder_row(inputs, &known, id, &per_folder, &child_counts, true)
+            })
             .collect();
         let matched: Vec<&CoreDriveFile> = visible_files
             .iter()
@@ -490,14 +530,10 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             == current
     });
     for (id, _) in child_folders {
-        snapshot.rows.push(folder_row(
-            inputs,
-            &known,
-            id,
-            &per_folder,
-            &child_counts,
-            false,
-        ));
+        snapshot.rows.push(RowData {
+            tone: tones.get(id).cloned(),
+            ..folder_row(inputs, &known, id, &per_folder, &child_counts, false)
+        });
     }
     let here: Vec<&CoreDriveFile> = visible_files
         .iter()
@@ -543,7 +579,37 @@ fn folder_row(
             .map_or_else(String::new, format_timestamp),
         place,
         previewable: false,
+        tone: None,
     }
+}
+
+/// `ids` without anything that sits inside a folder also in `ids`, so acting on
+/// the folder does not act on its contents a second time.
+pub fn outermost(
+    files: &[&CoreDriveFile],
+    folders: &[&CoreDriveFolder],
+    hidden: &HashSet<String>,
+    ids: &[String],
+) -> Vec<String> {
+    let items = pairs(folders, hidden);
+    let known = live(folders, hidden);
+    let picked: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    ids.iter()
+        .filter(|id| {
+            let mut above = match files.iter().find(|file| file.id == **id) {
+                Some(file) => {
+                    let place = container_of(file, &known);
+                    let mut chain = ancestor_ids(&items, &place);
+                    chain.push(place);
+                    chain
+                }
+                None => ancestor_ids(&items, id),
+            };
+            above.retain(|folder| picked.contains(folder.as_str()));
+            above.is_empty()
+        })
+        .cloned()
+        .collect()
 }
 
 /// A folder as a "Move to" choice.
@@ -552,6 +618,7 @@ pub struct Target {
     pub id: String,
     pub name: String,
     pub depth: i32,
+    pub tone: Option<String>,
 }
 
 /// Where `moving` could go: the top level and every live folder, minus the
@@ -567,10 +634,12 @@ pub fn targets(
         .iter()
         .flat_map(|id| sealbook_core::subtree_ids(&items, id))
         .collect();
+    let tones = tones(folders, hidden);
     let mut out = vec![Target {
         id: default_drive_folder_id(),
         name: "Drive".into(),
         depth: 0,
+        tone: None,
     }];
     out.extend(
         tree_order(folders, hidden)
@@ -578,6 +647,7 @@ pub fn targets(
             .filter(|(id, _)| !blocked.contains(id))
             .map(|(id, depth)| Target {
                 name: known[&id].name.clone(),
+                tone: tones.get(&id).cloned(),
                 id,
                 depth: depth + 1,
             }),
@@ -598,6 +668,261 @@ pub fn may_move_folder(
         return true;
     }
     sealbook_core::may_reparent(&items, id, Some(parent))
+}
+
+/// Whether dropping `ids` on `target` would move at least one of them, and put no
+/// folder inside itself.
+pub fn may_drop(
+    files: &[&CoreDriveFile],
+    folders: &[&CoreDriveFolder],
+    hidden: &HashSet<String>,
+    ids: &[String],
+    target: &str,
+) -> bool {
+    let root = default_drive_folder_id();
+    let known = live(folders, hidden);
+    if target != root && !known.contains_key(target) {
+        return false;
+    }
+    let mut moves = false;
+    for id in ids {
+        let place = if let Some(file) = files.iter().find(|file| file.id == *id) {
+            container_of(file, &known)
+        } else if let Some(folder) = known.get(id) {
+            if !may_move_folder(folders, hidden, id, target) {
+                return false;
+            }
+            parent_of(folder, &known)
+        } else {
+            continue;
+        };
+        moves |= place != target;
+    }
+    moves
+}
+
+/// What the info pane says about a file, a folder, the whole drive or several things.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Info {
+    /// Empty when it stands for several things or the whole drive.
+    pub id: String,
+    pub title: String,
+    pub is_folder: bool,
+    /// "PDF", "Image" and so on, which picks the icon.
+    pub kind: String,
+    pub tone: Option<String>,
+    /// The folder "Where" names and opens.
+    pub place: Option<String>,
+    pub facts: Vec<(&'static str, String)>,
+}
+
+const SHADES: [&str; 11] = [
+    "Red", "Orange", "Amber", "Green", "Teal", "Sky", "Blue", "Indigo", "Violet", "Pink", "Grey",
+];
+
+/// A stored colour in words. One from outside the palette is shown as written.
+fn colour_name(hex: &str) -> String {
+    for (row, shades) in PALETTE.iter().enumerate() {
+        if let Some(column) = shades
+            .iter()
+            .position(|each| each.eq_ignore_ascii_case(hex))
+        {
+            let name = SHADES[column];
+            return match row {
+                0 => format!("Light {}", name.to_lowercase()),
+                2 => format!("Dark {}", name.to_lowercase()),
+                _ => name.to_string(),
+            };
+        }
+    }
+    hex.to_string()
+}
+
+fn exact_size(bytes: u64) -> String {
+    if bytes < 1000 {
+        return format_size(bytes);
+    }
+    let digits = bytes.to_string();
+    let mut grouped = String::new();
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    format!("{} ({grouped} bytes)", format_size(bytes))
+}
+
+fn counted(count: usize, thing: &str) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {thing}{plural}")
+}
+
+fn byte_size(file: &CoreDriveFile) -> u64 {
+    file.file.as_ref().map_or(0, |entry| entry.byte_size)
+}
+
+/// The folder holding `folder`, the root when its parent is gone or trashed.
+fn parent_of(folder: &CoreDriveFolder, known: &HashMap<String, &CoreDriveFolder>) -> String {
+    folder
+        .parent_id
+        .clone()
+        .filter(|parent| known.contains_key(parent))
+        .unwrap_or_else(default_drive_folder_id)
+}
+
+fn dated(facts: &mut Vec<(&'static str, String)>, label: &'static str, stamp: Option<&str>) {
+    let at = seconds(stamp);
+    if at != 0 {
+        facts.push((label, format_timestamp(at)));
+    }
+}
+
+/// The facts about `ids`: one file, one folder (the root's id for the whole
+/// drive) or several of either. `None` when nothing named is there.
+pub fn info(
+    files: &[&CoreDriveFile],
+    folders: &[&CoreDriveFolder],
+    hidden: &HashSet<String>,
+    ids: &[String],
+) -> Option<Info> {
+    let root = default_drive_folder_id();
+    let known = live(folders, hidden);
+    let items = pairs(folders, hidden);
+    let live_files: Vec<&&CoreDriveFile> = files
+        .iter()
+        .filter(|file| !hidden.contains(&file.id))
+        .collect();
+    // The files in a folder and in everything inside it.
+    let held = |id: &str| -> Vec<&&CoreDriveFile> {
+        if id == root {
+            return live_files.clone();
+        }
+        let inside: HashSet<String> = sealbook_core::subtree_ids(&items, id).into_iter().collect();
+        live_files
+            .iter()
+            .filter(|file| inside.contains(&container_of(file, &known)))
+            .copied()
+            .collect()
+    };
+    let total = |held: &[&&CoreDriveFile]| {
+        let bytes = held.iter().map(|file| byte_size(file)).sum();
+        format!("{}, {}", counted(held.len(), "file"), format_size(bytes))
+    };
+    let children = |id: &str| {
+        let folders = known
+            .values()
+            .filter(|folder| parent_of(folder, &known) == id)
+            .count();
+        let files = live_files
+            .iter()
+            .filter(|file| container_of(file, &known) == id)
+            .count();
+        count_text(folders + files)
+    };
+    let place_of = |id: &str| place_text(&path_to(folders, hidden, id));
+
+    match ids {
+        [id] if *id == root => Some(Info {
+            title: "Drive".into(),
+            is_folder: true,
+            kind: "Folder".into(),
+            facts: vec![
+                ("Kind", "Folder".into()),
+                ("Contains", children(&root)),
+                ("Total", total(&held(&root))),
+            ],
+            ..Info::default()
+        }),
+        [id] => {
+            if let Some(file) = live_files.iter().find(|file| file.id == *id) {
+                let kind = kind_label(&file.name);
+                let place = container_of(file, &known);
+                let mut facts = vec![("Kind", kind.to_string())];
+                if let Some(entry) = &file.file {
+                    facts.push(("Size", exact_size(entry.byte_size)));
+                    if let (Some(width), Some(height)) = (entry.width, entry.height) {
+                        facts.push(("Dimensions", format!("{width} \u{d7} {height}")));
+                    }
+                }
+                facts.push(("Where", place_of(&place)));
+                dated(&mut facts, "Added", file.created_at.as_deref());
+                dated(&mut facts, "Modified", file.updated_at.as_deref());
+                return Some(Info {
+                    id: file.id.clone(),
+                    title: file.name.clone(),
+                    is_folder: false,
+                    kind: kind.into(),
+                    tone: None,
+                    place: Some(place),
+                    facts,
+                });
+            }
+            let folder = known.get(id)?;
+            let place = parent_of(folder, &known);
+            let tone = tones(folders, hidden).remove(id);
+            let colour = match &tone {
+                None => "None".to_string(),
+                Some(hex) if is_top_level(folders, hidden, id) => colour_name(hex),
+                Some(_) => path_to(folders, hidden, id)
+                    .first()
+                    .map_or_else(String::new, |top| format!("From {}", top.name)),
+            };
+            let mut facts = vec![
+                ("Kind", "Folder".into()),
+                ("Contains", children(id)),
+                ("Total", total(&held(id))),
+                ("Where", place_of(&place)),
+                ("Colour", colour),
+            ];
+            dated(&mut facts, "Created", folder.created_at.as_deref());
+            dated(&mut facts, "Modified", folder.updated_at.as_deref());
+            Some(Info {
+                id: id.clone(),
+                title: folder.name.clone(),
+                is_folder: true,
+                kind: "Folder".into(),
+                tone,
+                place: Some(place),
+                facts,
+            })
+        }
+        _ => {
+            let folder_count = ids.iter().filter(|id| known.contains_key(*id)).count();
+            let file_count = ids
+                .iter()
+                .filter(|id| live_files.iter().any(|file| file.id == **id))
+                .count();
+            if folder_count + file_count == 0 {
+                return None;
+            }
+            // A ticked file inside a ticked folder is counted once.
+            let mut all: Vec<&&CoreDriveFile> = Vec::new();
+            for id in outermost(files, folders, hidden, ids) {
+                match live_files.iter().find(|file| file.id == id) {
+                    Some(file) => all.push(file),
+                    None if known.contains_key(&id) => all.extend(held(&id)),
+                    None => {}
+                }
+            }
+            Some(Info {
+                title: counted(folder_count + file_count, "item"),
+                kind: "File".into(),
+                facts: vec![
+                    (
+                        "Selected",
+                        format!(
+                            "{}, {}",
+                            counted(folder_count, "folder"),
+                            counted(file_count, "file")
+                        ),
+                    ),
+                    ("Total", total(&all)),
+                ],
+                ..Info::default()
+            })
+        }
+    }
 }
 
 /// One file of a folder download, and the folder names from the downloaded

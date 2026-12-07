@@ -874,3 +874,33 @@ fn an_address_already_saved_is_found_despite_how_it_was_typed() {
     }
     assert_eq!(found("example.com/Guide", "a"), None, "not its own double");
 }
+
+#[test]
+fn a_bookmark_row_menu_puts_delete_alone_in_the_removing_section() {
+    for picked in [1, 3] {
+        let actions = row_actions(picked);
+        let (last, _) = actions.last().expect("a menu has entries");
+        assert_eq!(*last, RowAction::Delete);
+        assert_eq!(last.tone(), Tone::Danger);
+        assert!(
+            actions[..actions.len() - 1]
+                .iter()
+                .all(|(action, _)| action.tone() == Tone::Plain
+                    && action.section() != Section::Remove)
+        );
+    }
+}
+
+#[test]
+fn a_picked_bookmark_row_menu_acts_on_the_whole_selection() {
+    let labels: Vec<String> = row_actions(3).into_iter().map(|(_, label)| label).collect();
+    assert_eq!(
+        labels,
+        [
+            "Add tag to 3 bookmarks",
+            "Remove tag from 3 bookmarks",
+            "Delete 3 bookmarks"
+        ]
+    );
+    assert_eq!(row_actions(1)[0].0, RowAction::Edit);
+}

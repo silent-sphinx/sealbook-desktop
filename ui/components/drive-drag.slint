@@ -1,0 +1,155 @@
+import { Theme } from "../theme.slint";
+import { DriveBridge } from "../globals/drive.slint";
+import { EdgeScroll } from "edge-scroll.slint";
+
+// A press that clicks, asks for a menu, or after a small movement drags the file or folder it is on.
+export component DriveDragTouch inherits TouchArea {
+    in property <string> key;
+    // A drag from the list carries the ticked rows when it starts on one of them.
+    in property <bool> in-list;
+    in property <bool> draggable: true;
+    callback went-down();
+    callback tapped(bool, bool);
+    callback menu-requested(length, length);
+
+    property <bool> dragged;
+
+    mouse-cursor: DriveBridge.drag-id != "" ? MouseCursor.grabbing : MouseCursor.pointer;
+
+    // Positions are read here, in an event, because `absolute-position` is not watched after layout.
+    function follow() {
+        DriveBridge.drag-x = self.absolute-position.x + self.mouse-x;
+        DriveBridge.drag-y = self.absolute-position.y + self.mouse-y;
+    }
+
+    moved => {
+        if !root.pressed || !root.draggable {
+            return;
+        }
+        if !root.dragged && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 6px {
+            root.dragged = true;
+            root.follow();
+            DriveBridge.drop-target = "";
+            DriveBridge.drag-label = DriveBridge.drag-started(root.key, root.in-list);
+            DriveBridge.drag-id = root.key;
+        } else if root.dragged {
+            root.follow();
+        }
+    }
+
+    pointer-event(event) => {
+        if event.kind == PointerEventKind.down {
+            root.dragged = false;
+            root.went-down();
+            if event.button == PointerEventButton.right {
+                root.menu-requested(self.mouse-x, self.mouse-y);
+            }
+            return;
+        }
+        if event.kind == PointerEventKind.cancel && root.dragged {
+            DriveBridge.drag-id = "";
+            DriveBridge.drop-target = "";
+            return;
+        }
+        if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+            if root.dragged {
+                if DriveBridge.drag-id != "" && DriveBridge.drop-target != "" {
+                    DriveBridge.dropped(DriveBridge.drop-target);
+                }
+                DriveBridge.drag-id = "";
+                DriveBridge.drop-target = "";
+            } else if self.has-hover {
+                root.tapped(event.modifiers.control || event.modifiers.meta, event.modifiers.shift);
+            }
+        }
+    }
+}
+
+// Fills something that can be dropped on, marking it as the target while the pointer is over it.
+export component DriveDropProbe inherits Rectangle {
+    // A folder's id, or "top".
+    in property <string> key;
+    // "list", "sidebar" or "crumb": one folder can show in all three, which must not clear each other.
+    in property <string> place;
+
+    property <length> pointer-x: DriveBridge.drag-x;
+    property <length> pointer-y: DriveBridge.drag-y;
+    property <bool> dragging: DriveBridge.drag-id != "";
+    property <int> scrolls: DriveBridge.drag-scrolls;
+    property <bool> targeted: DriveBridge.drop-target == root.key && DriveBridge.drop-place == root.place;
+
+    // A row scrolled out of its pane still has a position, over whatever is there instead.
+    function in-view() -> bool {
+        return root.place == "list" ? root.pointer-y >= DriveBridge.list-top && root.pointer-y < DriveBridge.list-bottom
+            : root.place == "sidebar" ? root.pointer-y >= DriveBridge.tree-top && root.pointer-y < DriveBridge.tree-bottom
+            : true;
+    }
+
+    function look() {
+        if !root.dragging {
+            return;
+        }
+        if root.pointer-x >= self.absolute-position.x && root.pointer-x < self.absolute-position.x + self.width
+            && root.pointer-y >= self.absolute-position.y && root.pointer-y < self.absolute-position.y + self.height
+            && root.in-view() && DriveBridge.can-drop(root.key) {
+            DriveBridge.drop-target = root.key;
+            DriveBridge.drop-place = root.place;
+        } else if root.targeted {
+            DriveBridge.drop-target = "";
+        }
+    }
+
+    changed pointer-x => {
+        root.look();
+    }
+    changed pointer-y => {
+        root.look();
+    }
+    changed dragging => {
+        root.look();
+    }
+    changed scrolls => {
+        root.look();
+    }
+
+    border-radius: Theme.radius-lg;
+    border-width: root.dragging && root.targeted ? 2px : 0px;
+    border-color: Theme.accent;
+}
+
+// Fills a scrolling pane: scrolls it near its edges during a drag and says where it is.
+export component DriveDragScroll inherits Rectangle {
+    // "list" or "sidebar", as on the probes inside the pane.
+    in property <string> place;
+    in-out property <length> content-y;
+    in property <length> limit;
+
+    property <bool> dragging: DriveBridge.drag-id != "";
+    property <length> offset: root.content-y;
+
+    changed dragging => {
+        if !self.dragging {
+            return;
+        }
+        if root.place == "list" {
+            DriveBridge.list-top = self.absolute-position.y;
+            DriveBridge.list-bottom = self.absolute-position.y + self.height;
+        } else {
+            DriveBridge.tree-top = self.absolute-position.y;
+            DriveBridge.tree-bottom = self.absolute-position.y + self.height;
+        }
+        DriveBridge.drag-scrolls += 1;
+    }
+    // The rows move under a pointer that stays still.
+    changed offset => {
+        DriveBridge.drag-scrolls += 1;
+    }
+
+    EdgeScroll {
+        dragging: root.dragging;
+        pointer-x: DriveBridge.drag-x;
+        pointer-y: DriveBridge.drag-y;
+        content-y <=> root.content-y;
+        limit: root.limit;
+    }
+}

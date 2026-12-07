@@ -17,14 +17,14 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use super::{report, toast, with_controller, Controller, Shared, Source};
 use crate::app::drafts::BookmarkDraft;
 use crate::app::menu::sectioned;
-use crate::bookmarks::bridge::{menu, model as list, tag_choices, target_choice};
+use crate::bookmarks::bridge::{model as list, tag_choices, target_choice};
 use crate::bookmarks::model::{
     self, BookmarkView, BulkEdit, CollectionAction, DetailData, SearchScope, TrashItem, SORTS,
 };
 use crate::contacts::books;
 use crate::notes::bridge::colour;
 use crate::notes::model::payload_fits;
-use crate::{AccentOption, AppWindow, BookmarkForm, BookmarksBridge, Choice, MenuItem};
+use crate::{AccentOption, AppWindow, BookmarkForm, BookmarksBridge, Choice};
 
 /// What the pane on the right is open on.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -889,39 +889,38 @@ impl Controller {
         self.edit_bookmarks(ids, edit, "change the tags");
     }
 
-    fn bookmark_row_menu(&self, id: &str) -> Vec<(String, bool)> {
+    fn bookmark_row_menu(&self, id: &str) -> Vec<(model::RowAction, String)> {
+        model::row_actions(self.row_menu_count(id))
+    }
+
+    /// How many bookmarks a row's menu covers: the selection when the row is in
+    /// one of several, else just the row.
+    fn row_menu_count(&self, id: &str) -> usize {
         let picked = &self.bookmark_state.picked;
         if picked.len() > 1 && picked.contains(id) {
-            let noun = counted(picked.len());
-            vec![
-                (format!("Add tag to {noun}"), false),
-                (format!("Remove tag from {noun}"), false),
-                (format!("Delete {noun}"), true),
-            ]
+            picked.len()
         } else {
-            vec![
-                ("Edit bookmark".into(), false),
-                ("Delete bookmark".into(), true),
-            ]
+            1
         }
     }
 
     fn bookmark_row_menu_chosen(&mut self, id: String, index: usize) {
-        let picked = &self.bookmark_state.picked;
-        if picked.len() > 1 && picked.contains(&id) {
-            match index {
-                0 => self.with_bookmarks(|bridge| {
-                    bridge.set_add_tag_request(bridge.get_add_tag_request() + 1);
-                }),
-                1 => self.with_bookmarks(|bridge| {
-                    bridge.set_remove_tag_request(bridge.get_remove_tag_request() + 1);
-                }),
-                _ => self.ask_trash_bookmarks(self.picked_bookmarks()),
+        let Some((action, _)) = self.bookmark_row_menu(&id).into_iter().nth(index) else {
+            return;
+        };
+        let whole_selection = self.row_menu_count(&id) > 1;
+        match action {
+            model::RowAction::AddTag => self.with_bookmarks(|bridge| {
+                bridge.set_add_tag_request(bridge.get_add_tag_request() + 1);
+            }),
+            model::RowAction::RemoveTag => self.with_bookmarks(|bridge| {
+                bridge.set_remove_tag_request(bridge.get_remove_tag_request() + 1);
+            }),
+            model::RowAction::Edit => self.select_bookmark(id),
+            model::RowAction::Delete if whole_selection => {
+                self.ask_trash_bookmarks(self.picked_bookmarks());
             }
-        } else if index == 0 {
-            self.select_bookmark(id);
-        } else {
-            self.ask_trash_bookmarks(vec![id]);
+            model::RowAction::Delete => self.ask_trash_bookmarks(vec![id]),
         }
     }
 
@@ -1467,9 +1466,16 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_dropped, |c, key| c.drop_bookmarks(key.into()));
 
     // These answer questions while a press is being handled, and only read.
-    let rows = |items: Vec<(String, bool)>| -> ModelRc<MenuItem> { menu(items) };
     let shared = Rc::clone(controller);
-    bridge.on_row_menu(move |id| rows(shared.borrow().bookmark_row_menu(&id)));
+    bridge.on_row_menu(move |id| {
+        sectioned(
+            shared
+                .borrow()
+                .bookmark_row_menu(&id)
+                .into_iter()
+                .map(|(action, label)| (label, action.tone(), action.section())),
+        )
+    });
     for card in [false, true] {
         let shared = Rc::clone(controller);
         let answer = move |id: SharedString| {

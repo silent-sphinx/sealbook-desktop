@@ -231,6 +231,49 @@ pub fn collection_actions(
     actions
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RowAction {
+    Edit,
+    AddTag,
+    RemoveTag,
+    Delete,
+}
+
+impl RowAction {
+    pub fn tone(self) -> Tone {
+        match self {
+            Self::Delete => Tone::Danger,
+            _ => Tone::Plain,
+        }
+    }
+
+    pub fn section(self) -> Section {
+        match self {
+            Self::Edit | Self::AddTag | Self::RemoveTag => Section::Change,
+            Self::Delete => Section::Remove,
+        }
+    }
+}
+
+/// A bookmark row's right-click menu. A row inside a selection of several acts
+/// on the whole selection, so its entries name how many it covers.
+pub fn row_actions(picked: usize) -> Vec<(RowAction, String)> {
+    use RowAction as Action;
+    if picked > 1 {
+        let noun = format!("{picked} bookmarks");
+        vec![
+            (Action::AddTag, format!("Add tag to {noun}")),
+            (Action::RemoveTag, format!("Remove tag from {noun}")),
+            (Action::Delete, format!("Delete {noun}")),
+        ]
+    } else {
+        vec![
+            (Action::Edit, "Edit bookmark".to_string()),
+            (Action::Delete, "Delete bookmark".to_string()),
+        ]
+    }
+}
+
 /// The host of an address, without `www.`, for a row's second line.
 pub fn host(url: &str) -> String {
     let normalized = normalize_url(url);

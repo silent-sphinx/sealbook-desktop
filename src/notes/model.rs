@@ -450,6 +450,58 @@ pub fn notebook_actions(
     actions
 }
 
+/// What a note row's right-click menu can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteRowAction {
+    Open,
+    Rename,
+    /// Moves the picked notes to the notebook at this position in the move targets.
+    MoveTo(usize),
+    Delete,
+}
+
+impl NoteRowAction {
+    pub fn tone(self) -> Tone {
+        match self {
+            Self::Delete => Tone::Danger,
+            _ => Tone::Plain,
+        }
+    }
+
+    pub fn section(self) -> Section {
+        match self {
+            Self::Open => Section::Create,
+            Self::Rename | Self::MoveTo(_) => Section::Change,
+            Self::Delete => Section::Remove,
+        }
+    }
+}
+
+/// A note row's right-click menu. A row inside a selection of several acts on
+/// the whole selection, which can be moved but not opened or renamed.
+/// `move_names` are the notebooks it can be moved to.
+pub fn note_row_actions(
+    picked: usize,
+    move_names: impl IntoIterator<Item = String>,
+) -> Vec<(NoteRowAction, String)> {
+    use NoteRowAction as Action;
+    if picked > 1 {
+        let moves = move_names.into_iter().enumerate().map(|(index, name)| {
+            (
+                Action::MoveTo(index),
+                format!("Move {picked} to {}", name.trim_start()),
+            )
+        });
+        let delete = (Action::Delete, format!("Delete {picked} notes"));
+        return moves.chain([delete]).collect();
+    }
+    vec![
+        (Action::Open, "Open note".to_string()),
+        (Action::Rename, "Rename note".to_string()),
+        (Action::Delete, "Delete note".to_string()),
+    ]
+}
+
 /// The notebooks `id` may be moved under: not itself, not anything inside it.
 pub fn parent_choices(notebooks: &[&CoreNotebook], id: &str) -> Vec<(String, String, i32)> {
     let items = pairs(notebooks);
@@ -1046,5 +1098,30 @@ mod tests {
         assert_eq!(single_export(&one), "# A/B: plan?\n\nbody");
         assert_eq!(file_name_for(&one.title), "AB plan.md");
         assert_eq!(file_name_for("///"), "note.md");
+    }
+
+    #[test]
+    fn a_note_row_menu_puts_delete_alone_in_the_removing_section() {
+        for picked in [1, 4] {
+            let actions = note_row_actions(picked, ["Work".to_string()]);
+            let (last, _) = actions.last().expect("a menu has entries");
+            assert_eq!(*last, NoteRowAction::Delete);
+            assert_eq!(last.tone(), Tone::Danger);
+            assert_eq!(last.section(), Section::Remove);
+            assert!(actions[..actions.len() - 1]
+                .iter()
+                .all(|(action, _)| action.section() != Section::Remove));
+        }
+    }
+
+    #[test]
+    fn a_picked_note_row_menu_moves_the_whole_selection() {
+        let actions = note_row_actions(2, ["  Work".to_string(), "Home".to_string()]);
+        let labels: Vec<&str> = actions.iter().map(|(_, label)| label.as_str()).collect();
+        assert_eq!(
+            labels,
+            ["Move 2 to Work", "Move 2 to Home", "Delete 2 notes"]
+        );
+        assert_eq!(actions[1].0, NoteRowAction::MoveTo(1));
     }
 }

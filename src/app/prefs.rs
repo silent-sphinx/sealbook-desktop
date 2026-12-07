@@ -33,6 +33,8 @@ pub struct DevicePrefs {
     pub drive_sort: &'static str,
     /// Drive shows files as tiles rather than rows.
     pub drive_grid: bool,
+    /// The properties pane beside Drive's list is open.
+    pub drive_info: bool,
 }
 
 impl Default for DevicePrefs {
@@ -46,6 +48,7 @@ impl Default for DevicePrefs {
             note_outline: false,
             drive_sort: DRIVE_SORTS[0].0,
             drive_grid: false,
+            drive_info: false,
         }
     }
 }
@@ -106,6 +109,10 @@ impl DevicePrefs {
                 .get("driveGrid")
                 .and_then(Value::as_bool)
                 .unwrap_or(defaults.drive_grid),
+            drive_info: object
+                .get("driveInfo")
+                .and_then(Value::as_bool)
+                .unwrap_or(defaults.drive_info),
         }
     }
 
@@ -125,6 +132,7 @@ impl DevicePrefs {
             "noteOutline": self.note_outline,
             "driveSort": self.drive_sort,
             "driveGrid": self.drive_grid,
+            "driveInfo": self.drive_info,
         })
         .to_string()
     }
@@ -156,6 +164,7 @@ mod tests {
                     note_outline: true,
                     drive_sort: "largest",
                     drive_grid: true,
+                    drive_info: true,
                 };
                 assert_eq!(DevicePrefs::parse(&prefs.to_json()), prefs);
             }
@@ -207,6 +216,7 @@ mod tests {
             note_outline: false,
             drive_sort: "newest",
             drive_grid: false,
+            drive_info: true,
         };
         prefs.save(&dir).unwrap();
         assert_eq!(DevicePrefs::load(&dir), prefs);

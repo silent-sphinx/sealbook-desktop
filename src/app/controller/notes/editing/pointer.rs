@@ -61,22 +61,12 @@ impl Controller {
             .draft
             .as_ref()
             .and_then(|draft| draft.editor.table_state());
-        menu(
+        sectioned(
             state
                 .map(table_menu)
                 .unwrap_or_default()
                 .into_iter()
-                .map(|(label, action)| {
-                    let danger = matches!(
-                        action,
-                        MenuAction::Act(
-                            TableAction::DeleteRow
-                                | TableAction::DeleteColumn
-                                | TableAction::Delete
-                        )
-                    );
-                    (label.to_string(), danger)
-                }),
+                .map(|(label, action)| (label, action.tone(), action.section())),
         )
     }
 
@@ -159,27 +149,22 @@ impl Controller {
                     .map_or("a missing note", |note| &note.title),
                 None => href.trim_start_matches("https://").trim_end_matches('/'),
             };
-            (format!("Open {short}"), false)
+            (format!("Open {short}"), Tone::Plain, Section::Create)
         });
-        menu(
-            [
-                ("Move up".to_string(), false),
-                ("Move down".to_string(), false),
-                ("Delete block".to_string(), true),
-            ]
-            .into_iter()
-            .chain(links),
-        )
+        sectioned(links.chain([
+            ("Move up".to_string(), Tone::Plain, Section::Change),
+            ("Move down".to_string(), Tone::Plain, Section::Change),
+            ("Delete block".to_string(), Tone::Danger, Section::Remove),
+        ]))
     }
 
     pub(super) fn block_menu_chosen(&mut self, id: i32, index: usize) {
-        if let Some(link) = index.checked_sub(3) {
-            if let Some(href) = self.block_links(id).get(link) {
-                self.open_note_link(href);
-            }
+        let links = self.block_links(id);
+        if let Some(href) = links.get(index) {
+            self.open_note_link(href);
             return;
         }
-        self.change_note(|editor| match index {
+        self.change_note(|editor| match index - links.len() {
             0 => editor.move_up(id as u64),
             1 => editor.move_down(id as u64),
             _ => editor.remove_block(id as u64),

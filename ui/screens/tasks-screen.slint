@@ -1,5 +1,6 @@
 import { ListView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
+import { DragGhost } from "../components/drag-ghost.slint";
 import { TasksBridge } from "../globals/tasks.slint";
 import { TaskSidebar } from "../components/task-sidebar.slint";
 import { TaskListRow } from "../components/task-row.slint";
@@ -348,25 +349,10 @@ export component TasksScreen inherits Rectangle {
             }
         }
 
-        if TasksBridge.drag-id != "": Rectangle {
+        if TasksBridge.drag-id != "": DragGhost {
             x: TasksBridge.drag-x - root.absolute-position.x + 12px;
             y: TasksBridge.drag-y - root.absolute-position.y + 12px;
-            width: min(ghost.preferred-width + 24px, 260px);
-            height: 30px;
-            border-radius: Theme.radius-lg;
-            border-width: 1px;
-            border-color: Theme.accent-line;
-            background: Theme.elevated;
-            ghost := Text {
-                x: 12px;
-                width: parent.width - 24px;
-                height: 100%;
-                text: TasksBridge.drag-label;
-                color: Theme.text;
-                font-size: Theme.text-xs;
-                vertical-alignment: center;
-                overflow: elide;
-            }
+            label: TasksBridge.drag-label;
         }
     }
 }

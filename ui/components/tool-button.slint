@@ -7,10 +7,12 @@ export component ToolButton inherits Rectangle {
     in property <string> text;
     in property <image> icon;
     in property <bool> active;
+    // Shows the icon alone, for a crowded toolbar. The text stays as the accessible label.
+    in property <bool> compact;
     callback clicked();
 
     // The padding, the icon and its gap, around the label.
-    width: min(label.preferred-width, 150px) + 40px;
+    width: self.compact ? 28px : min(label.preferred-width, 150px) + 40px;
     height: 28px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
@@ -23,15 +25,16 @@ export component ToolButton inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 10px;
-        spacing: 6px;
+        padding-left: root.compact ? 7px : 10px;
+        padding-right: root.compact ? 7px : 10px;
+        spacing: root.compact ? 0px : 6px;
         Icon {
             source: root.icon;
             size: 14px;
             tint: label.color;
         }
         label := Text {
+            visible: !root.compact;
             text: root.text;
             color: root.active || touch.has-hover ? Theme.text : Theme.mute;
             font-size: Theme.text-xs;

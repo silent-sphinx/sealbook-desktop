@@ -2741,6 +2741,19 @@ fn notes_edit_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     false
 }
 
+fn tone_text(has_tone: bool, tone: slint::Color) -> String {
+    if has_tone {
+        format!(
+            " #{:02x}{:02x}{:02x}",
+            tone.red(),
+            tone.green(),
+            tone.blue()
+        )
+    } else {
+        String::new()
+    }
+}
+
 fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     use crate::DriveBridge;
     let bridge = ui.global::<DriveBridge>();
@@ -2750,12 +2763,13 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             .iter()
             .map(|row| {
                 format!(
-                    "{}{} [{}] {} thumb {}",
+                    "{}{} [{}] {} thumb {}{}",
                     row.name,
                     if row.is_folder { "/" } else { "" },
                     row.kind,
                     row.size,
-                    row.has_thumbnail
+                    row.has_thumbnail,
+                    tone_text(row.has_tone, row.tone)
                 )
             })
             .collect();
@@ -2774,10 +2788,11 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             .iter()
             .map(|each| {
                 format!(
-                    "{}{} ({})",
+                    "{}{} ({}){}",
                     "> ".repeat(each.depth as usize),
                     each.name,
-                    each.count
+                    each.count,
+                    tone_text(each.has_tone, each.tone)
                 )
             })
             .collect();
@@ -2806,6 +2821,17 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             .map(|each| each.id)
             .unwrap_or_default()
     };
+    let choose_folder = |id: slint::SharedString, label: &str| {
+        let labels: Vec<String> = bridge
+            .invoke_folder_menu(id.clone())
+            .iter()
+            .map(|item| item.label.to_string())
+            .collect();
+        println!("drive: folder menu {labels:?}");
+        if let Some(index) = labels.iter().position(|each| each == label) {
+            bridge.invoke_folder_menu_chosen(id, index as i32);
+        }
+    };
     // Chooses a row's menu entry by its label.
     let choose = |id: slint::SharedString, label: &str| {
         let labels: Vec<String> = bridge
@@ -2817,6 +2843,14 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         if let Some(index) = labels.iter().position(|each| each == label) {
             bridge.invoke_row_menu_chosen(id, index as i32);
         }
+    };
+    let facts = |label: &str| {
+        let facts: Vec<String> = bridge
+            .get_info_facts()
+            .iter()
+            .map(|fact| format!("{}: {}", fact.label, fact.value))
+            .collect();
+        println!("drive: info {label} {} {facts:?}", bridge.get_info().title);
     };
     match step {
         0 => {
@@ -2853,6 +2887,10 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             let _ = save(ui, dir, "files-1-list");
             bridge.invoke_set_grid(true);
         }
+        7 => {
+            choose_folder(folder_id("Holiday"), "Change colour");
+            bridge.invoke_pick_colour("#ff9e64".into());
+        }
         8 => {
             report("grid");
             let _ = save(ui, dir, "files-2-grid");
@@ -2881,6 +2919,7 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         }
         14 => {
             report("trashed");
+            choose_folder(folder_id("Holiday"), "Remove colour");
             bridge.invoke_select_view("trash".into());
         }
         15 => {
@@ -2935,8 +2974,88 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             if !bridge.get_viewer_loading() || step == 31 {
                 let _ = save(ui, dir, "files-8-text");
                 bridge.invoke_close_viewer();
-                return true;
+                bridge.invoke_go_home();
+                return false;
             }
+        }
+        32 => {
+            // Two files ticked and moved into a folder made for them.
+            bridge.invoke_pick_row(row_id("big"), false);
+            bridge.invoke_pick_row(row_id("sunset"), false);
+            println!("drive: ticked {}", bridge.get_selected_count());
+            let _ = save(ui, dir, "files-9-ticked");
+            bridge.invoke_bulk_move_new("Bundle".into());
+        }
+        34 => {
+            report("bundled");
+            bridge.invoke_select_view(folder_id("Bundle"));
+        }
+        35 => {
+            report("bundle");
+            bridge.invoke_select_all();
+            bridge.invoke_bulk_move(sealbook_core::default_drive_folder_id().into());
+        }
+        37 => {
+            bridge.invoke_go_home();
+            report("moved back");
+            bridge.invoke_pick_row(row_id("Bundle"), false);
+            bridge.invoke_pick_row(row_id("big"), false);
+            bridge.invoke_trash_picked();
+        }
+        39 => {
+            report("two trashed");
+            bridge.invoke_move_to(row_id("journal"), folder_id("Holiday"));
+        }
+        42 => {
+            report("one moved");
+            // A file dragged onto a folder, then a folder made inside that one.
+            let label = bridge.invoke_drag_started(row_id("sunset"), true);
+            let target = folder_id("Holiday");
+            println!(
+                "drive: dragging {label} can drop {}",
+                bridge.invoke_can_drop(target.clone())
+            );
+            bridge.invoke_dropped(target);
+            bridge.invoke_start_add(folder_id("Holiday"));
+            bridge.invoke_commit_add("Inner".into());
+        }
+        45 => {
+            report("dropped on folder");
+            bridge.invoke_select_view(folder_id("Holiday"));
+        }
+        46 => {
+            report("holiday after drop");
+            let holiday = folder_id("Holiday");
+            let inner = row_id("Inner");
+            bridge.invoke_drag_started(holiday.clone(), false);
+            println!(
+                "drive: folder into its own subfolder {}",
+                bridge.invoke_can_drop(inner.clone())
+            );
+            bridge.invoke_drag_started(inner, false);
+            println!(
+                "drive: inner onto its parent {} onto top {}",
+                bridge.invoke_can_drop(holiday),
+                bridge.invoke_can_drop("top".into())
+            );
+            bridge.invoke_dropped("top".into());
+        }
+        49 => {
+            bridge.invoke_go_home();
+            report("dropped on top");
+            // Properties from a folder's menu, then of a file inside it.
+            choose_folder(folder_id("Holiday"), "Properties");
+            facts("folder");
+            bridge.invoke_select_view(folder_id("Holiday"));
+            bridge.invoke_press_row(row_id("sunset"), false, false);
+        }
+        50 => {
+            facts("picture");
+            println!("drive: info thumbnail {}", bridge.get_info().has_thumbnail);
+            let _ = save(ui, dir, "files-10-info");
+            bridge.invoke_toggle_info();
+            println!("drive: info open {}", bridge.get_info_open());
+            return true;
         }
         _ => {}
     }
