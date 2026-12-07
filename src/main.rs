@@ -81,6 +81,7 @@ fn main() -> Result<(), slint::PlatformError> {
             "--notes-shots",
             "--overview-shots",
             "--bookmarks-shots",
+            "--drive-shots",
             "--tasks-shots",
             "--search-shots",
             "--add-device-shots",
@@ -204,6 +205,8 @@ fn main() -> Result<(), slint::PlatformError> {
         app::shots::notes(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--bookmarks-shots") {
         app::shots::bookmarks(&ui, dir, &controller)
+    } else if let Some(dir) = flag_value("--drive-shots") {
+        app::shots::drive(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--tasks-shots") {
         app::shots::tasks(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--search-shots") {

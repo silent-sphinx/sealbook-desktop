@@ -1,0 +1,137 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { DriveBridge } from "../globals/drive.slint";
+import { Icon } from "icon.slint";
+import { IconButton } from "icon-button.slint";
+import { FormButton } from "form-button.slint";
+import { VDivider } from "divider.slint";
+import { Centred } from "centred.slint";
+
+// The properties of what is marked in the list, or of the open folder.
+export component DriveInfoPane inherits Rectangle {
+    width: 320px;
+
+    VerticalLayout {
+        HorizontalLayout {
+            height: Theme.bar-height;
+            padding-left: Theme.gutter;
+            padding-right: 12px;
+            spacing: 8px;
+            Text {
+                text: "Properties";
+                horizontal-stretch: 1;
+                color: Theme.text;
+                font-size: Theme.text-base;
+                font-weight: Theme.weight-semibold;
+                vertical-alignment: center;
+            }
+            Centred {
+                IconButton {
+                    icon: @image-url("../../assets/icons/close.svg");
+                    label: "Close properties";
+                    size: 28px;
+                    clicked => {
+                        DriveBridge.toggle-info();
+                    }
+                }
+            }
+        }
+
+        ScrollView {
+            mouse-drag-pan-enabled: false;
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: start;
+                padding: Theme.gutter;
+                spacing: 12px;
+
+                Rectangle {
+                    height: 160px;
+                    border-radius: Theme.radius-lg;
+                    background: Theme.hover;
+                    clip: true;
+                    if DriveBridge.info.has-thumbnail: Image {
+                        width: 100%;
+                        height: 100%;
+                        source: DriveBridge.info.thumbnail;
+                        image-fit: contain;
+                    }
+                    if !DriveBridge.info.has-thumbnail: Icon {
+                        source: DriveBridge.info.is-folder ? @image-url("../../assets/icons/folder.svg")
+                            : DriveBridge.info.kind == "Image" ? @image-url("../../assets/icons/image.svg")
+                            : @image-url("../../assets/icons/file.svg");
+                        size: 48px;
+                        tint: DriveBridge.info.has-tone ? DriveBridge.info.tone
+                            : DriveBridge.info.is-folder ? Theme.accent : Theme.faint;
+                    }
+                }
+                Text {
+                    text: DriveBridge.info.title;
+                    color: Theme.text;
+                    font-size: Theme.text-base;
+                    font-weight: Theme.weight-semibold;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+
+                for fact in DriveBridge.info-facts: HorizontalLayout {
+                    property <bool> opens: fact.label == "Where";
+                    spacing: 12px;
+                    Text {
+                        width: 84px;
+                        text: fact.label;
+                        color: Theme.faint;
+                        font-size: Theme.text-xs;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: fact.value;
+                        color: parent.opens ? Theme.accent : Theme.text;
+                        font-size: Theme.text-xs;
+                        wrap: word-wrap;
+                        if parent.opens: TouchArea {
+                            mouse-cursor: pointer;
+                            accessible-role: button;
+                            accessible-label: "Show in " + fact.value;
+                            accessible-action-default => {
+                                DriveBridge.show-info-place();
+                            }
+                            clicked => {
+                                DriveBridge.show-info-place();
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    padding-top: 4px;
+                    spacing: 8px;
+                    if DriveBridge.info.can-open: FormButton {
+                        height: 32px;
+                        text: "Open";
+                        secondary: true;
+                        clicked => {
+                            DriveBridge.open-row(DriveBridge.info.id);
+                        }
+                    }
+                    if DriveBridge.info.can-download: FormButton {
+                        height: 32px;
+                        text: "Download\u{2026}";
+                        clicked => {
+                            if DriveBridge.info.several {
+                                DriveBridge.bulk-download();
+                            } else {
+                                DriveBridge.download(DriveBridge.info.id);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    VDivider {
+        x: 0px;
+        height: parent.height;
+    }
+}

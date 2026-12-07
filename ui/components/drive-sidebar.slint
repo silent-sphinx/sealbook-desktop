@@ -9,6 +9,7 @@ import { IconButton } from "icon-button.slint";
 import { HDivider, VDivider } from "divider.slint";
 import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
+import { DriveDragTouch, DriveDropProbe, DriveDragScroll } from "drive-drag.slint";
 
 component FolderRow inherits VerticalLayout {
     in property <DriveFolderItem> folder;
@@ -56,7 +57,7 @@ component FolderRow inherits VerticalLayout {
 
                 Icon {
                     source: @image-url("../../assets/icons/folder.svg");
-                    tint: root.active || holder.hovered ? Theme.text : Theme.mute;
+                    tint: root.folder.has-tone ? root.folder.tone : root.active || holder.hovered ? Theme.text : Theme.mute;
                 }
                 Text {
                     text: root.folder.name;
@@ -83,16 +84,14 @@ component FolderRow inherits VerticalLayout {
                 }
             }
 
-            touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
+            touch := DriveDragTouch {
+                key: root.folder.id;
+                tapped => {
                     DriveBridge.select-view(root.folder.id);
                 }
-                pointer-event(event) => {
-                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                        menu.items = DriveBridge.folder-menu(root.folder.id);
-                        menu.open-at(self.mouse-x, self.mouse-y);
-                    }
+                menu-requested(x, y) => {
+                    menu.items = DriveBridge.folder-menu(root.folder.id);
+                    menu.open-at(x, y);
                 }
             }
 
@@ -117,6 +116,11 @@ component FolderRow inherits VerticalLayout {
                 clicked => {
                     DriveBridge.toggle-expanded(root.folder.id);
                 }
+            }
+
+            DriveDropProbe {
+                key: root.folder.id;
+                place: "sidebar";
             }
         }
     }
@@ -153,7 +157,7 @@ export component DriveSidebar inherits Rectangle {
 
         Rectangle {
             vertical-stretch: 1;
-            ScrollView {
+            tree := ScrollView {
                 mouse-drag-pan-enabled: false;
 
                 VerticalLayout {
@@ -183,13 +187,20 @@ export component DriveSidebar inherits Rectangle {
                         }
                     }
 
-                    SidebarRow {
-                        icon: @image-url("../../assets/icons/folder.svg");
-                        label: "Drive";
-                        count: DriveBridge.root-file-count;
-                        active: DriveBridge.view-key != "trash" && DriveBridge.crumbs.length == 0;
-                        clicked => {
-                            DriveBridge.go-home();
+                    Rectangle {
+                        height: 32px;
+                        SidebarRow {
+                            icon: @image-url("../../assets/icons/folder.svg");
+                            label: "Drive";
+                            count: DriveBridge.root-file-count;
+                            active: DriveBridge.view-key != "trash" && DriveBridge.crumbs.length == 0;
+                            clicked => {
+                                DriveBridge.go-home();
+                            }
+                        }
+                        DriveDropProbe {
+                            key: "top";
+                            place: "sidebar";
                         }
                     }
 
@@ -210,6 +221,11 @@ export component DriveSidebar inherits Rectangle {
                         }
                     }
                 }
+            }
+            DriveDragScroll {
+                place: "sidebar";
+                content-y <=> tree.content-y;
+                limit: min(0px, tree.visible-height - tree.content-height);
             }
         }
 

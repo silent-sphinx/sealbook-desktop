@@ -94,7 +94,7 @@ export component AppWindow inherits Window {
 
     // A dialog is up, which search must not open over. Names every overlay below.
     out property <bool> dialog-showing: SettingsBridge.modal != SettingsModal.none || BookmarksBridge.colour-open
-        || TasksBridge.colour-open || TasksBridge.due-open || BookmarksBridge.confirm-open || DriveBridge.confirm-open || DriveBridge.viewer-open || TasksBridge.confirm-open
+        || TasksBridge.colour-open || TasksBridge.due-open || BookmarksBridge.confirm-open || DriveBridge.colour-open || DriveBridge.confirm-open || DriveBridge.viewer-open || TasksBridge.confirm-open
         || CalendarBridge.dialog-open || CalendarBridge.editor-open || CalendarBridge.data-open || CalendarBridge.confirm-open
         || NotesBridge.dialog != NotesDialog.none || ContactsBridge.picker-open || ContactsBridge.book-editor-open
         || ContactsBridge.viewer-open || AddDeviceBridge.open || OnboardingBridge.open || ShellBridge.dialog != DialogKind.none;
@@ -388,6 +388,19 @@ export component AppWindow inherits Window {
         }
         dismiss => {
             BookmarksBridge.close-colour();
+        }
+    }
+
+    if AuthBridge.step == AuthStep.main && DriveBridge.colour-open: ColourDialog {
+        width: root.width;
+        height: root.height;
+        palette: DriveBridge.palette;
+        current: DriveBridge.colour-current;
+        picked(key) => {
+            DriveBridge.pick-colour(key);
+        }
+        dismiss => {
+            DriveBridge.close-colour();
         }
     }
 

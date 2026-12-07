@@ -426,6 +426,150 @@ pub fn bookmarks(
     ui.run()
 }
 
+/// `sealbook-desktop --drive-shots <dir>` writes each Drive view on the demo
+/// account, in both themes.
+pub fn drive(
+    ui: &AppWindow,
+    dir: PathBuf,
+    controller: &Shared,
+) -> Result<(), slint::PlatformError> {
+    use crate::{DriveBridge, Route, ShellBridge};
+
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
+    const VIEWS: [&str; 15] = [
+        "top",
+        "folder",
+        "nested",
+        "grid",
+        "search",
+        "colour",
+        "selection",
+        "grid-selection",
+        "cursor",
+        "drag",
+        "grid-drag",
+        "info-file",
+        "info-folder",
+        "info-selection",
+        "trash",
+    ];
+    let steps: Vec<(bool, &'static str)> = [true, false]
+        .into_iter()
+        .flat_map(|dark| VIEWS.into_iter().map(move |view| (dark, view)))
+        .collect();
+    let weak = ui.as_weak();
+    let controller = controller.clone();
+    let mut steps = steps.into_iter();
+    let mut pending: Option<String> = None;
+    let mut settled = false;
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(300),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            // One beat between a change and its shot, so a new view has laid out.
+            if pending.is_some() && !settled {
+                slint::platform::update_timers_and_animations();
+                let _ = ui.window().take_snapshot();
+                settled = true;
+                return;
+            }
+            settled = false;
+            if let Some(name) = pending.take() {
+                slint::platform::update_timers_and_animations();
+                if let Err(error) = save(&ui, &dir, &name) {
+                    eprintln!("{error}");
+                }
+            }
+            let Some((dark, view)) = steps.next() else {
+                let _ = slint::quit_event_loop();
+                return;
+            };
+            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+            controller.borrow_mut().set_dark(dark);
+            ui.global::<ShellBridge>().set_route(Route::Drive);
+            let bridge = ui.global::<DriveBridge>();
+            bridge.invoke_close_colour();
+            // Let go of the last view's drag without dropping it.
+            if !bridge.get_drag_id().is_empty() {
+                bridge.set_drag_id("".into());
+                bridge.set_drop_target("".into());
+                release_pointer(&ui);
+            }
+            bridge.invoke_set_search("".into());
+            if bridge.get_info_open() != view.starts_with("info") {
+                bridge.invoke_toggle_info();
+            }
+            bridge.invoke_set_grid(view.starts_with("grid"));
+            bridge.invoke_go_home();
+            match view {
+                "folder" => bridge.invoke_select_view("projects".into()),
+                "nested" => bridge.invoke_select_view("seminars".into()),
+                "grid" => bridge.invoke_select_view("travel".into()),
+                "search" => bridge.invoke_set_search("pdf".into()),
+                // The seventh entry of a top-level folder's menu is Change colour.
+                "colour" => bridge.invoke_folder_menu_chosen("projects".into(), 6),
+                "selection" => {
+                    bridge.invoke_pick_row("receipts".into(), false);
+                    bridge.invoke_pick_row("handbook".into(), false);
+                }
+                "grid-selection" => {
+                    bridge.invoke_select_view("travel".into());
+                    bridge.invoke_pick_row("photo".into(), false);
+                }
+                "cursor" => bridge.invoke_move_cursor(1),
+                // Real pointer events, from the last file onto the Travel folder.
+                "drag" => drag_pointer(&ui, (400.0, 276.0), (400.0, 228.0)),
+                "grid-drag" => drag_pointer(&ui, (888.0, 163.0), (729.0, 163.0)),
+                "info-file" => bridge.invoke_press_row("handbook".into(), false, false),
+                "info-folder" => {
+                    bridge.invoke_select_view("projects".into());
+                    bridge.invoke_move_cursor(1);
+                }
+                "info-selection" => {
+                    bridge.invoke_pick_row("receipts".into(), false);
+                    bridge.invoke_pick_row("handbook".into(), false);
+                }
+                "trash" => bridge.invoke_select_view("trash".into()),
+                _ => {}
+            }
+            // Conditional views are built on the first render.
+            let _ = ui.window().take_snapshot();
+            pending = Some(format!("{}-{view}", if dark { "dark" } else { "light" }));
+        },
+    );
+    ui.run()
+}
+
+fn drag_pointer(ui: &AppWindow, from: (f32, f32), to: (f32, f32)) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+
+    // The rows must exist before they can be pressed.
+    let _ = ui.window().take_snapshot();
+    let at = |(x, y): (f32, f32)| slint::LogicalPosition::new(x, y);
+    let send = |event| ui.window().dispatch_event(event);
+    send(WindowEvent::PointerMoved { position: at(from) });
+    send(WindowEvent::PointerPressed {
+        position: at(from),
+        button: PointerEventButton::Left,
+    });
+    send(WindowEvent::PointerMoved {
+        position: at((from.0, from.1 - 12.0)),
+    });
+    send(WindowEvent::PointerMoved { position: at(to) });
+}
+
+fn release_pointer(ui: &AppWindow) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+
+    ui.window().dispatch_event(WindowEvent::PointerReleased {
+        position: slint::LogicalPosition::new(700.0, 600.0),
+        button: PointerEventButton::Left,
+    });
+}
+
 /// `sealbook-desktop --tasks-shots <dir>` writes each tasks view, pane and
 /// dialog on the demo account, in both themes.
 pub fn tasks(

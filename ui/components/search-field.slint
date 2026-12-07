@@ -50,6 +50,8 @@ export component SearchField inherits Rectangle {
     // Set where Down should hand the keyboard to a list of results.
     in property <bool> leads-down;
     callback leave-down();
+    // Rests at its narrowest, leaving a crowded header room for its title.
+    in property <bool> compact;
 
     property <bool> expanded: input.has-focus;
     property <int> clicks: ShellBridge.click-count;
@@ -60,7 +62,7 @@ export component SearchField inherits Rectangle {
             root.clicked-away(ShellBridge.click-x, ShellBridge.click-y);
         }
     }
-    property <length> wanted: root.expanded ? 360px : 200px;
+    property <length> wanted: root.expanded ? 360px : root.compact ? 120px : 200px;
     animate wanted {
         duration: 160ms;
         easing: ease-out;

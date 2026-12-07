@@ -7,6 +7,47 @@ import { HDivider } from "divider.slint";
 import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
 import { NameInput } from "sidebar-parts.slint";
+import { DriveDragTouch, DriveDropProbe } from "drive-drag.slint";
+
+// The tick that takes the icon's place on hover or while anything is ticked.
+component PickBox inherits Rectangle {
+    in property <DriveRow> entry;
+    out property <bool> hovered: touch.has-hover;
+
+    width: 28px;
+    height: 28px;
+    accessible-role: checkbox;
+    accessible-label: "Select " + root.entry.name;
+    accessible-checkable: true;
+    accessible-checked: root.entry.picked;
+    accessible-action-default => {
+        DriveBridge.pick-row(root.entry.id, false);
+    }
+
+    Rectangle {
+        x: 5px;
+        y: 5px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        border-width: root.entry.picked ? 0px : 1.5px;
+        border-color: touch.has-hover ? Theme.accent : Theme.divider-strong;
+        background: root.entry.picked ? Theme.accent : Theme.bg;
+        if root.entry.picked: Icon {
+            source: @image-url("../../assets/icons/check.svg");
+            size: 12px;
+            tint: Theme.on-accent;
+        }
+    }
+
+    touch := DriveDragTouch {
+        key: root.entry.id;
+        in-list: true;
+        tapped(command, shift) => {
+            DriveBridge.pick-row(root.entry.id, shift);
+        }
+    }
+}
 
 component KindIcon inherits Rectangle {
     in property <DriveRow> entry;
@@ -26,42 +67,56 @@ component KindIcon inherits Rectangle {
             : root.entry.kind == "Image" ? @image-url("../../assets/icons/image.svg")
             : @image-url("../../assets/icons/file.svg");
         size: root.size;
-        tint: root.entry.is-folder ? Theme.accent : Theme.mute;
+        tint: root.entry.has-tone ? root.entry.tone : root.entry.is-folder ? Theme.accent : Theme.mute;
     }
 }
 
 // One folder or file in the list.
 export component DriveListRow inherits Rectangle {
     in property <DriveRow> entry;
+    // Asks the list to take the keyboard.
+    callback pressed();
+    // Asks the list to scroll so this row shows.
+    callback reveal(length, length);
 
-    property <bool> hovered: touch.has-hover || download.hovered || more.hovered;
+    property <bool> hovered: touch.has-hover || download.hovered || more.hovered || pick.hovered;
+    property <bool> picking: root.hovered || root.entry.picked || DriveBridge.selected-count > 0;
+    property <bool> current: root.entry.current;
+    changed current => {
+        if self.current {
+            root.reveal(self.y, self.height);
+        }
+    }
     property <bool> renaming: DriveBridge.renaming-row == root.entry.id;
+    // Too little room for the kind and date, which the name needs more.
+    property <bool> narrow: self.width < 620px;
 
     height: 48px;
-    background: root.hovered ? Theme.hover : transparent;
+    background: root.entry.picked ? Theme.accent.with-alpha(0.12) : root.hovered || root.current ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.entry.name + ", " + root.entry.kind + (root.entry.is-folder ? "" : ", " + root.entry.size);
     accessible-action-default => {
         DriveBridge.open-row(root.entry.id);
     }
 
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
-            if root.entry.is-folder {
-                DriveBridge.open-row(root.entry.id);
-            }
-        }
+    touch := DriveDragTouch {
+        key: root.entry.id;
+        in-list: true;
+        draggable: DriveBridge.renaming-row != root.entry.id;
         double-clicked => {
-            if !root.entry.is-folder {
+            if !root.entry.is-folder && DriveBridge.selected-count == 0 {
                 DriveBridge.open-row(root.entry.id);
             }
         }
-        pointer-event(event) => {
-            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                menu.items = DriveBridge.row-menu(root.entry.id);
-                menu.open-at(self.mouse-x, self.mouse-y);
-            }
+        went-down => {
+            root.pressed();
+        }
+        menu-requested(x, y) => {
+            menu.items = DriveBridge.row-menu(root.entry.id);
+            menu.open-at(x, y);
+        }
+        tapped(command, shift) => {
+            DriveBridge.press-row(root.entry.id, command, shift);
         }
     }
 
@@ -74,13 +129,25 @@ export component DriveListRow inherits Rectangle {
     }
 
     HorizontalLayout {
+        // Placed by hand so the columns never size the row, which lets them react to its width.
+        x: 0;
+        width: parent.width;
         padding-left: Theme.gutter;
         padding-right: 12px;
         spacing: 12px;
 
         Centred {
-            KindIcon {
-                entry: root.entry;
+            Rectangle {
+                width: 28px;
+                height: 28px;
+                KindIcon {
+                    entry: root.entry;
+                    visible: !root.picking;
+                }
+                pick := PickBox {
+                    entry: root.entry;
+                    opacity: root.picking ? 1 : 0;
+                }
             }
         }
         VerticalLayout {
@@ -110,7 +177,7 @@ export component DriveListRow inherits Rectangle {
                 overflow: elide;
             }
         }
-        Text {
+        if !root.narrow: Text {
             width: 90px;
             text: root.entry.kind;
             color: Theme.mute;
@@ -125,7 +192,7 @@ export component DriveListRow inherits Rectangle {
             horizontal-alignment: right;
             vertical-alignment: center;
         }
-        Text {
+        if !root.narrow: Text {
             width: 120px;
             text: root.entry.modified;
             color: Theme.faint;
@@ -141,7 +208,7 @@ export component DriveListRow inherits Rectangle {
                 label: "Download";
                 size: 28px;
                 clicked => {
-                    DriveBridge.row-menu-chosen(root.entry.id, 1);
+                    DriveBridge.download(root.entry.id);
                 }
             }
         }
@@ -172,41 +239,63 @@ export component DriveListRow inherits Rectangle {
             }
         }
     }
+    if root.current: Rectangle {
+        x: 0px;
+        width: 3px;
+        background: Theme.accent;
+    }
     HDivider {
         y: parent.height - 1px;
+    }
+    if root.entry.is-folder: DriveDropProbe {
+        key: root.entry.id;
+        place: "list";
     }
 }
 
 // One folder or file as a tile.
 export component DriveTile inherits Rectangle {
     in property <DriveRow> entry;
+    callback pressed();
+    callback reveal(length, length);
+
+    property <bool> hovered: touch.has-hover || pick.hovered;
+    property <bool> current: root.entry.current;
+    changed current => {
+        if self.current {
+            root.reveal(self.y, self.height);
+        }
+    }
 
     height: 150px;
     border-radius: Theme.radius-lg;
-    background: touch.has-hover ? Theme.hover : transparent;
+    background: root.entry.picked ? Theme.accent.with-alpha(0.12) : root.hovered ? Theme.hover : transparent;
+    border-width: root.current ? 1px : 0px;
+    border-color: Theme.accent;
     accessible-role: button;
     accessible-label: root.entry.name;
     accessible-action-default => {
         DriveBridge.open-row(root.entry.id);
     }
 
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
-            if root.entry.is-folder {
-                DriveBridge.open-row(root.entry.id);
-            }
-        }
+    touch := DriveDragTouch {
+        key: root.entry.id;
+        in-list: true;
+        draggable: DriveBridge.renaming-row != root.entry.id;
         double-clicked => {
-            if !root.entry.is-folder {
+            if !root.entry.is-folder && DriveBridge.selected-count == 0 {
                 DriveBridge.open-row(root.entry.id);
             }
         }
-        pointer-event(event) => {
-            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                menu.items = DriveBridge.row-menu(root.entry.id);
-                menu.open-at(self.mouse-x, self.mouse-y);
-            }
+        went-down => {
+            root.pressed();
+        }
+        menu-requested(x, y) => {
+            menu.items = DriveBridge.row-menu(root.entry.id);
+            menu.open-at(x, y);
+        }
+        tapped(command, shift) => {
+            DriveBridge.press-row(root.entry.id, command, shift);
         }
     }
 
@@ -237,7 +326,7 @@ export component DriveTile inherits Rectangle {
                     : root.entry.kind == "Image" ? @image-url("../../assets/icons/image.svg")
                     : @image-url("../../assets/icons/file.svg");
                 size: 36px;
-                tint: root.entry.is-folder ? Theme.accent : Theme.faint;
+                tint: root.entry.has-tone ? root.entry.tone : root.entry.is-folder ? Theme.accent : Theme.faint;
             }
         }
         if DriveBridge.renaming-row != root.entry.id: Text {
@@ -264,6 +353,17 @@ export component DriveTile inherits Rectangle {
             horizontal-alignment: center;
             overflow: elide;
         }
+    }
+
+    pick := PickBox {
+        x: 10px;
+        y: 10px;
+        entry: root.entry;
+        opacity: root.hovered || root.entry.picked || DriveBridge.selected-count > 0 ? 1 : 0;
+    }
+    if root.entry.is-folder: DriveDropProbe {
+        key: root.entry.id;
+        place: "list";
     }
 }
 

@@ -8,19 +8,23 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use sealbook_core::{
     default_drive_folder_id, CoreDriveFile, CoreDriveFileDraft, CoreDriveFolder,
-    CoreDriveFolderDraft, CorePayloadKind,
+    CoreDriveFolderDraft, CorePayloadKind, PendingWrite,
 };
 use sealbook_vault::edits::new_id;
 use sealbook_vault::transfers::{
     safe_file_name, Direction, DownloadTarget, DriveUpload, TransferInfo, TransferState,
 };
-use sealbook_vault::{trash, VaultEvent};
-use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, VecModel};
+use sealbook_vault::{trash, EditContext, VaultEvent};
+use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
+use super::bookmarks::colour_palette;
 use super::{report, toast, with_controller, Controller, Shared, Source};
+use crate::app::menu::sectioned;
+use crate::app::selection::Selection;
 use crate::app::trash_list::forever_prompt;
 use crate::contacts::attachments::reference_of;
-use crate::drive::bridge::menu;
+use crate::drive::actions::{self, DriveAction, FolderSubject};
+use crate::drive::bridge::{shown_tone, Shown};
 use crate::drive::model::{self, DriveView, TrashItem, SORTS};
 use crate::drive::thumbnail;
 use crate::{images, AppWindow, Choice, DriveBridge, DriveTransfer, Route, ShellBridge};
@@ -28,9 +32,17 @@ use crate::{images, AppWindow, Choice, DriveBridge, DriveTransfer, Route, ShellB
 /// What a confirmation is about to do.
 #[derive(Clone, Debug)]
 enum Pending {
-    Trash(String),
+    Trash(Vec<String>),
     Purge(Vec<String>),
     Open(String),
+}
+
+/// What is being dragged: the row or folder the pointer took hold of, and
+/// everything that goes with it.
+struct Drag {
+    held: String,
+    in_list: bool,
+    ids: Vec<String>,
 }
 
 #[derive(Default)]
@@ -50,8 +62,21 @@ pub struct DriveState {
     transfers: Vec<TransferInfo>,
     thumbnails: HashMap<String, SharedPixelBuffer<Rgba8Pixel>>,
     fetching: HashSet<String>,
-    move_id: String,
+    /// What the open "Move to" menu will move.
+    move_ids: Vec<String>,
     move_request: i32,
+    selection: Selection,
+    /// The rows on screen, in order.
+    listed: Vec<String>,
+    /// The row the keyboard is on, and where a Shift click starts from.
+    cursor: Option<String>,
+    drag: Option<Drag>,
+    /// What "Properties" was asked about, until the selection or the cursor moves on.
+    inspected: Option<String>,
+    /// The folder holding what the info pane describes.
+    info_place: Option<(String, String)>,
+    /// The folder the colour dialog is for.
+    colouring: Option<String>,
     usage: String,
     /// The file in the viewer, for its save and open-elsewhere buttons.
     viewer_id: String,
@@ -78,11 +103,19 @@ struct DriveData<'a> {
 impl Source {
     fn drive_data(&self) -> DriveData<'_> {
         match self {
-            Source::Demo(_) => DriveData {
-                files: Vec::new(),
-                folders: Vec::new(),
-                hidden: HashSet::new(),
-                trash: Vec::new(),
+            Source::Demo(data) => DriveData {
+                files: data.drive_files.iter().collect(),
+                folders: data.drive_folders.iter().collect(),
+                hidden: data.drive_trashed.iter().cloned().collect(),
+                trash: data
+                    .drive_trashed
+                    .iter()
+                    .map(|id| TrashItem {
+                        id: id.clone(),
+                        days_left: Some(21),
+                        contained: 0,
+                    })
+                    .collect(),
             },
             Source::Live(vault) => DriveData {
                 files: vault.drive_files().collect(),
@@ -106,31 +139,6 @@ impl Source {
         }
     }
 }
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RowAction {
-    Open,
-    Download,
-    Rename,
-    MoveTo,
-    Trash,
-}
-
-const FILE_MENU: [(RowAction, &str); 5] = [
-    (RowAction::Open, "Open"),
-    (RowAction::Download, "Download\u{2026}"),
-    (RowAction::Rename, "Rename"),
-    (RowAction::MoveTo, "Move to\u{2026}"),
-    (RowAction::Trash, "Move to trash"),
-];
-
-const FOLDER_MENU: [(RowAction, &str); 5] = [
-    (RowAction::Open, "Open"),
-    (RowAction::Download, "Download\u{2026}"),
-    (RowAction::Rename, "Rename"),
-    (RowAction::MoveTo, "Move to\u{2026}"),
-    (RowAction::Trash, "Move to trash"),
-];
 
 fn transfer_row(info: &TransferInfo) -> DriveTransfer {
     let (status, failed) = match &info.state {
@@ -177,6 +185,7 @@ impl Controller {
         let Some(ui) = self.ui.upgrade() else { return };
         let sort = self.prefs.drive_sort;
         let grid = self.prefs.drive_grid;
+        let dark = self.dark;
         let data = self.source.drive_data();
         let state = &mut self.drive_state;
 
@@ -220,49 +229,65 @@ impl Controller {
             .map(|row| row.id.clone())
             .collect();
 
-        let targets: Vec<Choice> = if state.move_id.is_empty() {
-            Vec::new()
-        } else {
-            let moving: Vec<String> = data
-                .folders
-                .iter()
-                .filter(|folder| folder.id == state.move_id)
-                .map(|folder| folder.id.clone())
-                .collect();
-            let current = data
-                .files
-                .iter()
-                .find(|file| file.id == state.move_id)
-                .map(|file| model::container_of(file, &known_folders(&data)))
-                .or_else(|| {
-                    data.folders
-                        .iter()
-                        .find(|folder| folder.id == state.move_id)
-                        .map(|folder| {
-                            folder
-                                .parent_id
-                                .clone()
-                                .unwrap_or_else(default_drive_folder_id)
-                        })
-                });
-            model::targets(&data.folders, &data.hidden, &moving)
-                .into_iter()
-                .map(|target| Choice {
-                    key: target.id.as_str().into(),
-                    label: target.name.as_str().into(),
-                    depth: target.depth,
-                    current: current.as_deref() == Some(target.id.as_str()),
-                    ..Default::default()
-                })
-                .collect()
+        state.listed = snapshot.rows.iter().map(|row| row.id.clone()).collect();
+        state.selection.keep(&state.listed);
+        if state
+            .cursor
+            .as_ref()
+            .is_some_and(|cursor| !state.listed.contains(cursor))
+        {
+            state.cursor = None;
+        }
+        // A sync can take away the row being dragged, which would never be let go.
+        let lost = state.drag.as_ref().is_some_and(|drag| {
+            if drag.in_list {
+                !state.listed.contains(&drag.held)
+            } else {
+                !known_folders(&data).contains_key(&drag.held)
+            }
+        });
+        if lost {
+            state.drag = None;
+            let bridge = ui.global::<DriveBridge>();
+            bridge.set_drag_id("".into());
+            bridge.set_drop_target("".into());
+        }
+        let info_open = self.prefs.drive_info;
+        let info = match &state.view {
+            DriveView::Folder(folder) if info_open => {
+                let describe =
+                    |ids: &[String]| model::info(&data.files, &data.folders, &data.hidden, ids);
+                let marked = if !state.selection.is_empty() {
+                    state.selection.ordered(&state.listed)
+                } else {
+                    state.cursor.iter().cloned().collect()
+                };
+                state
+                    .inspected
+                    .as_ref()
+                    .and_then(|id| describe(std::slice::from_ref(id)))
+                    .or_else(|| describe(&marked))
+                    .or_else(|| describe(std::slice::from_ref(folder)))
+            }
+            _ => None,
         };
+        state.info_place = info
+            .as_ref()
+            .and_then(|info| Some((info.id.clone(), info.place.clone()?)));
+        let targets = move_choices(&data, &state.move_ids, dark);
+        let bulk_targets = move_choices(&data, &state.selection.ordered(&state.listed), dark);
 
         self.drive.show(
             &ui,
-            &state.view.key(),
             &snapshot,
-            &state.thumbnails,
-            trash_count,
+            Shown {
+                view_key: &state.view.key(),
+                thumbnails: &state.thumbnails,
+                trash_count,
+                dark,
+                selection: &state.selection,
+                cursor: state.cursor.as_deref(),
+            },
         );
         self.drive.show_sorts(&ui, sort);
         self.drive.show_transfers(
@@ -274,6 +299,16 @@ impl Controller {
                 .collect::<Vec<_>>(),
         );
         let bridge = ui.global::<DriveBridge>();
+        bridge.set_info_open(info_open);
+        if let Some(info) = &info {
+            self.drive.show_info(
+                &ui,
+                info,
+                state.thumbnails.get(&info.id),
+                &state.view.key(),
+                dark,
+            );
+        }
         bridge.set_query(state.query.as_str().into());
         bridge.set_search_everywhere(!state.search_in_folder);
         bridge.set_grid(grid);
@@ -283,7 +318,7 @@ impl Controller {
         bridge.set_renaming_row(state.renaming_row.as_str().into());
         bridge.set_usage_text(state.usage.as_str().into());
         bridge.set_targets(ModelRc::new(VecModel::from(targets)));
-        bridge.set_move_id(state.move_id.as_str().into());
+        bridge.set_bulk_targets(ModelRc::new(VecModel::from(bulk_targets)));
         if bridge.get_move_request() != state.move_request {
             bridge.set_move_request(state.move_request);
         }
@@ -382,6 +417,9 @@ impl Controller {
         let state = &mut self.drive_state;
         state.view = DriveView::from_key(key);
         state.query.clear();
+        state.selection.clear();
+        state.cursor = None;
+        state.inspected = None;
         state.renaming_row.clear();
         self.refresh_drive();
     }
@@ -626,65 +664,63 @@ impl Controller {
         });
     }
 
-    fn drive_row_menu(&self, id: &str) -> Vec<(RowAction, &'static str)> {
-        let data = self.source.drive_data();
-        if data.files.iter().any(|file| file.id == id) {
-            FILE_MENU.to_vec()
+    /// How many rows a menu covers: the selection when a listed row is one of
+    /// several ticked, else just the row.
+    fn drive_menu_count(&self, id: &str, in_list: bool) -> usize {
+        let picked = &self.drive_state.selection.picked;
+        if in_list && picked.len() > 1 && picked.contains(id) {
+            picked.len()
         } else {
-            FOLDER_MENU.to_vec()
+            1
         }
     }
 
-    fn drive_row_menu_chosen(&mut self, id: String, index: usize) {
-        let Some((action, _)) = self.drive_row_menu(&id).get(index).copied() else {
+    fn drive_actions(&self, id: &str, in_list: bool) -> Vec<(DriveAction, String)> {
+        let count = self.drive_menu_count(id, in_list);
+        if count > 1 {
+            return actions::picked_actions(count);
+        }
+        let data = self.source.drive_data();
+        let folder = data.folders.iter().find(|folder| folder.id == id);
+        let subject = folder.map(|folder| FolderSubject {
+            top_level: model::is_top_level(&data.folders, &data.hidden, id),
+            coloured: folder
+                .color
+                .as_deref()
+                .is_some_and(|c| !c.trim().is_empty()),
+        });
+        actions::item_actions(subject, in_list)
+            .into_iter()
+            .map(|(action, label)| (action, label.to_string()))
+            .collect()
+    }
+
+    /// `in_list` says which menu was used, since a rename is typed where it was asked for.
+    fn drive_action_chosen(&mut self, id: String, index: usize, in_list: bool) {
+        let Some((action, _)) = self.drive_actions(&id, in_list).into_iter().nth(index) else {
             return;
         };
+        let ids = if self.drive_menu_count(&id, in_list) > 1 {
+            self.picked_drive_items()
+        } else {
+            vec![id.clone()]
+        };
         match action {
-            RowAction::Open => self.open_drive_row(id),
-            RowAction::Download => {
-                let is_file = self.source.drive_data().files.iter().any(|f| f.id == id);
-                if is_file {
-                    self.download_drive_file(id)
-                } else {
-                    self.download_drive_folder(id)
-                }
+            DriveAction::Open if in_list => self.open_drive_row(id),
+            DriveAction::Open => self.select_drive_view(&id),
+            DriveAction::NewSubfolder => self.add_drive_subfolder(id),
+            DriveAction::Download => self.download_drive_items(ids),
+            DriveAction::Properties => {
+                let one = self.drive_menu_count(&id, in_list) == 1;
+                self.drive_state.inspected = one.then_some(id);
+                self.set_drive_info(true);
             }
-            RowAction::Rename => {
+            DriveAction::Rename if in_list => {
                 self.drive_state.renaming.clear();
                 self.drive_state.renaming_row = id;
                 self.refresh_drive();
             }
-            RowAction::MoveTo => {
-                self.drive_state.move_id = id;
-                self.drive_state.move_request += 1;
-                self.refresh_drive();
-            }
-            RowAction::Trash => self.ask_trash_drive(id),
-        }
-    }
-
-    fn drive_folder_menu(&self, _id: &str) -> Vec<(String, bool)> {
-        vec![
-            ("Open".into(), false),
-            ("New subfolder".into(), false),
-            ("Download\u{2026}".into(), false),
-            ("Rename".into(), false),
-            ("Move to\u{2026}".into(), false),
-            ("Move to trash".into(), true),
-        ]
-    }
-
-    fn drive_folder_menu_chosen(&mut self, id: String, index: usize) {
-        match index {
-            0 => self.select_drive_view(&id),
-            1 => {
-                self.drive_state.expanded.insert(id.clone());
-                self.drive_state.renaming.clear();
-                self.drive_state.adding_under = id;
-                self.refresh_drive();
-            }
-            2 => self.download_drive_folder(id),
-            3 => {
+            DriveAction::Rename => {
                 if let Some(ui) = self.ui.upgrade() {
                     ui.set_sidebar_open(true);
                 }
@@ -692,14 +728,272 @@ impl Controller {
                 self.drive_state.renaming = id;
                 self.refresh_drive();
             }
-            4 => {
-                self.drive_state.move_id = id;
+            DriveAction::MoveTo => {
+                self.drive_state.move_ids = ids;
                 self.drive_state.move_request += 1;
                 self.refresh_drive();
             }
-            5 => self.ask_trash_drive(id),
-            _ => {}
+            DriveAction::Colour => self.open_drive_colour(id),
+            DriveAction::ClearColour => self.set_drive_colour(id, None),
+            DriveAction::Select => self.pick_drive_row(id, false),
+            DriveAction::Trash => self.ask_trash_drive(ids),
         }
+    }
+
+    fn set_drive_info(&mut self, open: bool) {
+        if self.prefs.drive_info != open {
+            self.prefs.drive_info = open;
+            self.save_prefs();
+        }
+        self.refresh_drive();
+    }
+
+    fn toggle_drive_info(&mut self) {
+        self.drive_state.inspected = None;
+        self.set_drive_info(!self.prefs.drive_info);
+    }
+
+    /// Opens the folder holding what the pane describes, keeping it marked there.
+    fn show_drive_info_place(&mut self) {
+        let Some((id, place)) = self.drive_state.info_place.clone() else {
+            return;
+        };
+        self.select_drive_view(&place);
+        self.drive_state.cursor = Some(id);
+        self.refresh_drive();
+    }
+
+    /// The ticked rows, leaving out what a ticked folder already holds.
+    fn picked_drive_items(&self) -> Vec<String> {
+        let state = &self.drive_state;
+        let data = self.source.drive_data();
+        model::outermost(
+            &data.files,
+            &data.folders,
+            &data.hidden,
+            &state.selection.ordered(&state.listed),
+        )
+    }
+
+    /// A plain click opens a folder and marks a file. With a modifier, or once
+    /// anything is ticked, it ticks instead.
+    fn press_drive_row(&mut self, id: String, command: bool, shift: bool) {
+        let state = &mut self.drive_state;
+        state.inspected = None;
+        if command || shift || !state.selection.is_empty() {
+            let from = state.cursor.take();
+            state
+                .selection
+                .press(&state.listed, from.as_deref(), &id, shift);
+            state.cursor = Some(id);
+            self.refresh_drive();
+        } else if self
+            .source
+            .drive_data()
+            .files
+            .iter()
+            .any(|file| file.id == id)
+        {
+            self.drive_state.cursor = Some(id);
+            self.refresh_drive();
+        } else {
+            self.select_drive_view(&id);
+        }
+    }
+
+    fn pick_drive_row(&mut self, id: String, shift: bool) {
+        self.drive_state.inspected = None;
+        let state = &mut self.drive_state;
+        state.selection.press(&state.listed, None, &id, shift);
+        state.cursor = Some(id);
+        self.refresh_drive();
+    }
+
+    fn select_all_drive(&mut self) {
+        self.drive_state.inspected = None;
+        let state = &mut self.drive_state;
+        state.selection.toggle_all(&state.listed);
+        self.refresh_drive();
+    }
+
+    fn clear_drive_selection(&mut self) {
+        self.drive_state.inspected = None;
+        self.drive_state.selection.clear();
+        self.refresh_drive();
+    }
+
+    /// Moves the keyboard's row, stopping at either end. With no row yet, any
+    /// key starts at the top.
+    fn move_drive_cursor(&mut self, delta: i32) {
+        self.drive_state.inspected = None;
+        let state = &mut self.drive_state;
+        let Some(last) = state.listed.len().checked_sub(1) else {
+            return;
+        };
+        let next = state
+            .cursor
+            .as_ref()
+            .and_then(|id| state.listed.iter().position(|each| each == id))
+            .map_or(0, |at| at.saturating_add_signed(delta as isize).min(last));
+        state.cursor = Some(state.listed[next].clone());
+        self.refresh_drive();
+    }
+
+    fn open_drive_cursor(&mut self) {
+        if let Some(id) = self.drive_state.cursor.clone() {
+            self.open_drive_row(id);
+        }
+    }
+
+    fn press_drive_cursor(&mut self) {
+        if let Some(id) = self.drive_state.cursor.clone() {
+            self.pick_drive_row(id, false);
+        }
+    }
+
+    /// The Delete key: the ticked rows, else the row the keyboard is on.
+    fn trash_picked_drive(&mut self) {
+        let mut ids = self.picked_drive_items();
+        if ids.is_empty() {
+            ids.extend(self.drive_state.cursor.clone());
+        }
+        if !ids.is_empty() {
+            self.ask_trash_drive(ids);
+        }
+    }
+
+    fn bulk_move_drive(&mut self, target: String) {
+        let ids = self.picked_drive_items();
+        self.drive_state.selection.clear();
+        self.move_drive_items(ids, target);
+    }
+
+    /// A new folder in the open one, holding what was ticked.
+    fn bulk_move_drive_new(&mut self, name: String) {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        let ids = self.picked_drive_items();
+        self.drive_state.selection.clear();
+        let parent = match &self.drive_state.view {
+            DriveView::Folder(id) if *id != default_drive_folder_id() => Some(id.clone()),
+            _ => None,
+        };
+        let folder = new_id();
+        self.write(
+            "move to a new folder",
+            move |ctx| {
+                let draft = CoreDriveFolderDraft {
+                    name,
+                    parent_id: parent.clone(),
+                    ..Default::default()
+                };
+                let mut writes = vec![ctx.editor.drive_folder(&folder, &draft)?];
+                // The new folder is not in the model yet, so loops are judged by its parent.
+                let judged_by = parent.unwrap_or_else(default_drive_folder_id);
+                writes.extend(drive_move_writes(ctx, &ids, &folder, &judged_by)?);
+                Ok(writes)
+            },
+            report(&self.ui, "move them"),
+        );
+        self.refresh_drive();
+    }
+
+    fn bulk_download_drive(&mut self) {
+        let ids = self.picked_drive_items();
+        self.download_drive_items(ids);
+    }
+
+    /// One file keeps its own "Saved name" message; anything else is a batch.
+    fn download_drive_items(&mut self, ids: Vec<String>) {
+        let single_file = match ids.as_slice() {
+            [id] => self
+                .source
+                .drive_data()
+                .files
+                .iter()
+                .any(|file| file.id == *id),
+            _ => false,
+        };
+        if single_file {
+            self.download_drive_file(ids[0].clone());
+        } else {
+            self.download_drive_batch(ids);
+        }
+    }
+
+    /// The new folder is named in the sidebar, so its parent has to be showing there.
+    fn add_drive_subfolder(&mut self, id: String) {
+        if let Some(ui) = self.ui.upgrade() {
+            ui.set_sidebar_open(true);
+        }
+        let ancestors: Vec<String> = {
+            let data = self.source.drive_data();
+            model::path_to(&data.folders, &data.hidden, &id)
+                .into_iter()
+                .map(|crumb| crumb.id)
+                .collect()
+        };
+        self.drive_state.expanded.extend(ancestors);
+        self.drive_state.renaming.clear();
+        self.drive_state.adding_under = id;
+        self.refresh_drive();
+    }
+
+    fn stored_drive_colour(&self, id: &str) -> Option<String> {
+        let data = self.source.drive_data();
+        data.folders
+            .iter()
+            .find(|folder| folder.id == id)
+            .and_then(|folder| folder.color.clone())
+    }
+
+    fn open_drive_colour(&mut self, id: String) {
+        let current = self
+            .stored_drive_colour(&id)
+            .unwrap_or_default()
+            .to_lowercase();
+        self.drive_state.colouring = Some(id);
+        self.with_drive(|bridge| {
+            bridge.set_palette(colour_palette());
+            bridge.set_colour_current(current.into());
+            bridge.set_colour_open(true);
+        });
+    }
+
+    fn close_drive_colour(&mut self) {
+        self.drive_state.colouring = None;
+        self.with_drive(|bridge| bridge.set_colour_open(false));
+    }
+
+    fn pick_drive_colour(&mut self, picked: String) {
+        let Some(id) = self.drive_state.colouring.clone() else {
+            return;
+        };
+        self.close_drive_colour();
+        let unchanged = self
+            .stored_drive_colour(&id)
+            .is_some_and(|stored| stored.eq_ignore_ascii_case(&picked));
+        if !unchanged {
+            self.set_drive_colour(id, Some(picked));
+        }
+    }
+
+    fn set_drive_colour(&mut self, id: String, color: Option<String>) {
+        self.write(
+            "colour a folder",
+            move |ctx| {
+                let Some(folder) = ctx.model.drive_folders().find(|folder| folder.id == id) else {
+                    return Ok(Vec::new());
+                };
+                let mut draft = folder.draft();
+                draft.color = color;
+                Ok(vec![ctx.editor.drive_folder(&id, &draft)?])
+            },
+            report(&self.ui, "change the colour"),
+        );
+        self.refresh_drive();
     }
 
     fn open_drive_row(&mut self, id: String) {
@@ -937,9 +1231,9 @@ impl Controller {
         });
     }
 
-    /// Saves every file under a folder into a folder of the same name, recreating
-    /// the tree. A file that fails is counted and the rest go on.
-    fn download_drive_folder(&self, id: String) {
+    /// Saves each file, and every file under each folder into a folder of the same
+    /// name, recreating the tree. A file that fails is counted and the rest go on.
+    fn download_drive_batch(&self, ids: Vec<String>) {
         let Some(vault) = self.vault.clone() else {
             return;
         };
@@ -947,22 +1241,26 @@ impl Controller {
             return;
         }
         let data = self.source.drive_data();
-        let plan = model::export_plan(&data.folders, &data.files, &data.hidden, &id);
-        let jobs: Vec<(Vec<String>, String, _)> = plan
+        let mut wanted: Vec<(Vec<String>, String)> = Vec::new();
+        for id in &ids {
+            if data.files.iter().any(|file| file.id == *id) {
+                wanted.push((Vec::new(), id.clone()));
+            } else {
+                let plan = model::export_plan(&data.folders, &data.files, &data.hidden, id);
+                wanted.extend(plan.into_iter().map(|item| (item.dir, item.file_id)));
+            }
+        }
+        let jobs: Vec<(Vec<String>, String, _)> = wanted
             .into_iter()
-            .filter_map(|item| {
-                let file = data.files.iter().find(|file| file.id == item.file_id)?;
+            .filter_map(|(dir, id)| {
+                let file = data.files.iter().find(|file| file.id == id)?;
                 let reference = file.file.as_ref().and_then(reference_of)?;
-                Some((item.dir, file.name.clone(), reference))
+                Some((dir, file.name.clone(), reference))
             })
             .collect();
         drop(data);
         if jobs.is_empty() {
-            toast(
-                &self.ui,
-                "There is nothing in that folder to download.",
-                false,
-            );
+            toast(&self.ui, "There is nothing there to download.", false);
             return;
         }
         let ui = self.ui.clone();
@@ -1044,33 +1342,74 @@ impl Controller {
         self.refresh_drive();
     }
 
-    fn move_drive_item(&mut self, id: String, target: String) {
-        self.drive_state.move_id.clear();
+    fn move_drive_items(&mut self, ids: Vec<String>, target: String) {
+        self.drive_state.move_ids.clear();
         self.write(
             "move in drive",
-            move |ctx| {
-                if let Some(file) = ctx.model.drive_files().find(|file| file.id == id) {
-                    let mut draft: CoreDriveFileDraft = file.draft();
-                    draft.folder_id = target;
-                    return Ok(vec![ctx.editor.drive_file(&id, &draft)?]);
-                }
-                if let Some(folder) = ctx.model.drive_folders().find(|folder| folder.id == id) {
-                    let hidden = trash::hidden(ctx.model);
-                    let folders: Vec<&CoreDriveFolder> = ctx.model.drive_folders().collect();
-                    if !model::may_move_folder(&folders, &hidden, &id, &target) {
-                        return Err(sealbook_core::CoreError::malformed(
-                            "A folder cannot be moved into itself.",
-                        ));
-                    }
-                    let mut draft = folder.draft();
-                    draft.parent_id = Some(target);
-                    return Ok(vec![ctx.editor.drive_folder(&id, &draft)?]);
-                }
-                Ok(Vec::new())
-            },
+            move |ctx| drive_move_writes(ctx, &ids, &target, &target),
             report(&self.ui, "move it"),
         );
         self.refresh_drive();
+    }
+
+    fn start_drive_drag(&mut self, id: String, in_list: bool) -> String {
+        let ids = if in_list && self.drive_state.selection.picked.contains(&id) {
+            self.picked_drive_items()
+        } else {
+            vec![id.clone()]
+        };
+        let label = match ids.as_slice() {
+            [only] => {
+                let data = self.source.drive_data();
+                data.files
+                    .iter()
+                    .find(|file| file.id == *only)
+                    .map(|file| file.name.clone())
+                    .or_else(|| {
+                        let known = known_folders(&data);
+                        known.get(only).map(|folder| folder.name.clone())
+                    })
+                    .unwrap_or_default()
+            }
+            several => format!("{} items", several.len()),
+        };
+        self.drive_state.drag = Some(Drag {
+            held: id,
+            in_list,
+            ids,
+        });
+        label
+    }
+
+    fn can_drop_drive(&self, key: &str) -> bool {
+        let Some(drag) = &self.drive_state.drag else {
+            return false;
+        };
+        let data = self.source.drive_data();
+        model::may_drop(
+            &data.files,
+            &data.folders,
+            &data.hidden,
+            &drag.ids,
+            &drop_folder(key),
+        )
+    }
+
+    fn drop_drive(&mut self, key: String) {
+        if !self.can_drop_drive(&key) {
+            return;
+        }
+        let Some(drag) = self.drive_state.drag.take() else {
+            return;
+        };
+        if drag
+            .ids
+            .iter()
+            .any(|id| self.drive_state.selection.picked.contains(id))
+        {
+            self.drive_state.selection.clear();
+        }
+        self.move_drive_items(drag.ids, drop_folder(&key));
     }
 
     fn start_adding_drive_folder(&mut self, under: String) {
@@ -1137,8 +1476,8 @@ impl Controller {
         });
     }
 
-    fn ask_trash_drive(&mut self, id: String) {
-        self.drive_state.pending = Some(Pending::Trash(id));
+    fn ask_trash_drive(&mut self, ids: Vec<String>) {
+        self.drive_state.pending = Some(Pending::Trash(ids));
         self.confirm_drive_dialog();
     }
 
@@ -1167,19 +1506,28 @@ impl Controller {
             return;
         };
         match pending {
-            Pending::Trash(id) => {
+            Pending::Trash(ids) => {
+                let count = ids.len();
+                self.drive_state.selection.clear();
                 self.write(
                     "trash from drive",
                     move |ctx| {
-                        Ok(trash::trash(&ctx.editor, ctx.model, &id, ctx.now)?
-                            .into_iter()
-                            .collect())
+                        let mut writes = Vec::new();
+                        for id in &ids {
+                            writes.extend(trash::trash(&ctx.editor, ctx.model, id, ctx.now)?);
+                        }
+                        Ok(writes)
                     },
                     report(&self.ui, "move it to the trash"),
                 );
+                let what = if count == 1 {
+                    "Moved to the trash. It".to_string()
+                } else {
+                    format!("Moved {count} items to the trash. They")
+                };
                 toast(
                     &self.ui,
-                    "Moved to the trash. It can be restored for 30 days.",
+                    &format!("{what} can be restored for 30 days."),
                     false,
                 );
             }
@@ -1268,6 +1616,82 @@ impl Controller {
             }
         }
     }
+}
+
+/// Where `ids` could all be moved, with the folder they share ticked.
+fn move_choices(data: &DriveData<'_>, ids: &[String], dark: bool) -> Vec<Choice> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let known = known_folders(data);
+    let containers: HashSet<String> = ids
+        .iter()
+        .map(|id| match data.files.iter().find(|file| file.id == *id) {
+            Some(file) => model::container_of(file, &known),
+            None => known
+                .get(id)
+                .and_then(|folder| folder.parent_id.clone())
+                .unwrap_or_else(default_drive_folder_id),
+        })
+        .collect();
+    let current = (containers.len() == 1)
+        .then(|| containers.into_iter().next())
+        .flatten();
+    model::targets(&data.folders, &data.hidden, ids)
+        .into_iter()
+        .map(|target| Choice {
+            key: target.id.as_str().into(),
+            label: target.name.as_str().into(),
+            depth: target.depth,
+            current: current.as_deref() == Some(target.id.as_str()),
+            tone: shown_tone(target.tone.as_deref(), dark),
+            has_tone: target.tone.is_some(),
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// The folder a drop target names.
+fn drop_folder(key: &str) -> String {
+    if key == "top" {
+        default_drive_folder_id()
+    } else {
+        key.to_string()
+    }
+}
+
+/// Writes that put `ids` in `target`. A folder is checked against `judged_by`,
+/// which differs from the target only when the target is being made in the same edit.
+fn drive_move_writes(
+    ctx: &EditContext<'_>,
+    ids: &[String],
+    target: &str,
+    judged_by: &str,
+) -> Result<Vec<PendingWrite>, sealbook_core::CoreError> {
+    let hidden = trash::hidden(ctx.model);
+    let folders: Vec<&CoreDriveFolder> = ctx.model.drive_folders().collect();
+    let mut writes = Vec::new();
+    for id in ids {
+        if let Some(file) = ctx.model.drive_files().find(|file| file.id == *id) {
+            if file.folder_id != target {
+                let mut draft: CoreDriveFileDraft = file.draft();
+                draft.folder_id = target.to_string();
+                writes.push(ctx.editor.drive_file(id, &draft)?);
+            }
+        } else if let Some(folder) = folders.iter().find(|folder| folder.id == *id) {
+            if !model::may_move_folder(&folders, &hidden, id, judged_by) {
+                return Err(sealbook_core::CoreError::malformed(
+                    "A folder cannot be moved into itself.",
+                ));
+            }
+            let mut draft = folder.draft();
+            if draft.parent_id.as_deref() != Some(target) {
+                draft.parent_id = Some(target.to_string());
+                writes.push(ctx.editor.drive_folder(id, &draft)?);
+            }
+        }
+    }
+    Ok(writes)
 }
 
 fn known_folders<'a>(data: &DriveData<'a>) -> HashMap<String, &'a CoreDriveFolder> {
@@ -1402,12 +1826,49 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         .rename_drive_item(id.into(), name.into()));
     on!(on_cancel_naming, |c| c.cancel_drive_naming());
     on!(on_open_row, |c, id| c.open_drive_row(id.into()));
-    on!(on_row_menu_chosen, |c, id, row| c
-        .drive_row_menu_chosen(id.into(), index(row)));
-    on!(on_folder_menu_chosen, |c, id, row| c
-        .drive_folder_menu_chosen(id.into(), index(row)));
+    on!(on_row_menu_chosen, |c, id, row| c.drive_action_chosen(
+        id.into(),
+        index(row),
+        true
+    ));
+    on!(on_folder_menu_chosen, |c, id, row| c.drive_action_chosen(
+        id.into(),
+        index(row),
+        false
+    ));
+    on!(on_download, |c, id| c.download_drive_items(vec![id.into()]));
+    on!(on_toggle_info, |c| c.toggle_drive_info());
+    on!(on_show_info_place, |c| c.show_drive_info_place());
+    on!(on_pick_colour, |c, key| c.pick_drive_colour(key.into()));
+    on!(on_close_colour, |c| c.close_drive_colour());
     on!(on_move_to, |c, id, target| c
-        .move_drive_item(id.into(), target.into()));
+        .move_drive_items(vec![id.into()], target.into()));
+    on!(on_move_chosen, |c, target| {
+        let ids = std::mem::take(&mut c.drive_state.move_ids);
+        c.drive_state.selection.clear();
+        c.move_drive_items(ids, target.into())
+    });
+    on!(on_drag_started, |c, id, in_list| SharedString::from(
+        c.start_drive_drag(id.into(), in_list)
+    ));
+    on!(on_dropped, |c, key| c.drop_drive(key.into()));
+    on!(on_press_row, |c, id, command, shift| c.press_drive_row(
+        id.into(),
+        command,
+        shift
+    ));
+    on!(on_pick_row, |c, id, shift| c
+        .pick_drive_row(id.into(), shift));
+    on!(on_select_all, |c| c.select_all_drive());
+    on!(on_clear_selection, |c| c.clear_drive_selection());
+    on!(on_move_cursor, |c, delta| c.move_drive_cursor(delta));
+    on!(on_open_cursor, |c| c.open_drive_cursor());
+    on!(on_press_cursor, |c| c.press_drive_cursor());
+    on!(on_trash_picked, |c| c.trash_picked_drive());
+    on!(on_bulk_move, |c, target| c.bulk_move_drive(target.into()));
+    on!(on_bulk_move_new, |c, name| c
+        .bulk_move_drive_new(name.into()));
+    on!(on_bulk_download, |c| c.bulk_download_drive());
     on!(on_dismiss_notice, |c| {
         c.drive_state.notice.clear();
         c.refresh_drive()
@@ -1431,19 +1892,29 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_confirm, |c| c.confirm_drive_dialog());
     on!(on_cancel_confirm, |c| c.close_drive_confirm());
 
+    for in_list in [true, false] {
+        let shared = Rc::clone(controller);
+        let answer = move |id: SharedString| {
+            sectioned(
+                shared
+                    .borrow()
+                    .drive_actions(&id, in_list)
+                    .into_iter()
+                    .map(|(action, label)| (label, action.tone(), action.section())),
+            )
+        };
+        if in_list {
+            bridge.on_row_menu(answer);
+        } else {
+            bridge.on_folder_menu(answer);
+        }
+    }
+    // Asked as the pointer moves, which can be while a write is being applied.
     let shared = Rc::clone(controller);
-    bridge.on_row_menu(move |id| {
-        let menu_items = shared.borrow().drive_row_menu(&id);
-        menu(
-            menu_items
-                .into_iter()
-                .map(|(action, label)| (label.to_string(), action == RowAction::Trash)),
-        )
-    });
-    let shared = Rc::clone(controller);
-    bridge.on_folder_menu(move |id| {
-        let items = shared.borrow().drive_folder_menu(&id);
-        menu(items)
+    bridge.on_can_drop(move |key| {
+        shared
+            .try_borrow()
+            .is_ok_and(|controller| controller.can_drop_drive(&key))
     });
 }
 

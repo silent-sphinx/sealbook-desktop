@@ -1,6 +1,7 @@
 //! The notes list: views, sorting, opening, selecting and moving.
 
 use super::*;
+use crate::notes::model::{note_row_actions, NoteRowAction};
 
 impl Controller {
     pub(super) fn rename_note(&mut self, id: String, typed: String) {
@@ -218,22 +219,28 @@ impl Controller {
         self.move_notes(vec![id], target);
     }
 
-    pub(super) fn note_menu(&mut self, id: &str) -> ModelRc<MenuItem> {
-        let picked = self.note_state.picked.len();
-        if self.note_state.picked.contains(id) && picked > 1 {
-            let moves: Vec<(String, bool)> = self.with_move_names(|names| {
-                names
-                    .map(|name| (format!("Move {picked} to {}", name.trim_start()), false))
-                    .collect()
-            });
-            let delete = (format!("Delete {}", counted(picked)), true);
-            return menu(moves.into_iter().chain([delete]));
+    /// How many notes a row's menu covers: the selection when the row is in
+    /// one of several, else just the row.
+    fn note_menu_count(&self, id: &str) -> usize {
+        let picked = &self.note_state.picked;
+        if picked.len() > 1 && picked.contains(id) {
+            picked.len()
+        } else {
+            1
         }
-        menu([
-            ("Open note".to_string(), false),
-            ("Rename note".to_string(), false),
-            ("Delete note".to_string(), true),
-        ])
+    }
+
+    fn note_row_actions(&self, id: &str) -> Vec<(NoteRowAction, String)> {
+        let picked = self.note_menu_count(id);
+        self.with_move_names(|names| note_row_actions(picked, names))
+    }
+
+    pub(super) fn note_menu(&mut self, id: &str) -> ModelRc<MenuItem> {
+        sectioned(
+            self.note_row_actions(id)
+                .into_iter()
+                .map(|(action, label)| (label, action.tone(), action.section())),
+        )
     }
 
     pub(super) fn with_move_names<T>(
@@ -250,19 +257,18 @@ impl Controller {
     }
 
     pub(super) fn note_menu_chosen(&mut self, id: String, index: usize) {
-        let state = &self.note_state;
-        if state.picked.contains(&id) && state.picked.len() > 1 {
-            if index < state.move_targets.len() {
-                self.move_selected(index);
-            } else {
+        let Some((action, _)) = self.note_row_actions(&id).into_iter().nth(index) else {
+            return;
+        };
+        let whole_selection = self.note_menu_count(&id) > 1;
+        match action {
+            NoteRowAction::Open => self.open_note(id),
+            NoteRowAction::Rename => self.open_rename(id),
+            NoteRowAction::MoveTo(target) => self.move_selected(target),
+            NoteRowAction::Delete if whole_selection => {
                 self.ask_trash_notes(self.picked_notes());
             }
-            return;
-        }
-        match index {
-            0 => self.open_note(id),
-            1 => self.open_rename(id),
-            _ => self.ask_trash_notes(vec![id]),
+            NoteRowAction::Delete => self.ask_trash_notes(vec![id]),
         }
     }
 }

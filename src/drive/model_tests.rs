@@ -399,3 +399,188 @@ fn storage_reads_against_the_limit_and_has_no_bar_without_one() {
     assert_eq!(storage_summary(20, Some(10)).1, Some(1.0));
     assert_eq!(storage_summary(0, Some(0)).1, Some(1.0));
 }
+
+fn coloured(id: &str, parent: Option<&str>, color: &str) -> CoreDriveFolder {
+    let mut draft = folder(id, id, parent).draft();
+    draft.color = Some(color.into());
+    drive_folder_parse(id, &drive_folder_write(&draft, NOW).unwrap())
+}
+
+#[test]
+fn a_nested_folder_takes_its_top_level_folders_colour() {
+    let top = coloured("top", None, "#7aa2f7");
+    let child = coloured("child", Some("top"), "#f7768e");
+    let grandchild = folder("grandchild", "grandchild", Some("child"));
+    let plain = folder("plain", "plain", None);
+    let folders = [&top, &child, &grandchild, &plain];
+    let tones = tones(&folders, &HashSet::new());
+    for id in ["top", "child", "grandchild"] {
+        assert_eq!(tones.get(id).map(String::as_str), Some("#7aa2f7"), "{id}");
+    }
+    assert_eq!(tones.get("plain"), None);
+}
+
+#[test]
+fn a_folder_under_a_trashed_parent_counts_as_top_level() {
+    let top = coloured("top", None, "#7aa2f7");
+    let child = coloured("child", Some("top"), "#f7768e");
+    let folders = [&top, &child];
+    let hidden: HashSet<String> = ["top".to_string()].into();
+    assert!(is_top_level(&folders, &hidden, "child"));
+    assert!(!is_top_level(&folders, &HashSet::new(), "child"));
+    assert_eq!(
+        tones(&folders, &hidden).get("child").map(String::as_str),
+        Some("#f7768e")
+    );
+}
+
+#[test]
+fn a_removed_colour_stays_removed_when_written() {
+    let mut draft = coloured("top", None, "#7aa2f7").draft();
+    draft.color = None;
+    let written = drive_folder_parse("top", &drive_folder_write(&draft, NOW).unwrap());
+    assert_eq!(written.color, None);
+}
+
+#[test]
+fn a_picked_folder_carries_what_is_inside_it_so_nothing_moves_twice() {
+    let top = folder("top", "top", None);
+    let child = folder("child", "child", Some("top"));
+    let other = folder("other", "other", None);
+    let inside = file("inside", "inside.txt", "child", 1, false);
+    let loose = file("loose", "loose.txt", "other", 1, false);
+    let ids: Vec<String> = ["top", "child", "inside", "loose"]
+        .map(str::to_string)
+        .to_vec();
+    assert_eq!(
+        outermost(
+            &[&inside, &loose],
+            &[&top, &child, &other],
+            &HashSet::new(),
+            &ids
+        ),
+        ["top", "loose"]
+    );
+}
+
+fn dragged(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|id| id.to_string()).collect()
+}
+
+#[test]
+fn a_folder_cannot_be_dropped_into_itself_or_what_is_inside_it() {
+    let folders = [folder("a", "A", None), folder("b", "B", Some("a"))];
+    let refs: Vec<&CoreDriveFolder> = folders.iter().collect();
+    let loose = file("f", "f.txt", &default_drive_folder_id(), 1, false);
+    let may = |ids: &[&str], target: &str| {
+        may_drop(&[&loose], &refs, &HashSet::new(), &dragged(ids), target)
+    };
+
+    assert!(!may(&["a"], "a"));
+    assert!(!may(&["a"], "b"));
+    // One folder that cannot go stops the rest, as the move would fail as a whole.
+    assert!(!may(&["a", "f"], "b"));
+    assert!(may(&["f"], "b"));
+}
+
+#[test]
+fn dropping_where_everything_already_is_does_nothing() {
+    let folders = [folder("a", "A", None), folder("b", "B", Some("a"))];
+    let refs: Vec<&CoreDriveFolder> = folders.iter().collect();
+    let held = file("f", "f.txt", "a", 1, false);
+    let may = |ids: &[&str], target: &str| {
+        may_drop(&[&held], &refs, &HashSet::new(), &dragged(ids), target)
+    };
+
+    assert!(!may(&["f", "b"], "a"));
+    assert!(!may(&["a"], &default_drive_folder_id()));
+    assert!(may(&["f", "b"], &default_drive_folder_id()));
+}
+
+#[test]
+fn the_top_level_takes_a_nested_folder_and_a_trashed_folder_takes_nothing() {
+    let folders = [
+        folder("a", "A", None),
+        folder("b", "B", Some("a")),
+        folder("gone", "Gone", None),
+    ];
+    let refs: Vec<&CoreDriveFolder> = folders.iter().collect();
+    let hidden: HashSet<String> = ["gone".to_string()].into();
+    let may = |target: &str| may_drop(&[], &refs, &hidden, &dragged(&["b"]), target);
+
+    assert!(may(&default_drive_folder_id()));
+    assert!(!may("gone"));
+    assert!(!may("never-was"));
+}
+
+fn fact<'a>(info: &'a Info, label: &str) -> &'a str {
+    info.facts
+        .iter()
+        .find(|(each, _)| *each == label)
+        .map_or("", |(_, value)| value)
+}
+
+fn about(files: &[CoreDriveFile], folders: &[CoreDriveFolder], ids: &[&str]) -> Info {
+    let files: Vec<&CoreDriveFile> = files.iter().collect();
+    let folders: Vec<&CoreDriveFolder> = folders.iter().collect();
+    info(&files, &folders, &HashSet::new(), &dragged(ids)).expect("something to describe")
+}
+
+#[test]
+fn a_files_properties_give_its_kind_size_and_place() {
+    let folders = [folder("a", "A", None), folder("b", "B", Some("a"))];
+    let files = [file("f", "report.pdf", "b", 2_400_000, false)];
+    let info = about(&files, &folders, &["f"]);
+
+    assert_eq!(fact(&info, "Kind"), "PDF");
+    assert_eq!(fact(&info, "Size"), "2.4 MB (2,400,000 bytes)");
+    assert_eq!(fact(&info, "Where"), "Drive / A / B");
+    assert_eq!(info.place.as_deref(), Some("b"));
+}
+
+#[test]
+fn a_folders_properties_count_everything_inside_it() {
+    let folders = [folder("a", "A", None), folder("b", "B", Some("a"))];
+    let files = [
+        file("f", "f.txt", "a", 100, false),
+        file("g", "g.txt", "b", 200, false),
+    ];
+    let info = about(&files, &folders, &["a"]);
+
+    assert_eq!(fact(&info, "Contains"), "2 items");
+    assert_eq!(fact(&info, "Total"), "2 files, 300 B");
+    assert_eq!(fact(&info, "Where"), "Drive");
+    let drive = about(&files, &folders, &[&default_drive_folder_id()]);
+    assert_eq!(fact(&drive, "Contains"), "1 item");
+    assert_eq!(fact(&drive, "Total"), "2 files, 300 B");
+}
+
+#[test]
+fn several_picked_items_total_their_sizes_once() {
+    let folders = [folder("a", "A", None)];
+    let files = [
+        file("f", "f.txt", "a", 100, false),
+        file("g", "g.txt", &default_drive_folder_id(), 200, false),
+    ];
+    let info = about(&files, &folders, &["a", "f", "g"]);
+
+    assert_eq!(info.title, "3 items");
+    assert_eq!(fact(&info, "Selected"), "1 folder, 2 files");
+    assert_eq!(fact(&info, "Total"), "2 files, 300 B");
+}
+
+#[test]
+fn a_nested_folder_says_where_its_colour_comes_from() {
+    let folders = [
+        coloured("a", None, "#7aa2f7"),
+        folder("b", "B", Some("a")),
+        folder("c", "C", None),
+    ];
+    assert_eq!(fact(&about(&[], &folders, &["a"]), "Colour"), "Blue");
+    let top = &folders[0].name;
+    assert_eq!(
+        fact(&about(&[], &folders, &["b"]), "Colour"),
+        format!("From {top}")
+    );
+    assert_eq!(fact(&about(&[], &folders, &["c"]), "Colour"), "None");
+}
