@@ -2,6 +2,7 @@
 //! transfers its actions start.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -1333,6 +1334,11 @@ pub(crate) struct Tree {
     pub skipped: usize,
 }
 
+/// Finder's own metadata, which it writes beside files on macOS.
+fn is_mac_sidecar(name: &OsStr) -> bool {
+    name == ".DS_Store" || name.as_encoded_bytes().starts_with(b"._")
+}
+
 /// Lists `root` without following links, and without reading special files
 /// such as pipes and devices, which can block forever.
 pub(crate) fn list_tree(root: &Path) -> Tree {
@@ -1356,7 +1362,9 @@ pub(crate) fn list_tree(root: &Path) -> Tree {
                 tree.folders.push(path.clone());
                 pending.push(path);
             } else if kind.is_file() {
-                tree.files.push(path);
+                if !is_mac_sidecar(&entry.file_name()) {
+                    tree.files.push(path);
+                }
             } else {
                 tree.skipped += 1;
             }
@@ -1475,6 +1483,32 @@ mod tests {
         );
         #[cfg(unix)]
         assert_eq!(tree.skipped, 2);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_tree_leaves_out_mac_sidecars_without_counting_them() {
+        let dir = std::env::temp_dir().join(format!("sealbook-sidecars-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("a")).unwrap();
+        for name in [
+            ".DS_Store",
+            "._top.txt",
+            "top.txt",
+            "a/.DS_Store",
+            "a/._x",
+            "a/.env",
+        ] {
+            std::fs::write(dir.join(name), b"1").unwrap();
+        }
+        let tree = list_tree(&dir);
+        let mut files = tree.files.clone();
+        files.sort();
+        assert_eq!(
+            files,
+            vec![PathBuf::from("a/.env"), PathBuf::from("top.txt")]
+        );
+        assert_eq!(tree.skipped, 0);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
