@@ -32,6 +32,7 @@ enum Pending {
     Trash(String),
     Purge(Vec<String>),
     Open(String),
+    CancelUploads,
 }
 
 #[derive(Default)]
@@ -159,6 +160,24 @@ fn transfer_row(info: &TransferInfo) -> DriveTransfer {
     }
 }
 
+/// The line above the queue and whether any upload failed.
+fn upload_summary(transfers: &[TransferInfo]) -> (String, bool) {
+    let uploads = transfers
+        .iter()
+        .filter(|info| info.direction == Direction::Upload);
+    let total = uploads.clone().count();
+    let failed = uploads
+        .filter(|info| matches!(info.state, TransferState::Failed(_)))
+        .count();
+    let noun = if total == 1 { "upload" } else { "uploads" };
+    let text = match (total, failed) {
+        (0, _) => String::new(),
+        (_, 0) => format!("{total} {noun}"),
+        _ => format!("{total} {noun}, {failed} failed"),
+    };
+    (text, failed > 0)
+}
+
 fn percent(done: u32, total: u32) -> u32 {
     if total == 0 {
         0
@@ -176,6 +195,7 @@ impl Controller {
 
     pub(super) fn refresh_drive(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
+        self.show_drive_transfers();
         let sort = self.prefs.drive_sort;
         let grid = self.prefs.drive_grid;
         let data = self.source.drive_data();
@@ -266,14 +286,6 @@ impl Controller {
             trash_count,
         );
         self.drive.show_sorts(&ui, sort);
-        self.drive.show_transfers(
-            state
-                .transfers
-                .iter()
-                .rev()
-                .map(transfer_row)
-                .collect::<Vec<_>>(),
-        );
         let bridge = ui.global::<DriveBridge>();
         bridge.set_query(state.query.as_str().into());
         bridge.set_search_everywhere(!state.search_in_folder);
@@ -352,17 +364,18 @@ impl Controller {
             (None, true) => {}
         }
         // Progress is the common case: leave the lists alone.
-        if let Some(ui) = self.ui.upgrade() {
-            let rows = self
-                .drive_state
-                .transfers
-                .iter()
-                .rev()
-                .map(transfer_row)
-                .collect::<Vec<_>>();
-            self.drive.show_transfers(rows);
-            let _ = ui;
-        }
+        self.show_drive_transfers();
+    }
+
+    fn show_drive_transfers(&mut self) {
+        let transfers = &self.drive_state.transfers;
+        self.drive
+            .show_transfers(transfers.iter().rev().map(transfer_row).collect());
+        let (summary, failed) = upload_summary(transfers);
+        self.with_drive(|bridge| {
+            bridge.set_upload_summary(summary.into());
+            bridge.set_uploads_failed(failed);
+        });
     }
 
     /// Shows the folder holding a file, with no search narrowing it.
@@ -1192,6 +1205,11 @@ impl Controller {
                 );
             }
             Pending::Open(id) => self.open_drive_file(&id),
+            Pending::CancelUploads => {
+                if let Some(vault) = &self.vault {
+                    vault.drive_cancel_uploads();
+                }
+            }
         }
         self.close_drive_confirm();
         self.refresh_drive();
@@ -1215,6 +1233,28 @@ impl Controller {
         if let (Some(vault), Ok(id)) = (&self.vault, id.parse()) {
             vault.drive_retry(id);
         }
+    }
+
+    fn retry_drive_uploads(&self) {
+        let Some(vault) = &self.vault else {
+            return;
+        };
+        // The list also holds failed downloads, which the vault has already dropped.
+        for info in &self.drive_state.transfers {
+            if info.direction == Direction::Upload && matches!(info.state, TransferState::Failed(_))
+            {
+                vault.drive_retry(info.id);
+            }
+        }
+    }
+
+    fn ask_cancel_drive_uploads(&mut self) {
+        self.drive_state.pending = Some(Pending::CancelUploads);
+        self.show_drive_confirm(
+            "Delete all uploads?",
+            "Everything waiting, running or failed is removed from the upload queue. Files on this computer and files already uploaded are kept.",
+            "Delete all",
+        );
     }
 
     fn clear_drive_transfer(&mut self, id: &str) {
@@ -1432,6 +1472,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_cancel_transfer, |c, id| c.cancel_drive_transfer(&id));
     on!(on_retry_transfer, |c, id| c.retry_drive_transfer(&id));
     on!(on_clear_transfer, |c, id| c.clear_drive_transfer(&id));
+    on!(on_retry_uploads, |c| c.retry_drive_uploads());
+    on!(on_ask_cancel_uploads, |c| c.ask_cancel_drive_uploads());
     on!(on_restore, |c, id| c.restore_drive_item(id.into()));
     on!(on_ask_purge, |c, id| c
         .ask_purge_drive(vec![id.into()], false));
@@ -1527,6 +1569,12 @@ mod tests {
         assert_eq!(running.status.as_str(), "25%");
         assert!(running.active && !running.failed);
         let failed = transfer_row(&info(TransferState::Failed("offline".into())));
+        let queue = [
+            info(TransferState::Queued),
+            info(TransferState::Failed("offline".into())),
+        ];
+        assert_eq!(upload_summary(&queue), ("2 uploads, 1 failed".into(), true));
+        assert_eq!(upload_summary(&[]), (String::new(), false));
         assert!(failed.failed && !failed.active);
         assert_eq!(failed.status.as_str(), "offline");
     }

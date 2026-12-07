@@ -55,6 +55,41 @@ component Strip inherits Rectangle {
     }
 }
 
+component UploadControls inherits Rectangle {
+    height: 40px;
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
+        spacing: 8px;
+        Text {
+            text: DriveBridge.upload-summary;
+            horizontal-stretch: 1;
+            color: Theme.mute;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if DriveBridge.uploads-failed: Centred {
+            ToolButton {
+                text: "Retry all";
+                icon: @image-url("../../assets/icons/refresh.svg");
+                clicked => {
+                    DriveBridge.retry-uploads();
+                }
+            }
+        }
+        Centred {
+            ToolButton {
+                text: "Delete all";
+                icon: @image-url("../../assets/icons/trash.svg");
+                clicked => {
+                    DriveBridge.ask-cancel-uploads();
+                }
+            }
+        }
+    }
+}
+
 // Where the open folder sits, each name a way back up.
 component Crumbs inherits HorizontalLayout {
     height: 32px;
@@ -304,6 +339,7 @@ export component DriveScreen inherits Rectangle {
 
             if DriveBridge.transfers.length > 0: VerticalLayout {
                 HDivider { }
+                if DriveBridge.upload-summary != "": UploadControls { }
                 Rectangle {
                     height: min(DriveBridge.transfers.length, 3) * 44px;
                     ScrollView {
