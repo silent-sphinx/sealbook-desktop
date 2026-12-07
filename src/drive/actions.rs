@@ -14,9 +14,16 @@ pub enum DriveAction {
     ClearColour,
     Select,
     Trash,
+    CopyToDrive,
+    ShowConversation,
 }
 
 impl DriveAction {
+    /// Whether it leaves what it acts on as it was.
+    pub fn reads_only(self) -> bool {
+        matches!(self, Self::Download | Self::Properties)
+    }
+
     pub fn tone(self) -> Tone {
         match self {
             Self::Trash => Tone::Danger,
@@ -26,7 +33,12 @@ impl DriveAction {
 
     pub fn section(self) -> Section {
         match self {
-            Self::Open | Self::NewSubfolder | Self::Download | Self::Properties => Section::Create,
+            Self::Open
+            | Self::NewSubfolder
+            | Self::Download
+            | Self::Properties
+            | Self::CopyToDrive
+            | Self::ShowConversation => Section::Create,
             Self::Rename | Self::MoveTo | Self::Colour | Self::ClearColour | Self::Select => {
                 Section::Change
             }
@@ -67,6 +79,30 @@ pub fn item_actions(
         actions.push((Action::Select, "Select"));
     }
     actions.push((Action::Trash, "Move to trash"));
+    actions
+}
+
+/// The menu for a row of the read-only Messages folder.
+pub fn locked_actions(
+    folder: bool,
+    conversation: bool,
+    in_list: bool,
+) -> Vec<(DriveAction, &'static str)> {
+    use DriveAction as Action;
+    let mut actions = vec![
+        (Action::Open, "Open"),
+        (Action::Download, "Download\u{2026}"),
+        (Action::Properties, "Properties"),
+    ];
+    if !folder {
+        actions.push((Action::CopyToDrive, "Copy to Drive"));
+    }
+    if conversation {
+        actions.push((Action::ShowConversation, "Show in conversation"));
+    }
+    if in_list {
+        actions.push((Action::Select, "Select"));
+    }
     actions
 }
 
@@ -146,6 +182,25 @@ mod tests {
             .iter()
             .any(|(action, _)| *action == DriveAction::Select));
         assert!(offered(None).contains(&DriveAction::Select));
+    }
+
+    #[test]
+    fn nothing_in_the_messages_folder_can_be_changed() {
+        for folder in [true, false] {
+            let offered: Vec<_> = locked_actions(folder, true, true)
+                .into_iter()
+                .map(|(action, _)| action)
+                .collect();
+            assert!(!offered.iter().any(|action| matches!(
+                action,
+                DriveAction::Rename
+                    | DriveAction::MoveTo
+                    | DriveAction::Trash
+                    | DriveAction::NewSubfolder
+                    | DriveAction::Colour
+            )));
+            assert_eq!(offered.contains(&DriveAction::CopyToDrive), !folder);
+        }
     }
 
     #[test]

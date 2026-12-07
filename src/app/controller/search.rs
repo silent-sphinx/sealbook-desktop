@@ -30,6 +30,7 @@ fn row(data: RowData) -> SearchRow {
             CoreSearchKind::Bookmark => SearchKind::Bookmark,
             CoreSearchKind::Task => SearchKind::Task,
             CoreSearchKind::File => SearchKind::File,
+            CoreSearchKind::Chat => SearchKind::Chat,
         },
         id: data.id.into(),
         heading: data.heading.into(),
@@ -57,6 +58,7 @@ impl Controller {
                 collections: data.bookmark_collections.iter().collect(),
                 tasks: data.tasks.iter().collect(),
                 task_lists: data.task_lists.iter().collect(),
+                chats: data.chats.iter().collect(),
                 ..Inputs::default()
             },
             Source::Live(vault) => {
@@ -82,6 +84,10 @@ impl Controller {
                     drive_files: vault.drive_files().filter(|item| shown(&item.id)).collect(),
                     drive_folders: vault
                         .drive_folders()
+                        .filter(|item| shown(&item.id))
+                        .collect(),
+                    chats: vault
+                        .chat_conversations()
                         .filter(|item| shown(&item.id))
                         .collect(),
                 }
@@ -249,6 +255,10 @@ impl Controller {
             CoreSearchKind::File => {
                 self.go_to(Route::Drive);
                 self.focus_drive_file(&id);
+            }
+            CoreSearchKind::Chat => {
+                self.go_to(Route::Chats);
+                self.open_chat(&id);
             }
         }
     }

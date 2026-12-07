@@ -1,0 +1,332 @@
+import { FocusRing } from "focus-ring.slint";
+import { Theme } from "../theme.slint";
+import { ChatRow, ChatMessageRow, DriveTransfer } from "../models.slint";
+import { ChatsBridge } from "../globals/chats.slint";
+import { Icon } from "icon.slint";
+import { IconButton } from "icon-button.slint";
+import { Centred } from "centred.slint";
+
+export component ChatListRow inherits Rectangle {
+    in property <ChatRow> entry;
+    callback clicked();
+
+    height: 60px;
+    background: root.entry.selected ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.entry.title;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 10px;
+        Centred {
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-radius: 18px;
+                background: root.entry.background;
+                Text {
+                    text: root.entry.initials;
+                    color: root.entry.foreground;
+                    font-size: Theme.text-xs;
+                    font-weight: Theme.weight-semibold;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.entry.title;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    color: Theme.text;
+                    font-size: Theme.text-sm;
+                    font-weight: Theme.weight-medium;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.entry.when;
+                    color: Theme.faint;
+                    font-size: Theme.text-2xs;
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.entry.preview;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    color: Theme.mute;
+                    font-size: Theme.text-xs;
+                    overflow: elide;
+                }
+                if root.entry.platform != "": Text {
+                    text: root.entry.platform;
+                    color: Theme.faint;
+                    font-size: Theme.text-2xs;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+// One message: a day heading when it starts one, then a bubble, or a centred line for a notice.
+export component ChatBubble inherits VerticalLayout {
+    in property <ChatMessageRow> message;
+    in property <length> available-width;
+    // The highlighted message says where it landed, so the thread can scroll to it.
+    callback found(length);
+
+    property <length> widest: max(160px, root.available-width * 0.72);
+    property <length> bubble-width: min(root.widest, max(measure.preferred-width + 28px, root.message.files.length > 0 ? 244px : 96px));
+
+    spacing: 4px;
+    padding-top: root.message.sender != "" ? 6px : 1px;
+
+    // Never shown: it says how wide the text would like to be.
+    measure := Text {
+        visible: false;
+        width: 0px;
+        height: 0px;
+        text: root.message.text;
+        font-size: Theme.text-sm;
+    }
+    property <bool> lit: root.message.highlighted;
+    property <bool> told;
+    changed lit => {
+        root.told = false;
+    }
+    // A moment later, once the layout has placed it.
+    Timer {
+        interval: 30ms;
+        running: root.lit && !root.told;
+        triggered => {
+            root.told = true;
+            root.found(root.y);
+        }
+    }
+
+    if root.message.day != "": Text {
+        text: root.message.day;
+        color: Theme.faint;
+        font-size: Theme.text-2xs;
+        font-weight: Theme.weight-semibold;
+        horizontal-alignment: center;
+        height: 30px;
+        vertical-alignment: center;
+    }
+    if root.message.system: HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
+        Text {
+            text: root.message.text;
+            color: root.message.highlighted ? Theme.accent : Theme.mute;
+            font-size: Theme.text-2xs;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+    if !root.message.system: HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
+        alignment: root.message.own ? end : start;
+        Rectangle {
+            width: root.bubble-width;
+            border-radius: Theme.radius-lg;
+            border-width: root.message.highlighted ? 2px : 1px;
+            border-color: root.message.highlighted ? Theme.accent : Theme.divider;
+            background: root.message.own ? Theme.accent-soft : Theme.surface;
+            VerticalLayout {
+                padding: 10px;
+                padding-top: 7px;
+                padding-bottom: 6px;
+                spacing: 4px;
+                if root.message.sender != "": Text {
+                    text: root.message.sender;
+                    color: root.message.sender-tone;
+                    font-size: Theme.text-xs;
+                    font-weight: Theme.weight-semibold;
+                    overflow: elide;
+                }
+                for file in root.message.files: Rectangle {
+                    height: file.has-thumbnail ? 168px : 34px;
+                    border-radius: Theme.radius-md;
+                    background: Theme.hover;
+                    clip: true;
+                    accessible-role: button;
+                    accessible-label: file.name;
+                    accessible-action-default => {
+                        ChatsBridge.open-file(file.id);
+                    }
+                    open := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            ChatsBridge.open-file(file.id);
+                        }
+                    }
+                    if file.has-thumbnail: Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: file.thumbnail;
+                        image-fit: contain;
+                    }
+                    if !file.has-thumbnail: HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 4px;
+                        spacing: 8px;
+                        Centred {
+                            Icon {
+                                source: file.image ? @image-url("../../assets/icons/image.svg") : @image-url("../../assets/icons/file.svg");
+                                size: 16px;
+                            }
+                        }
+                        Text {
+                            text: file.name;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            color: Theme.text;
+                            font-size: Theme.text-xs;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Centred {
+                            IconButton {
+                                icon: @image-url("../../assets/icons/download.svg");
+                                label: "Save a copy";
+                                size: 24px;
+                                clicked => {
+                                    ChatsBridge.save-file(file.id);
+                                }
+                            }
+                        }
+                    }
+                }
+                // Read only, so the text can be selected and copied.
+                if root.message.text != "": TextInput {
+                    width: root.bubble-width - 20px;
+                    text: root.message.text;
+                    read-only: true;
+                    single-line: false;
+                    wrap: word-wrap;
+                    color: Theme.text;
+                    font-size: Theme.text-sm;
+                    selection-background-color: Theme.accent-soft;
+                    selection-foreground-color: Theme.text;
+                }
+                if root.message.link != "": Text {
+                    text: "Open link";
+                    color: Theme.accent;
+                    font-size: Theme.text-xs;
+                    horizontal-alignment: left;
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            ChatsBridge.open-link(root.message.link);
+                        }
+                    }
+                }
+                Text {
+                    text: root.message.time;
+                    color: Theme.faint;
+                    font-size: Theme.text-2xs;
+                    horizontal-alignment: right;
+                }
+            }
+        }
+    }
+}
+
+export component ImportRow inherits Rectangle {
+    in property <DriveTransfer> transfer;
+
+    height: 44px;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 8px;
+        spacing: 8px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: root.transfer.failed ? root.transfer.name : "Importing " + root.transfer.name + " \u{b7} " + root.transfer.status;
+                color: Theme.text;
+                font-size: Theme.text-xs;
+                overflow: elide;
+            }
+            if !root.transfer.failed: Rectangle {
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.hover;
+                Rectangle {
+                    x: 0px;
+                    width: parent.width * clamp(root.transfer.fraction, 0, 1);
+                    border-radius: 2px;
+                    background: Theme.accent;
+                }
+            }
+            if root.transfer.failed: Text {
+                text: root.transfer.status;
+                color: Theme.danger;
+                font-size: Theme.text-2xs;
+                overflow: elide;
+            }
+        }
+        if root.transfer.failed: Centred {
+            IconButton {
+                icon: @image-url("../../assets/icons/refresh.svg");
+                label: "Try again";
+                size: 24px;
+                clicked => {
+                    ChatsBridge.retry-transfer(root.transfer.id);
+                }
+            }
+        }
+        Centred {
+            IconButton {
+                icon: @image-url("../../assets/icons/close.svg");
+                label: "Cancel";
+                size: 24px;
+                clicked => {
+                    ChatsBridge.cancel-transfer(root.transfer.id);
+                }
+            }
+        }
+    }
+}
+
+// The conversations a contact takes part in, on its card.
+export component ContactChats inherits VerticalLayout {
+    padding-top: 12px;
+    padding-bottom: 12px;
+    spacing: 4px;
+    HorizontalLayout {
+        padding-left: 14px;
+        Text {
+            text: "Conversations";
+            color: Theme.mute;
+            font-size: Theme.text-xs;
+            font-weight: Theme.weight-semibold;
+        }
+    }
+    for entry in ChatsBridge.for-contact: ChatListRow {
+        entry: entry;
+        clicked => {
+            ChatsBridge.open-from-contact(entry.id);
+        }
+    }
+}

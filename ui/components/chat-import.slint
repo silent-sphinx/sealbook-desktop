@@ -1,0 +1,249 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { ChatsBridge, ChatImportStage } from "../globals/chats.slint";
+import { Modal } from "modal.slint";
+import { Menu } from "menu.slint";
+import { Checkbox } from "checkbox.slint";
+import { FormButton } from "form-button.slint";
+import { FormInput } from "form-controls.slint";
+import { SectionLabel } from "section-label.slint";
+import { Segmented } from "segmented.slint";
+
+component Note inherits Text {
+    color: Theme.mute;
+    font-size: Theme.text-xs;
+    wrap: word-wrap;
+}
+
+component Tick inherits HorizontalLayout {
+    in property <string> text;
+    in property <bool> checked;
+    callback toggled();
+    spacing: 8px;
+    alignment: start;
+    VerticalLayout {
+        alignment: center;
+        Checkbox {
+            checked: root.checked;
+            label: root.text;
+            toggled => {
+                root.toggled();
+            }
+        }
+    }
+    Text {
+        text: root.text;
+        color: Theme.text;
+        font-size: Theme.text-xs;
+        vertical-alignment: center;
+        overflow: elide;
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.toggled();
+            }
+        }
+    }
+}
+
+// Picking an export, checking what was read from it, and starting the import.
+export component ChatImportDialog inherits Modal {
+    card-width: 540px;
+    scrim-dismisses: false;
+    dismiss => {
+        ChatsBridge.close-import();
+    }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+
+        Text {
+            text: "Import messages";
+            color: Theme.text;
+            font-size: Theme.text-base;
+            font-weight: Theme.weight-semibold;
+        }
+        if ChatsBridge.import-stage == ChatImportStage.choose: Note {
+            text: "Choose a WhatsApp chat export (.txt or .zip), a Telegram export folder or result.json, an SMS Backup & Restore file (.xml), or a CSV file. Everything is encrypted before it leaves this device.";
+        }
+        if ChatsBridge.import-stage == ChatImportStage.reading: Note {
+            text: "Reading the export\u{2026}";
+        }
+        if ChatsBridge.import-error != "": Text {
+            text: ChatsBridge.import-error;
+            color: Theme.danger;
+            font-size: Theme.text-sm;
+            wrap: word-wrap;
+        }
+
+        if ChatsBridge.import-stage == ChatImportStage.review: VerticalLayout {
+            spacing: 10px;
+            Note {
+                text: ChatsBridge.import-summary;
+            }
+            if ChatsBridge.import-ambiguous: HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                Note {
+                    text: "Dates are written";
+                    vertical-alignment: center;
+                }
+                Segmented {
+                    width: 220px;
+                    labels: ["Day first", "Month first"];
+                    current: ChatsBridge.import-day-first ? 0 : 1;
+                    picked(index) => {
+                        ChatsBridge.set-day-first(index == 0);
+                    }
+                }
+            }
+            if ChatsBridge.import-needs-zone: HorizontalLayout {
+                spacing: 10px;
+                Note {
+                    text: "Times are in";
+                    vertical-alignment: center;
+                    horizontal-stretch: 0;
+                }
+                FormInput {
+                    value: ChatsBridge.import-zone;
+                    placeholder: "Europe/London";
+                    edited(text) => {
+                        ChatsBridge.import-zone = text;
+                    }
+                }
+            }
+            for field[field-index] in ChatsBridge.import-columns: HorizontalLayout {
+                spacing: 10px;
+                Note {
+                    width: 110px;
+                    text: field.label;
+                    vertical-alignment: center;
+                }
+                FormButton {
+                    height: 28px;
+                    text: field.value;
+                    secondary: true;
+                    clicked => {
+                        column-menu.open();
+                    }
+                }
+                column-menu := Menu {
+                    width: 0px;
+                    height: 28px;
+                    items: ChatsBridge.import-column-items;
+                    chosen(index) => {
+                        ChatsBridge.set-column(field-index, index);
+                    }
+                }
+            }
+
+            SectionLabel {
+                text: "CONVERSATIONS";
+            }
+            Rectangle {
+                height: min(ChatsBridge.import-chats.length * 46px, 184px);
+                ScrollView {
+                    mouse-drag-pan-enabled: false;
+                    VerticalLayout {
+                        alignment: start;
+                        for chat[index] in ChatsBridge.import-chats: VerticalLayout {
+                            height: 46px;
+                            spacing: 2px;
+                            Tick {
+                                text: chat.title + " \u{b7} " + chat.detail;
+                                checked: chat.include;
+                                toggled => {
+                                    ChatsBridge.toggle-include(index);
+                                }
+                            }
+                            if chat.existing != "": HorizontalLayout {
+                                padding-left: 26px;
+                                Tick {
+                                    text: "Add new messages to \u{201c}" + chat.existing + "\u{201d}";
+                                    checked: chat.append;
+                                    toggled => {
+                                        ChatsBridge.toggle-append(index);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if ChatsBridge.import-people.length > 0: SectionLabel {
+                text: "PEOPLE";
+            }
+            if ChatsBridge.import-people.length > 0: Rectangle {
+                height: min(ChatsBridge.import-people.length * 46px, 184px);
+                ScrollView {
+                    mouse-drag-pan-enabled: false;
+                    VerticalLayout {
+                        alignment: start;
+                        for person[index] in ChatsBridge.import-people: VerticalLayout {
+                            height: 46px;
+                            spacing: 2px;
+                            Tick {
+                                text: person.name + (person.own ? " (you)" : " \u{b7} this is me");
+                                checked: person.own;
+                                toggled => {
+                                    ChatsBridge.toggle-own(index);
+                                }
+                            }
+                            if person.contact != "" && !person.own: HorizontalLayout {
+                                padding-left: 26px;
+                                Tick {
+                                    text: "Link to " + person.contact;
+                                    checked: person.link;
+                                    toggled => {
+                                        ChatsBridge.toggle-link(index);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if ChatsBridge.import-note != "": Note {
+                text: ChatsBridge.import-note;
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            FormButton {
+                width: 90px;
+                text: "Cancel";
+                secondary: true;
+                clicked => {
+                    ChatsBridge.close-import();
+                }
+            }
+            if ChatsBridge.import-stage == ChatImportStage.choose: FormButton {
+                width: 140px;
+                text: "Choose folder\u{2026}";
+                secondary: true;
+                clicked => {
+                    ChatsBridge.choose-folder();
+                }
+            }
+            if ChatsBridge.import-stage == ChatImportStage.choose: FormButton {
+                width: 130px;
+                text: "Choose file\u{2026}";
+                clicked => {
+                    ChatsBridge.choose-file();
+                }
+            }
+            if ChatsBridge.import-stage == ChatImportStage.review: FormButton {
+                width: 110px;
+                text: "Import";
+                enabled: ChatsBridge.import-ready;
+                clicked => {
+                    ChatsBridge.run-import();
+                }
+            }
+        }
+    }
+}

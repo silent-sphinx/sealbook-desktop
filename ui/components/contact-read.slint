@@ -5,6 +5,8 @@ import { VDivider } from "divider.slint";
 import { ReachSection, DatesSection, WorkSection, AddressSection, NotesSection } from "contact-fields.slint";
 import { AboutSections } from "contact-profile.slint";
 import { PersonColumn } from "person-column.slint";
+import { ContactChats } from "chat-items.slint";
+import { ChatsBridge } from "../globals/chats.slint";
 
 // Family, friends and colleagues, side by side or stacked. A list shows when it has
 // someone in it or when someone can be linked, as on the web.
@@ -173,4 +175,6 @@ export component ContactRead inherits VerticalLayout {
         open-person(id) => { root.open-person(id); }
         link(section) => { root.link(section); }
     }
+
+    if ChatsBridge.for-contact.length > 0: ContactChats { }
 }

@@ -91,6 +91,10 @@ pub enum Mode {
     /// Signs in, then works Drive: uploads a picture, a text file, a multi-chunk
     /// file and a folder tree, then views, renames, moves, trashes and restores.
     Files,
+    /// Signs in, then works Messages: imports a WhatsApp export with a picture,
+    /// reads it back, imports a longer one over it, searches, copies the picture
+    /// out of Drive's Messages folder, then trashes, restores and deletes.
+    Chats,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -155,6 +159,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                 Mode::AddDevice => 240,
                 Mode::Notes | Mode::NotesEdit => 220,
                 Mode::Tasks => 120,
+                Mode::Chats => 180,
                 _ => 60,
             };
             if started.elapsed() > Duration::from_secs(limit) {
@@ -320,6 +325,8 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                         bookmarks_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Files {
                         files_step(&ui, &plan.dir, script)
+                    } else if plan.mode == Mode::Chats {
+                        chats_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Trash {
                         trash_step(&ui, &plan.dir, script)
                     } else if plan.mode == Mode::Tasks {
@@ -410,6 +417,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                                 | Mode::Trash
                                 | Mode::Bookmarks
                                 | Mode::Files
+                                | Mode::Chats
                                 | Mode::Calendar
                                 | Mode::Notes
                                 | Mode::NotesEdit
@@ -2752,6 +2760,287 @@ fn tone_text(has_tone: bool, tone: slint::Color) -> String {
     } else {
         String::new()
     }
+}
+
+fn chats_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
+    use crate::{ChatsBridge, DriveBridge};
+    let chats = ui.global::<ChatsBridge>();
+    let drive = ui.global::<DriveBridge>();
+    let export = dir.join("export").join("WhatsApp Chat with Walkers.txt");
+    let first = "13/01/2024, 10:00 - Ada: Shall we walk on Sunday?\n\
+        13/01/2024, 10:05 - Me: Yes, here is the route\n\
+        13/01/2024, 10:06 - Me: IMG-20240113-WA0001.png (file attached)\n";
+    let report = |label: &str| {
+        let rows: Vec<String> = chats
+            .get_rows()
+            .iter()
+            .map(|row| format!("{} | {} | {}", row.title, row.preview, row.when))
+            .collect();
+        let messages: Vec<String> = chats
+            .get_messages()
+            .iter()
+            .map(|message| {
+                let files: Vec<String> = message
+                    .files
+                    .iter()
+                    .map(|file| format!("{} thumb {}", file.name, file.has_thumbnail))
+                    .collect();
+                format!(
+                    "{}{}: {} {files:?}",
+                    if message.own { "(own) " } else { "" },
+                    message.sender,
+                    message.text
+                )
+            })
+            .collect();
+        println!(
+            "chats: {label}: rows {rows:?} detail {:?} messages {messages:?} trash {} error {:?} transfers {}",
+            chats.get_open_detail(),
+            chats.get_trash_count(),
+            chats.get_thread_error(),
+            chats.get_transfers().row_count()
+        );
+    };
+    let files = |label: &str| {
+        let rows: Vec<String> = drive
+            .get_rows()
+            .iter()
+            .map(|row| row.name.to_string())
+            .collect();
+        println!("chats: drive {label}: {:?} {rows:?}", drive.get_title());
+    };
+    let organised = |label: &str| {
+        let collections: Vec<String> = chats
+            .get_collections()
+            .iter()
+            .map(|row| format!("{} ({})", row.name, row.count))
+            .collect();
+        let rows: Vec<String> = chats
+            .get_rows()
+            .iter()
+            .map(|row| format!("{} [{}]", row.title, row.platform))
+            .collect();
+        let people: Vec<String> = chats
+            .get_people()
+            .iter()
+            .map(|person| format!("{} <{}>", person.name, person.original))
+            .collect();
+        println!(
+            "chats: {label}: view {:?} collections {collections:?} rows {rows:?} people {people:?} filed {:?} trash {}",
+            chats.get_view_title(),
+            chats.get_open_collection(),
+            chats.get_trash_count()
+        );
+    };
+    let first_row = || chats.get_rows().row_data(0).map(|row| row.id);
+    let outdoors = || {
+        chats
+            .get_collections()
+            .iter()
+            .find(|row| row.name == "Outdoors")
+    };
+    let drive_row = |name: &str| {
+        drive
+            .get_rows()
+            .iter()
+            .find(|row| row.name.contains(name))
+            .map(|row| row.id)
+    };
+    let shot = |name: &str| {
+        let _ = save(ui, dir, name);
+    };
+    match step {
+        0 => {
+            ui.global::<ShellBridge>().set_route(Route::Chats);
+            let folder = dir.join("export");
+            std::fs::create_dir_all(&folder).unwrap();
+            let mut png = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_fn(600, 400, |x, y| {
+                image::Rgba([(x / 3) as u8, 140, (y / 2) as u8, 255])
+            })
+            .write_to(&mut png, image::ImageFormat::Png)
+            .unwrap();
+            std::fs::write(folder.join("IMG-20240113-WA0001.png"), png.get_ref()).unwrap();
+            std::fs::write(&export, first).unwrap();
+            chats.invoke_open_import();
+            super::controller::drive_chat_export(export);
+        }
+        4 => {
+            println!(
+                "chats: review {:?} error {:?}",
+                chats.get_import_summary(),
+                chats.get_import_error()
+            );
+            let me = chats
+                .get_import_people()
+                .iter()
+                .position(|person| person.name == "Me");
+            if let Some(me) = me {
+                chats.invoke_toggle_own(me as i32);
+            }
+            shot("c1-review");
+            chats.invoke_run_import();
+        }
+        16 => {
+            if let Some(id) = first_row() {
+                chats.invoke_select(id);
+            }
+        }
+        26 => {
+            report("imported");
+            shot("c2-thread");
+            let longer = format!("{first}14/01/2024, 09:00 - Ada: Meet at nine\n");
+            std::fs::write(&export, longer).unwrap();
+            chats.invoke_open_import();
+            super::controller::drive_chat_export(export);
+        }
+        30 => {
+            let rows: Vec<String> = chats
+                .get_import_chats()
+                .iter()
+                .map(|row| {
+                    format!(
+                        "{} into {:?} append {}",
+                        row.title, row.existing, row.append
+                    )
+                })
+                .collect();
+            println!("chats: second review {rows:?}");
+            chats.invoke_run_import();
+        }
+        44 => {
+            report("appended");
+            chats.invoke_find("route".into());
+        }
+        50 => {
+            println!("chats: find {:?}", chats.get_find_status());
+            chats.invoke_set_search("nine".into());
+            chats.invoke_search_messages();
+        }
+        56 => {
+            let found: Vec<String> = chats
+                .get_found()
+                .iter()
+                .map(|hit| hit.snippet.to_string())
+                .collect();
+            println!("chats: search {found:?} note {:?}", chats.get_found_note());
+            ui.global::<ShellBridge>().set_route(Route::Drive);
+            files("root");
+            if let Some(id) = drive_row("Messages") {
+                drive.invoke_select_view(id);
+            }
+        }
+        58 => {
+            files("Messages");
+            if let Some(id) = drive_row("Walkers") {
+                drive.invoke_select_view(id);
+            }
+        }
+        62 => {
+            files("conversation folder");
+            shot("c3-drive");
+            if let Some(id) = drive_row("IMG") {
+                let labels: Vec<String> = drive
+                    .invoke_row_menu(id.clone())
+                    .iter()
+                    .map(|item| item.label.to_string())
+                    .collect();
+                println!("chats: drive menu {labels:?}");
+                if let Some(index) = labels.iter().position(|label| label == "Copy to Drive") {
+                    drive.invoke_row_menu_chosen(id, index as i32);
+                }
+            }
+        }
+        68 => {
+            drive.invoke_go_home();
+            files("root after copy");
+            ui.global::<ShellBridge>().set_route(Route::Chats);
+            chats.invoke_set_search("".into());
+            chats.invoke_ask_trash();
+            chats.invoke_confirm();
+        }
+        76 => {
+            report("trashed");
+            if let Some(row) = chats.get_trash().row_data(0) {
+                chats.invoke_restore(row.id);
+            }
+        }
+        84 => {
+            report("restored");
+            if let Some(id) = first_row() {
+                chats.invoke_select(id);
+            }
+        }
+        92 => {
+            report("reopened");
+            if let Some(row) = chats.get_collections().row_data(0) {
+                let menu: Vec<_> = chats
+                    .invoke_collection_menu(row.id.clone())
+                    .iter()
+                    .map(|item| item.label)
+                    .collect();
+                println!("chats: default collection {:?} menu {menu:?}", row.name);
+                chats.invoke_collection_menu_chosen(row.id, 3);
+                chats.invoke_confirm();
+            }
+            chats.invoke_start_add("top".into());
+            chats.invoke_commit_add("Outdoors".into());
+        }
+        96 => {
+            organised("before filing");
+            if let Some(row) = outdoors() {
+                chats.invoke_move_to_collection(row.id);
+            }
+            chats.invoke_set_platform("signal".into());
+        }
+        100 => {
+            if let Some(person) = chats.get_people().iter().find(|person| !person.own) {
+                chats.invoke_rename_person(person.id, "Auntie Ada".into());
+            }
+        }
+        104 => {
+            if let Some(row) = outdoors() {
+                chats.invoke_select_collection(row.id);
+            }
+        }
+        106 => {
+            organised("filed");
+            shot("c4-collection");
+            if let Some(row) = outdoors() {
+                chats.invoke_collection_menu_chosen(row.id, 3);
+                chats.invoke_confirm();
+            }
+        }
+        112 => {
+            organised("collection trashed");
+            if let Some(row) = chats.get_trash().row_data(0) {
+                chats.invoke_restore(row.id);
+            }
+        }
+        118 => {
+            organised("collection restored");
+            if let Some(id) = first_row() {
+                chats.invoke_select(id);
+            }
+            chats.invoke_ask_trash();
+            chats.invoke_confirm();
+        }
+        126 => {
+            if let Some(row) = chats.get_trash().row_data(0) {
+                chats.invoke_ask_purge(row.id);
+                chats.invoke_confirm();
+            }
+        }
+        136 => {
+            report("deleted");
+            ui.global::<ShellBridge>().set_route(Route::Drive);
+            drive.invoke_go_home();
+            files("root after delete");
+            return true;
+        }
+        _ => {}
+    }
+    false
 }
 
 fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {

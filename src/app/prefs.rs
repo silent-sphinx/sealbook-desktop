@@ -2,6 +2,7 @@
 //! long the app may sit idle before it locks. The accent is an account setting
 //! and lives in the vault.
 
+use crate::chats::model::SORTS as CHAT_SORTS;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -35,6 +36,12 @@ pub struct DevicePrefs {
     pub drive_grid: bool,
     /// The properties pane beside Drive's list is open.
     pub drive_info: bool,
+    /// How Messages orders conversations: one of `chats::model::SORTS`.
+    pub chat_sort: &'static str,
+    /// The details pane beside a conversation is open.
+    pub chat_info: bool,
+    /// Message history is fetched ahead, so search covers all of it.
+    pub chat_keep_downloaded: bool,
 }
 
 impl Default for DevicePrefs {
@@ -49,6 +56,9 @@ impl Default for DevicePrefs {
             drive_sort: DRIVE_SORTS[0].0,
             drive_grid: false,
             drive_info: false,
+            chat_sort: CHAT_SORTS[0].0,
+            chat_info: false,
+            chat_keep_downloaded: true,
         }
     }
 }
@@ -113,6 +123,19 @@ impl DevicePrefs {
                 .get("driveInfo")
                 .and_then(Value::as_bool)
                 .unwrap_or(defaults.drive_info),
+            chat_sort: object
+                .get("chatSort")
+                .and_then(Value::as_str)
+                .and_then(|key| CHAT_SORTS.iter().find(|(each, _)| *each == key))
+                .map_or(defaults.chat_sort, |(key, _)| *key),
+            chat_info: object
+                .get("chatInfo")
+                .and_then(Value::as_bool)
+                .unwrap_or(defaults.chat_info),
+            chat_keep_downloaded: object
+                .get("chatKeepDownloaded")
+                .and_then(Value::as_bool)
+                .unwrap_or(defaults.chat_keep_downloaded),
         }
     }
 
@@ -133,6 +156,9 @@ impl DevicePrefs {
             "driveSort": self.drive_sort,
             "driveGrid": self.drive_grid,
             "driveInfo": self.drive_info,
+            "chatSort": self.chat_sort,
+            "chatInfo": self.chat_info,
+            "chatKeepDownloaded": self.chat_keep_downloaded,
         })
         .to_string()
     }
@@ -165,6 +191,9 @@ mod tests {
                     drive_sort: "largest",
                     drive_grid: true,
                     drive_info: true,
+                    chat_sort: "title",
+                    chat_info: true,
+                    chat_keep_downloaded: false,
                 };
                 assert_eq!(DevicePrefs::parse(&prefs.to_json()), prefs);
             }
@@ -217,6 +246,9 @@ mod tests {
             drive_sort: "newest",
             drive_grid: false,
             drive_info: true,
+            chat_sort: "recent",
+            chat_info: false,
+            chat_keep_downloaded: true,
         };
         prefs.save(&dir).unwrap();
         assert_eq!(DevicePrefs::load(&dir), prefs);

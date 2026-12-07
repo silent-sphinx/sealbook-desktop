@@ -1,0 +1,148 @@
+import { AccentOption } from "shell.slint";
+import { ChatCollectionItem, ChatRow, ChatFound, ChatMessageRow, ChatPerson, ChatReviewRow, ChatReviewPerson, ChatCsvField, TrashRow, Choice, MenuItem, DriveTransfer, DriveFact } from "../models.slint";
+
+export enum ChatImportStage { choose, reading, review }
+
+// What the Messages screen shows and the actions it can take. The host owns every decision.
+export global ChatsBridge {
+    in property <[ChatRow]> rows;
+
+    // Collections: the sidebar's tree, and the one being looked at, empty for all.
+    in property <[ChatCollectionItem]> collections;
+    in property <string> view-key;
+    in property <string> view-title;
+    in property <int> all-count;
+    in property <string> renaming-id;
+    // Where a new collection is being named: "top", a collection id, or empty.
+    in property <string> adding-under;
+    callback select-collection(string);
+    callback toggle-expanded(string);
+    callback start-add(string);
+    callback commit-add(string);
+    callback commit-rename(string, string);
+    callback cancel-naming();
+    callback collection-menu(string) -> [MenuItem];
+    callback collection-menu-chosen(string, int);
+
+    // Where the open conversation is filed and which app it is from.
+    in property <string> open-platform;
+    in property <string> open-collection;
+    in property <[Choice]> collection-choices;
+    in property <[Choice]> platform-choices;
+    callback move-to-collection(string);
+    callback move-to-new-collection(string);
+    callback set-platform(string);
+    callback rename-person(string, string);
+    // The conversations the open contact card takes part in.
+    in property <[ChatRow]> for-contact;
+    callback open-from-contact(string);
+    in property <[TrashRow]> trash;
+    in property <int> trash-count;
+    in property <bool> in-trash;
+    in property <string> empty-text;
+    in-out property <string> query;
+    in property <[MenuItem]> sort-items;
+    in property <bool> keep-downloaded;
+
+    // Messages found by text across conversations.
+    in property <[ChatFound]> found;
+    in property <string> found-note;
+
+    in property <string> open-id;
+    in property <string> open-title;
+    in property <string> open-detail;
+    in property <[ChatMessageRow]> messages;
+    in property <bool> has-earlier;
+    in property <bool> has-later;
+    in property <bool> loading;
+    in property <string> thread-error;
+    // Bumped to move the thread to its end, or to the highlighted message.
+    in property <int> scroll-request;
+    in property <bool> scroll-to-highlight;
+
+    in-out property <string> find-query;
+    in property <string> find-status;
+
+    in property <bool> info-open;
+    in property <[ChatPerson]> people;
+    in property <[Choice]> contacts;
+    in property <[DriveFact]> facts;
+
+    in property <[DriveTransfer]> transfers;
+
+    in property <bool> colour-open;
+    in property <string> colour-current;
+    in property <[[AccentOption]]> palette;
+
+    in property <bool> confirm-open;
+    in property <string> confirm-title;
+    in property <string> confirm-body;
+    in property <string> confirm-text;
+    in property <bool> confirm-danger;
+
+    in property <bool> import-open;
+    in property <ChatImportStage> import-stage;
+    in property <string> import-error;
+    in property <string> import-summary;
+    in property <[ChatReviewRow]> import-chats;
+    // Filled when the export holds a single conversation.
+    in property <[ChatReviewPerson]> import-people;
+    in property <bool> import-ambiguous;
+    in property <bool> import-day-first;
+    in property <bool> import-needs-zone;
+    in-out property <string> import-zone;
+    in property <[ChatCsvField]> import-columns;
+    in property <[MenuItem]> import-column-items;
+    in property <string> import-note;
+    in property <bool> import-ready;
+
+    callback select(string);
+    callback set-search(string);
+    callback search-messages();
+    callback open-found(int);
+    callback pick-sort(int);
+    callback show-trash(bool);
+    callback restore(string);
+    callback ask-purge(string);
+    callback set-keep-downloaded(bool);
+
+    callback earlier();
+    callback later();
+    callback find(string);
+    callback find-step(int);
+    callback go-to-date(string);
+    callback open-file(string);
+    callback save-file(string);
+    callback open-link(string);
+
+    callback toggle-info();
+    callback rename(string);
+    callback link-person(string, string);
+    callback unlink-person(string);
+    callback toggle-self(string);
+    callback open-contact(string);
+    callback show-colour();
+    callback pick-colour(string);
+    callback close-colour();
+    callback export(int);
+    callback ask-trash();
+
+    callback cancel-transfer(string);
+    callback retry-transfer(string);
+
+    callback confirm();
+    callback cancel-confirm();
+
+    callback open-import();
+    callback close-import();
+    callback choose-file();
+    callback choose-folder();
+    callback set-day-first(bool);
+    // The field's number and the chosen column's place in `import-column-items`.
+    callback set-column(int, int);
+    callback toggle-include(int);
+    callback toggle-append(int);
+    callback toggle-own(int);
+    callback toggle-link(int);
+    callback run-import();
+}

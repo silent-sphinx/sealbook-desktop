@@ -50,6 +50,7 @@ component ResultRow inherits VerticalLayout {
                     : root.result.kind == SearchKind.note ? @image-url("../../assets/icons/page.svg")
                     : root.result.kind == SearchKind.bookmark ? @image-url("../../assets/icons/bookmark.svg")
                     : root.result.kind == SearchKind.file ? @image-url("../../assets/icons/file.svg")
+                    : root.result.kind == SearchKind.chat ? @image-url("../../assets/icons/mail.svg")
                     : @image-url("../../assets/icons/tasks.svg");
                 size: 16px;
             }

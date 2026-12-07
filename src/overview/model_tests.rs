@@ -32,6 +32,7 @@ fn everything() -> Features {
         bookmarks: true,
         tasks: true,
         drive: true,
+        chats: true,
     }
 }
 
@@ -318,6 +319,7 @@ fn the_stats_count_what_changed_lately_and_dates_are_worded() {
             "1 edited today",
             "1 saved this week",
             "0 added this week",
+            "0 messages archived",
         ]
     );
     let dates: Vec<(&str, &str, bool)> = overview
@@ -352,7 +354,14 @@ fn a_feature_that_is_off_has_no_tile_and_an_empty_card() {
     let keys: Vec<&str> = overview.stats.iter().map(|stat| stat.key).collect();
     assert_eq!(
         keys,
-        ["calendar", "contacts", "notes", "bookmarks", "drive"]
+        [
+            "calendar",
+            "contacts",
+            "notes",
+            "bookmarks",
+            "drive",
+            "chats"
+        ]
     );
     assert!(overview.task_groups.is_empty());
 }
@@ -454,6 +463,7 @@ fn records_in_archived_or_hidden_containers_are_left_out() {
             ("notes", 1),
             ("bookmarks", 1),
             ("drive", 0),
+            ("chats", 0),
         ]
     );
     let task_ids: Vec<&str> = overview

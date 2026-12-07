@@ -148,6 +148,7 @@ impl Controller {
         let sections: Vec<NameSection> = wizard
             .draft
             .enabled()
+            .filter(|copy| !copy.containers.is_empty())
             .map(|copy| {
                 let names: Vec<SharedString> = wizard
                     .draft

@@ -1,0 +1,1920 @@
+//! The Messages screen's half of the controller: the conversation list, the
+//! open thread, what can be changed about it, and importing.
+//!
+//! Message text is only ever held in memory here, and goes with a lock.
+
+use std::collections::HashSet;
+use std::ops::Range;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use sealbook_core::{
+    chat_collection_parse, default_chat_collection_id, CoreChatCollection, CoreChatCollectionDraft,
+    CoreChatConversation, CoreChatMessage, CoreChatPart, CoreContact, CorePayloadKind,
+    CHAT_PLATFORMS,
+};
+use sealbook_vault::chats::{self, ChatHit, ExportFormat, ExportRead, ReadOptions};
+use sealbook_vault::edits::new_id;
+use sealbook_vault::transfers::{TransferInfo, TransferState};
+use sealbook_vault::{trash, VaultModel};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+
+use super::bookmarks::colour_palette;
+use super::{report, toast, with_controller, Controller, Shared, Source};
+use crate::app::trash_list::{forever_prompt, purge_writes, restore_writes};
+use crate::chats::model::{self, ReviewChat, SORTS};
+use crate::chats::virtual_drive::VirtualDrive;
+use crate::{
+    images, AppWindow, ChatCsvField, ChatFound, ChatImportStage, ChatPerson, ChatReviewPerson,
+    ChatReviewRow, ChatsBridge, Choice, DriveFact, DriveTransfer, MenuItem, Route, TrashRow,
+};
+
+#[derive(Clone, Debug)]
+enum Pending {
+    Trash(String),
+    Purge(String),
+    Link(String),
+}
+
+/// Where to put the view once the history it needs has been read.
+#[derive(Clone, Copy, Debug)]
+enum Then {
+    End,
+    Earlier,
+    Show(u64),
+    Date(jiff::civil::Date),
+}
+
+/// The open conversation: the newest parts read so far, and the stretch of
+/// their messages on screen.
+#[derive(Default)]
+struct Thread {
+    id: String,
+    /// The parts read, oldest first, always up to the newest.
+    parts: Vec<String>,
+    messages: Vec<CoreChatMessage>,
+    window: Range<usize>,
+    highlight: Option<u64>,
+    loading: bool,
+    error: String,
+}
+
+#[derive(Default)]
+struct Find {
+    query: String,
+    /// Newest first.
+    matches: Vec<u64>,
+    parts: Vec<String>,
+    at: usize,
+    searching: bool,
+}
+
+#[derive(Default)]
+struct Import {
+    path: PathBuf,
+    options: ReadOptions,
+    read: Option<ExportRead>,
+    chats: Vec<ReviewChat>,
+    zone: String,
+    error: String,
+    reading: bool,
+}
+
+#[derive(Default)]
+pub struct ChatsState {
+    /// The collection being looked at, empty for all conversations.
+    view: String,
+    collapsed: HashSet<String>,
+    renaming: String,
+    adding_under: String,
+    /// The conversation or collection the colour dialog is for.
+    colouring: Option<String>,
+    query: String,
+    in_trash: bool,
+    thread: Option<Thread>,
+    find: Find,
+    found: Vec<ChatHit>,
+    found_note: String,
+    scroll: i32,
+    scroll_to_highlight: bool,
+    pending: Option<Pending>,
+    transfers: Vec<TransferInfo>,
+    import: Option<Import>,
+    prefetching: bool,
+}
+
+/// Names the latest request of each kind, so a slow reply cannot fill a thread,
+/// a search or a dialog that has moved on. Global, so a lock does not restart
+/// them.
+static THREAD: AtomicU32 = AtomicU32::new(0);
+static SEARCH: AtomicU32 = AtomicU32::new(0);
+static IMPORT: AtomicU32 = AtomicU32::new(0);
+
+fn next(counter: &AtomicU32) -> u32 {
+    counter.fetch_add(1, Ordering::SeqCst) + 1
+}
+
+fn latest(counter: &AtomicU32, request: u32) -> bool {
+    counter.load(Ordering::SeqCst) == request
+}
+
+const CSV_FIELDS: [&str; 5] = ["Time", "Sender", "Text", "Conversation", "Direction"];
+
+impl Source {
+    /// Those neither in the trash nor inside something that is.
+    pub(super) fn chat_conversations(&self) -> Vec<&CoreChatConversation> {
+        match self {
+            Source::Demo(data) => data.chats.iter().collect(),
+            Source::Live(vault) => {
+                let hidden = trash::hidden(vault);
+                vault
+                    .chat_conversations()
+                    .filter(|chat| !hidden.contains(&chat.id))
+                    .collect()
+            }
+        }
+    }
+
+    fn chat_collections(&self) -> Vec<&CoreChatCollection> {
+        match self {
+            Source::Demo(data) => data.chat_collections.iter().collect(),
+            Source::Live(vault) => {
+                let hidden = trash::hidden(vault);
+                vault
+                    .chat_collections()
+                    .filter(|each| !hidden.contains(&each.id))
+                    .collect()
+            }
+        }
+    }
+
+    fn chat_parts_of(&self, conversation: &str) -> Vec<&CoreChatPart> {
+        match self {
+            Source::Demo(_) => Vec::new(),
+            Source::Live(vault) => vault.chat_parts_of(conversation),
+        }
+    }
+
+    fn contacts_shown(&self) -> Vec<&CoreContact> {
+        match self {
+            Source::Demo(data) => data
+                .contacts
+                .iter()
+                .filter(|contact| contact.trashed_at.is_none())
+                .collect(),
+            Source::Live(vault) => {
+                let hidden = trash::hidden(vault);
+                vault
+                    .contacts()
+                    .filter(|contact| !hidden.contains(&contact.id))
+                    .collect()
+            }
+        }
+    }
+}
+
+/// The read-only drive folder for what `vault` holds, empty while Messages is
+/// switched off.
+pub(super) fn virtual_drive_of(vault: &VaultModel) -> VirtualDrive {
+    if !vault.settings().is_enabled("chats") {
+        return VirtualDrive::default();
+    }
+    VirtualDrive::new(chats::media_tree(vault))
+}
+
+fn transfer_row(info: &TransferInfo) -> DriveTransfer {
+    let fraction = if info.chunks_total == 0 {
+        0.0
+    } else {
+        info.chunks_done as f32 / info.chunks_total as f32
+    };
+    let (status, failed) = match &info.state {
+        TransferState::Queued => ("waiting".to_string(), false),
+        TransferState::Failed(reason) => (reason.clone(), true),
+        _ => (format!("{}%", (fraction * 100.0) as u32), false),
+    };
+    DriveTransfer {
+        id: info.id.to_string().into(),
+        name: info.name.as_str().into(),
+        upload: true,
+        fraction,
+        status: status.into(),
+        failed,
+        active: !failed,
+    }
+}
+
+impl Controller {
+    fn with_chats(&self, apply: impl FnOnce(&ChatsBridge<'_>)) {
+        if let Some(ui) = self.ui.upgrade() {
+            apply(&ui.global::<ChatsBridge>());
+        }
+    }
+
+    fn chat(&self, id: &str) -> Option<&CoreChatConversation> {
+        self.source
+            .chat_conversations()
+            .into_iter()
+            .find(|chat| chat.id == id)
+    }
+
+    fn open_chat_id(&self) -> Option<String> {
+        self.chats_state
+            .thread
+            .as_ref()
+            .map(|thread| thread.id.clone())
+    }
+
+    pub(super) fn refresh_chats(&mut self) {
+        // A conversation trashed or purged on another device closes.
+        if let Some(id) = self.open_chat_id() {
+            if self.chat(&id).is_none() {
+                self.close_thread();
+            }
+        }
+        // New parts, from an import here or elsewhere, are read afresh.
+        let stale = self.chats_state.thread.as_ref().is_some_and(|thread| {
+            let parts: Vec<String> = self
+                .source
+                .chat_parts_of(&thread.id)
+                .iter()
+                .map(|part| part.id.clone())
+                .collect();
+            !thread.loading && !thread.parts.is_empty() && !parts.ends_with(&thread.parts)
+        });
+        if stale {
+            if let Some(id) = self.open_chat_id() {
+                self.open_chat(&id);
+                return;
+            }
+        }
+        self.show_chat_list();
+        self.show_chat_thread();
+        self.show_chat_info();
+        self.show_contact_chats();
+    }
+
+    pub(super) fn show_contact_chats(&mut self) {
+        let Some(contact) = &self.state.selected else {
+            self.chats.show_for_contact(&[], self.dark);
+            return;
+        };
+        let linked: Vec<&CoreChatConversation> = if self.account_settings().is_enabled("chats") {
+            self.source
+                .chat_conversations()
+                .into_iter()
+                .filter(|chat| {
+                    chat.participants
+                        .iter()
+                        .any(|person| person.contact_id.as_ref() == Some(contact))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let rows = model::list(&linked, "", SORTS[0].0, jiff::Zoned::now().date());
+        self.chats.show_for_contact(&rows, self.dark);
+    }
+
+    fn show_chat_list(&mut self) {
+        let today = jiff::Zoned::now().date();
+        let collections = self.source.chat_collections();
+        // A collection trashed on another device leaves the view on everything.
+        if self.chats_state.view != default_chat_collection_id()
+            && !collections
+                .iter()
+                .any(|each| each.id == self.chats_state.view)
+        {
+            self.chats_state.view.clear();
+        }
+        let state = &self.chats_state;
+        let all = self.source.chat_conversations();
+        let all_count = all.len() as i32;
+        let tree = model::collection_rows(&collections, &all, &state.collapsed);
+        let view_title = if state.view.is_empty() {
+            "All conversations".to_string()
+        } else {
+            model::collection_name(&collections, &state.view)
+        };
+        let shown: Vec<&CoreChatConversation> = if state.view.is_empty() {
+            all
+        } else {
+            let inside = model::within(&collections, &state.view);
+            all.into_iter()
+                .filter(|chat| inside.contains(&chat.collection_id))
+                .collect()
+        };
+        let sort = self.prefs.chat_sort;
+        let rows = model::list(&shown, &state.query, sort, today);
+        let empty = if !state.query.trim().is_empty() {
+            "No conversation matches."
+        } else if !state.view.is_empty() {
+            "Nothing in this collection yet. Open a conversation and add it from Info."
+        } else {
+            "No conversations yet. Import an export from WhatsApp, Telegram, an SMS backup or a CSV file."
+        };
+        let trashed: Vec<TrashRow> = match &self.source {
+            Source::Demo(_) => Vec::new(),
+            Source::Live(vault) => trash::roots(vault, jiff::Timestamp::now().as_second())
+                .into_iter()
+                .filter_map(|root| {
+                    let title = match root.kind {
+                        CorePayloadKind::ChatConversation => {
+                            let chat =
+                                vault.chat_conversations().find(|chat| chat.id == root.id)?;
+                            model::visible(&chat.title)
+                        }
+                        CorePayloadKind::ChatCollection => {
+                            let each = vault.chat_collections().find(|each| each.id == root.id)?;
+                            format!("Collection: {}", model::visible(&each.name))
+                        }
+                        _ => return None,
+                    };
+                    Some(TrashRow {
+                        id: root.id.as_str().into(),
+                        title: title.into(),
+                        detail: match root.days_left {
+                            Some(days) => format!("{days} days left").into(),
+                            None => "In the trash".into(),
+                        },
+                    })
+                })
+                .collect(),
+        };
+        self.chats.show_collections(&tree, self.dark);
+        let open = self.open_chat_id();
+        self.chats.show_list(&rows, open.as_deref(), self.dark);
+        let trash_count = trashed.len() as i32;
+        self.chats.show_trash(trashed);
+
+        let found: Vec<ChatFound> = self
+            .chats_state
+            .found
+            .iter()
+            .filter_map(|hit| {
+                let chat = self.chat(&hit.conversation_id)?;
+                Some(ChatFound {
+                    title: model::visible(&chat.title).into(),
+                    snippet: model::visible(&hit.snippet.replace('\n', " ")).into(),
+                    when: model::local_time(&hit.at, &model::zone_of(chat))
+                        .map(|at| at.strftime("%-d %b %Y").to_string())
+                        .unwrap_or_default()
+                        .into(),
+                })
+            })
+            .collect();
+        let sorts: Vec<MenuItem> = SORTS
+            .iter()
+            .map(|(key, label)| {
+                let mark = if *key == sort { "\u{2713} " } else { "    " };
+                MenuItem {
+                    label: format!("{mark}{label}").into(),
+                    ..Default::default()
+                }
+            })
+            .collect();
+        let keep = self.prefs.chat_keep_downloaded;
+        let state = &self.chats_state;
+        self.with_chats(|bridge| {
+            bridge.set_view_key(state.view.as_str().into());
+            bridge.set_view_title(view_title.into());
+            bridge.set_all_count(all_count);
+            bridge.set_renaming_id(state.renaming.as_str().into());
+            bridge.set_adding_under(state.adding_under.as_str().into());
+            bridge.set_query(state.query.as_str().into());
+            bridge.set_in_trash(state.in_trash);
+            bridge.set_trash_count(trash_count);
+            bridge.set_empty_text(empty.into());
+            bridge.set_sort_items(ModelRc::new(VecModel::from(sorts)));
+            bridge.set_keep_downloaded(keep);
+            bridge.set_found(ModelRc::new(VecModel::from(found)));
+            bridge.set_found_note(state.found_note.as_str().into());
+        });
+    }
+
+    pub(super) fn show_chat_thread(&mut self) {
+        let Some(thread) = &self.chats_state.thread else {
+            self.chats
+                .show_thread(&[], &self.drive_state.thumbnails, self.dark);
+            self.with_chats(|bridge| {
+                bridge.set_open_id("".into());
+                bridge.set_open_platform("".into());
+            });
+            return;
+        };
+        let Some(chat) = self.chat(&thread.id) else {
+            return;
+        };
+        let files = self.virtual_drive.files_of(&thread.id);
+        let window = thread.window.start.min(thread.messages.len())
+            ..thread.window.end.min(thread.messages.len());
+        let rows = model::thread(
+            &thread.messages,
+            window.clone(),
+            chat,
+            files.unwrap_or(&Default::default()),
+            thread.highlight,
+        );
+        let total_parts = self.source.chat_parts_of(&thread.id).len();
+        let has_earlier = window.start > 0 || thread.parts.len() < total_parts;
+        let has_later = window.end < thread.messages.len();
+        let find = &self.chats_state.find;
+        let find_status = if find.query.trim().is_empty() {
+            String::new()
+        } else if find.searching {
+            "Searching\u{2026}".into()
+        } else if find.matches.is_empty() {
+            "No matches".into()
+        } else {
+            format!("{} of {}", find.at + 1, find.matches.len())
+        };
+        let title = model::visible(&chat.title);
+        let platform = chat
+            .platform_key()
+            .map(model::platform_name)
+            .unwrap_or_default();
+        let detail = format!(
+            "{} messages from {}",
+            chat.message_count,
+            model::source_name(&chat.source.format)
+        );
+        let (id, loading, error) = (thread.id.clone(), thread.loading, thread.error.clone());
+        let wanted: Vec<String> = rows
+            .iter()
+            .flat_map(|row| &row.files)
+            .filter(|file| file.image)
+            .map(|file| file.id.clone())
+            .collect();
+        let query = find.query.clone();
+        self.chats
+            .show_thread(&rows, &self.drive_state.thumbnails, self.dark);
+        let (scroll, to_highlight) = (
+            self.chats_state.scroll,
+            self.chats_state.scroll_to_highlight,
+        );
+        self.with_chats(|bridge| {
+            bridge.set_open_id(id.as_str().into());
+            bridge.set_open_title(title.into());
+            bridge.set_open_detail(detail.into());
+            bridge.set_open_platform(platform.into());
+            bridge.set_has_earlier(has_earlier && !loading);
+            bridge.set_has_later(has_later && !loading);
+            bridge.set_loading(loading);
+            bridge.set_thread_error(error.into());
+            bridge.set_find_status(find_status.into());
+            bridge.set_find_query(query.into());
+            bridge.set_scroll_to_highlight(to_highlight);
+            if bridge.get_scroll_request() != scroll {
+                bridge.set_scroll_request(scroll);
+            }
+        });
+        let wanted = wanted
+            .into_iter()
+            .filter(|id| !self.drive_state.thumbnails.contains_key(id))
+            .collect();
+        self.fetch_thumbnails(wanted);
+    }
+
+    fn show_chat_info(&self) {
+        let Some(chat) = self.open_chat_id().and_then(|id| self.chat(&id)) else {
+            return;
+        };
+        let contacts = self.source.contacts_shown();
+        let people: Vec<ChatPerson> = chat
+            .participants
+            .iter()
+            .map(|person| ChatPerson {
+                id: person.id.as_str().into(),
+                name: model::visible(person.shown_name()).into(),
+                original: person
+                    .alias
+                    .as_ref()
+                    .map(|_| model::visible(&person.name))
+                    .unwrap_or_default()
+                    .into(),
+                address: person.addresses.first().cloned().unwrap_or_default().into(),
+                own: person.is_self,
+                contact: person
+                    .contact_id
+                    .as_ref()
+                    .and_then(|id| contacts.iter().find(|contact| contact.id == *id))
+                    .map(|contact| contact.display_name.clone())
+                    .unwrap_or_default()
+                    .into(),
+            })
+            .collect();
+        let mut choices: Vec<Choice> = contacts
+            .iter()
+            .map(|contact| Choice {
+                key: contact.id.as_str().into(),
+                label: contact.display_name.as_str().into(),
+                ..Default::default()
+            })
+            .collect();
+        choices.sort_by_key(|choice| choice.label.to_lowercase());
+        let day = |at: &Option<String>| {
+            at.as_deref()
+                .and_then(|at| model::local_time(at, &model::zone_of(chat)))
+                .map(|at| at.strftime("%-d %b %Y").to_string())
+        };
+        let imported = chat
+            .source
+            .imported_at
+            .last()
+            .and_then(|at| model::local_time(at, &jiff::tz::TimeZone::system()))
+            .map(|at| at.strftime("%-d %b %Y").to_string());
+        let facts: Vec<DriveFact> = [
+            ("From", Some(model::source_name(&chat.source.format).into())),
+            ("Messages", Some(chat.message_count.to_string())),
+            ("Files", Some(chat.media_count.to_string())),
+            ("First", day(&chat.first_at)),
+            ("Last", day(&chat.last_at)),
+            ("Time zone", chat.time_zone.clone()),
+            ("Imported", imported),
+        ]
+        .into_iter()
+        .filter_map(|(label, value)| {
+            Some(DriveFact {
+                label: label.into(),
+                value: value?.into(),
+            })
+        })
+        .collect();
+        let collections = self.source.chat_collections();
+        let filed = model::collection_name(&collections, &chat.collection_id);
+        let targets: Vec<Choice> = model::collection_rows(&collections, &[], &HashSet::new())
+            .into_iter()
+            .map(|row| Choice {
+                current: chat.collection_id == row.id,
+                key: row.id.into(),
+                label: row.name.into(),
+                depth: row.depth,
+                ..Default::default()
+            })
+            .collect();
+        // "Automatic" goes back to what the import format implies.
+        let automatic = chat.platform.is_some().then_some(("", "Automatic"));
+        let platforms: Vec<Choice> = automatic
+            .into_iter()
+            .chain(CHAT_PLATFORMS.iter().copied())
+            .map(|(key, label)| Choice {
+                key: key.into(),
+                label: label.into(),
+                current: chat.platform_key() == Some(key),
+                ..Default::default()
+            })
+            .collect();
+        let info = self.prefs.chat_info;
+        let current = chat.color.clone().unwrap_or_default();
+        self.with_chats(|bridge| {
+            bridge.set_info_open(info);
+            bridge.set_people(ModelRc::new(VecModel::from(people)));
+            bridge.set_contacts(ModelRc::new(VecModel::from(choices)));
+            bridge.set_facts(ModelRc::new(VecModel::from(facts)));
+            bridge.set_colour_current(current.into());
+            bridge.set_open_collection(filed.into());
+            bridge.set_collection_choices(ModelRc::new(VecModel::from(targets)));
+            bridge.set_platform_choices(ModelRc::new(VecModel::from(platforms)));
+        });
+    }
+
+    fn close_thread(&mut self) {
+        next(&THREAD);
+        next(&SEARCH);
+        self.chats_state.thread = None;
+        self.chats_state.find = Find::default();
+    }
+
+    pub(super) fn open_chat(&mut self, id: &str) {
+        if self.chat(id).is_none() {
+            return;
+        }
+        self.close_thread();
+        self.chats_state.in_trash = false;
+        self.chats_state.thread = Some(Thread {
+            id: id.to_string(),
+            ..Thread::default()
+        });
+        if matches!(self.source, Source::Demo(_)) {
+            if let Some(thread) = &mut self.chats_state.thread {
+                thread.messages = crate::demo::demo_chat_messages();
+            }
+            self.place_thread(Then::End);
+        } else {
+            let from = {
+                let parts = self.source.chat_parts_of(id);
+                let counts: Vec<u32> = parts.iter().map(|part| part.message_count).collect();
+                model::first_part_to_load(&counts)
+            };
+            self.load_parts(from, Then::End);
+        }
+        self.show_chat_list();
+        self.show_chat_info();
+    }
+
+    /// Opens a conversation at one of its messages.
+    fn open_chat_at(&mut self, id: &str, part: &str, seq: u64) {
+        if self.open_chat_id().as_deref() != Some(id) {
+            if self.chat(id).is_none() {
+                return;
+            }
+            self.close_thread();
+            self.chats_state.in_trash = false;
+            self.chats_state.thread = Some(Thread {
+                id: id.to_string(),
+                ..Thread::default()
+            });
+            self.show_chat_list();
+            self.show_chat_info();
+        }
+        let at = self
+            .source
+            .chat_parts_of(id)
+            .iter()
+            .position(|each| each.id == part);
+        if let Some(at) = at {
+            self.load_parts(at, Then::Show(seq));
+        }
+    }
+
+    /// Reads the parts from `from` up to the ones already held, then moves the
+    /// view as `then` says.
+    fn load_parts(&mut self, from: usize, then: Then) {
+        let Some(id) = self.open_chat_id() else {
+            return;
+        };
+        let parts = self.source.chat_parts_of(&id);
+        let held = self
+            .chats_state
+            .thread
+            .as_ref()
+            .map_or(0, |thread| thread.parts.len());
+        let until = parts.len().saturating_sub(held);
+        if from >= until {
+            self.place_thread(then);
+            return;
+        }
+        let wanted: Vec<(String, _)> = parts[from..until]
+            .iter()
+            .map(|part| (part.id.clone(), part.transcript.clone()))
+            .collect();
+        let Some(vault) = self.vault.clone() else {
+            return;
+        };
+        let request = next(&THREAD);
+        if let Some(thread) = &mut self.chats_state.thread {
+            thread.loading = true;
+            thread.error.clear();
+        }
+        self.show_chat_thread();
+        let _ = slint::spawn_local(async move {
+            let mut ids = Vec::new();
+            let mut messages = Vec::new();
+            let mut error = None;
+            for (part, transcript) in wanted {
+                let read = match transcript {
+                    Some(entry) => match vault.chat_transcript(entry).await {
+                        Ok(Ok(read)) => Ok(read),
+                        Ok(Err(error)) => Err(error.to_string()),
+                        Err(_) => Err("The vault is not running.".into()),
+                    },
+                    None => Err("Some messages cannot be read on this device.".into()),
+                };
+                match read {
+                    Ok(read) => {
+                        ids.push(part);
+                        messages.extend(read.iter().cloned());
+                    }
+                    Err(reason) => {
+                        error = Some(reason);
+                        break;
+                    }
+                }
+            }
+            with_controller(|controller| {
+                controller.loaded_parts(request, ids, messages, error, then)
+            });
+        });
+    }
+
+    fn loaded_parts(
+        &mut self,
+        request: u32,
+        ids: Vec<String>,
+        mut messages: Vec<CoreChatMessage>,
+        error: Option<String>,
+        then: Then,
+    ) {
+        if !latest(&THREAD, request) {
+            return;
+        }
+        let Some(thread) = &mut self.chats_state.thread else {
+            return;
+        };
+        thread.loading = false;
+        if let Some(error) = error {
+            // A gap would pass for the whole history, so nothing is added.
+            thread.error = error;
+            self.show_chat_thread();
+            return;
+        }
+        let added = messages.len();
+        messages.append(&mut thread.messages);
+        thread.messages = messages;
+        thread.window = thread.window.start + added..thread.window.end + added;
+        let mut parts = ids;
+        parts.append(&mut thread.parts);
+        thread.parts = parts;
+        self.place_thread(then);
+    }
+
+    fn place_thread(&mut self, then: Then) {
+        let Some(chat_id) = self.open_chat_id() else {
+            return;
+        };
+        let date_index = match then {
+            Then::Date(date) => self.chat(&chat_id).and_then(|chat| {
+                let thread = self.chats_state.thread.as_ref()?;
+                model::index_of_date(&thread.messages, chat, date)
+            }),
+            _ => None,
+        };
+        let Some(thread) = &mut self.chats_state.thread else {
+            return;
+        };
+        let len = thread.messages.len();
+        let mut to_highlight = false;
+        let mut scroll = true;
+        match then {
+            Then::End => {
+                thread.highlight = None;
+                thread.window = model::window_ending(len, len);
+            }
+            Then::Earlier => {
+                let end = thread.window.end.saturating_sub(model::STEP);
+                thread.window = model::window_ending(len, end);
+                scroll = false;
+            }
+            Then::Show(seq) => {
+                if let Some(at) = thread.messages.iter().position(|m| m.seq == seq) {
+                    thread.window = model::window_around(len, at);
+                    thread.highlight = Some(seq);
+                    to_highlight = true;
+                }
+            }
+            Then::Date(_) => {
+                if let Some(at) = date_index {
+                    thread.window = model::window_around(len, at);
+                    thread.highlight = Some(thread.messages[at].seq);
+                    to_highlight = true;
+                }
+            }
+        }
+        if scroll {
+            self.chats_state.scroll += 1;
+            self.chats_state.scroll_to_highlight = to_highlight;
+        }
+        self.show_chat_thread();
+    }
+
+    fn earlier_messages(&mut self) {
+        let Some(thread) = &self.chats_state.thread else {
+            return;
+        };
+        if thread.window.start > 0 {
+            self.place_thread(Then::Earlier);
+            return;
+        }
+        let total = self.source.chat_parts_of(&thread.id).len();
+        if let Some(previous) = total.checked_sub(thread.parts.len() + 1) {
+            self.load_parts(previous, Then::Earlier);
+        }
+    }
+
+    fn later_messages(&mut self) {
+        if let Some(thread) = &mut self.chats_state.thread {
+            let end = thread.window.end + model::STEP;
+            thread.window = model::window_ending(thread.messages.len(), end);
+        }
+        self.show_chat_thread();
+    }
+
+    fn go_to_chat_date(&mut self, text: &str) {
+        let Ok(date) = text.trim().parse::<jiff::civil::Date>() else {
+            toast(&self.ui, "Write the date as year-month-day.", true);
+            return;
+        };
+        let Some(chat) = self.open_chat_id().and_then(|id| self.chat(&id)) else {
+            return;
+        };
+        let zone = model::zone_of(chat);
+        let parts = self.source.chat_parts_of(&chat.id);
+        let at = parts
+            .iter()
+            .position(|part| {
+                part.last_at
+                    .as_deref()
+                    .and_then(|at| model::local_time(at, &zone))
+                    .is_some_and(|at| at.date() >= date)
+            })
+            .unwrap_or(parts.len().saturating_sub(1));
+        self.load_parts(at, Then::Date(date));
+    }
+
+    fn find_in_chat(&mut self, query: String) {
+        let request = next(&SEARCH);
+        let searching = !query.trim().is_empty();
+        self.chats_state.find = Find {
+            query: query.clone(),
+            searching,
+            ..Find::default()
+        };
+        if let Some(thread) = &mut self.chats_state.thread {
+            thread.highlight = None;
+        }
+        self.show_chat_thread();
+        let (Some(vault), Some(id), true) = (self.vault.clone(), self.open_chat_id(), searching)
+        else {
+            return;
+        };
+        let _ = slint::spawn_local(async move {
+            let result = vault.chat_search(query, Some(id)).await;
+            with_controller(|controller| {
+                if !latest(&SEARCH, request) {
+                    return;
+                }
+                let find = &mut controller.chats_state.find;
+                find.searching = false;
+                if let Ok(Ok(result)) = result {
+                    find.matches = result.hits.iter().map(|hit| hit.seq).collect();
+                    find.parts = result.hits.into_iter().map(|hit| hit.part_id).collect();
+                }
+                controller.show_found_match();
+            });
+        });
+    }
+
+    fn show_found_match(&mut self) {
+        let find = &self.chats_state.find;
+        match (find.matches.get(find.at), find.parts.get(find.at)) {
+            (Some(&seq), Some(part)) => {
+                let part = part.clone();
+                if let Some(id) = self.open_chat_id() {
+                    self.open_chat_at(&id, &part, seq);
+                }
+            }
+            _ => self.show_chat_thread(),
+        }
+    }
+
+    /// `1` moves to an older match, `-1` to a newer one, wrapping round.
+    fn step_found_match(&mut self, delta: i32) {
+        let find = &mut self.chats_state.find;
+        let count = find.matches.len();
+        if count == 0 {
+            return;
+        }
+        find.at = (find.at as i64 + i64::from(delta)).rem_euclid(count as i64) as usize;
+        self.show_found_match();
+    }
+
+    fn set_chat_query(&mut self, query: String) {
+        next(&SEARCH);
+        self.chats_state.query = query;
+        self.chats_state.found.clear();
+        self.chats_state.found_note.clear();
+        self.show_chat_list();
+    }
+
+    fn search_all_chats(&mut self) {
+        let query = self.chats_state.query.trim().to_string();
+        let Some(vault) = self.vault.clone() else {
+            return;
+        };
+        if query.is_empty() {
+            return;
+        }
+        let request = next(&SEARCH);
+        self.chats_state.found_note = "Searching\u{2026}".into();
+        self.show_chat_list();
+        let _ = slint::spawn_local(async move {
+            let result = vault.chat_search(query, None).await;
+            with_controller(|controller| {
+                if !latest(&SEARCH, request) {
+                    return;
+                }
+                let state = &mut controller.chats_state;
+                match result {
+                    Ok(Ok(result)) => {
+                        let mut notes = Vec::new();
+                        if result.hits.is_empty() {
+                            notes.push("No messages match.".to_string());
+                        }
+                        if result.truncated {
+                            notes.push("Showing the first matches only.".into());
+                        }
+                        if !result.unsearched.is_empty() {
+                            notes.push(format!(
+                                "{} conversation(s) are not on this device and were not searched.",
+                                result.unsearched.len()
+                            ));
+                        }
+                        state.found = result.hits;
+                        state.found_note = notes.join(" ");
+                    }
+                    Ok(Err(error)) => state.found_note = error.to_string(),
+                    Err(_) => state.found_note = "The vault is not running.".into(),
+                }
+                controller.show_chat_list();
+            });
+        });
+    }
+
+    /// Fetches what a device that keeps its history does not have yet.
+    pub(super) fn prefetch_chats(&mut self) {
+        if !self.prefs.chat_keep_downloaded
+            || self.chats_state.prefetching
+            || !self.account_settings().is_enabled("chats")
+            || self.source.chat_conversations().is_empty()
+        {
+            return;
+        }
+        let Some(vault) = self.vault.clone() else {
+            return;
+        };
+        self.chats_state.prefetching = true;
+        let _ = slint::spawn_local(async move {
+            // A failure is left for the next sync to try again.
+            let _ = vault.chat_prefetch().await;
+            with_controller(|controller| controller.chats_state.prefetching = false);
+        });
+    }
+
+    fn open_chat_file(&mut self, id: String) {
+        self.open_drive_row(id);
+    }
+
+    fn open_chat_link(&mut self, link: String) {
+        self.chats_state.pending = Some(Pending::Link(link.clone()));
+        self.ask_chats("Open this link?", &model::visible(&link), "Open", false);
+    }
+
+    fn ask_chats(&self, title: &str, body: &str, action: &str, danger: bool) {
+        self.with_chats(|bridge| {
+            bridge.set_confirm_title(title.into());
+            bridge.set_confirm_body(body.into());
+            bridge.set_confirm_text(action.into());
+            bridge.set_confirm_danger(danger);
+            bridge.set_confirm_open(true);
+        });
+    }
+
+    fn close_chats_confirm(&mut self) {
+        self.chats_state.pending = None;
+        self.with_chats(|bridge| bridge.set_confirm_open(false));
+    }
+
+    fn confirm_chats(&mut self) {
+        let pending = self.chats_state.pending.take();
+        self.close_chats_confirm();
+        match pending {
+            Some(Pending::Trash(id)) => self.write(
+                "move to trash",
+                move |ctx| {
+                    Ok(trash::trash(&ctx.editor, ctx.model, &id, ctx.now)?
+                        .into_iter()
+                        .collect())
+                },
+                report(&self.ui, "move it to the trash"),
+            ),
+            Some(Pending::Purge(id)) => self.write(
+                "delete for good",
+                move |ctx| Ok(purge_writes(ctx, std::slice::from_ref(&id))),
+                report(&self.ui, "delete it"),
+            ),
+            Some(Pending::Link(link)) => {
+                if let Err(error) = open::that_detached(&link) {
+                    toast(&self.ui, &format!("Could not open the link: {error}"), true);
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn ask_trash_chat(&mut self) {
+        let Some(id) = self.open_chat_id() else {
+            return;
+        };
+        self.chats_state.pending = Some(Pending::Trash(id));
+        self.ask_chats(
+            "Move this conversation to the trash?",
+            "Its messages and files can be restored from the trash until it is emptied.",
+            "Move to trash",
+            true,
+        );
+    }
+
+    fn ask_trash_chat_collection(&mut self, id: String) {
+        if id == default_chat_collection_id() {
+            return;
+        }
+        self.chats_state.pending = Some(Pending::Trash(id));
+        self.ask_chats(
+            "Move this collection to the trash?",
+            "The collections and conversations in it go too. They can be restored until the trash is emptied.",
+            "Move to trash",
+            true,
+        );
+    }
+
+    fn ask_purge_chat(&mut self, id: String) {
+        self.chats_state.pending = Some(Pending::Purge(id));
+        let (title, body, confirm) = forever_prompt(false);
+        self.ask_chats(title, body, confirm, true);
+    }
+
+    fn restore_chat(&self, id: String) {
+        self.write(
+            "restore a conversation",
+            move |ctx| restore_writes(ctx, &id),
+            report(&self.ui, "restore it"),
+        );
+    }
+
+    fn rename_chat(&self, title: String) {
+        let Some(id) = self.open_chat_id() else {
+            return;
+        };
+        self.write(
+            "rename a conversation",
+            move |ctx| {
+                Ok(chats::rename(&ctx.editor, ctx.model, &id, &title)?
+                    .into_iter()
+                    .collect())
+            },
+            report(&self.ui, "rename it"),
+        );
+    }
+
+    fn open_chat_colour(&mut self, id: String) {
+        let current = self
+            .chat(&id)
+            .and_then(|chat| chat.color.clone())
+            .or_else(|| {
+                self.source
+                    .chat_collections()
+                    .into_iter()
+                    .find(|each| each.id == id)
+                    .and_then(|each| each.color.clone())
+            })
+            .unwrap_or_default();
+        self.chats_state.colouring = Some(id);
+        self.with_chats(|bridge| {
+            bridge.set_colour_current(current.into());
+            bridge.set_colour_open(true);
+        });
+    }
+
+    /// Colours the conversation or collection the dialog was opened for.
+    fn pick_chat_colour(&mut self, colour: String) {
+        self.with_chats(|bridge| bridge.set_colour_open(false));
+        let Some(id) = self.chats_state.colouring.take() else {
+            return;
+        };
+        self.write(
+            "change a colour",
+            move |ctx| {
+                let colour = (!colour.is_empty()).then_some(colour.as_str());
+                if let Some(mut draft) = collection_draft(ctx.model, &id) {
+                    draft.color = colour.map(str::to_string);
+                    return Ok(vec![ctx.editor.chat_collection(&id, &draft)?]);
+                }
+                Ok(chats::set_color(&ctx.editor, ctx.model, &id, colour)?
+                    .into_iter()
+                    .collect())
+            },
+            report(&self.ui, "change the colour"),
+        );
+    }
+
+    fn select_chat_collection(&mut self, id: String) {
+        self.chats_state.view = id;
+        self.chats_state.in_trash = false;
+        self.show_chat_list();
+    }
+
+    fn start_adding_chat_collection(&mut self, under: String) {
+        if under != "top" {
+            self.chats_state.collapsed.remove(&under);
+        }
+        self.chats_state.renaming.clear();
+        self.chats_state.adding_under = under;
+        self.show_chat_list();
+    }
+
+    fn cancel_chat_collection_naming(&mut self) {
+        self.chats_state.renaming.clear();
+        self.chats_state.adding_under.clear();
+        self.show_chat_list();
+    }
+
+    /// Writes a new collection, and files `conversation` in it when one is named.
+    fn add_chat_collection(
+        &mut self,
+        name: String,
+        parent: Option<String>,
+        conversation: Option<String>,
+    ) {
+        let id = new_id();
+        self.write(
+            "add a collection",
+            move |ctx| {
+                let draft = CoreChatCollectionDraft {
+                    name,
+                    parent_id: parent,
+                    ..Default::default()
+                };
+                let mut writes = vec![ctx.editor.chat_collection(&id, &draft)?];
+                // The new collection is not in the model yet, so it is set directly.
+                if let Some(chat) = conversation
+                    .and_then(|chat| ctx.model.chat_conversations().find(|each| each.id == chat))
+                {
+                    let mut draft = chat.draft();
+                    draft.collection_id = id.clone();
+                    writes.push(ctx.editor.chat_conversation(&chat.id, &draft)?);
+                }
+                Ok(writes)
+            },
+            report(&self.ui, "add the collection"),
+        );
+    }
+
+    fn commit_new_chat_collection(&mut self, name: String) {
+        let under = std::mem::take(&mut self.chats_state.adding_under);
+        let name = name.trim().to_string();
+        if !under.is_empty() && !name.is_empty() {
+            self.add_chat_collection(name, (under != "top").then_some(under), None);
+        }
+        self.show_chat_list();
+    }
+
+    fn rename_chat_collection(&mut self, id: String, name: String) {
+        self.chats_state.renaming.clear();
+        let name = name.trim().to_string();
+        if !name.is_empty() {
+            self.write(
+                "rename a collection",
+                move |ctx| {
+                    let Some(mut draft) = collection_draft(ctx.model, &id) else {
+                        return Ok(Vec::new());
+                    };
+                    if draft.name == name {
+                        return Ok(Vec::new());
+                    }
+                    draft.name = name;
+                    Ok(vec![ctx.editor.chat_collection(&id, &draft)?])
+                },
+                report(&self.ui, "rename it"),
+            );
+        }
+        self.show_chat_list();
+    }
+
+    fn chat_collection_menu_chosen(&mut self, id: String, index: i32) {
+        match usize::try_from(index)
+            .ok()
+            .and_then(|at| COLLECTION_MENU.get(at))
+        {
+            Some((CollectionAction::AddInside, _)) => self.start_adding_chat_collection(id),
+            Some((CollectionAction::Rename, _)) => {
+                self.chats_state.adding_under.clear();
+                self.chats_state.renaming = id;
+                self.show_chat_list();
+            }
+            Some((CollectionAction::Colour, _)) => self.open_chat_colour(id),
+            Some((CollectionAction::Trash, _)) => self.ask_trash_chat_collection(id),
+            None => {}
+        }
+    }
+
+    fn move_chat_to(&self, collection: String) {
+        let Some(id) = self.open_chat_id() else {
+            return;
+        };
+        self.write(
+            "move a conversation",
+            move |ctx| {
+                Ok(
+                    chats::move_to_collection(&ctx.editor, ctx.model, &id, &collection)?
+                        .into_iter()
+                        .collect(),
+                )
+            },
+            report(&self.ui, "move it"),
+        );
+    }
+
+    fn set_chat_platform(&self, platform: String) {
+        let Some(id) = self.open_chat_id() else {
+            return;
+        };
+        self.write(
+            "set the platform",
+            move |ctx| {
+                let platform = (!platform.is_empty()).then_some(platform.as_str());
+                Ok(chats::set_platform(&ctx.editor, ctx.model, &id, platform)?
+                    .into_iter()
+                    .collect())
+            },
+            report(&self.ui, "change the platform"),
+        );
+    }
+
+    fn rename_chat_person(&self, person: String, name: String) {
+        let Some(id) = self.open_chat_id() else {
+            return;
+        };
+        self.write(
+            "rename a participant",
+            move |ctx| {
+                Ok(
+                    chats::rename_participant(&ctx.editor, ctx.model, &id, &person, &name)?
+                        .into_iter()
+                        .collect(),
+                )
+            },
+            report(&self.ui, "rename them"),
+        );
+    }
+
+    fn link_chat_person(&self, person: String, contact: Option<String>) {
+        let Some(id) = self.open_chat_id() else {
+            return;
+        };
+        self.write(
+            "link a participant",
+            move |ctx| {
+                Ok(chats::link_participant(
+                    &ctx.editor,
+                    ctx.model,
+                    &id,
+                    &person,
+                    contact.as_deref(),
+                )?
+                .into_iter()
+                .collect())
+            },
+            report(&self.ui, "change the link"),
+        );
+    }
+
+    fn toggle_chat_self(&self, person: String) {
+        let Some(chat) = self.open_chat_id().and_then(|id| self.chat(&id)) else {
+            return;
+        };
+        let id = chat.id.clone();
+        let already = chat
+            .participants
+            .iter()
+            .any(|each| each.id == person && each.is_self);
+        self.write(
+            "say which participant is you",
+            move |ctx| {
+                let own = (!already).then_some(person.as_str());
+                Ok(chats::set_self(&ctx.editor, ctx.model, &id, own)?
+                    .into_iter()
+                    .collect())
+            },
+            report(&self.ui, "change that"),
+        );
+    }
+
+    fn open_chat_contact(&mut self, person: &str) {
+        let contact = self
+            .open_chat_id()
+            .and_then(|id| self.chat(&id))
+            .and_then(|chat| chat.participants.iter().find(|each| each.id == person))
+            .and_then(|person| person.contact_id.clone());
+        if let Some(contact) = contact {
+            self.open_overview_contact(&contact);
+        }
+    }
+
+    fn export_chat(&self, format: i32) {
+        let (Some(vault), Some(id)) = (self.vault.clone(), self.open_chat_id()) else {
+            return;
+        };
+        let format = match format {
+            1 => ExportFormat::Csv,
+            2 => ExportFormat::Json,
+            _ => ExportFormat::Text,
+        };
+        let ui = self.ui.clone();
+        let _ = slint::spawn_local(async move {
+            let Some(dir) = rfd::AsyncFileDialog::new()
+                .set_title("Export to")
+                .pick_folder()
+                .await
+            else {
+                return;
+            };
+            toast(&ui, "Exporting\u{2026}", false);
+            match vault
+                .chat_export(id, dir.path().to_path_buf(), format)
+                .await
+            {
+                Ok(Ok(folder)) => {
+                    let name = folder
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    toast(&ui, &format!("Exported to {name}"), false);
+                }
+                Ok(Err(error)) => toast(&ui, &format!("Could not export: {error}"), true),
+                Err(_) => toast(&ui, "The vault is not running.", true),
+            }
+        });
+    }
+
+    pub(super) fn on_chat_transfer(&mut self, info: TransferInfo) {
+        let finished = matches!(
+            info.state,
+            TransferState::Done | TransferState::Skipped | TransferState::Cancelled
+        );
+        match info.state {
+            TransferState::Done => toast(&self.ui, &format!("Imported {}", info.name), false),
+            TransferState::Skipped => toast(
+                &self.ui,
+                &format!("Everything in {} was already archived.", info.name),
+                false,
+            ),
+            _ => {}
+        }
+        let transfers = &mut self.chats_state.transfers;
+        let at = transfers.iter().position(|each| each.id == info.id);
+        match (at, finished) {
+            (Some(at), true) => {
+                transfers.remove(at);
+            }
+            (Some(at), false) => transfers[at] = info,
+            (None, false) => transfers.push(info),
+            (None, true) => {}
+        }
+        self.show_chat_transfers();
+    }
+
+    fn show_chat_transfers(&mut self) {
+        let rows = self
+            .chats_state
+            .transfers
+            .iter()
+            .map(transfer_row)
+            .collect();
+        self.chats.show_transfers(rows);
+    }
+
+    pub(super) fn chats_locked(&mut self) {
+        self.close_thread();
+        next(&IMPORT);
+        self.chats_state = ChatsState::default();
+        self.show_chat_transfers();
+        self.with_chats(|bridge| {
+            bridge.set_confirm_open(false);
+            bridge.set_import_open(false);
+            bridge.set_colour_open(false);
+            bridge.set_find_query("".into());
+            bridge.set_import_people(ModelRc::default());
+            bridge.set_import_chats(ModelRc::default());
+            bridge.set_people(ModelRc::default());
+            bridge.set_contacts(ModelRc::default());
+        });
+    }
+
+    fn open_chat_import(&mut self) {
+        next(&IMPORT);
+        self.chats_state.import = Some(Import {
+            zone: jiff::tz::TimeZone::system()
+                .iana_name()
+                .unwrap_or_default()
+                .to_string(),
+            ..Import::default()
+        });
+        self.show_chat_import();
+    }
+
+    fn close_chat_import(&mut self) {
+        next(&IMPORT);
+        self.chats_state.import = None;
+        self.show_chat_import();
+    }
+
+    fn choose_chat_export(&self, folder: bool) {
+        let _ = slint::spawn_local(async move {
+            let dialog = rfd::AsyncFileDialog::new().set_title("Choose an export");
+            let picked = if folder {
+                dialog.pick_folder().await
+            } else {
+                dialog
+                    .add_filter("Chat exports", &["txt", "zip", "json", "xml", "csv"])
+                    .pick_file()
+                    .await
+            };
+            if let Some(picked) = picked {
+                let path = picked.path().to_path_buf();
+                with_controller(|controller| controller.read_chat_export(path));
+            }
+        });
+    }
+
+    pub(crate) fn read_chat_export(&mut self, path: PathBuf) {
+        let Some(import) = &mut self.chats_state.import else {
+            return;
+        };
+        // A new file starts over; the same one keeps what was said about it.
+        if import.path != path {
+            import.options = ReadOptions {
+                day_first: true,
+                csv: None,
+            };
+        }
+        import.path = path.clone();
+        import.reading = true;
+        import.error.clear();
+        let options = import.options.clone();
+        let request = next(&IMPORT);
+        self.show_chat_import();
+        let _ = slint::spawn_local(async move {
+            let read = images::off_thread(move || {
+                chats::read_export(&path, &options).map_err(|error| error.to_string())
+            })
+            .await
+            .unwrap_or_else(|| Err("The export could not be read.".into()));
+            with_controller(|controller| controller.review_chat_export(request, read));
+        });
+    }
+
+    fn review_chat_export(&mut self, request: u32, read: Result<ExportRead, String>) {
+        if !latest(&IMPORT, request) {
+            return;
+        }
+        let archived = self.source.chat_conversations();
+        let contacts = self.source.contacts_shown();
+        let Some(import) = &mut self.chats_state.import else {
+            return;
+        };
+        import.reading = false;
+        match read {
+            Ok(read) => {
+                import.chats = model::review(&read, &archived, &contacts);
+                import.read = Some(read);
+            }
+            Err(error) => {
+                import.read = None;
+                import.error = error;
+            }
+        }
+        self.show_chat_import();
+    }
+
+    fn show_chat_import(&self) {
+        let Some(import) = &self.chats_state.import else {
+            self.with_chats(|bridge| bridge.set_import_open(false));
+            return;
+        };
+        let stage = if import.reading {
+            ChatImportStage::Reading
+        } else if import.read.is_some() {
+            ChatImportStage::Review
+        } else {
+            ChatImportStage::Choose
+        };
+        let mut summary = String::new();
+        let mut note = String::new();
+        let mut ambiguous = false;
+        let mut needs_zone = false;
+        let mut columns = Vec::new();
+        let mut column_items = Vec::new();
+        if let Some(read) = &import.read {
+            let format = read
+                .import
+                .chats
+                .first()
+                .map_or("", |chat| chat.format.as_str());
+            let messages: usize = import.chats.iter().map(|chat| chat.messages).sum();
+            summary = format!(
+                "{}: {} conversation(s), {messages} messages, {} files.",
+                model::source_name(format),
+                import.chats.len(),
+                read.media_found
+            );
+            let mut notes = Vec::new();
+            if read.media_missing > 0 {
+                notes.push(format!(
+                    "{} file(s) the messages mention are not in the export.",
+                    read.media_missing
+                ));
+            }
+            if read.import.skipped > 0 {
+                notes.push(format!(
+                    "{} line(s) could not be read.",
+                    read.import.skipped
+                ));
+            }
+            note = notes.join(" ");
+            ambiguous = read.import.date_order_ambiguous;
+            needs_zone = matches!(format, "whatsapp" | "csv") || read.csv.is_some();
+            if let Some(mapping) = &read.csv {
+                let name = |column: Option<u32>| {
+                    column
+                        .and_then(|at| mapping.headers.get(at as usize))
+                        .map_or("None", String::as_str)
+                        .to_string()
+                };
+                columns = CSV_FIELDS
+                    .iter()
+                    .zip([
+                        mapping.time,
+                        mapping.sender,
+                        mapping.text,
+                        mapping.conversation,
+                        mapping.direction,
+                    ])
+                    .map(|(label, column)| ChatCsvField {
+                        label: (*label).into(),
+                        value: name(column).into(),
+                    })
+                    .collect();
+                column_items = std::iter::once("None")
+                    .chain(mapping.headers.iter().map(String::as_str))
+                    .map(|label| MenuItem {
+                        label: label.into(),
+                        ..Default::default()
+                    })
+                    .collect();
+            }
+        }
+        let chats: Vec<ChatReviewRow> = import
+            .chats
+            .iter()
+            .map(|chat| ChatReviewRow {
+                title: model::visible(&chat.title).into(),
+                detail: format!("{} messages", chat.messages).into(),
+                include: chat.include,
+                existing: chat
+                    .existing
+                    .as_ref()
+                    .map(|(_, title)| model::visible(title))
+                    .unwrap_or_default()
+                    .into(),
+                append: chat.append,
+            })
+            .collect();
+        let people: Vec<ChatReviewPerson> = match import.chats.as_slice() {
+            [only] => only
+                .people
+                .iter()
+                .map(|person| ChatReviewPerson {
+                    name: person.name.as_str().into(),
+                    address: person.address.as_str().into(),
+                    own: person.own,
+                    contact: person
+                        .contact
+                        .as_ref()
+                        .map(|contact| contact.name.clone())
+                        .unwrap_or_default()
+                        .into(),
+                    link: person.link,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        if import.chats.len() > 1 {
+            let linked = import
+                .chats
+                .iter()
+                .flat_map(|chat| &chat.people)
+                .filter(|person| person.link)
+                .count();
+            if linked > 0 {
+                note = format!(
+                    "{note} {linked} participant(s) with a matching number or address will be linked to contacts."
+                )
+                .trim()
+                .to_string();
+            }
+        }
+        let ready = import.read.is_some() && import.chats.iter().any(|chat| chat.include);
+        let (error, zone, day_first) = (
+            import.error.clone(),
+            import.zone.clone(),
+            import.options.day_first,
+        );
+        self.with_chats(|bridge| {
+            bridge.set_import_stage(stage);
+            bridge.set_import_error(error.into());
+            bridge.set_import_summary(summary.into());
+            bridge.set_import_note(note.into());
+            bridge.set_import_ambiguous(ambiguous);
+            bridge.set_import_day_first(day_first);
+            bridge.set_import_needs_zone(needs_zone);
+            if bridge.get_import_zone().is_empty() || !bridge.get_import_open() {
+                bridge.set_import_zone(zone.into());
+            }
+            bridge.set_import_columns(ModelRc::new(VecModel::from(columns)));
+            bridge.set_import_column_items(ModelRc::new(VecModel::from(column_items)));
+            bridge.set_import_chats(ModelRc::new(VecModel::from(chats)));
+            bridge.set_import_people(ModelRc::new(VecModel::from(people)));
+            bridge.set_import_ready(ready);
+            bridge.set_import_open(true);
+        });
+    }
+
+    fn set_import_day_first(&mut self, day_first: bool) {
+        let Some(import) = &mut self.chats_state.import else {
+            return;
+        };
+        import.options.day_first = day_first;
+        let path = import.path.clone();
+        self.read_chat_export(path);
+    }
+
+    /// `choice` is 0 for no column, else one past the column's place.
+    fn set_import_column(&mut self, field: i32, choice: i32) {
+        let Some(import) = &mut self.chats_state.import else {
+            return;
+        };
+        let Some(mut mapping) = import.read.as_ref().and_then(|read| read.csv.clone()) else {
+            return;
+        };
+        let column = u32::try_from(choice - 1).ok();
+        match field {
+            0 => mapping.time = column,
+            1 => mapping.sender = column,
+            2 => mapping.text = column,
+            3 => mapping.conversation = column,
+            4 => mapping.direction = column,
+            _ => return,
+        }
+        import.options.csv = Some(mapping);
+        let path = import.path.clone();
+        self.read_chat_export(path);
+    }
+
+    fn change_review(&mut self, apply: impl FnOnce(&mut Vec<ReviewChat>)) {
+        if let Some(import) = &mut self.chats_state.import {
+            apply(&mut import.chats);
+        }
+        self.show_chat_import();
+    }
+
+    fn run_chat_import(&mut self) {
+        let Some(vault) = self.vault.clone() else {
+            toast(&self.ui, "This is demo data, so it can't be changed.", true);
+            return;
+        };
+        let zone = self
+            .ui
+            .upgrade()
+            .map(|ui| ui.global::<ChatsBridge>().get_import_zone().to_string())
+            .unwrap_or_default();
+        let Some(import) = &mut self.chats_state.import else {
+            return;
+        };
+        let needs_zone = import.read.as_ref().is_some_and(|read| {
+            read.csv.is_some()
+                || read
+                    .import
+                    .chats
+                    .iter()
+                    .any(|chat| chat.format == "whatsapp")
+        });
+        if needs_zone && jiff::tz::TimeZone::get(zone.trim()).is_err() {
+            import.error = "That time zone is not known. Write it like Europe/London.".into();
+            self.show_chat_import();
+            return;
+        }
+        let Some(request) = model::request(
+            import.path.clone(),
+            import.options.clone(),
+            if needs_zone { &zone } else { "" },
+            &import.chats,
+        ) else {
+            return;
+        };
+        self.close_chat_import();
+        let ui = self.ui.clone();
+        let reply = vault.chat_import(request);
+        let _ = slint::spawn_local(async move {
+            match reply.await {
+                Ok(Ok(_)) => {}
+                Ok(Err(error)) => toast(&ui, &format!("Could not import: {error}"), true),
+                Err(_) => toast(&ui, "The vault is not running.", true),
+            }
+        });
+    }
+
+    fn chat_transfer_action(&self, id: &str, retry: bool) {
+        let (Some(vault), Ok(id)) = (&self.vault, id.parse()) else {
+            return;
+        };
+        if retry {
+            vault.drive_retry(id);
+        } else {
+            vault.drive_cancel(id);
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum CollectionAction {
+    AddInside,
+    Rename,
+    Colour,
+    Trash,
+}
+
+const COLLECTION_MENU: [(CollectionAction, &str); 4] = [
+    (CollectionAction::AddInside, "New subcollection"),
+    (CollectionAction::Rename, "Rename"),
+    (CollectionAction::Colour, "Change colour"),
+    (CollectionAction::Trash, "Move to trash"),
+];
+
+/// The stored collection to change, or the default one before it is stored.
+fn collection_draft(model: &VaultModel, id: &str) -> Option<CoreChatCollectionDraft> {
+    model
+        .chat_collections()
+        .find(|each| each.id == id)
+        .map(|each| each.draft())
+        .or_else(|| {
+            (id == default_chat_collection_id()).then(|| chat_collection_parse(id, "{}").draft())
+        })
+}
+
+pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
+    let bridge = ui.global::<ChatsBridge>();
+    bridge.set_palette(colour_palette());
+
+    macro_rules! on {
+        ($name:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
+            let shared = Rc::clone(controller);
+            bridge.$name(move |$($arg),*| {
+                #[allow(unused_mut)]
+                let mut $c = shared.borrow_mut();
+                $body
+            });
+        }};
+    }
+
+    on!(on_select, |c, id| c.open_chat(&id));
+    on!(on_open_from_contact, |c, id| {
+        c.go_to(Route::Chats);
+        c.open_chat(&id);
+    });
+    on!(on_set_search, |c, query| c.set_chat_query(query.into()));
+    on!(on_search_messages, |c| c.search_all_chats());
+    on!(on_open_found, |c, index| {
+        let hit = usize::try_from(index)
+            .ok()
+            .and_then(|at| c.chats_state.found.get(at).cloned());
+        if let Some(hit) = hit {
+            c.open_chat_at(&hit.conversation_id, &hit.part_id, hit.seq);
+        }
+    });
+    on!(on_pick_sort, |c, index| {
+        if let Some((key, _)) = usize::try_from(index).ok().and_then(|at| SORTS.get(at)) {
+            c.prefs.chat_sort = key;
+            c.save_prefs();
+            c.show_chat_list();
+        }
+    });
+    on!(on_show_trash, |c, on| {
+        c.chats_state.in_trash = on;
+        c.show_chat_list();
+    });
+    on!(on_restore, |c, id| c.restore_chat(id.into()));
+    on!(on_ask_purge, |c, id| c.ask_purge_chat(id.into()));
+    on!(on_set_keep_downloaded, |c, keep| {
+        c.prefs.chat_keep_downloaded = keep;
+        c.save_prefs();
+        c.show_chat_list();
+        c.prefetch_chats();
+    });
+    on!(on_earlier, |c| c.earlier_messages());
+    on!(on_later, |c| c.later_messages());
+    on!(on_find, |c, query| c.find_in_chat(query.into()));
+    on!(on_find_step, |c, delta| c.step_found_match(delta));
+    on!(on_go_to_date, |c, text| c.go_to_chat_date(&text));
+    on!(on_open_file, |c, id| c.open_chat_file(id.into()));
+    on!(on_save_file, |c, id| c.download_drive_file(id.into()));
+    on!(on_open_link, |c, link| c.open_chat_link(link.into()));
+    on!(on_toggle_info, |c| {
+        c.prefs.chat_info = !c.prefs.chat_info;
+        c.save_prefs();
+        c.show_chat_info();
+    });
+    on!(on_rename, |c, title| c.rename_chat(title.into()));
+    on!(on_link_person, |c, person, contact| c.link_chat_person(
+        person.into(),
+        Some(SharedString::into(contact))
+    ));
+    on!(on_unlink_person, |c, person| c
+        .link_chat_person(person.into(), None));
+    on!(on_toggle_self, |c, person| c
+        .toggle_chat_self(person.into()));
+    on!(on_open_contact, |c, person| c.open_chat_contact(&person));
+    on!(on_show_colour, |c| {
+        if let Some(id) = c.open_chat_id() {
+            c.open_chat_colour(id);
+        }
+    });
+    on!(on_pick_colour, |c, colour| c
+        .pick_chat_colour(colour.into()));
+    on!(on_select_collection, |c, id| c
+        .select_chat_collection(id.into()));
+    on!(on_toggle_expanded, |c, id| {
+        let id = String::from(id);
+        if !c.chats_state.collapsed.remove(&id) {
+            c.chats_state.collapsed.insert(id);
+        }
+        c.show_chat_list();
+    });
+    on!(on_start_add, |c, under| c
+        .start_adding_chat_collection(under.into()));
+    on!(on_commit_add, |c, name| c
+        .commit_new_chat_collection(name.into()));
+    on!(on_commit_rename, |c, id, name| c
+        .rename_chat_collection(id.into(), name.into()));
+    on!(on_cancel_naming, |c| c.cancel_chat_collection_naming());
+    on!(on_collection_menu_chosen, |c, id, index| c
+        .chat_collection_menu_chosen(id.into(), index));
+    bridge.on_collection_menu(|id| {
+        // Trash is last, so leaving it out keeps the other positions.
+        let default = id == default_chat_collection_id().as_str();
+        let items: Vec<MenuItem> = COLLECTION_MENU
+            .iter()
+            .filter(|(action, _)| !(default && matches!(action, CollectionAction::Trash)))
+            .map(|(action, label)| MenuItem {
+                label: (*label).into(),
+                danger: matches!(action, CollectionAction::Trash),
+                ..Default::default()
+            })
+            .collect();
+        ModelRc::new(VecModel::from(items))
+    });
+    on!(on_move_to_collection, |c, id| c.move_chat_to(id.into()));
+    on!(on_move_to_new_collection, |c, name| {
+        let name = name.trim().to_string();
+        let conversation = c.open_chat_id();
+        if !name.is_empty() && conversation.is_some() {
+            c.add_chat_collection(name, None, conversation);
+        }
+    });
+    on!(on_set_platform, |c, key| c.set_chat_platform(key.into()));
+    on!(on_rename_person, |c, person, name| c
+        .rename_chat_person(person.into(), name.into()));
+    on!(on_close_colour, |c| c
+        .with_chats(|bridge| bridge.set_colour_open(false)));
+    on!(on_export, |c, format| c.export_chat(format));
+    on!(on_ask_trash, |c| c.ask_trash_chat());
+    on!(on_cancel_transfer, |c, id| c
+        .chat_transfer_action(&id, false));
+    on!(on_retry_transfer, |c, id| c.chat_transfer_action(&id, true));
+    on!(on_confirm, |c| c.confirm_chats());
+    on!(on_cancel_confirm, |c| c.close_chats_confirm());
+    on!(on_open_import, |c| c.open_chat_import());
+    on!(on_close_import, |c| c.close_chat_import());
+    on!(on_choose_file, |c| c.choose_chat_export(false));
+    on!(on_choose_folder, |c| c.choose_chat_export(true));
+    on!(on_set_day_first, |c, day_first| c
+        .set_import_day_first(day_first));
+    on!(on_set_column, |c, field, choice| c
+        .set_import_column(field, choice));
+    on!(on_toggle_include, |c, index| c.change_review(|chats| {
+        if let Some(chat) = chats.get_mut(index as usize) {
+            chat.include = !chat.include;
+        }
+    }));
+    on!(on_toggle_append, |c, index| c.change_review(|chats| {
+        if let Some(chat) = chats.get_mut(index as usize) {
+            chat.append = !chat.append;
+        }
+    }));
+    on!(on_toggle_own, |c, index| c.change_review(|chats| {
+        if let [only] = chats.as_mut_slice() {
+            let was = only.people.get(index as usize).is_some_and(|p| p.own);
+            for (at, person) in only.people.iter_mut().enumerate() {
+                person.own = at == index as usize && !was;
+            }
+        }
+    }));
+    on!(on_toggle_link, |c, index| c.change_review(|chats| {
+        if let [only] = chats.as_mut_slice() {
+            if let Some(person) = only.people.get_mut(index as usize) {
+                person.link = !person.link;
+            }
+        }
+    }));
+    on!(on_run_import, |c| c.run_chat_import());
+}

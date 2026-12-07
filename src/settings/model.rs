@@ -50,6 +50,7 @@ pub fn feature_label(key: &str) -> &'static str {
         "bookmarks" => "Bookmarks",
         "drive" => "Drive",
         "tasks" => "Tasks",
+        "chats" => "Messages",
         _ => "Feature",
     }
 }
@@ -439,7 +440,7 @@ mod tests {
         let rows = features(&settings_parse(""));
         assert!(rows.iter().all(|row| row.enabled && !row.locked));
         let one = settings_parse(
-            r#"{"features":{"contacts":false,"calendar":false,"notes":false,"bookmarks":false,"drive":false,"tasks":true}}"#,
+            r#"{"features":{"contacts":false,"calendar":false,"notes":false,"bookmarks":false,"drive":false,"tasks":true,"chats":false}}"#,
         );
         let rows = features(&one);
         let tasks = rows.iter().find(|row| row.key == "tasks").unwrap();

@@ -9,8 +9,8 @@ use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, Zoned};
 use sealbook_core::{
     resolve_collection_id, task_agenda, CoreAddressBook, CoreBookmark, CoreBookmarkCollection,
-    CoreCalendar, CoreCalendarEvent, CoreContact, CoreContactDateKind, CoreDriveFile, CoreNote,
-    CoreNotebook, CoreTask, CoreTaskAgendaItem, CoreTaskList,
+    CoreCalendar, CoreCalendarEvent, CoreChatConversation, CoreContact, CoreContactDateKind,
+    CoreDriveFile, CoreNote, CoreNotebook, CoreTask, CoreTaskAgendaItem, CoreTaskList,
 };
 use sealbook_vault::calendar::{agenda_days, AgendaDay, AgendaEntry};
 
@@ -65,6 +65,7 @@ pub struct Inputs<'a> {
     pub bookmarks: Vec<&'a CoreBookmark>,
     pub collections: Vec<&'a CoreBookmarkCollection>,
     pub files: Vec<&'a CoreDriveFile>,
+    pub chats: Vec<&'a CoreChatConversation>,
 }
 
 /// Leaves out records filed in an archived container or one hidden from the
@@ -91,6 +92,7 @@ fn in_overview<'a>(inputs: &Inputs<'a>) -> Inputs<'a> {
         books: inputs.books.clone(),
         calendars: inputs.calendars.clone(),
         events: inputs.events.clone(),
+        chats: inputs.chats.clone(),
         tasks: inputs
             .tasks
             .iter()
@@ -127,6 +129,7 @@ pub struct Features {
     pub bookmarks: bool,
     pub tasks: bool,
     pub drive: bool,
+    pub chats: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -721,6 +724,21 @@ pub fn build(
                 ),
             })
             .collect();
+    }
+
+    if features.chats {
+        let messages: u64 = inputs
+            .chats
+            .iter()
+            .map(|chat| u64::from(chat.message_count))
+            .sum();
+        overview.stats.push(StatData {
+            key: "chats",
+            label: "Conversations",
+            value: inputs.chats.len(),
+            detail: format!("{messages} messages archived"),
+            warn: false,
+        });
     }
 
     overview

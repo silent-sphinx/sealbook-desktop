@@ -570,6 +570,97 @@ fn release_pointer(ui: &AppWindow) {
     });
 }
 
+/// `sealbook-desktop --chats-shots <dir>` writes each Messages view on the
+/// demo account, in both themes.
+pub fn chats(
+    ui: &AppWindow,
+    dir: PathBuf,
+    controller: &Shared,
+) -> Result<(), slint::PlatformError> {
+    use crate::{ChatsBridge, Route, ShellBridge};
+
+    let failed = |error: std::io::Error| slint::PlatformError::Other(error.to_string());
+    std::fs::create_dir_all(&dir).map_err(failed)?;
+    let sample = dir.join("WhatsApp Chat with Walking group.txt");
+    std::fs::write(
+        &sample,
+        "02/03/2026, 10:00 - Ada: Saturday?\n02/03/2026, 10:02 - +44 7700 900123: Yes\n",
+    )
+    .map_err(failed)?;
+    const VIEWS: [&str; 8] = [
+        "list",
+        "collection",
+        "thread",
+        "info",
+        "find-date",
+        "import",
+        "import-review",
+        "trash",
+    ];
+    let steps: Vec<(bool, &'static str)> = [true, false]
+        .into_iter()
+        .flat_map(|dark| VIEWS.into_iter().map(move |view| (dark, view)))
+        .collect();
+    let weak = ui.as_weak();
+    let controller = controller.clone();
+    let mut steps = steps.into_iter();
+    let mut pending: Option<String> = None;
+    let mut settled = false;
+    let timer = slint::Timer::default();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(300),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            // One beat between a change and its shot, so a new view has laid out.
+            if pending.is_some() && !settled {
+                slint::platform::update_timers_and_animations();
+                let _ = ui.window().take_snapshot();
+                settled = true;
+                return;
+            }
+            settled = false;
+            if let Some(name) = pending.take() {
+                slint::platform::update_timers_and_animations();
+                if let Err(error) = save(&ui, &dir, &name) {
+                    eprintln!("{error}");
+                }
+            }
+            let Some((dark, view)) = steps.next() else {
+                let _ = slint::quit_event_loop();
+                return;
+            };
+            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+            controller.borrow_mut().set_dark(dark);
+            ui.global::<ShellBridge>().set_route(Route::Chats);
+            let bridge = ui.global::<ChatsBridge>();
+            bridge.invoke_close_import();
+            bridge.invoke_select_collection("".into());
+            bridge.invoke_show_trash(view == "trash");
+            if view != "list" && view != "trash" {
+                bridge.invoke_select("demo-chat".into());
+            }
+            if bridge.get_info_open() != (view == "info") {
+                bridge.invoke_toggle_info();
+            }
+            match view {
+                "collection" => bridge.invoke_select_collection("demo-friends".into()),
+                "find-date" => bridge.invoke_go_to_date("2026-11-27".into()),
+                "import" => bridge.invoke_open_import(),
+                "import-review" => {
+                    bridge.invoke_open_import();
+                    controller.borrow_mut().read_chat_export(sample.clone());
+                }
+                _ => {}
+            }
+            // Conditional views are built on the first render.
+            let _ = ui.window().take_snapshot();
+            pending = Some(format!("{}-{view}", if dark { "dark" } else { "light" }));
+        },
+    );
+    ui.run()
+}
+
 /// `sealbook-desktop --tasks-shots <dir>` writes each tasks view, pane and
 /// dialog on the demo account, in both themes.
 pub fn tasks(

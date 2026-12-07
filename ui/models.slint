@@ -663,7 +663,7 @@ export struct OverviewRecent {
     date: string,
 }
 
-export enum SearchKind { contact, event, note, bookmark, task, file }
+export enum SearchKind { contact, event, note, bookmark, task, file, chat }
 
 // One result in the search palette. `heading` is set on the first row of each group.
 export struct SearchRow {
@@ -741,4 +741,92 @@ export struct DriveInfo {
     can-open: bool,
     can-download: bool,
     several: bool,
+}
+
+export struct ChatRow {
+    id: string,
+    title: string,
+    preview: string,
+    when: string,
+    // The app the thread is from, empty when not known.
+    platform: string,
+    initials: string,
+    background: color,
+    foreground: color,
+    selected: bool,
+}
+
+export struct ChatCollectionItem {
+    id: string,
+    name: string,
+    depth: int,
+    count: int,
+    tone: color,
+    has-tone: bool,
+    has-children: bool,
+    expanded: bool,
+}
+
+// A message found across conversations.
+export struct ChatFound {
+    title: string,
+    snippet: string,
+    when: string,
+}
+
+export struct ChatFile {
+    id: string,
+    name: string,
+    image: bool,
+    has-thumbnail: bool,
+    thumbnail: image,
+}
+
+export struct ChatMessageRow {
+    key: string,
+    // The date, on the first message of a day.
+    day: string,
+    system: bool,
+    own: bool,
+    sender: string,
+    sender-tone: color,
+    text: string,
+    time: string,
+    files: [ChatFile],
+    link: string,
+    highlighted: bool,
+}
+
+export struct ChatPerson {
+    id: string,
+    name: string,
+    // The name the export gave, when another is shown.
+    original: string,
+    address: string,
+    own: bool,
+    // The linked contact's name, empty when there is none.
+    contact: string,
+}
+
+export struct ChatReviewRow {
+    title: string,
+    detail: string,
+    include: bool,
+    // The title of the archived conversation this thread matches, empty for a new one.
+    existing: string,
+    append: bool,
+}
+
+export struct ChatReviewPerson {
+    name: string,
+    address: string,
+    own: bool,
+    // The suggested contact, empty when there is none.
+    contact: string,
+    link: bool,
+}
+
+export struct ChatCsvField {
+    label: string,
+    value: string,
 }

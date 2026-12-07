@@ -429,6 +429,7 @@ impl Controller {
             bridge.set_show_bookmarks(on("bookmarks"));
             bridge.set_show_drive(on("drive"));
             bridge.set_show_tasks(on("tasks"));
+            bridge.set_show_chats(on("chats"));
         });
         let Some(ui) = self.ui.upgrade() else { return };
         // A screen that was just switched off hands over to the Overview.
@@ -439,6 +440,7 @@ impl Controller {
             ("bookmarks", Route::Bookmarks),
             ("drive", Route::Drive),
             ("tasks", Route::Tasks),
+            ("chats", Route::Chats),
         ];
         let shell = ui.global::<ShellBridge>();
         let current = shell.get_route();

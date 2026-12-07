@@ -176,6 +176,7 @@ export component OverviewScreen inherits Rectangle {
                             : stat.key == "contacts" ? @image-url("../../assets/icons/user.svg")
                             : stat.key == "notes" ? @image-url("../../assets/icons/page.svg")
                             : stat.key == "drive" ? @image-url("../../assets/icons/folder.svg")
+                            : stat.key == "chats" ? @image-url("../../assets/icons/mail.svg")
                             : @image-url("../../assets/icons/bookmark.svg");
                         clicked => {
                             OverviewBridge.open-feature(stat.key);

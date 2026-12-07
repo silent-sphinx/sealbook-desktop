@@ -27,6 +27,7 @@ fn route_of(feature: &str) -> Option<Route> {
         "bookmarks" => Some(Route::Bookmarks),
         "drive" => Some(Route::Drive),
         "tasks" => Some(Route::Tasks),
+        "chats" => Some(Route::Chats),
         _ => None,
     }
 }
@@ -50,6 +51,7 @@ impl Controller {
                 bookmarks: data.bookmarks.iter().collect(),
                 collections: data.bookmark_collections.iter().collect(),
                 files: Vec::new(),
+                chats: data.chats.iter().collect(),
             },
             Source::Live(vault) => {
                 let hidden: HashSet<String> = trash::hidden(vault);
@@ -72,6 +74,10 @@ impl Controller {
                         .filter(|item| shown(&item.id))
                         .collect(),
                     files: vault.drive_files().filter(|item| shown(&item.id)).collect(),
+                    chats: vault
+                        .chat_conversations()
+                        .filter(|item| shown(&item.id))
+                        .collect(),
                 }
             }
         }
@@ -91,6 +97,7 @@ impl Controller {
             bookmarks: settings.is_enabled("bookmarks"),
             tasks: settings.is_enabled("tasks"),
             drive: settings.is_enabled("drive"),
+            chats: settings.is_enabled("chats"),
         };
         let mut overview = model::build(
             &self.overview_inputs(),
@@ -128,7 +135,7 @@ impl Controller {
         self.focus_task(id);
     }
 
-    fn open_overview_contact(&mut self, id: &str) {
+    pub(super) fn open_overview_contact(&mut self, id: &str) {
         self.go_to(Route::Contacts);
         self.open_linked(id);
     }

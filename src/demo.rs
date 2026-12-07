@@ -4,12 +4,15 @@
 use base64::Engine;
 use sealbook_core::{
     address_book_parse, address_book_write, bookmark_collection_parse, bookmark_collection_write,
-    bookmark_parse, bookmark_write, calendar_parse, calendar_write, contact_parse, contact_write,
-    default_bookmark_collection_id, default_calendar_id, default_task_list_id, event_parse,
-    event_write, note_parse, note_write, notebook_parse, notebook_write, task_list_parse,
-    task_list_write, task_parse, task_write, CoreAddressBook, CoreAddressBookDraft, CoreBookmark,
-    CoreBookmarkCollection, CoreBookmarkCollectionDraft, CoreBookmarkDraft, CoreCalendar,
-    CoreCalendarDraft, CoreCalendarEvent, CoreCalendarEventDraft, CoreChannelKind, CoreContact,
+    bookmark_parse, bookmark_write, calendar_parse, calendar_write, chat_collection_parse,
+    chat_collection_write, chat_conversation_parse, chat_conversation_write, contact_parse,
+    contact_write, default_bookmark_collection_id, default_calendar_id, default_task_list_id,
+    event_parse, event_write, note_parse, note_write, notebook_parse, notebook_write,
+    task_list_parse, task_list_write, task_parse, task_write, CoreAddressBook,
+    CoreAddressBookDraft, CoreBookmark, CoreBookmarkCollection, CoreBookmarkCollectionDraft,
+    CoreBookmarkDraft, CoreCalendar, CoreCalendarDraft, CoreCalendarEvent, CoreCalendarEventDraft,
+    CoreChannelKind, CoreChatCollection, CoreChatCollectionDraft, CoreChatConversation,
+    CoreChatConversationDraft, CoreChatMessage, CoreChatParticipant, CoreChatSource, CoreContact,
     CoreContactChannel, CoreContactDate, CoreContactDateKind, CoreContactDraft, CoreContactProfile,
     CoreContactWork, CoreNote, CoreNoteAttachment, CoreNoteDraft, CoreNotebook, CoreProfilePerson,
     CoreRecurrence, CoreRecurrenceFrequency, CoreTask, CoreTaskDraft, CoreTaskList,
@@ -33,6 +36,8 @@ pub struct DemoData {
     pub bookmark_collections: Vec<CoreBookmarkCollection>,
     pub drive_folders: Vec<CoreDriveFolder>,
     pub drive_files: Vec<CoreDriveFile>,
+    pub chats: Vec<CoreChatConversation>,
+    pub chat_collections: Vec<CoreChatCollection>,
     /// Drive items shown in the trash instead of their folders.
     pub drive_trashed: Vec<String>,
 }
@@ -527,6 +532,8 @@ pub fn data() -> DemoData {
         bookmark_collections: demo_bookmark_collections(),
         drive_folders: demo_drive_folders(),
         drive_files: demo_drive_files(),
+        chats: demo_chats(),
+        chat_collections: demo_chat_collections(),
         drive_trashed: vec!["old-draft".into()],
     }
 }
@@ -981,6 +988,117 @@ fn calendar_data(today: jiff::civil::Date) -> (Vec<CoreCalendar>, Vec<CoreCalend
         ),
     ];
     (calendars, events)
+}
+
+fn demo_chats() -> Vec<CoreChatConversation> {
+    [
+        (
+            "demo-chat",
+            "Weekend plans",
+            "2026-11-28T18:42:00",
+            "See you at the station",
+            &[
+                ("me", "You", true),
+                ("ada", "Ada", false),
+                ("sam", "Sam", false),
+            ][..],
+        ),
+        (
+            "demo-chat-2",
+            "+44 7700 900123",
+            "2026-09-02T09:05:00",
+            "Your parcel is on its way",
+            &[("me", "You", true), ("them", "+44 7700 900123", false)][..],
+        ),
+    ]
+    .into_iter()
+    .map(|(id, title, last_at, preview, people)| {
+        let draft = CoreChatConversationDraft {
+            title: title.into(),
+            source: CoreChatSource {
+                format: "whatsapp".into(),
+                key: title.into(),
+                imported_at: vec!["2026-12-01T10:00:00Z".into()],
+            },
+            time_zone: Some("Europe/London".into()),
+            participants: people
+                .iter()
+                .map(|(id, name, own)| CoreChatParticipant {
+                    id: (*id).into(),
+                    name: (*name).into(),
+                    is_self: *own,
+                    ..Default::default()
+                })
+                .collect(),
+            collection_id: if id == "demo-chat" {
+                "demo-walks".into()
+            } else {
+                String::new()
+            },
+            message_count: demo_chat_messages().len() as u32,
+            first_at: Some("2026-11-27T20:10:00".into()),
+            last_at: Some(last_at.into()),
+            last_preview: Some(preview.into()),
+            ..Default::default()
+        };
+        let raw = chat_conversation_write(&draft, "2026-12-01T10:00:00Z")
+            .expect("the demo conversation is valid");
+        chat_conversation_parse(id, &raw)
+    })
+    .collect()
+}
+
+fn demo_chat_collections() -> Vec<CoreChatCollection> {
+    [
+        ("demo-friends", "Friends", None),
+        ("demo-walks", "Walks", Some("demo-friends")),
+        ("demo-deliveries", "Deliveries", None),
+    ]
+    .into_iter()
+    .map(|(id, name, parent): (&str, &str, Option<&str>)| {
+        let draft = CoreChatCollectionDraft {
+            name: name.into(),
+            parent_id: parent.map(Into::into),
+            ..Default::default()
+        };
+        let raw = chat_collection_write(&draft, "2026-12-01T10:00:00Z")
+            .expect("the demo collection is valid");
+        chat_collection_parse(id, &raw)
+    })
+    .collect()
+}
+
+/// The history every demo conversation shows.
+pub fn demo_chat_messages() -> Vec<CoreChatMessage> {
+    [
+        (
+            "2026-11-27T20:10:00",
+            "ada",
+            "Are we still on for Saturday?",
+        ),
+        ("2026-11-27T20:14:00", "me", "Yes. I can bring the maps."),
+        (
+            "2026-11-28T09:02:00",
+            "sam",
+            "Train gets in at 10:40, platform 2.",
+        ),
+        (
+            "2026-11-28T09:03:00",
+            "sam",
+            "Timetable: https://example.org/trains",
+        ),
+        ("2026-11-28T18:42:00", "ada", "See you at the station"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(seq, (at, from, text))| CoreChatMessage {
+        seq: seq as u64,
+        at: at.into(),
+        from: Some(from.into()),
+        text: text.into(),
+        ..Default::default()
+    })
+    .collect()
 }
 
 #[cfg(test)]

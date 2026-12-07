@@ -218,6 +218,14 @@ export component NavRail inherits Rectangle {
                 ShellBridge.route = Route.drive;
             }
         }
+        if SettingsBridge.show-chats: RailButton {
+            label: "Messages";
+            icon: @image-url("../../assets/icons/mail.svg");
+            active: ShellBridge.route == Route.chats;
+            clicked => {
+                ShellBridge.route = Route.chats;
+            }
+        }
         if SettingsBridge.show-tasks: RailButton {
             label: "Tasks";
             icon: @image-url("../../assets/icons/tasks.svg");

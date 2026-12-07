@@ -1,0 +1,256 @@
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+
+use jiff::civil::date;
+use sealbook_core::{
+    chat_collection_parse, chat_collection_write, chat_conversation_parse, chat_conversation_write,
+    contact_parse, contact_write, whatsapp_parse, CoreChannelKind, CoreChatCollection,
+    CoreChatCollectionDraft, CoreChatConversation, CoreChatConversationDraft, CoreChatMessage,
+    CoreChatMessageKind, CoreChatParticipant, CoreChatSource, CoreContactChannel, CoreContactDraft,
+};
+use sealbook_vault::chats::{ExportRead, ReadOptions};
+
+use super::model::*;
+
+const NOW: &str = "2026-12-07T12:00:00Z";
+
+fn person(id: &str, name: &str, own: bool) -> CoreChatParticipant {
+    CoreChatParticipant {
+        id: id.into(),
+        name: name.into(),
+        is_self: own,
+        ..Default::default()
+    }
+}
+
+fn chat(
+    id: &str,
+    title: &str,
+    last_at: &str,
+    people: &[(&str, &str, bool)],
+) -> CoreChatConversation {
+    let draft = CoreChatConversationDraft {
+        title: title.into(),
+        source: CoreChatSource {
+            format: "whatsapp".into(),
+            key: title.into(),
+            imported_at: vec![NOW.into()],
+        },
+        time_zone: Some("Europe/Paris".into()),
+        participants: people
+            .iter()
+            .map(|(id, name, own)| person(id, name, *own))
+            .collect(),
+        message_count: 3,
+        last_at: Some(last_at.into()),
+        ..Default::default()
+    };
+    chat_conversation_parse(id, &chat_conversation_write(&draft, NOW).unwrap())
+}
+
+fn message(seq: u64, at: &str, from: &str, text: &str) -> CoreChatMessage {
+    CoreChatMessage {
+        seq,
+        at: at.into(),
+        from: Some(from.into()),
+        text: text.into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_list_sorts_by_last_message_or_title_and_finds_people() {
+    let old = chat("a", "Anna", "2024-03-01T09:00:00", &[("p1", "Anna", false)]);
+    let new = chat("b", "Zed", "2026-12-07T09:30:00", &[("p1", "Zoe", false)]);
+    let chats = [&old, &new];
+    let today = date(2026, 12, 7);
+    let rows = list(&chats, "", "recent", today);
+    assert_eq!(rows[0].id, "b");
+    assert_eq!(rows[0].when, "09:30");
+    assert_eq!(rows[1].when, "1 Mar 2024");
+    assert_eq!(rows[0].preview, "3 messages");
+    assert_eq!(list(&chats, "", "title", today)[0].id, "a");
+    assert_eq!(list(&chats, "zoe", "title", today).len(), 1);
+}
+
+#[test]
+fn a_thread_marks_days_senders_and_who_is_you() {
+    let group = chat(
+        "g",
+        "Walk",
+        NOW,
+        &[
+            ("p1", "Anna", false),
+            ("p2", "Bo", false),
+            ("p3", "Me", true),
+        ],
+    );
+    let messages = [
+        message(1, "2024-01-01T23:30:00Z", "p1", "late"),
+        message(
+            2,
+            "2024-01-01T23:40:00Z",
+            "p1",
+            "see https://example.com/a.",
+        ),
+        message(3, "2024-01-02T09:00:00", "p3", "mine"),
+        CoreChatMessage {
+            kind: CoreChatMessageKind::Media,
+            ..message(4, "2024-01-02T09:01:00", "p2", "")
+        },
+    ];
+    let rows = thread(&messages, 0..4, &group, &HashMap::new(), Some(3));
+    // Half past eleven in UTC is already the next day in Paris.
+    assert_eq!(rows[0].day, "Tue 2 Jan 2024");
+    assert_eq!(rows[0].time, "00:30");
+    assert_eq!(rows[0].sender, "Anna");
+    assert_eq!((rows[1].day.as_str(), rows[1].sender.as_str()), ("", ""));
+    assert_eq!(rows[1].link, "https://example.com/a");
+    assert!(rows[2].own && rows[2].highlighted && rows[2].sender.is_empty());
+    assert_eq!(rows[3].text, "File not in the export");
+}
+
+#[test]
+fn reordering_characters_are_shown_and_only_web_links_are_offered() {
+    assert_eq!(visible("a\u{202E}fdp.exe"), "a\u{FFFD}fdp.exe");
+    assert_eq!(first_link("(http://x.test/a)"), Some("http://x.test/a"));
+    assert_eq!(first_link("javascript:alert(1) file:///etc http://"), None);
+}
+
+#[test]
+fn the_window_stays_inside_the_history() {
+    assert_eq!(window_ending(50, 50), 0..50);
+    assert_eq!(window_ending(1000, 1000), 800..1000);
+    assert_eq!(window_ending(1000, 10), 0..WINDOW);
+    assert_eq!(window_around(1000, 500), 400..600);
+    assert_eq!(window_around(1000, 999), 800..1000);
+    assert_eq!(window_ending(0, 0), 0..0);
+
+    let chat = chat("a", "A", NOW, &[]);
+    let messages = [
+        message(1, "2024-01-01T10:00:00", "p1", ""),
+        message(2, "2024-03-01T10:00:00", "p1", ""),
+    ];
+    assert_eq!(index_of_date(&messages, &chat, date(2024, 2, 1)), Some(1));
+    assert_eq!(index_of_date(&messages, &chat, date(2025, 1, 1)), Some(1));
+    assert_eq!(index_of_date(&[], &chat, date(2025, 1, 1)), None);
+}
+
+fn contact(name: &str, phone: Option<&str>) -> sealbook_core::CoreContact {
+    let draft = CoreContactDraft {
+        name: name.into(),
+        phones: phone
+            .map(|value| CoreContactChannel {
+                kind: CoreChannelKind::Mobile,
+                label: None,
+                value: value.into(),
+                extra: None,
+            })
+            .into_iter()
+            .collect(),
+        ..Default::default()
+    };
+    contact_parse(name, &contact_write(&draft, NOW).unwrap())
+}
+
+#[test]
+fn review_ticks_exact_matches_only_and_offers_to_add_to_the_same_thread() {
+    let export = "13/01/2024, 10:00 - +44 7700 900123: hi\n13/01/2024, 10:01 - Bo: yo\n";
+    let read = ExportRead {
+        import: whatsapp_parse(export, "WhatsApp Chat with Walk.txt", true).unwrap(),
+        csv: None,
+        media_found: 0,
+        media_missing: 0,
+    };
+    let anna = contact("Anna", Some("07700 900123"));
+    let bo = contact("Bo", None);
+    let archived = chat("old", "Walk", NOW, &[]);
+    let mut chats = review(&read, &[&archived], &[&anna, &bo]);
+    let people = &chats[0].people;
+    assert!(people[0].link, "a shared number is ticked");
+    assert!(!people[1].link, "a shared name is only suggested");
+    assert!(people[1].contact.is_some());
+    assert!(chats[0].append);
+
+    chats[0].people[1].own = true;
+    let sent = request(
+        PathBuf::from("x.txt"),
+        ReadOptions::default(),
+        " Europe/London ",
+        &chats,
+    )
+    .unwrap();
+    assert_eq!(sent.time_zone.as_deref(), Some("Europe/London"));
+    assert_eq!(sent.chats[0].into.as_deref(), Some("old"));
+    assert_eq!(sent.chats[0].own.as_deref(), Some("p2"));
+    assert_eq!(
+        sent.chats[0].contacts,
+        [("p1".to_string(), "Anna".to_string())]
+    );
+
+    chats[0].include = false;
+    assert!(request(PathBuf::new(), ReadOptions::default(), "", &chats).is_none());
+}
+
+#[test]
+fn opening_reads_back_until_the_window_is_full() {
+    assert_eq!(first_part_to_load(&[]), 0);
+    assert_eq!(first_part_to_load(&[3, 1]), 0);
+    assert_eq!(first_part_to_load(&[5000, 5000, 1]), 1);
+    assert_eq!(first_part_to_load(&[5000, 5000]), 1);
+}
+
+fn collection(id: &str, name: &str, parent: Option<&str>) -> CoreChatCollection {
+    let draft = CoreChatCollectionDraft {
+        name: name.into(),
+        parent_id: parent.map(Into::into),
+        ..Default::default()
+    };
+    chat_collection_parse(id, &chat_collection_write(&draft, NOW).unwrap())
+}
+
+#[test]
+fn collections_nest_and_count_what_is_under_them() {
+    let all = [
+        collection("work", "Work", None),
+        collection("clients", "Clients", Some("work")),
+        collection("family", "Family", None),
+    ];
+    let all: Vec<&CoreChatCollection> = all.iter().collect();
+    let mut filed = chat("a", "A", NOW, &[]);
+    filed.collection_id = "clients".into();
+
+    let unfiled = chat("b", "B", NOW, &[]);
+
+    // The default comes first, stored or not, and holds what was filed nowhere.
+    let rows = collection_rows(&all, &[&filed, &unfiled], &HashSet::new());
+    let shown: Vec<(&str, i32, usize)> = rows
+        .iter()
+        .map(|row| (row.name.as_str(), row.depth, row.count))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Default Collection", 0, 1),
+            ("Family", 0, 0),
+            ("Work", 0, 1),
+            ("Clients", 1, 1)
+        ]
+    );
+    let folded = HashSet::from(["work".to_string()]);
+    assert_eq!(collection_rows(&all, &[], &folded).len(), 3);
+    assert_eq!(within(&all, "work").len(), 2);
+}
+
+#[test]
+fn a_thread_says_which_app_it_is_from_and_shows_a_chosen_name() {
+    let mut talk = chat("a", "A", NOW, &[("p1", "+44 7700 900123", false)]);
+    talk.participants[0].alias = Some("Bo".into());
+    talk.platform = Some("signal".into());
+    let rows = list(&[&talk], "bo", "recent", date(2026, 12, 7));
+    assert_eq!(rows[0].platform, "Signal");
+    assert_eq!(platform_name("matrix"), "matrix");
+    let messages = [message(1, NOW, "p1", "hi")];
+    let thread = thread(&messages, 0..1, &talk, &HashMap::new(), None);
+    assert_eq!(thread[0].hue_of, "Bo");
+}

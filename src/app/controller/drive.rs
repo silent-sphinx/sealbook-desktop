@@ -23,6 +23,7 @@ use super::{report, toast, with_controller, Controller, Shared, Source};
 use crate::app::menu::sectioned;
 use crate::app::selection::Selection;
 use crate::app::trash_list::forever_prompt;
+use crate::chats::virtual_drive::VirtualDrive;
 use crate::contacts::attachments::reference_of;
 use crate::drive::actions::{self, DriveAction, FolderSubject};
 use crate::drive::bridge::{shown_tone, Shown};
@@ -64,7 +65,7 @@ pub struct DriveState {
     transfers: Vec<TransferInfo>,
     /// Uploads the drive already had, not yet reported.
     already_stored: usize,
-    thumbnails: HashMap<String, SharedPixelBuffer<Rgba8Pixel>>,
+    pub(super) thumbnails: HashMap<String, SharedPixelBuffer<Rgba8Pixel>>,
     fetching: HashSet<String>,
     /// What the open "Move to" menu will move.
     move_ids: Vec<String>,
@@ -102,12 +103,15 @@ struct DriveData<'a> {
     folders: Vec<&'a CoreDriveFolder>,
     hidden: HashSet<String>,
     trash: Vec<TrashItem>,
+    /// The read-only Messages folder and what is in it.
+    locked: &'a HashSet<String>,
 }
 
 impl Source {
-    fn drive_data(&self) -> DriveData<'_> {
-        match self {
+    fn drive_data<'a>(&'a self, messages: &'a VirtualDrive) -> DriveData<'a> {
+        let mut data = match self {
             Source::Demo(data) => DriveData {
+                locked: &messages.ids,
                 files: data.drive_files.iter().collect(),
                 folders: data.drive_folders.iter().collect(),
                 hidden: data.drive_trashed.iter().cloned().collect(),
@@ -122,6 +126,7 @@ impl Source {
                     .collect(),
             },
             Source::Live(vault) => DriveData {
+                locked: &messages.ids,
                 files: vault.drive_files().collect(),
                 folders: vault.drive_folders().collect(),
                 hidden: trash::hidden(vault),
@@ -140,7 +145,10 @@ impl Source {
                     })
                     .collect(),
             },
-        }
+        };
+        data.folders.extend(&messages.folders);
+        data.files.extend(&messages.files);
+        data
     }
 }
 
@@ -210,7 +218,7 @@ impl Controller {
         let sort = self.prefs.drive_sort;
         let grid = self.prefs.drive_grid;
         let dark = self.dark;
-        let data = self.source.drive_data();
+        let data = self.source.drive_data(&self.virtual_drive);
         let state = &mut self.drive_state;
 
         // A folder trashed on another device leaves the view on its parent.
@@ -343,7 +351,7 @@ impl Controller {
     }
 
     /// Fetches and decodes the thumbnails of `ids`, a few at a time.
-    fn fetch_thumbnails(&mut self, ids: Vec<String>) {
+    pub(super) fn fetch_thumbnails(&mut self, ids: Vec<String>) {
         let Some(vault) = self.vault.clone() else {
             return;
         };
@@ -352,7 +360,7 @@ impl Controller {
                 continue;
             }
             let reference = {
-                let data = self.source.drive_data();
+                let data = self.source.drive_data(&self.virtual_drive);
                 data.files
                     .iter()
                     .find(|file| file.id == id)
@@ -377,6 +385,7 @@ impl Controller {
                     controller.drive_state.fetching.remove(&id);
                     if let Some(pixels) = pixels {
                         controller.drive_state.thumbnails.insert(id, pixels);
+                        controller.show_chat_thread();
                     }
                     controller.refresh_drive();
                 });
@@ -442,7 +451,7 @@ impl Controller {
 
     /// Shows the folder holding a file, with no search narrowing it.
     pub(super) fn focus_drive_file(&mut self, id: &str) {
-        let data = self.source.drive_data();
+        let data = self.source.drive_data(&self.virtual_drive);
         let folder = data
             .files
             .iter()
@@ -512,6 +521,21 @@ impl Controller {
         }
     }
 
+    /// The open folder, unless it is part of the read-only Messages folder.
+    fn drive_upload_folder(&self) -> Option<String> {
+        let folder = self.drive_folder_here();
+        (!self.refuses_read_only(std::slice::from_ref(&folder))).then_some(folder)
+    }
+
+    /// True, having said so, if any of `ids` cannot be changed.
+    fn refuses_read_only(&self, ids: &[String]) -> bool {
+        let read_only = ids.iter().any(|id| self.virtual_drive.ids.contains(id));
+        if read_only {
+            toast(&self.ui, "The Messages folder is read-only.", true);
+        }
+        read_only
+    }
+
     /// A file or folder dropped on the window goes into the open folder, and only
     /// on the Drive screen, outside the trash.
     pub(crate) fn dropped_file(&mut self, path: PathBuf) {
@@ -522,7 +546,9 @@ impl Controller {
         if !on_drive || matches!(self.drive_state.view, DriveView::Trash) || !self.can_transfer() {
             return;
         }
-        let folder = self.drive_folder_here();
+        let Some(folder) = self.drive_upload_folder() else {
+            return;
+        };
         // `metadata` follows a link, so a dropped link is judged by what it points at,
         // as a picked file is.
         match std::fs::metadata(&path) {
@@ -552,7 +578,9 @@ impl Controller {
         if !self.can_transfer() {
             return;
         }
-        let folder = self.drive_folder_here();
+        let Some(folder) = self.drive_upload_folder() else {
+            return;
+        };
         let _ = slint::spawn_local(async move {
             let Some(files) = rfd::AsyncFileDialog::new()
                 .set_title("Upload files")
@@ -570,7 +598,9 @@ impl Controller {
         if !self.can_transfer() {
             return;
         }
-        let folder = self.drive_folder_here();
+        let Some(folder) = self.drive_upload_folder() else {
+            return;
+        };
         let _ = slint::spawn_local(async move {
             let Some(dir) = rfd::AsyncFileDialog::new()
                 .set_title("Upload a folder")
@@ -720,11 +750,29 @@ impl Controller {
 
     fn drive_actions(&self, id: &str, in_list: bool) -> Vec<(DriveAction, String)> {
         let count = self.drive_menu_count(id, in_list);
+        let locked = &self.virtual_drive.ids;
         if count > 1 {
-            return actions::picked_actions(count);
+            let read_only = self
+                .drive_state
+                .selection
+                .picked
+                .iter()
+                .any(|id| locked.contains(id));
+            let mut offered = actions::picked_actions(count);
+            if read_only {
+                offered.retain(|(action, _)| action.reads_only());
+            }
+            return offered;
         }
-        let data = self.source.drive_data();
+        let data = self.source.drive_data(&self.virtual_drive);
         let folder = data.folders.iter().find(|folder| folder.id == id);
+        if locked.contains(id) {
+            let conversation = self.virtual_drive.conversation_of(id).is_some();
+            return actions::locked_actions(folder.is_some(), conversation, in_list)
+                .into_iter()
+                .map(|(action, label)| (action, label.to_string()))
+                .collect();
+        }
         let subject = folder.map(|folder| FolderSubject {
             top_level: model::is_top_level(&data.folders, &data.hidden, id),
             coloured: folder
@@ -780,7 +828,31 @@ impl Controller {
             DriveAction::ClearColour => self.set_drive_colour(id, None),
             DriveAction::Select => self.pick_drive_row(id, false),
             DriveAction::Trash => self.ask_trash_drive(ids),
+            DriveAction::CopyToDrive => self.copy_message_file(&id),
+            DriveAction::ShowConversation => {
+                let conversation = self.virtual_drive.conversation_of(&id).map(String::from);
+                if let Some(conversation) = conversation {
+                    self.go_to(Route::Chats);
+                    self.open_chat(&conversation);
+                }
+            }
         }
+    }
+
+    /// A new drive file over the same stored blob, so nothing is uploaded again.
+    fn copy_message_file(&mut self, id: &str) {
+        let Some(file) = self.virtual_drive.files.iter().find(|file| file.id == id) else {
+            return;
+        };
+        let mut draft = file.draft();
+        draft.folder_id = default_drive_folder_id();
+        let copy = new_id();
+        self.write(
+            "copy to drive",
+            move |ctx| Ok(vec![ctx.editor.drive_file(&copy, &draft)?]),
+            report(&self.ui, "copy it"),
+        );
+        toast(&self.ui, "Copied to Drive.", false);
     }
 
     fn set_drive_info(&mut self, open: bool) {
@@ -809,7 +881,7 @@ impl Controller {
     /// The ticked rows, leaving out what a ticked folder already holds.
     fn picked_drive_items(&self) -> Vec<String> {
         let state = &self.drive_state;
-        let data = self.source.drive_data();
+        let data = self.source.drive_data(&self.virtual_drive);
         model::outermost(
             &data.files,
             &data.folders,
@@ -832,7 +904,7 @@ impl Controller {
             self.refresh_drive();
         } else if self
             .source
-            .drive_data()
+            .drive_data(&self.virtual_drive)
             .files
             .iter()
             .any(|file| file.id == id)
@@ -923,6 +995,12 @@ impl Controller {
             DriveView::Folder(id) if *id != default_drive_folder_id() => Some(id.clone()),
             _ => None,
         };
+        if self.refuses_read_only(&ids)
+            || parent.iter().any(|id| self.virtual_drive.ids.contains(id))
+        {
+            self.refresh_drive();
+            return;
+        }
         let folder = new_id();
         self.write(
             "move to a new folder",
@@ -953,7 +1031,7 @@ impl Controller {
         let single_file = match ids.as_slice() {
             [id] => self
                 .source
-                .drive_data()
+                .drive_data(&self.virtual_drive)
                 .files
                 .iter()
                 .any(|file| file.id == *id),
@@ -972,7 +1050,7 @@ impl Controller {
             ui.set_sidebar_open(true);
         }
         let ancestors: Vec<String> = {
-            let data = self.source.drive_data();
+            let data = self.source.drive_data(&self.virtual_drive);
             model::path_to(&data.folders, &data.hidden, &id)
                 .into_iter()
                 .map(|crumb| crumb.id)
@@ -985,7 +1063,7 @@ impl Controller {
     }
 
     fn stored_drive_colour(&self, id: &str) -> Option<String> {
-        let data = self.source.drive_data();
+        let data = self.source.drive_data(&self.virtual_drive);
         data.folders
             .iter()
             .find(|folder| folder.id == id)
@@ -1039,8 +1117,8 @@ impl Controller {
         self.refresh_drive();
     }
 
-    fn open_drive_row(&mut self, id: String) {
-        let data = self.source.drive_data();
+    pub(super) fn open_drive_row(&mut self, id: String) {
+        let data = self.source.drive_data(&self.virtual_drive);
         let file = data.files.iter().find(|file| file.id == id).copied();
         let Some(file) = file else {
             drop(data);
@@ -1077,7 +1155,7 @@ impl Controller {
         if !self.can_transfer() {
             return;
         }
-        let data = self.source.drive_data();
+        let data = self.source.drive_data(&self.virtual_drive);
         let entry = data
             .files
             .iter()
@@ -1192,7 +1270,7 @@ impl Controller {
         if !self.can_transfer() {
             return;
         }
-        let data = self.source.drive_data();
+        let data = self.source.drive_data(&self.virtual_drive);
         let Some(file) = data.files.iter().find(|file| file.id == id) else {
             return;
         };
@@ -1220,14 +1298,14 @@ impl Controller {
         });
     }
 
-    fn download_drive_file(&self, id: String) {
+    pub(super) fn download_drive_file(&self, id: String) {
         let Some(vault) = self.vault.clone() else {
             return;
         };
         if !self.can_transfer() {
             return;
         }
-        let data = self.source.drive_data();
+        let data = self.source.drive_data(&self.virtual_drive);
         let Some(file) = data.files.iter().find(|file| file.id == id) else {
             return;
         };
@@ -1283,7 +1361,7 @@ impl Controller {
         if !self.can_transfer() {
             return;
         }
-        let data = self.source.drive_data();
+        let data = self.source.drive_data(&self.virtual_drive);
         let mut wanted: Vec<(Vec<String>, String)> = Vec::new();
         for id in &ids {
             if data.files.iter().any(|file| file.id == *id) {
@@ -1387,6 +1465,9 @@ impl Controller {
 
     fn move_drive_items(&mut self, ids: Vec<String>, target: String) {
         self.drive_state.move_ids.clear();
+        if self.refuses_read_only(&ids) || self.refuses_read_only(std::slice::from_ref(&target)) {
+            return;
+        }
         self.write(
             "move in drive",
             move |ctx| drive_move_writes(ctx, &ids, &target, &target),
@@ -1403,7 +1484,7 @@ impl Controller {
         };
         let label = match ids.as_slice() {
             [only] => {
-                let data = self.source.drive_data();
+                let data = self.source.drive_data(&self.virtual_drive);
                 data.files
                     .iter()
                     .find(|file| file.id == *only)
@@ -1428,14 +1509,11 @@ impl Controller {
         let Some(drag) = &self.drive_state.drag else {
             return false;
         };
-        let data = self.source.drive_data();
-        model::may_drop(
-            &data.files,
-            &data.folders,
-            &data.hidden,
-            &drag.ids,
-            &drop_folder(key),
-        )
+        let data = self.source.drive_data(&self.virtual_drive);
+        let target = drop_folder(key);
+        !data.locked.contains(&target)
+            && !drag.ids.iter().any(|id| data.locked.contains(id))
+            && model::may_drop(&data.files, &data.folders, &data.hidden, &drag.ids, &target)
     }
 
     fn drop_drive(&mut self, key: String) {
@@ -1467,7 +1545,10 @@ impl Controller {
     fn commit_new_drive_folder(&mut self, name: String) {
         let under = std::mem::take(&mut self.drive_state.adding_under);
         let name = name.trim().to_string();
-        if !under.is_empty() && !name.is_empty() {
+        if !under.is_empty()
+            && !name.is_empty()
+            && !self.refuses_read_only(std::slice::from_ref(&under))
+        {
             let parent = if under == "top" {
                 // From the toolbar it means the open folder, from the sidebar's plus the top.
                 None
@@ -1520,6 +1601,9 @@ impl Controller {
     }
 
     fn ask_trash_drive(&mut self, ids: Vec<String>) {
+        if self.refuses_read_only(&ids) {
+            return;
+        }
         self.drive_state.pending = Some(Pending::Trash(ids));
         self.confirm_drive_dialog();
     }
@@ -1533,7 +1617,7 @@ impl Controller {
     fn ask_empty_drive_trash(&mut self) {
         let ids: Vec<String> = self
             .source
-            .drive_data()
+            .drive_data(&self.virtual_drive)
             .trash
             .iter()
             .map(|item| item.id.clone())
@@ -1690,7 +1774,7 @@ impl Controller {
 
 /// Where `ids` could all be moved, with the folder they share ticked.
 fn move_choices(data: &DriveData<'_>, ids: &[String], dark: bool) -> Vec<Choice> {
-    if ids.is_empty() {
+    if ids.is_empty() || ids.iter().any(|id| data.locked.contains(id)) {
         return Vec::new();
     }
     let known = known_folders(data);
@@ -1709,6 +1793,7 @@ fn move_choices(data: &DriveData<'_>, ids: &[String], dark: bool) -> Vec<Choice>
         .flatten();
     model::targets(&data.folders, &data.hidden, ids)
         .into_iter()
+        .filter(|target| !data.locked.contains(&target.id))
         .map(|target| Choice {
             key: target.id.as_str().into(),
             label: target.name.as_str().into(),

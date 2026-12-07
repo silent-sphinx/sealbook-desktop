@@ -14,6 +14,7 @@ use sealbook_core::{
     PendingWrite,
 };
 use sealbook_vault::edits::new_id;
+use sealbook_vault::transfers::Direction;
 use sealbook_vault::{trash, EditContext};
 use sealbook_vault::{
     AccountEntry, EventSink, SyncStatus, VaultError, VaultEvent, VaultHandle, VaultModel,
@@ -27,6 +28,7 @@ mod bookmarks;
 mod calendar;
 mod calendar_data;
 mod certificate;
+mod chats;
 mod drafts;
 mod drive;
 #[cfg(test)]
@@ -53,6 +55,8 @@ use super::trash_sweep::SweepSchedule;
 use crate::auth::{hand_over, secret};
 use crate::bookmarks::bridge::BookmarksView;
 use crate::calendar::bridge::CalendarView;
+use crate::chats::bridge::ChatsView;
+use crate::chats::virtual_drive::VirtualDrive;
 use crate::contacts::attachments;
 use crate::contacts::books::{self, BookAction};
 use crate::contacts::bridge::ContactsView;
@@ -150,6 +154,9 @@ pub struct Controller {
     bookmark_state: bookmarks::BookmarkState,
     drive: DriveView,
     drive_state: drive::DriveState,
+    chats: ChatsView,
+    chats_state: chats::ChatsState,
+    virtual_drive: VirtualDrive,
     notes: NotesViewModels,
     note_state: notes::NoteState,
     overview: OverviewView,
@@ -210,6 +217,10 @@ impl Controller {
         state: ViewState,
         dark: bool,
     ) -> Self {
+        let virtual_drive = match &source {
+            Source::Live(model) => chats::virtual_drive_of(model),
+            Source::Demo(_) => VirtualDrive::default(),
+        };
         Self {
             ui: ui.as_weak(),
             source,
@@ -224,6 +235,9 @@ impl Controller {
             bookmark_state: bookmarks::BookmarkState::default(),
             drive: DriveView::new(ui),
             drive_state: drive::DriveState::default(),
+            chats: ChatsView::new(ui),
+            chats_state: chats::ChatsState::default(),
+            virtual_drive,
             notes: NotesViewModels::new(ui),
             note_state: notes::NoteState::default(),
             overview: OverviewView::default(),
@@ -456,6 +470,7 @@ impl Controller {
             .show(&ui, &snapshot, self.dark, contacts.iter().copied());
         self.refresh_network();
         self.fetch_photos();
+        self.show_contact_chats();
     }
 
     /// Decodes the contact photos a draw asked for on another thread, then
@@ -490,6 +505,7 @@ impl Controller {
         self.refresh_tasks();
         self.refresh_bookmarks();
         self.refresh_drive();
+        self.refresh_chats();
         self.refresh_notes();
         self.refresh_calendar();
         self.show_username();
@@ -513,6 +529,14 @@ impl Controller {
                 self.state.detailed = detailed;
                 if mode_changed {
                     self.show_prefs();
+                }
+                let chats_changed = changes.everything
+                    || changes.touches(CorePayloadKind::ChatConversation)
+                    || changes.touches(CorePayloadKind::ChatPart)
+                    || changes.touches(CorePayloadKind::ChatCollection);
+                let features_changed = changes.touches(CorePayloadKind::AccountSettings);
+                if chats_changed || features_changed {
+                    self.virtual_drive = chats::virtual_drive_of(&model);
                 }
                 self.source = Source::Live(model);
                 self.recover_drafts();
@@ -540,8 +564,14 @@ impl Controller {
                 }
                 if changes.touches(CorePayloadKind::DriveFile)
                     || changes.touches(CorePayloadKind::DriveFolder)
+                    || chats_changed
+                    || features_changed
                 {
                     self.refresh_drive();
+                }
+                // Contacts too: participants are shown by their linked names.
+                if chats_changed || changes.touches(CorePayloadKind::Contact) {
+                    self.refresh_chats();
                 }
                 if changes.touches(CorePayloadKind::Note)
                     || changes.touches(CorePayloadKind::Notebook)
@@ -597,6 +627,8 @@ impl Controller {
                 self.attachment_sweep = SweepSchedule::default();
                 self.bookmark_state = bookmarks::BookmarkState::default();
                 self.drive_locked();
+                self.virtual_drive = VirtualDrive::default();
+                self.chats_locked();
                 self.lock_notes();
                 self.calendar.locked();
                 self.calendar_view.reset();
@@ -621,10 +653,14 @@ impl Controller {
                 }
             }
             VaultEvent::Notice(message) => toast(&self.ui, &message, false),
+            VaultEvent::Transfer(ref info) if info.direction == Direction::Import => {
+                self.on_chat_transfer(info.clone())
+            }
             VaultEvent::Transfer(_) => self.drive_event(&event),
             VaultEvent::Sync(SyncStatus::Synced) => {
                 self.sweep_trash_if_due();
                 self.sweep_attachments_if_due();
+                self.prefetch_chats();
                 if !self.calendar.synced {
                     self.calendar.synced = true;
                     let on_calendar = self.ui.upgrade().is_some_and(|ui| {
@@ -2308,6 +2344,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     tasks::wire(ui, controller);
     bookmarks::wire(ui, controller);
     drive::wire(ui, controller);
+    chats::wire(ui, controller);
     notes::wire(ui, controller);
     calendar::wire(ui, controller);
     calendar_data::wire(ui, controller);
@@ -2668,6 +2705,12 @@ fn report(
 #[cfg(debug_assertions)]
 pub fn drive_upload(paths: Vec<PathBuf>) {
     with_controller(|controller| controller.upload_paths(paths));
+}
+
+/// For the debug driver: reads an export as if the picker had returned it.
+#[cfg(debug_assertions)]
+pub fn drive_chat_export(path: PathBuf) {
+    with_controller(|controller| controller.read_chat_export(path));
 }
 
 /// For the debug driver: uploads files, or a folder's tree, into the open Drive folder.

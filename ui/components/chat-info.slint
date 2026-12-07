@@ -1,0 +1,276 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { ChatPerson } from "../models.slint";
+import { ChatsBridge } from "../globals/chats.slint";
+import { ChoiceMenu } from "choice-menu.slint";
+import { FormButton } from "form-button.slint";
+import { FormInput } from "form-controls.slint";
+import { SectionLabel } from "section-label.slint";
+import { NameInput } from "sidebar-parts.slint";
+import { VDivider } from "divider.slint";
+
+component LinkText inherits Text {
+    callback clicked();
+    color: touch.has-hover ? Theme.text : Theme.accent;
+    font-size: Theme.text-xs;
+    font-weight: Theme.weight-medium;
+    accessible-role: button;
+    accessible-label: self.text;
+    accessible-action-default => {
+        self.clicked();
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component PersonRow inherits VerticalLayout {
+    in property <ChatPerson> person;
+    property <bool> renaming;
+    spacing: 3px;
+    padding-bottom: 6px;
+
+    if root.renaming: NameInput {
+        initial: root.person.name;
+        placeholder: root.person.original != "" ? root.person.original : "Name";
+        commit(name) => {
+            root.renaming = false;
+            ChatsBridge.rename-person(root.person.id, name);
+        }
+        cancel => {
+            root.renaming = false;
+        }
+    }
+    if !root.renaming: HorizontalLayout {
+        spacing: 10px;
+        Text {
+            text: root.person.name;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            overflow: elide;
+        }
+        LinkText {
+            text: "Rename";
+            clicked => {
+                root.renaming = true;
+            }
+        }
+        LinkText {
+            text: root.person.own ? "\u{2713} You" : "This is me";
+            clicked => {
+                ChatsBridge.toggle-self(root.person.id);
+            }
+        }
+    }
+    if root.person.original != "": Text {
+        text: "In the export: " + root.person.original;
+        color: Theme.mute;
+        font-size: Theme.text-2xs;
+        overflow: elide;
+    }
+    if root.person.address != "" && root.person.address != root.person.name && root.person.address != root.person.original: Text {
+        text: root.person.address;
+        color: Theme.mute;
+        font-size: Theme.text-2xs;
+        overflow: elide;
+    }
+    if root.person.contact != "": HorizontalLayout {
+        spacing: 10px;
+        alignment: start;
+        LinkText {
+            text: root.person.contact;
+            clicked => {
+                ChatsBridge.open-contact(root.person.id);
+            }
+        }
+        LinkText {
+            text: "Unlink";
+            clicked => {
+                ChatsBridge.unlink-person(root.person.id);
+            }
+        }
+    }
+    if root.person.contact == "" && !root.person.own: HorizontalLayout {
+        alignment: start;
+        VerticalLayout {
+            LinkText {
+                text: "Link a contact\u{2026}";
+                clicked => {
+                    menu.open();
+                }
+            }
+            menu := ChoiceMenu {
+                height: 0px;
+                width: 0px;
+                heading: "Link to";
+                items: ChatsBridge.contacts;
+                always-search: true;
+                footer-field: false;
+                chosen(key) => {
+                    ChatsBridge.link-person(root.person.id, key);
+                }
+            }
+        }
+    }
+}
+
+// Who is in the open conversation, where it came from, and what can be done with it.
+export component ChatInfoPane inherits Rectangle {
+    width: 288px;
+    background: Theme.panel-tint;
+
+    VDivider {
+        x: 0;
+    }
+    ScrollView {
+        mouse-drag-pan-enabled: false;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 10px;
+            alignment: start;
+
+            SectionLabel {
+                text: "TITLE";
+            }
+            FormInput {
+                property <string> draft;
+                value: ChatsBridge.open-title;
+                edited(text) => {
+                    self.draft = text;
+                }
+                accepted => {
+                    ChatsBridge.rename(self.draft);
+                }
+            }
+
+            SectionLabel {
+                text: "COLLECTION";
+            }
+            HorizontalLayout {
+                alignment: start;
+                VerticalLayout {
+                    LinkText {
+                        text: ChatsBridge.open-collection != "" ? ChatsBridge.open-collection : "Add to a collection\u{2026}";
+                        clicked => {
+                            collections.open();
+                        }
+                    }
+                    collections := ChoiceMenu {
+                        height: 0px;
+                        width: 0px;
+                        heading: "Move to";
+                        items: ChatsBridge.collection-choices;
+                        create-label: "New collection";
+                        chosen(key) => {
+                            ChatsBridge.move-to-collection(key);
+                        }
+                        create(name) => {
+                            ChatsBridge.move-to-new-collection(name);
+                        }
+                    }
+                }
+            }
+
+            SectionLabel {
+                text: "PLATFORM";
+            }
+            HorizontalLayout {
+                alignment: start;
+                VerticalLayout {
+                    LinkText {
+                        text: ChatsBridge.open-platform != "" ? ChatsBridge.open-platform : "Choose the app\u{2026}";
+                        clicked => {
+                            platforms.open();
+                        }
+                    }
+                    platforms := ChoiceMenu {
+                        height: 0px;
+                        width: 0px;
+                        heading: "These messages are from";
+                        items: ChatsBridge.platform-choices;
+                        footer-field: false;
+                        chosen(key) => {
+                            ChatsBridge.set-platform(key);
+                        }
+                    }
+                }
+            }
+
+            SectionLabel {
+                text: "PEOPLE";
+            }
+            for person in ChatsBridge.people: PersonRow {
+                person: person;
+            }
+
+            SectionLabel {
+                text: "GO TO DATE";
+            }
+            FormInput {
+                property <string> draft;
+                placeholder: "2024-03-31";
+                edited(text) => {
+                    self.draft = text;
+                }
+                accepted => {
+                    ChatsBridge.go-to-date(self.draft);
+                }
+            }
+
+            SectionLabel {
+                text: "ABOUT";
+            }
+            for fact in ChatsBridge.facts: HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    width: 84px;
+                    text: fact.label;
+                    color: Theme.mute;
+                    font-size: Theme.text-xs;
+                }
+                Text {
+                    text: fact.value;
+                    color: Theme.text;
+                    font-size: Theme.text-xs;
+                    wrap: word-wrap;
+                }
+            }
+
+            SectionLabel {
+                text: "EXPORT A COPY";
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                for label[index] in ["Text", "CSV", "JSON"]: FormButton {
+                    height: 30px;
+                    text: label;
+                    secondary: true;
+                    clicked => {
+                        ChatsBridge.export(index);
+                    }
+                }
+            }
+            FormButton {
+                height: 30px;
+                text: "Change colour";
+                secondary: true;
+                clicked => {
+                    ChatsBridge.show-colour();
+                }
+            }
+            FormButton {
+                height: 30px;
+                text: "Move to trash";
+                secondary: true;
+                clicked => {
+                    ChatsBridge.ask-trash();
+                }
+            }
+        }
+    }
+}

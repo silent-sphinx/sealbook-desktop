@@ -41,7 +41,7 @@ impl FeatureCopy {
     }
 }
 
-const COPY: [FeatureCopy; 6] = [
+const COPY: [FeatureCopy; 7] = [
     FeatureCopy {
         key: "contacts",
         blurb: "Address books, with names, numbers, emails, addresses and dates.",
@@ -101,6 +101,17 @@ const COPY: [FeatureCopy; 6] = [
         existing: DEFAULT_TASK_LIST_NAME,
         example: "Groceries",
         import: "Accepts a Sealbook JSON backup or a JSON list of tasks.",
+    },
+    // Imported from the Messages screen, and has nothing to set up first.
+    FeatureCopy {
+        key: "chats",
+        blurb: "A read-only archive of chats exported from other apps, linked to your contacts.",
+        containers: "",
+        singular: "",
+        article: "",
+        existing: "",
+        example: "",
+        import: "",
     },
 ];
 
@@ -265,6 +276,7 @@ mod tests {
             "bookmarks",
             "drive",
             "tasks",
+            "chats",
         ] {
             draft.set_feature(key, false);
         }

@@ -31,6 +31,7 @@ fn core_search_matches_the_shared_fixture() {
         "bookmark" => CoreSearchKind::Bookmark,
         "task" => CoreSearchKind::Task,
         "file" => CoreSearchKind::File,
+        "chat" => CoreSearchKind::Chat,
         other => panic!("unexpected kind {other}"),
     };
     let contacts: Vec<CoreContactSource> = list("contacts")

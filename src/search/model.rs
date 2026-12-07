@@ -6,9 +6,9 @@ use std::collections::HashSet;
 use sealbook_core::{
     resolve_address_book_id, resolve_collection_id, resolve_notebook_id, resolve_task_list_id,
     CoreAccountSettings, CoreAddressBook, CoreBookName, CoreBookmark, CoreBookmarkCollection,
-    CoreCalendar, CoreCalendarEvent, CoreContact, CoreContactSource, CoreDriveFile,
-    CoreDriveFolder, CoreNote, CoreNotebook, CoreSearchContainer, CoreSearchHit, CoreSearchKind,
-    CoreSearchSource, CoreTask, CoreTaskList, VaultIndex,
+    CoreCalendar, CoreCalendarEvent, CoreChatConversation, CoreContact, CoreContactSource,
+    CoreDriveFile, CoreDriveFolder, CoreNote, CoreNotebook, CoreSearchContainer, CoreSearchHit,
+    CoreSearchKind, CoreSearchSource, CoreTask, CoreTaskList, VaultIndex,
 };
 
 use crate::{bookmarks, notes, tasks};
@@ -31,6 +31,7 @@ pub struct Inputs<'a> {
     pub task_lists: Vec<&'a CoreTaskList>,
     pub drive_files: Vec<&'a CoreDriveFile>,
     pub drive_folders: Vec<&'a CoreDriveFolder>,
+    pub chats: Vec<&'a CoreChatConversation>,
 }
 
 #[derive(Default)]
@@ -178,6 +179,12 @@ fn indexed(inputs: &Inputs, settings: &CoreAccountSettings) -> Indexed {
         }
     }
 
+    if settings.is_enabled("chats") {
+        for chat in &inputs.chats {
+            out.add(CoreSearchKind::Chat, &chat.id, &chat.raw);
+        }
+    }
+
     out
 }
 
@@ -210,6 +217,7 @@ fn heading(kind: CoreSearchKind) -> &'static str {
         CoreSearchKind::Bookmark => "Bookmarks",
         CoreSearchKind::Task => "Tasks",
         CoreSearchKind::File => "Files",
+        CoreSearchKind::Chat => "Messages",
     }
 }
 

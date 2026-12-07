@@ -8,6 +8,7 @@ mod app;
 mod auth;
 mod bookmarks;
 mod calendar;
+mod chats;
 mod contacts;
 mod demo;
 mod display;
@@ -82,6 +83,7 @@ fn main() -> Result<(), slint::PlatformError> {
             "--overview-shots",
             "--bookmarks-shots",
             "--drive-shots",
+            "--chats-shots",
             "--tasks-shots",
             "--search-shots",
             "--add-device-shots",
@@ -133,6 +135,7 @@ fn main() -> Result<(), slint::PlatformError> {
             },
             controller::event_sink(),
         );
+        chats::install_thumbnailer(&vault);
         let auth = Rc::new(RefCell::new(auth::screen::Auth::new(
             &ui,
             vault.clone(),
@@ -207,6 +210,8 @@ fn main() -> Result<(), slint::PlatformError> {
         app::shots::bookmarks(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--drive-shots") {
         app::shots::drive(&ui, dir, &controller)
+    } else if let Some(dir) = flag_value("--chats-shots") {
+        app::shots::chats(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--tasks-shots") {
         app::shots::tasks(&ui, dir, &controller)
     } else if let Some(dir) = flag_value("--search-shots") {
@@ -252,6 +257,7 @@ fn drive_plan() -> Option<app::drive::Plan> {
             "trash" => app::drive::Mode::Trash,
             "bookmarks" => app::drive::Mode::Bookmarks,
             "files" => app::drive::Mode::Files,
+            "chats" => app::drive::Mode::Chats,
             "parity" => app::drive::Mode::Parity,
             "network" => app::drive::Mode::Network,
             "calendar" => app::drive::Mode::Calendar,

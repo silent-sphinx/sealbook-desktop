@@ -1,0 +1,382 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { ChatsBridge } from "../globals/chats.slint";
+import { ChatListRow, ChatBubble, ImportRow } from "../components/chat-items.slint";
+import { ChatInfoPane } from "../components/chat-info.slint";
+import { ChatSidebar } from "../components/chat-sidebar.slint";
+import { TrashPane } from "../components/trash-pane.slint";
+import { PaneHeader } from "../components/pane-header.slint";
+import { PrimaryButton } from "../components/primary-button.slint";
+import { IconButton } from "../components/icon-button.slint";
+import { ToolButton } from "../components/tool-button.slint";
+import { FormButton } from "../components/form-button.slint";
+import { SearchField } from "../components/search-field.slint";
+import { EmptyState } from "../components/empty-state.slint";
+import { Menu } from "../components/menu.slint";
+import { Checkbox } from "../components/checkbox.slint";
+import { Pill } from "../components/pill.slint";
+import { Centred } from "../components/centred.slint";
+import { SectionLabel } from "../components/section-label.slint";
+import { HDivider, VDivider } from "../components/divider.slint";
+
+component ListPane inherits VerticalLayout {
+    in property <bool> sidebar-open;
+    callback toggle-sidebar();
+
+    width: 320px;
+
+    PaneHeader {
+        title: ChatsBridge.in-trash ? "Trash" : ChatsBridge.view-title;
+        show-sidebar-toggle: !root.sidebar-open;
+        toggle-sidebar => {
+            root.toggle-sidebar();
+        }
+        if !ChatsBridge.in-trash: Centred {
+            PrimaryButton {
+                compact: true;
+                text: "Import";
+                icon: @image-url("../../assets/icons/plus.svg");
+                clicked => {
+                    ChatsBridge.open-import();
+                }
+            }
+        }
+        if !ChatsBridge.in-trash: Centred {
+            IconButton {
+                icon: @image-url("../../assets/icons/sort.svg");
+                label: "Sort";
+                clicked => {
+                    sort-menu.open();
+                }
+            }
+        }
+        sort-menu := Menu {
+            width: 0px;
+            height: 0px;
+            items: ChatsBridge.sort-items;
+            chosen(index) => {
+                ChatsBridge.pick-sort(index);
+            }
+        }
+        if ChatsBridge.in-trash || !root.sidebar-open: Centred {
+            IconButton {
+                icon: ChatsBridge.in-trash ? @image-url("../../assets/icons/arrow-left.svg") : @image-url("../../assets/icons/trash.svg");
+                label: ChatsBridge.in-trash ? "Back to messages" : "Trash";
+                clicked => {
+                    ChatsBridge.show-trash(!ChatsBridge.in-trash);
+                }
+            }
+        }
+    }
+
+    if ChatsBridge.in-trash: TrashPane {
+        vertical-stretch: 1;
+        rows: ChatsBridge.trash;
+        restore(id) => {
+            ChatsBridge.restore(id);
+        }
+        purge(id) => {
+            ChatsBridge.ask-purge(id);
+        }
+    }
+
+    if !ChatsBridge.in-trash: HorizontalLayout {
+        padding: 10px;
+        SearchField {
+            horizontal-stretch: 1;
+            max-width: 1000px;
+            placeholder: "Search, then Enter for message text";
+            text <=> ChatsBridge.query;
+            edited(text) => {
+                ChatsBridge.set-search(text);
+            }
+            leads-down: true;
+            leave-down => {
+                ChatsBridge.search-messages();
+            }
+        }
+    }
+    if !ChatsBridge.in-trash && ChatsBridge.query != "": HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-bottom: 6px;
+        Text {
+            text: "Search message text";
+            color: Theme.accent;
+            font-size: Theme.text-xs;
+            font-weight: Theme.weight-medium;
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    ChatsBridge.search-messages();
+                }
+            }
+        }
+    }
+
+    if !ChatsBridge.in-trash: Rectangle {
+        vertical-stretch: 1;
+        if ChatsBridge.rows.length == 0 && ChatsBridge.found.length == 0: Text {
+            x: 16px;
+            width: parent.width - 32px;
+            text: ChatsBridge.empty-text;
+            color: Theme.mute;
+            font-size: Theme.text-sm;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+        ScrollView {
+            mouse-drag-pan-enabled: false;
+            VerticalLayout {
+                alignment: start;
+                for entry in ChatsBridge.rows: ChatListRow {
+                    entry: entry;
+                    clicked => {
+                        ChatsBridge.select(entry.id);
+                    }
+                }
+                if ChatsBridge.found.length > 0 || ChatsBridge.found-note != "": VerticalLayout {
+                    padding: 14px;
+                    padding-bottom: 4px;
+                    spacing: 4px;
+                    SectionLabel {
+                        text: "IN MESSAGES";
+                    }
+                    Text {
+                        text: ChatsBridge.found-note;
+                        color: Theme.faint;
+                        font-size: Theme.text-2xs;
+                        wrap: word-wrap;
+                    }
+                }
+                for hit[index] in ChatsBridge.found: Rectangle {
+                    height: 52px;
+                    background: hit-touch.has-hover ? Theme.hover : transparent;
+                    hit-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            ChatsBridge.open-found(index);
+                        }
+                    }
+                    VerticalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        alignment: center;
+                        spacing: 3px;
+                        Text {
+                            text: hit.title + " \u{b7} " + hit.when;
+                            color: Theme.mute;
+                            font-size: Theme.text-2xs;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: hit.snippet;
+                            color: Theme.text;
+                            font-size: Theme.text-xs;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if ChatsBridge.transfers.length > 0: VerticalLayout {
+        vertical-stretch: 0;
+        HDivider { }
+        for transfer in ChatsBridge.transfers: ImportRow {
+            transfer: transfer;
+        }
+    }
+    if !ChatsBridge.in-trash: VerticalLayout {
+        vertical-stretch: 0;
+        HDivider { }
+        HorizontalLayout {
+            padding: 10px;
+            padding-left: 14px;
+            spacing: 8px;
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                Checkbox {
+                    checked: ChatsBridge.keep-downloaded;
+                    label: "Keep message history on this device";
+                    toggled => {
+                        ChatsBridge.set-keep-downloaded(!ChatsBridge.keep-downloaded);
+                    }
+                }
+            }
+            Text {
+                text: "Keep message history on this device";
+                color: Theme.mute;
+                font-size: Theme.text-xs;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+component Thread inherits VerticalLayout {
+    PaneHeader {
+        title: ChatsBridge.open-title;
+        if ChatsBridge.open-platform != "": Centred {
+            Pill {
+                text: ChatsBridge.open-platform;
+            }
+        }
+        if ChatsBridge.find-status != "": Text {
+            text: ChatsBridge.find-status;
+            color: Theme.mute;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+        }
+        if ChatsBridge.find-status != "": Centred {
+            IconButton {
+                icon: @image-url("../../assets/icons/chevron.svg");
+                label: "Older match";
+                clicked => {
+                    ChatsBridge.find-step(1);
+                }
+            }
+        }
+        if ChatsBridge.find-status != "": Centred {
+            ToolButton {
+                text: "Newer";
+                clicked => {
+                    ChatsBridge.find-step(-1);
+                }
+            }
+        }
+        Centred {
+            SearchField {
+                compact: true;
+                placeholder: "Find";
+                text <=> ChatsBridge.find-query;
+                edited(text) => {
+                    ChatsBridge.find(text);
+                }
+                leads-down: true;
+                leave-down => {
+                    ChatsBridge.find-step(1);
+                }
+            }
+        }
+        Centred {
+            ToolButton {
+                text: "Info";
+                icon: @image-url("../../assets/icons/info.svg");
+                compact: true;
+                active: ChatsBridge.info-open;
+                clicked => {
+                    ChatsBridge.toggle-info();
+                }
+            }
+        }
+    }
+
+    if ChatsBridge.thread-error != "": Text {
+        text: ChatsBridge.thread-error;
+        color: Theme.danger;
+        font-size: Theme.text-sm;
+        wrap: word-wrap;
+        horizontal-alignment: center;
+        height: 36px;
+        vertical-alignment: center;
+    }
+    if ChatsBridge.loading: Text {
+        text: "Loading\u{2026}";
+        color: Theme.mute;
+        font-size: Theme.text-xs;
+        horizontal-alignment: center;
+        height: 28px;
+        vertical-alignment: center;
+    }
+
+    thread := ScrollView {
+        vertical-stretch: 1;
+        mouse-drag-pan-enabled: false;
+
+        property <int> request: ChatsBridge.scroll-request;
+        changed request => {
+            to-end.running = !ChatsBridge.scroll-to-highlight;
+        }
+        init => {
+            to-end.running = !ChatsBridge.scroll-to-highlight;
+        }
+        // Waits for the new rows to be measured.
+        to-end := Timer {
+            interval: 40ms;
+            running: false;
+            triggered => {
+                self.running = false;
+                thread.content-y = min(0px, thread.visible-height - thread.content-height);
+            }
+        }
+
+        VerticalLayout {
+            alignment: start;
+            padding-top: 10px;
+            padding-bottom: 14px;
+            spacing: 3px;
+            if ChatsBridge.has-earlier: HorizontalLayout {
+                alignment: center;
+                FormButton {
+                    width: 170px;
+                    height: 30px;
+                    text: "Earlier messages";
+                    secondary: true;
+                    clicked => {
+                        ChatsBridge.earlier();
+                    }
+                }
+            }
+            for message in ChatsBridge.messages: ChatBubble {
+                message: message;
+                available-width: thread.visible-width;
+                found(y) => {
+                    thread.content-y = clamp(thread.visible-height / 3 - y, min(0px, thread.visible-height - thread.content-height), 0px);
+                }
+            }
+            if ChatsBridge.has-later: HorizontalLayout {
+                alignment: center;
+                FormButton {
+                    width: 170px;
+                    height: 30px;
+                    text: "Later messages";
+                    secondary: true;
+                    clicked => {
+                        ChatsBridge.later();
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ChatsScreen inherits HorizontalLayout {
+    in property <bool> sidebar-open: true;
+    callback toggle-sidebar();
+
+    if root.sidebar-open: ChatSidebar {
+        toggle-sidebar => {
+            root.toggle-sidebar();
+        }
+    }
+    ListPane {
+        sidebar-open: root.sidebar-open;
+        toggle-sidebar => {
+            root.toggle-sidebar();
+        }
+    }
+    VDivider { }
+    if ChatsBridge.open-id == "": EmptyState {
+        horizontal-stretch: 1;
+        icon: @image-url("../../assets/icons/mail.svg");
+        title: "No conversation open";
+        detail: "Import chats from other apps to keep them here, encrypted.";
+    }
+    if ChatsBridge.open-id != "": Thread {
+        horizontal-stretch: 1;
+    }
+    if ChatsBridge.open-id != "" && ChatsBridge.info-open: ChatInfoPane { }
+}
