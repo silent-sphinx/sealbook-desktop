@@ -62,6 +62,8 @@ pub struct DriveState {
     pending: Option<Pending>,
     notice: String,
     transfers: Vec<TransferInfo>,
+    /// Uploads the drive already had, not yet reported.
+    already_stored: usize,
     thumbnails: HashMap<String, SharedPixelBuffer<Rgba8Pixel>>,
     fetching: HashSet<String>,
     /// What the open "Move to" menu will move.
@@ -151,6 +153,7 @@ fn transfer_row(info: &TransferInfo) -> DriveTransfer {
         ),
         TransferState::Failed(reason) => (reason.clone(), true),
         TransferState::Done => ("Done".into(), false),
+        TransferState::Skipped => ("Already in the drive".into(), false),
         TransferState::Cancelled => ("Cancelled".into(), false),
     };
     DriveTransfer {
@@ -389,7 +392,13 @@ impl Controller {
     pub(super) fn on_drive_transfer(&mut self, info: TransferInfo) {
         let state = &mut self.drive_state;
         let at = state.transfers.iter().position(|each| each.id == info.id);
-        let finished = matches!(info.state, TransferState::Done | TransferState::Cancelled);
+        if info.state == TransferState::Skipped {
+            state.already_stored += 1;
+        }
+        let finished = matches!(
+            info.state,
+            TransferState::Done | TransferState::Skipped | TransferState::Cancelled
+        );
         match (at, finished) {
             (Some(at), true) => {
                 state.transfers.remove(at);
@@ -397,6 +406,24 @@ impl Controller {
             (Some(at), false) => state.transfers[at] = info,
             (None, false) => state.transfers.push(info),
             (None, true) => {}
+        }
+        // Said once the queue is quiet, not once for each file.
+        let uploading = state.transfers.iter().any(|each| {
+            each.direction == Direction::Upload
+                && matches!(each.state, TransferState::Queued | TransferState::Running)
+        });
+        if !uploading && state.already_stored > 0 {
+            let count = std::mem::take(&mut state.already_stored);
+            let what = if count == 1 {
+                "1 file was".to_string()
+            } else {
+                format!("{count} files were")
+            };
+            toast(
+                &self.ui,
+                &format!("{what} already in the drive and not uploaded again."),
+                false,
+            );
         }
         // Progress is the common case: leave the lists alone.
         self.show_drive_transfers();
@@ -589,6 +616,7 @@ impl Controller {
     }
 
     /// Recreates a folder's tree in the drive and queues every file in it.
+    /// Folders already there are filled rather than made again.
     /// Links and anything that is not a plain file or folder are left out, so
     /// a link cannot lead the upload out of the chosen folder.
     fn upload_drive_folder(&self, dir: PathBuf, parent: String) {
@@ -610,42 +638,40 @@ impl Controller {
                 files,
                 skipped,
             } = listing;
-            // One edit makes every folder, so none is missing when a file lands.
-            let mut ids: HashMap<PathBuf, String> = HashMap::new();
-            let top = new_id();
-            ids.insert(PathBuf::new(), top.clone());
             let top_name = dir
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| "Folder".into());
-            let mut made = vec![(top, top_name, parent.clone())];
-            for relative in &folders {
-                let id = new_id();
-                let above = relative.parent().map(Path::to_path_buf).unwrap_or_default();
-                let Some(above) = ids.get(&above).cloned() else {
-                    continue;
-                };
-                let name = relative
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_default();
-                ids.insert(relative.clone(), id.clone());
-                made.push((id, name, above));
-            }
+            // One edit makes every missing folder, so none is missing when a file
+            // lands, and looking inside it means two uploads cannot both make one.
+            let (found, ids) = std::sync::mpsc::channel();
             let reply = vault.edit(move |ctx| {
-                made.iter()
-                    .map(|(id, name, parent)| {
+                let existing: Vec<&CoreDriveFolder> = ctx.model.drive_folders().collect();
+                let plan = plan_folders(
+                    &existing,
+                    &trash::hidden(ctx.model),
+                    &parent,
+                    &top_name,
+                    &folders,
+                );
+                let writes = plan
+                    .missing
+                    .iter()
+                    .map(|folder| {
                         ctx.editor.drive_folder(
-                            id,
+                            &folder.id,
                             &CoreDriveFolderDraft {
-                                name: name.clone(),
-                                parent_id: Some(parent.clone()),
+                                name: folder.name.clone(),
+                                parent_id: Some(folder.parent.clone()),
                                 ..Default::default()
                             },
                         )
                     })
-                    .collect()
+                    .collect();
+                // The receiver is only gone if the whole upload was dropped.
+                let _ = found.send(plan.ids);
+                writes
             });
             match reply.await {
                 Ok(Ok(_)) => {}
@@ -655,6 +681,9 @@ impl Controller {
                 }
                 Err(_) => return,
             }
+            let Ok(ids) = ids.try_recv() else {
+                return;
+            };
             for relative in files {
                 let above = relative.parent().map(Path::to_path_buf).unwrap_or_default();
                 let Some(folder) = ids.get(&above).cloned() else {
@@ -1803,6 +1832,83 @@ fn is_mac_sidecar(name: &OsStr) -> bool {
     name == ".DS_Store" || name.as_encoded_bytes().starts_with(b"._")
 }
 
+struct MissingFolder {
+    id: String,
+    name: String,
+    parent: String,
+}
+
+struct FolderPlan {
+    /// The drive folder for each directory, by its path under the chosen one.
+    ids: HashMap<PathBuf, String>,
+    /// Parents come before the folders inside them.
+    missing: Vec<MissingFolder>,
+}
+
+/// Matches an uploaded tree to the drive folders under `parent` by name,
+/// taking the oldest when several share one.
+fn plan_folders(
+    existing: &[&CoreDriveFolder],
+    hidden: &HashSet<String>,
+    parent: &str,
+    top_name: &str,
+    folders: &[PathBuf],
+) -> FolderPlan {
+    let root = default_drive_folder_id();
+    let live: HashMap<&str, &CoreDriveFolder> = existing
+        .iter()
+        .filter(|folder| folder.id != root && !hidden.contains(&folder.id))
+        .map(|folder| (folder.id.as_str(), *folder))
+        .collect();
+    let find = |name: &str, above: &str| {
+        live.values()
+            .filter(|folder| {
+                let shown_in = folder
+                    .parent_id
+                    .as_deref()
+                    .filter(|id| live.contains_key(id))
+                    .unwrap_or(&root);
+                // Stored names are trimmed when written.
+                folder.name == name.trim() && shown_in == above
+            })
+            .min_by_key(|folder| (&folder.created_at, &folder.id))
+            .map(|folder| folder.id.clone())
+    };
+
+    let mut plan = FolderPlan {
+        ids: HashMap::new(),
+        missing: Vec::new(),
+    };
+    let top = (PathBuf::new(), top_name.to_string());
+    let below = folders.iter().map(|relative| {
+        let name = relative
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        (relative.clone(), name)
+    });
+    for (relative, name) in std::iter::once(top).chain(below) {
+        let above = match relative.parent() {
+            Some(above) => match plan.ids.get(above) {
+                Some(id) => id.clone(),
+                None => continue,
+            },
+            None => parent.to_string(),
+        };
+        let id = find(&name, &above).unwrap_or_else(|| {
+            let id = new_id();
+            plan.missing.push(MissingFolder {
+                id: id.clone(),
+                name,
+                parent: above,
+            });
+            id
+        });
+        plan.ids.insert(relative, id);
+    }
+    plan
+}
+
 /// Lists `root` without following links, and without reading special files
 /// such as pipes and devices, which can block forever.
 pub(crate) fn list_tree(root: &Path) -> Tree {
@@ -2023,6 +2129,52 @@ mod tests {
         );
         assert_eq!(tree.skipped, 0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_uploaded_tree_fills_the_folders_already_there() {
+        let folder = |id: &str, name: &str, parent: Option<&str>, created: &str| {
+            let draft = CoreDriveFolderDraft {
+                name: name.into(),
+                parent_id: parent.map(str::to_string),
+                ..Default::default()
+            };
+            let raw = sealbook_core::drive_folder_write(&draft, created).unwrap();
+            sealbook_core::drive_folder_parse(id, &raw)
+        };
+        let early = "2026-01-01T00:00:00Z";
+        let late = "2026-02-01T00:00:00Z";
+        let stored = [
+            folder("newer", "Photos", None, late),
+            folder("older", "Photos", None, early),
+            folder("sub", "2025", Some("older"), early),
+            folder("binned", "2026", Some("older"), early),
+            folder("elsewhere", "Raw", Some("newer"), early),
+        ];
+        let existing: Vec<&CoreDriveFolder> = stored.iter().collect();
+        let hidden = HashSet::from(["binned".to_string()]);
+        let tree = [
+            PathBuf::from("2025"),
+            PathBuf::from("2026"),
+            PathBuf::from("Raw"),
+            PathBuf::from("2025/Raw"),
+        ];
+        let plan = plan_folders(
+            &existing,
+            &hidden,
+            &default_drive_folder_id(),
+            "Photos",
+            &tree,
+        );
+
+        assert_eq!(plan.ids[&PathBuf::new()], "older");
+        assert_eq!(plan.ids[&PathBuf::from("2025")], "sub");
+        let made: Vec<(&str, &str)> = plan
+            .missing
+            .iter()
+            .map(|folder| (folder.name.as_str(), folder.parent.as_str()))
+            .collect();
+        assert_eq!(made, [("2026", "older"), ("Raw", "older"), ("Raw", "sub")]);
     }
 
     #[test]
