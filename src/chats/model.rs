@@ -1,7 +1,7 @@
 //! What the Messages screen shows, worked out from the vault's conversations
 //! and the messages of the parts that have been read.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -50,6 +50,27 @@ pub fn platform_name(key: &str) -> String {
         .iter()
         .find(|(each, _)| *each == key)
         .map_or_else(|| visible(key), |(_, label)| label.to_string())
+}
+
+/// The platforms to offer as key and label: the known apps, then any name typed
+/// on another conversation so it need not be typed again.
+pub fn platform_choices(chats: &[&CoreChatConversation]) -> Vec<(String, String)> {
+    let known = |key: &str| CHAT_PLATFORMS.iter().any(|(each, _)| *each == key);
+    let typed: BTreeMap<String, &str> = chats
+        .iter()
+        .filter_map(|chat| chat.platform.as_deref())
+        .filter(|key| !known(key))
+        .map(|key| (key.to_lowercase(), key))
+        .collect();
+    CHAT_PLATFORMS
+        .iter()
+        .map(|(key, label)| (key.to_string(), label.to_string()))
+        .chain(
+            typed
+                .into_values()
+                .map(|key| (key.to_string(), platform_name(key))),
+        )
+        .collect()
 }
 
 /// A message's time as a wall clock in the conversation's zone. A time without

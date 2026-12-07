@@ -7,6 +7,7 @@ use sealbook_core::{
     contact_parse, contact_write, whatsapp_parse, CoreChannelKind, CoreChatCollection,
     CoreChatCollectionDraft, CoreChatConversation, CoreChatConversationDraft, CoreChatMessage,
     CoreChatMessageKind, CoreChatParticipant, CoreChatSource, CoreContactChannel, CoreContactDraft,
+    CHAT_PLATFORMS,
 };
 use sealbook_vault::chats::{ExportRead, ReadOptions};
 
@@ -253,4 +254,17 @@ fn a_thread_says_which_app_it_is_from_and_shows_a_chosen_name() {
     let messages = [message(1, NOW, "p1", "hi")];
     let thread = thread(&messages, 0..1, &talk, &HashMap::new(), None);
     assert_eq!(thread[0].hue_of, "Bo");
+}
+
+#[test]
+fn a_typed_platform_is_offered_again_after_the_known_apps() {
+    let mut first = chat("a", "A", NOW, &[]);
+    first.platform = Some("Matrix".into());
+    let mut second = chat("b", "B", NOW, &[]);
+    second.platform = Some("matrix".into());
+    let mut third = chat("c", "C", NOW, &[]);
+    third.platform = Some("signal".into());
+    let choices = platform_choices(&[&first, &second, &third]);
+    assert_eq!(choices.len(), CHAT_PLATFORMS.len() + 1);
+    assert_eq!(choices.last().unwrap().1.to_lowercase(), "matrix");
 }

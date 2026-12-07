@@ -12,7 +12,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use sealbook_core::{
     chat_collection_parse, default_chat_collection_id, CoreChatCollection, CoreChatCollectionDraft,
     CoreChatConversation, CoreChatMessage, CoreChatPart, CoreContact, CorePayloadKind,
-    CHAT_PLATFORMS,
 };
 use sealbook_vault::chats::{self, ChatHit, ExportFormat, ExportRead, ReadOptions};
 use sealbook_vault::edits::new_id;
@@ -554,14 +553,18 @@ impl Controller {
             })
             .collect();
         // "Automatic" goes back to what the import format implies.
-        let automatic = chat.platform.is_some().then_some(("", "Automatic"));
+        let automatic = chat
+            .platform
+            .is_some()
+            .then(|| (String::new(), "Automatic".to_string()));
+        let all = self.source.chat_conversations();
         let platforms: Vec<Choice> = automatic
             .into_iter()
-            .chain(CHAT_PLATFORMS.iter().copied())
+            .chain(model::platform_choices(&all))
             .map(|(key, label)| Choice {
+                current: chat.platform_key() == Some(key.as_str()),
                 key: key.into(),
                 label: label.into(),
-                current: chat.platform_key() == Some(key),
                 ..Default::default()
             })
             .collect();

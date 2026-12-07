@@ -193,9 +193,15 @@ export component ChatInfoPane inherits Rectangle {
                         width: 0px;
                         heading: "These messages are from";
                         items: ChatsBridge.platform-choices;
+                        always-search: true;
                         footer-field: false;
+                        create-label: "Search or type another app";
+                        create-verb: "Use";
                         chosen(key) => {
                             ChatsBridge.set-platform(key);
+                        }
+                        create(name) => {
+                            ChatsBridge.set-platform(name);
                         }
                     }
                 }

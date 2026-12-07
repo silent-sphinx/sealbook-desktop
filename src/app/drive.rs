@@ -2991,7 +2991,7 @@ fn chats_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             if let Some(row) = outdoors() {
                 chats.invoke_move_to_collection(row.id);
             }
-            chats.invoke_set_platform("signal".into());
+            chats.invoke_set_platform("  Matrix ".into());
         }
         100 => {
             if let Some(person) = chats.get_people().iter().find(|person| !person.own) {
