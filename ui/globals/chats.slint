@@ -9,7 +9,11 @@ export global ChatsBridge {
 
     // Collections: the sidebar's tree, and the one being looked at, empty for all.
     in property <[ChatCollectionItem]> collections;
+    // The topmost archived collections.
+    in property <[ChatCollectionItem]> archived-collections;
     in property <string> view-key;
+    // Whether the collection being looked at is archived, or inside one that is.
+    in property <bool> view-archived;
     in property <string> view-title;
     in property <int> all-count;
     in property <string> renaming-id;
@@ -23,6 +27,20 @@ export global ChatsBridge {
     callback cancel-naming();
     callback collection-menu(string) -> [MenuItem];
     callback collection-menu-chosen(string, int);
+    callback row-menu(string) -> [MenuItem];
+    callback row-menu-chosen(string, int);
+
+    // A conversation or collection being dragged ("" for none), where the pointer is in the window, and what it is over.
+    in-out property <string> drag-id;
+    in-out property <bool> drag-is-collection;
+    in-out property <string> drag-label;
+    in-out property <length> drag-x;
+    in-out property <length> drag-y;
+    // A collection's id, "top", or "".
+    in-out property <string> drop-target;
+    callback drag-started(string, bool) -> string;
+    callback can-drop(string) -> bool;
+    callback dropped(string);
 
     // Where the open conversation is filed and which app it is from.
     in property <string> open-platform;

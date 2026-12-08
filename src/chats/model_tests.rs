@@ -314,3 +314,75 @@ fn a_typed_platform_is_offered_again_after_the_known_apps() {
     assert_eq!(choices.len(), CHAT_PLATFORMS.len() + 1);
     assert_eq!(choices.last().unwrap().1.to_lowercase(), "matrix");
 }
+
+fn archived(id: &str, name: &str, parent: Option<&str>) -> CoreChatCollection {
+    let draft = CoreChatCollectionDraft {
+        name: name.into(),
+        parent_id: parent.map(Into::into),
+        archived: true,
+        ..Default::default()
+    };
+    chat_collection_parse(id, &chat_collection_write(&draft, NOW).unwrap())
+}
+
+#[test]
+fn an_archived_collection_takes_its_conversations_out_of_the_list() {
+    let all = [
+        collection("work", "Work", None),
+        archived("old", "Old clients", Some("work")),
+        collection("older", "Older", Some("old")),
+    ];
+    let all: Vec<&CoreChatCollection> = all.iter().collect();
+    let filed = |id: &str, collection: &str| {
+        let mut each = chat(id, id, NOW, &[]);
+        each.collection_id = collection.into();
+        each
+    };
+    let (a, b, c) = (filed("a", "work"), filed("b", "old"), filed("c", "older"));
+    let chats = [&a, &b, &c];
+
+    let ids = |view: &str| -> Vec<String> {
+        in_view(&all, &chats, view)
+            .iter()
+            .map(|chat| chat.id.clone())
+            .collect()
+    };
+    assert_eq!(ids(""), ["a"]);
+    assert_eq!(ids("work"), ["a"]);
+    assert_eq!(ids("old"), ["b", "c"], "still open to look in");
+
+    let tree: Vec<(String, usize, bool)> = collection_rows(&all, &chats, &HashSet::new())
+        .into_iter()
+        .map(|row| (row.id, row.count, row.has_children))
+        .collect();
+    assert!(tree.contains(&("work".into(), 1, false)));
+    assert!(!tree.iter().any(|(id, _, _)| id == "old" || id == "older"));
+
+    let away: Vec<(String, usize)> = archived_rows(&all, &chats)
+        .into_iter()
+        .map(|row| (row.id, row.count))
+        .collect();
+    assert_eq!(away, [("old".to_string(), 2)], "only the topmost is listed");
+
+    assert!(!can_move_collection(&all, "work", Some("old")));
+    assert!(!can_move_collection(&all, "old", None));
+    assert!(!can_move_collection(&all, "older", Some("work")));
+}
+
+#[test]
+fn a_collection_moves_anywhere_but_under_itself_and_the_default_stays_on_top() {
+    let all = [
+        collection("work", "Work", None),
+        collection("clients", "Clients", Some("work")),
+        collection("family", "Family", None),
+    ];
+    let all: Vec<&CoreChatCollection> = all.iter().collect();
+    let default = sealbook_core::default_chat_collection_id();
+
+    assert!(can_move_collection(&all, "family", Some("clients")));
+    assert!(can_move_collection(&all, "clients", None));
+    assert!(can_move_collection(&all, "family", Some(&default)));
+    assert!(!can_move_collection(&all, "work", Some("clients")));
+    assert!(!can_move_collection(&all, "work", Some("work")));
+    assert!(!can_move_collection(&all, &default, Some("work")));
+}

@@ -5,6 +5,8 @@ import { ChatsBridge } from "../globals/chats.slint";
 import { Icon } from "icon.slint";
 import { IconButton } from "icon-button.slint";
 import { Centred } from "centred.slint";
+import { ContextMenu } from "context-menu.slint";
+import { ChatDragTouch } from "chat-drag.slint";
 
 export component ChatListRow inherits Rectangle {
     in property <ChatRow> entry;
@@ -18,10 +20,21 @@ export component ChatListRow inherits Rectangle {
         root.clicked();
     }
 
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
+    touch := ChatDragTouch {
+        key: root.entry.id;
+        tapped => {
             root.clicked();
+        }
+        menu-requested(x, y) => {
+            menu.items = ChatsBridge.row-menu(root.entry.id);
+            menu.open-at(x, y);
+        }
+    }
+    menu := ContextMenu {
+        x: 0;
+        y: 0;
+        chosen(index) => {
+            ChatsBridge.row-menu-chosen(root.entry.id, index);
         }
     }
     HorizontalLayout {

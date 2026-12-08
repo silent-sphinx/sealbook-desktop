@@ -70,6 +70,13 @@ struct Find {
     searching: bool,
 }
 
+/// What is being dragged in the Messages screen.
+#[derive(Clone, Debug)]
+enum Drag {
+    Conversation(String),
+    Collection(String),
+}
+
 #[derive(Default)]
 struct Import {
     path: PathBuf,
@@ -102,6 +109,7 @@ pub struct ChatsState {
     transfers: Vec<TransferInfo>,
     import: Option<Import>,
     prefetching: bool,
+    drag: Option<Drag>,
 }
 
 /// Names the latest request of each kind, so a slow reply cannot fill a thread,
@@ -291,21 +299,16 @@ impl Controller {
         }
         let state = &self.chats_state;
         let all = self.source.chat_conversations();
-        let all_count = all.len() as i32;
+        let all_count = model::in_view(&collections, &all, "").len() as i32;
         let tree = model::collection_rows(&collections, &all, &state.collapsed);
+        let archived = model::archived_rows(&collections, &all);
+        let view_archived = model::put_away(&collections).contains(&state.view);
         let view_title = if state.view.is_empty() {
             "All conversations".to_string()
         } else {
             model::collection_name(&collections, &state.view)
         };
-        let shown: Vec<&CoreChatConversation> = if state.view.is_empty() {
-            all
-        } else {
-            let inside = model::within(&collections, &state.view);
-            all.into_iter()
-                .filter(|chat| inside.contains(&chat.collection_id))
-                .collect()
-        };
+        let shown = model::in_view(&collections, &all, &state.view);
         let sort = self.prefs.chat_sort;
         let rows = model::list(
             &shown,
@@ -317,7 +320,7 @@ impl Controller {
         let empty = if !state.query.trim().is_empty() {
             "No conversation matches."
         } else if !state.view.is_empty() {
-            "Nothing in this collection yet. Open a conversation and add it from Info."
+            "Nothing in this collection yet. Drag a conversation onto it, or add it from Info."
         } else {
             "No conversations yet. Import an export from WhatsApp, Telegram, an SMS backup or a CSV file."
         };
@@ -349,7 +352,7 @@ impl Controller {
                 })
                 .collect(),
         };
-        self.chats.show_collections(&tree, self.dark);
+        self.chats.show_collections(&tree, &archived, self.dark);
         let open = self.open_chat_id();
         self.chats.show_list(&rows, open.as_deref(), self.dark);
         let trash_count = trashed.len() as i32;
@@ -387,6 +390,7 @@ impl Controller {
             bridge.set_view_key(state.view.as_str().into());
             bridge.set_view_title(view_title.into());
             bridge.set_all_count(all_count);
+            bridge.set_view_archived(view_archived);
             bridge.set_renaming_id(state.renaming.as_str().into());
             bridge.set_adding_under(state.adding_under.as_str().into());
             bridge.set_query(state.query.as_str().into());
@@ -1027,10 +1031,7 @@ impl Controller {
         }
     }
 
-    fn ask_trash_chat(&mut self) {
-        let Some(id) = self.open_chat_id() else {
-            return;
-        };
+    fn ask_trash_chat(&mut self, id: String) {
         self.chats_state.pending = Some(Pending::Trash(id));
         self.ask_chats(
             "Move this conversation to the trash?",
@@ -1200,18 +1201,61 @@ impl Controller {
     }
 
     /// What a collection's menu offers: only a top-level one has a colour of its
-    /// own, and the default one cannot be trashed.
+    /// own, the default one can be neither archived nor trashed, and an archived
+    /// one can only come back or go.
     fn chat_collection_actions(&self, id: &str) -> Vec<(CollectionAction, &'static str)> {
-        let top_level = model::is_top_level(&self.source.chat_collections(), id);
+        let collections = self.source.chat_collections();
+        if model::put_away(&collections).contains(id) {
+            let top = collections
+                .iter()
+                .any(|each| each.id == id && each.archived);
+            return [
+                (CollectionAction::Restore, "Restore collection"),
+                (CollectionAction::Trash, "Move to trash"),
+            ]
+            .into_iter()
+            .filter(|(action, _)| top || matches!(action, CollectionAction::Trash))
+            .collect();
+        }
+        let top_level = model::is_top_level(&collections, id);
         let default = id == default_chat_collection_id();
         COLLECTION_MENU
             .into_iter()
             .filter(|(action, _)| match action {
                 CollectionAction::Colour => top_level,
-                CollectionAction::Trash => !default,
+                CollectionAction::Archive | CollectionAction::Trash => !default,
                 _ => true,
             })
             .collect()
+    }
+
+    fn set_chat_collection_archived(&mut self, id: String, archived: bool) {
+        if id == default_chat_collection_id() {
+            return;
+        }
+        // Archiving what is on screen would leave the view on a hidden list.
+        if archived
+            && model::within(&self.source.chat_collections(), &id).contains(&self.chats_state.view)
+        {
+            self.chats_state.view.clear();
+        }
+        let (doing, failed) = if archived {
+            ("archive a collection", "archive the collection")
+        } else {
+            ("restore a collection", "restore the collection")
+        };
+        self.write(
+            doing,
+            move |ctx| {
+                let Some(mut draft) = collection_draft(ctx.model, &id) else {
+                    return Ok(Vec::new());
+                };
+                draft.archived = archived;
+                Ok(vec![ctx.editor.chat_collection(&id, &draft)?])
+            },
+            report(&self.ui, failed),
+        );
+        self.show_chat_list();
     }
 
     fn chat_collection_menu_chosen(&mut self, id: String, index: i32) {
@@ -1224,15 +1268,20 @@ impl Controller {
                 self.show_chat_list();
             }
             Some((CollectionAction::Colour, _)) => self.open_chat_colour(id),
+            Some((CollectionAction::Archive, _)) => self.set_chat_collection_archived(id, true),
+            Some((CollectionAction::Restore, _)) => self.set_chat_collection_archived(id, false),
             Some((CollectionAction::Trash, _)) => self.ask_trash_chat_collection(id),
             None => {}
         }
     }
 
     fn move_chat_to(&self, collection: String) {
-        let Some(id) = self.open_chat_id() else {
-            return;
-        };
+        if let Some(id) = self.open_chat_id() {
+            self.move_chat_into(id, collection);
+        }
+    }
+
+    fn move_chat_into(&self, id: String, collection: String) {
         self.write(
             "move a conversation",
             move |ctx| {
@@ -1244,6 +1293,97 @@ impl Controller {
             },
             report(&self.ui, "move it"),
         );
+    }
+
+    /// What a conversation's menu in the list offers.
+    fn chat_row_actions(&self, id: &str) -> Vec<(RowAction, &'static str)> {
+        if self.chat(id).is_none() {
+            return Vec::new();
+        }
+        vec![(RowAction::Trash, "Move to trash")]
+    }
+
+    fn chat_row_menu_chosen(&mut self, id: String, index: i32) {
+        let actions = self.chat_row_actions(&id);
+        match usize::try_from(index).ok().and_then(|at| actions.get(at)) {
+            Some((RowAction::Trash, _)) => self.ask_trash_chat(id),
+            None => {}
+        }
+    }
+
+    fn start_chat_drag(&mut self, id: String, collection: bool) -> String {
+        let label = if collection {
+            model::collection_name(&self.source.chat_collections(), &id)
+        } else {
+            self.chat(&id)
+                .map(|chat| model::visible(&chat.title))
+                .unwrap_or_default()
+        };
+        self.chats_state.drag = Some(if collection {
+            Drag::Collection(id)
+        } else {
+            Drag::Conversation(id)
+        });
+        label
+    }
+
+    /// Whether what is being dragged would change if dropped on `key`: a
+    /// collection's id or "top". Nothing goes into an archived collection.
+    fn can_drop_chat(&self, key: &str) -> bool {
+        let collections = self.source.chat_collections();
+        let is_collection =
+            key == default_chat_collection_id() || collections.iter().any(|each| each.id == key);
+        if model::put_away(&collections).contains(key) {
+            return false;
+        }
+        match &self.chats_state.drag {
+            None => false,
+            Some(Drag::Conversation(id)) => {
+                let Some(chat) = self.chat(id) else {
+                    return false;
+                };
+                is_collection && chat.collection_id != key
+            }
+            Some(Drag::Collection(id)) => {
+                let parent = match key {
+                    "top" => None,
+                    _ if is_collection => Some(key),
+                    _ => return false,
+                };
+                let current = collections
+                    .iter()
+                    .find(|each| each.id == *id)
+                    .and_then(|each| each.parent_id.as_deref());
+                current != parent && model::can_move_collection(&collections, id, parent)
+            }
+        }
+    }
+
+    fn drop_chat(&mut self, key: String) {
+        if !self.can_drop_chat(&key) {
+            return;
+        }
+        match self.chats_state.drag.take() {
+            Some(Drag::Conversation(id)) => self.move_chat_into(id, key),
+            Some(Drag::Collection(id)) => {
+                let parent = (key != "top").then_some(key);
+                if let Some(parent) = &parent {
+                    self.chats_state.collapsed.remove(parent);
+                }
+                self.write(
+                    "move a collection",
+                    move |ctx| {
+                        let Some(mut draft) = collection_draft(ctx.model, &id) else {
+                            return Ok(Vec::new());
+                        };
+                        draft.parent_id = parent;
+                        Ok(vec![ctx.editor.chat_collection(&id, &draft)?])
+                    },
+                    report(&self.ui, "move the collection"),
+                );
+            }
+            None => {}
+        }
     }
 
     fn set_chat_platform(&self, platform: String) {
@@ -1763,13 +1903,21 @@ enum CollectionAction {
     AddInside,
     Rename,
     Colour,
+    Archive,
+    Restore,
     Trash,
 }
 
-const COLLECTION_MENU: [(CollectionAction, &str); 4] = [
+#[derive(Clone, Copy)]
+enum RowAction {
+    Trash,
+}
+
+const COLLECTION_MENU: [(CollectionAction, &str); 5] = [
     (CollectionAction::AddInside, "New subcollection"),
     (CollectionAction::Rename, "Rename"),
     (CollectionAction::Colour, "Change colour"),
+    (CollectionAction::Archive, "Archive collection"),
     (CollectionAction::Trash, "Move to trash"),
 ];
 
@@ -1905,6 +2053,31 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
             .collect();
         ModelRc::new(VecModel::from(items))
     });
+    on!(on_row_menu, |c, id| {
+        let items: Vec<MenuItem> = c
+            .chat_row_actions(&id)
+            .into_iter()
+            .map(|(action, label)| MenuItem {
+                label: label.into(),
+                danger: matches!(action, RowAction::Trash),
+                ..Default::default()
+            })
+            .collect();
+        ModelRc::new(VecModel::from(items))
+    });
+    on!(on_row_menu_chosen, |c, id, index| c
+        .chat_row_menu_chosen(id.into(), index));
+    on!(on_drag_started, |c, id, collection| SharedString::from(
+        c.start_chat_drag(id.into(), collection)
+    ));
+    on!(on_dropped, |c, key| c.drop_chat(key.into()));
+    // Asked as the pointer moves, which can be while a write is being applied.
+    let shared = Rc::clone(controller);
+    bridge.on_can_drop(move |key| {
+        shared
+            .try_borrow()
+            .is_ok_and(|controller| controller.can_drop_chat(&key))
+    });
     on!(on_move_to_collection, |c, id| c.move_chat_to(id.into()));
     on!(on_move_to_new_collection, |c, name| {
         let name = name.trim().to_string();
@@ -1919,7 +2092,11 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_close_colour, |c| c
         .with_chats(|bridge| bridge.set_colour_open(false)));
     on!(on_export, |c, format| c.export_chat(format));
-    on!(on_ask_trash, |c| c.ask_trash_chat());
+    on!(on_ask_trash, |c| {
+        if let Some(id) = c.open_chat_id() {
+            c.ask_trash_chat(id);
+        }
+    });
     on!(on_cancel_transfer, |c, id| c
         .chat_transfer_action(&id, false));
     on!(on_retry_transfer, |c, id| c.chat_transfer_action(&id, true));
@@ -1957,4 +2134,86 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         }
     }));
     on!(on_run_import, |c| c.run_chat_import());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::lock_tests::headless_window;
+    use super::super::*;
+
+    fn demo_controller(ui: &AppWindow) -> Controller {
+        Controller::new(
+            ui,
+            Source::Demo(Box::new(crate::demo::data())),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        )
+    }
+
+    #[test]
+    fn a_dragged_conversation_drops_where_it_would_change() {
+        let (_screen, ui) = headless_window();
+        let mut controller = demo_controller(&ui);
+        assert_eq!(
+            controller.start_chat_drag("demo-chat".into(), false),
+            "Weekend plans"
+        );
+        assert!(
+            !controller.can_drop_chat("demo-walks"),
+            "it is already there"
+        );
+        assert!(controller.can_drop_chat("demo-deliveries"));
+        assert!(controller.can_drop_chat(&sealbook_core::default_chat_collection_id()));
+        assert!(!controller.can_drop_chat("top"));
+        assert!(!controller.can_drop_chat("no-such-collection"));
+    }
+
+    #[test]
+    fn a_dragged_collection_goes_anywhere_but_under_itself() {
+        let (_screen, ui) = headless_window();
+        let mut controller = demo_controller(&ui);
+        assert_eq!(
+            controller.start_chat_drag("demo-friends".into(), true),
+            "Friends"
+        );
+        assert!(!controller.can_drop_chat("demo-walks"), "its own child");
+        assert!(!controller.can_drop_chat("top"), "already at the top");
+        assert!(controller.can_drop_chat("demo-deliveries"));
+
+        controller.start_chat_drag("demo-walks".into(), true);
+        assert!(controller.can_drop_chat("top"));
+        assert!(!controller.can_drop_chat("demo-friends"), "already there");
+    }
+
+    #[test]
+    fn only_a_collection_other_than_the_default_can_be_archived() {
+        let (_screen, ui) = headless_window();
+        let controller = demo_controller(&ui);
+        let labels = |id: &str| -> Vec<&str> {
+            controller
+                .chat_collection_actions(id)
+                .into_iter()
+                .map(|(_, label)| label)
+                .collect()
+        };
+        assert!(labels("demo-walks").contains(&"Archive collection"));
+        assert!(
+            !labels(&sealbook_core::default_chat_collection_id()).contains(&"Archive collection")
+        );
+    }
+
+    #[test]
+    fn a_conversation_menu_offers_only_the_trash() {
+        let (_screen, ui) = headless_window();
+        let controller = demo_controller(&ui);
+        let labels: Vec<&str> = controller
+            .chat_row_actions("demo-chat")
+            .into_iter()
+            .map(|(_, label)| label)
+            .collect();
+        assert_eq!(labels, ["Move to trash"]);
+        assert!(controller.chat_row_actions("no-such-chat").is_empty());
+    }
 }

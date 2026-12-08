@@ -4,11 +4,13 @@ import { ChatsBridge } from "../globals/chats.slint";
 import { ChatCollectionItem } from "../models.slint";
 import { Icon } from "icon.slint";
 import { IconButton } from "icon-button.slint";
-import { NameInput, SidebarHeading, SidebarTitleBar } from "sidebar-parts.slint";
+import { ArchivedHeading, NameInput, SidebarHeading, SidebarTitleBar } from "sidebar-parts.slint";
 import { SidebarRow } from "sidebar-row.slint";
 import { ContextMenu } from "context-menu.slint";
 import { HDivider, VDivider } from "divider.slint";
 import { Centred } from "centred.slint";
+import { EdgeScroll } from "edge-scroll.slint";
+import { ChatDragTouch, ChatDropProbe } from "chat-drag.slint";
 
 component NewCollection inherits HorizontalLayout {
     in property <length> indent;
@@ -26,6 +28,8 @@ component NewCollection inherits HorizontalLayout {
 
 component CollectionRow inherits VerticalLayout {
     in property <ChatCollectionItem> entry;
+    // Listed under "Archived collections": it can be opened, but not moved or dropped on.
+    in property <bool> archived;
 
     property <bool> active: !ChatsBridge.in-trash && ChatsBridge.view-key == root.entry.id;
     property <length> indent: root.entry.depth * 16px;
@@ -94,16 +98,16 @@ component CollectionRow inherits VerticalLayout {
                 }
             }
 
-            touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
+            touch := ChatDragTouch {
+                key: root.entry.id;
+                is-collection: true;
+                draggable: !root.archived;
+                tapped => {
                     ChatsBridge.select-collection(root.entry.id);
                 }
-                pointer-event(event) => {
-                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                        menu.items = ChatsBridge.collection-menu(root.entry.id);
-                        menu.open-at(self.mouse-x, self.mouse-y);
-                    }
+                menu-requested(x, y) => {
+                    menu.items = ChatsBridge.collection-menu(root.entry.id);
+                    menu.open-at(x, y);
                 }
             }
             menu := ContextMenu {
@@ -127,6 +131,9 @@ component CollectionRow inherits VerticalLayout {
                     ChatsBridge.toggle-expanded(root.entry.id);
                 }
             }
+            if !root.archived: ChatDropProbe {
+                key: root.entry.id;
+            }
         }
     }
 
@@ -137,6 +144,8 @@ component CollectionRow inherits VerticalLayout {
 
 export component ChatSidebar inherits Rectangle {
     callback toggle-sidebar();
+
+    property <bool> archived-expanded;
 
     width: Theme.sidebar-width;
 
@@ -151,49 +160,93 @@ export component ChatSidebar inherits Rectangle {
             }
         }
 
-        ScrollView {
+        Rectangle {
             vertical-stretch: 1;
-            mouse-drag-pan-enabled: false;
-            VerticalLayout {
-                padding: 8px;
-                padding-top: 12px;
-                spacing: 2px;
-                alignment: start;
+            list := ScrollView {
+                mouse-drag-pan-enabled: false;
+                VerticalLayout {
+                    padding: 8px;
+                    padding-top: 12px;
+                    spacing: 2px;
+                    alignment: start;
 
-                SidebarRow {
-                    icon: @image-url("../../assets/icons/mail.svg");
-                    label: "All conversations";
-                    count: ChatsBridge.all-count;
-                    active: !ChatsBridge.in-trash && ChatsBridge.view-key == "";
-                    clicked => {
-                        ChatsBridge.select-collection("");
+                    SidebarRow {
+                        icon: @image-url("../../assets/icons/mail.svg");
+                        label: "All conversations";
+                        count: ChatsBridge.all-count;
+                        active: !ChatsBridge.in-trash && ChatsBridge.view-key == "";
+                        clicked => {
+                            ChatsBridge.select-collection("");
+                        }
                     }
-                }
-                HorizontalLayout {
-                    height: 36px;
-                    padding-left: 8px;
-                    padding-right: 4px;
-                    spacing: 4px;
-                    SidebarHeading {
-                        text: "Collections";
-                        horizontal-stretch: 1;
+                    HorizontalLayout {
+                        height: 36px;
+                        padding-left: 8px;
+                        padding-right: 4px;
+                        spacing: 4px;
+                        SidebarHeading {
+                            text: "Collections";
+                            horizontal-stretch: 1;
+                        }
+                        Centred {
+                            IconButton {
+                                bordered: false;
+                                icon: @image-url("../../assets/icons/plus.svg");
+                                label: "New collection";
+                                size: 24px;
+                                clicked => {
+                                    ChatsBridge.start-add("top");
+                                }
+                            }
+                        }
                     }
-                    Centred {
-                        IconButton {
-                            bordered: false;
-                            icon: @image-url("../../assets/icons/plus.svg");
-                            label: "New collection";
-                            size: 24px;
-                            clicked => {
-                                ChatsBridge.start-add("top");
+                    for entry in ChatsBridge.collections: CollectionRow {
+                        entry: entry;
+                    }
+                    if ChatsBridge.adding-under == "top": NewCollection { }
+                    if ChatsBridge.drag-id != "" && ChatsBridge.drag-is-collection: Rectangle {
+                        height: 34px;
+                        border-radius: Theme.radius-lg;
+                        border-width: 1px;
+                        border-color: Theme.divider-strong;
+                        Text {
+                            text: "Move to top level";
+                            color: Theme.mute;
+                            font-size: Theme.text-xs;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        ChatDropProbe {
+                            key: "top";
+                        }
+                    }
+                    if ChatsBridge.archived-collections.length > 0: VerticalLayout {
+                        padding-top: 10px;
+                        spacing: 2px;
+                        ArchivedHeading {
+                            description: "Archived collections";
+                            count: ChatsBridge.archived-collections.length;
+                            expanded: root.archived-expanded || ChatsBridge.view-archived;
+                            toggle => {
+                                root.archived-expanded = !root.archived-expanded;
+                            }
+                        }
+                        if root.archived-expanded || ChatsBridge.view-archived: VerticalLayout {
+                            spacing: 2px;
+                            for entry in ChatsBridge.archived-collections: CollectionRow {
+                                entry: entry;
+                                archived: true;
                             }
                         }
                     }
                 }
-                for entry in ChatsBridge.collections: CollectionRow {
-                    entry: entry;
-                }
-                if ChatsBridge.adding-under == "top": NewCollection { }
+            }
+            EdgeScroll {
+                dragging: ChatsBridge.drag-id != "";
+                pointer-x: ChatsBridge.drag-x;
+                pointer-y: ChatsBridge.drag-y;
+                content-y <=> list.content-y;
+                limit: min(0px, list.visible-height - list.content-height);
             }
         }
 

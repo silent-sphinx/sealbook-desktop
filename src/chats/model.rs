@@ -9,9 +9,10 @@ use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use sealbook_core::{
-    chat_collection_parse, chat_contact_matches, default_chat_collection_id, resolved_parents,
-    subtree_ids, CoreChatCollection, CoreChatConversation, CoreChatMessage, CoreChatMessageKind,
-    CoreChatParticipant, CoreChatRow, CoreContact, CHAT_PLATFORMS,
+    chat_collection_parse, chat_contact_matches, default_chat_collection_id,
+    flagged_with_descendants, may_reparent, resolved_parents, subtree_ids, CoreChatCollection,
+    CoreChatConversation, CoreChatMessage, CoreChatMessageKind, CoreChatParticipant, CoreChatRow,
+    CoreContact, CHAT_PLATFORMS,
 };
 use sealbook_vault::chats::{ChatChoice, ExportRead, ImportRequest, ReadOptions};
 
@@ -215,6 +216,75 @@ pub fn tones(collections: &[&CoreChatCollection]) -> HashMap<String, String> {
         .collect()
 }
 
+/// The archived collections and every collection under them.
+pub fn put_away(collections: &[&CoreChatCollection]) -> HashSet<String> {
+    let items: Vec<(String, Option<String>, bool)> = collections
+        .iter()
+        .map(|each| (each.id.clone(), each.parent_id.clone(), each.archived))
+        .collect();
+    flagged_with_descendants(&items)
+}
+
+/// The collections whose conversations a view lists: "" for all, else a
+/// collection and those under it. Archived ones are left out, unless the view
+/// is itself archived.
+fn view_scope(
+    collections: &[&CoreChatCollection],
+    away: &HashSet<String>,
+    view: &str,
+) -> Option<HashSet<String>> {
+    if view.is_empty() {
+        return None;
+    }
+    let mut inside = within(collections, view);
+    if !away.contains(view) {
+        inside.retain(|id| !away.contains(id));
+    }
+    Some(inside)
+}
+
+/// The conversations a view lists. Those in archived collections show only
+/// when one of those is being looked at.
+pub fn in_view<'a>(
+    collections: &[&CoreChatCollection],
+    chats: &[&'a CoreChatConversation],
+    view: &str,
+) -> Vec<&'a CoreChatConversation> {
+    let away = put_away(collections);
+    let scope = view_scope(collections, &away, view);
+    chats
+        .iter()
+        .copied()
+        .filter(|chat| match &scope {
+            None => !away.contains(&chat.collection_id),
+            Some(inside) => inside.contains(&chat.collection_id),
+        })
+        .collect()
+}
+
+/// Whether collection `id` may go under `parent`, or to the top level with
+/// `None`. The default collection stays at the top level, and nothing moves
+/// into, out of or within the archive.
+pub fn can_move_collection(
+    collections: &[&CoreChatCollection],
+    id: &str,
+    parent: Option<&str>,
+) -> bool {
+    let default = default_chat_collection_id();
+    if id == default {
+        return parent.is_none();
+    }
+    let away = put_away(collections);
+    if away.contains(id) || parent.is_some_and(|parent| away.contains(parent)) {
+        return false;
+    }
+    let mut pairs = tree_pairs(collections);
+    if !pairs.iter().any(|(each, _)| *each == default) {
+        pairs.push((default, None));
+    }
+    may_reparent(&pairs, id, parent)
+}
+
 pub fn is_top_level(collections: &[&CoreChatCollection], id: &str) -> bool {
     matches!(
         resolved_parents(&tree_pairs(collections)).get(id),
@@ -248,8 +318,9 @@ pub fn collection_rows(
     let collections = collections.as_slice();
     let parents = resolved_parents(&tree_pairs(collections));
     let shades = tones(collections);
+    let away = put_away(collections);
     let mut children: HashMap<Option<&str>, Vec<&CoreChatCollection>> = HashMap::new();
-    for each in collections {
+    for each in collections.iter().filter(|each| !away.contains(&each.id)) {
         let parent = parents.get(&each.id).and_then(Option::as_deref);
         children.entry(parent).or_default().push(each);
     }
@@ -273,7 +344,7 @@ pub fn collection_rows(
     while let Some((each, depth)) = stack.pop() {
         let below = children.get(&Some(each.id.as_str()));
         let open = !collapsed.contains(&each.id);
-        let inside = within(collections, &each.id);
+        let inside = view_scope(collections, &away, &each.id).unwrap_or_default();
         rows.push(CollectionRow {
             id: each.id.clone(),
             name: visible(&each.name),
@@ -297,6 +368,42 @@ pub fn collection_rows(
         }
     }
     rows
+}
+
+/// The topmost archived collections, by name, each counting everything under it.
+pub fn archived_rows(
+    collections: &[&CoreChatCollection],
+    chats: &[&CoreChatConversation],
+) -> Vec<CollectionRow> {
+    let parents = resolved_parents(&tree_pairs(collections));
+    let away = put_away(collections);
+    let shades = tones(collections);
+    let mut tops: Vec<&CoreChatCollection> = collections
+        .iter()
+        .copied()
+        .filter(|each| each.archived)
+        .filter(
+            |each| !matches!(parents.get(&each.id), Some(Some(parent)) if away.contains(parent)),
+        )
+        .collect();
+    tops.sort_by_key(|each| (each.name.to_lowercase(), each.id.clone()));
+    tops.into_iter()
+        .map(|each| {
+            let inside = within(collections, &each.id);
+            CollectionRow {
+                id: each.id.clone(),
+                name: visible(&each.name),
+                depth: 0,
+                count: chats
+                    .iter()
+                    .filter(|chat| inside.contains(&chat.collection_id))
+                    .count(),
+                color: shades.get(&each.id).cloned(),
+                has_children: false,
+                expanded: false,
+            }
+        })
+        .collect()
 }
 
 /// A stored file as the thread shows it.

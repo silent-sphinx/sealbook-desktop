@@ -23,6 +23,7 @@ pub struct ChatsView {
     transfers: KeyedModel<DriveTransfer, SharedString>,
     for_contact: KeyedModel<ChatRow, SharedString>,
     collections: KeyedModel<ChatCollectionItem, SharedString>,
+    archived_collections: KeyedModel<ChatCollectionItem, SharedString>,
 }
 
 fn colour(rgb: Rgb) -> slint::Color {
@@ -66,6 +67,25 @@ fn list_rows(rows: &[ListRow], open: Option<&str>, dark: bool) -> Vec<ChatRow> {
         .collect()
 }
 
+fn collection_items(rows: &[CollectionRow], dark: bool) -> Vec<ChatCollectionItem> {
+    rows.iter()
+        .map(|row| ChatCollectionItem {
+            id: row.id.as_str().into(),
+            name: row.name.as_str().into(),
+            depth: row.depth,
+            count: row.count as i32,
+            tone: row
+                .color
+                .as_deref()
+                .map(|hex| tone(hex, dark))
+                .unwrap_or_default(),
+            has_tone: row.color.is_some(),
+            has_children: row.has_children,
+            expanded: row.expanded,
+        })
+        .collect()
+}
+
 impl ChatsView {
     pub fn new(ui: &AppWindow) -> Self {
         let view = Self {
@@ -75,6 +95,7 @@ impl ChatsView {
             transfers: KeyedModel::new(|transfer| transfer.id.clone()),
             for_contact: KeyedModel::new(|row| row.id.clone()),
             collections: KeyedModel::new(|row| row.id.clone()),
+            archived_collections: KeyedModel::new(|row| row.id.clone()),
         };
         let bridge = ui.global::<ChatsBridge>();
         bridge.set_rows(view.rows.model());
@@ -83,6 +104,7 @@ impl ChatsView {
         bridge.set_transfers(view.transfers.model());
         bridge.set_for_contact(view.for_contact.model());
         bridge.set_collections(view.collections.model());
+        bridge.set_archived_collections(view.archived_collections.model());
         view
     }
 
@@ -94,25 +116,15 @@ impl ChatsView {
         self.for_contact.apply(list_rows(rows, None, dark));
     }
 
-    pub fn show_collections(&mut self, rows: &[CollectionRow], dark: bool) {
-        self.collections.apply(
-            rows.iter()
-                .map(|row| ChatCollectionItem {
-                    id: row.id.as_str().into(),
-                    name: row.name.as_str().into(),
-                    depth: row.depth,
-                    count: row.count as i32,
-                    tone: row
-                        .color
-                        .as_deref()
-                        .map(|hex| tone(hex, dark))
-                        .unwrap_or_default(),
-                    has_tone: row.color.is_some(),
-                    has_children: row.has_children,
-                    expanded: row.expanded,
-                })
-                .collect(),
-        );
+    pub fn show_collections(
+        &mut self,
+        rows: &[CollectionRow],
+        archived: &[CollectionRow],
+        dark: bool,
+    ) {
+        self.collections.apply(collection_items(rows, dark));
+        self.archived_collections
+            .apply(collection_items(archived, dark));
     }
 
     pub fn show_thread(

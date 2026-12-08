@@ -18,6 +18,7 @@ import { Pill } from "../components/pill.slint";
 import { Centred } from "../components/centred.slint";
 import { SectionLabel } from "../components/section-label.slint";
 import { HDivider, VDivider } from "../components/divider.slint";
+import { DragGhost } from "../components/drag-ghost.slint";
 
 component ListPane inherits VerticalLayout {
     in property <bool> sidebar-open;
@@ -353,30 +354,38 @@ component Thread inherits VerticalLayout {
     }
 }
 
-export component ChatsScreen inherits HorizontalLayout {
+export component ChatsScreen inherits Rectangle {
     in property <bool> sidebar-open: true;
     callback toggle-sidebar();
 
-    if root.sidebar-open: ChatSidebar {
-        toggle-sidebar => {
-            root.toggle-sidebar();
+    HorizontalLayout {
+        if root.sidebar-open: ChatSidebar {
+            toggle-sidebar => {
+                root.toggle-sidebar();
+            }
         }
-    }
-    ListPane {
-        sidebar-open: root.sidebar-open;
-        toggle-sidebar => {
-            root.toggle-sidebar();
+        ListPane {
+            sidebar-open: root.sidebar-open;
+            toggle-sidebar => {
+                root.toggle-sidebar();
+            }
         }
+        VDivider { }
+        if ChatsBridge.open-id == "": EmptyState {
+            horizontal-stretch: 1;
+            icon: @image-url("../../assets/icons/mail.svg");
+            title: "No conversation open";
+            detail: "Import chats from other apps to keep them here, encrypted.";
+        }
+        if ChatsBridge.open-id != "": Thread {
+            horizontal-stretch: 1;
+        }
+        if ChatsBridge.open-id != "" && ChatsBridge.info-open: ChatInfoPane { }
     }
-    VDivider { }
-    if ChatsBridge.open-id == "": EmptyState {
-        horizontal-stretch: 1;
-        icon: @image-url("../../assets/icons/mail.svg");
-        title: "No conversation open";
-        detail: "Import chats from other apps to keep them here, encrypted.";
+
+    if ChatsBridge.drag-id != "": DragGhost {
+        x: ChatsBridge.drag-x - root.absolute-position.x + 12px;
+        y: ChatsBridge.drag-y - root.absolute-position.y + 12px;
+        label: ChatsBridge.drag-label;
     }
-    if ChatsBridge.open-id != "": Thread {
-        horizontal-stretch: 1;
-    }
-    if ChatsBridge.open-id != "" && ChatsBridge.info-open: ChatInfoPane { }
 }
