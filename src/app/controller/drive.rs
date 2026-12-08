@@ -30,6 +30,7 @@ use crate::drive::bridge::{shown_tone, Shown};
 use crate::drive::model::{self, DriveView, TrashItem, SORTS};
 use crate::drive::thumbnail;
 use crate::{images, AppWindow, Choice, DriveBridge, DriveTransfer, Route, ShellBridge};
+use sealbook_client::UploadedAttachment;
 
 /// What a confirmation is about to do.
 #[derive(Clone, Debug)]
@@ -558,7 +559,17 @@ impl Controller {
         }
     }
 
-    fn can_transfer(&self) -> bool {
+    /// A Drive or Messages file's name and where its bytes are.
+    pub(super) fn drive_file_source(&self, id: &str) -> Option<(String, UploadedAttachment)> {
+        let data = self.source.drive_data(&self.virtual_drive);
+        let file = data.files.iter().find(|file| file.id == id)?;
+        Some((
+            file.name.clone(),
+            file.file.as_ref().and_then(reference_of)?,
+        ))
+    }
+
+    pub(super) fn can_transfer(&self) -> bool {
         if self.vault.is_none() {
             toast(&self.ui, "This is demo data, so it can't be changed.", true);
             return false;
@@ -1168,17 +1179,28 @@ impl Controller {
             return;
         };
         let request = VIEWER.fetch_add(1, Ordering::SeqCst) + 1;
-        self.drive_state.viewer_id = id;
+        let media = match kind {
+            model::PreviewKind::Media(media) => Some(media),
+            _ => None,
+        };
+        self.drive_state.viewer_id = id.clone();
         if let Some(ui) = self.ui.upgrade() {
             let bridge = ui.global::<DriveBridge>();
             bridge.set_viewer_name(name.clone().into());
-            bridge.set_viewer_loading(true);
+            bridge.set_viewer_media(crate::media::screen_name(media).into());
+            bridge.set_viewer_media_id(id.as_str().into());
+            bridge.set_viewer_loading(media.is_none());
             bridge.set_viewer_failed(false);
             bridge.set_viewer_has_image(false);
             bridge.set_viewer_text("".into());
             bridge.set_viewer_note("".into());
             bridge.set_viewer_open(true);
         }
+        if media.is_some() {
+            self.start_media(id);
+            return;
+        }
+        self.stop_media();
         let _ = slint::spawn_local(async move {
             let viewed = match kind {
                 model::PreviewKind::Image => {
@@ -1252,6 +1274,9 @@ impl Controller {
 
     fn close_drive_viewer(&mut self) {
         VIEWER.fetch_add(1, Ordering::SeqCst);
+        if !self.drive_state.viewer_id.is_empty() {
+            self.stop_media();
+        }
         self.drive_state.viewer_id.clear();
         if let Some(ui) = self.ui.upgrade() {
             let bridge = ui.global::<DriveBridge>();

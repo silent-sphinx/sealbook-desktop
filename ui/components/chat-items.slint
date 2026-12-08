@@ -1,12 +1,13 @@
 import { FocusRing } from "focus-ring.slint";
 import { Theme } from "../theme.slint";
-import { ChatRow, ChatMessageRow, DriveTransfer } from "../models.slint";
+import { ChatRow, ChatMessageRow, ChatFile, DriveTransfer } from "../models.slint";
 import { ChatsBridge } from "../globals/chats.slint";
 import { Icon } from "icon.slint";
 import { IconButton } from "icon-button.slint";
 import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
 import { ChatDragTouch } from "chat-drag.slint";
+import { VideoPlayer, AudioPlayer } from "media-player.slint";
 
 export component ChatListRow inherits Rectangle {
     in property <ChatRow> entry;
@@ -97,15 +98,85 @@ export component ChatListRow inherits Rectangle {
     }
 }
 
+component FileTile inherits Rectangle {
+    in property <ChatFile> file;
+
+    height: root.file.has-thumbnail ? 168px : 34px;
+    border-radius: Theme.radius-md;
+    background: Theme.hover;
+    clip: true;
+    accessible-role: button;
+    accessible-label: root.file.name;
+    accessible-action-default => {
+        ChatsBridge.open-file(root.file.id);
+    }
+    open := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            ChatsBridge.open-file(root.file.id);
+        }
+    }
+    if root.file.has-thumbnail: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.file.thumbnail;
+        image-fit: contain;
+    }
+    if !root.file.has-thumbnail: HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 8px;
+        Centred {
+            Icon {
+                source: root.file.image ? @image-url("../../assets/icons/image.svg") : @image-url("../../assets/icons/file.svg");
+                size: 16px;
+            }
+        }
+        Text {
+            text: root.file.name;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            color: Theme.text;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Centred {
+            IconButton {
+                icon: @image-url("../../assets/icons/download.svg");
+                label: "Save a copy";
+                size: 24px;
+                clicked => {
+                    ChatsBridge.save-file(root.file.id);
+                }
+            }
+        }
+    }
+}
+
 // One message: a day heading when it starts one, then a bubble, or a centred line for a notice.
 export component ChatBubble inherits VerticalLayout {
     in property <ChatMessageRow> message;
     in property <length> available-width;
     // The highlighted message says where it landed, so the thread can scroll to it.
     callback found(length);
+    // The row the thread is keeping in place says where it is, and when that changes.
+    in property <bool> held;
+    callback hold(length);
+    callback moved(length);
+    changed held => {
+        if self.held {
+            self.hold(self.y);
+        }
+    }
+    changed y => {
+        if self.held {
+            self.moved(self.y);
+        }
+    }
 
     property <length> widest: max(160px, root.available-width * 0.72);
-    property <length> bubble-width: min(root.widest, max(measure.preferred-width + 28px, root.message.files.length > 0 ? 244px : 96px));
+    property <length> bubble-width: min(root.widest, max(measure.preferred-width + 28px, root.message.files.length > 0 ? 300px : 96px));
 
     spacing: 4px;
     padding-top: root.message.sender != "" ? 6px : 1px;
@@ -175,52 +246,63 @@ export component ChatBubble inherits VerticalLayout {
                     font-weight: Theme.weight-semibold;
                     overflow: elide;
                 }
-                for file in root.message.files: Rectangle {
-                    height: file.has-thumbnail ? 168px : 34px;
-                    border-radius: Theme.radius-md;
-                    background: Theme.hover;
-                    clip: true;
-                    accessible-role: button;
-                    accessible-label: file.name;
-                    accessible-action-default => {
-                        ChatsBridge.open-file(file.id);
+                for file in root.message.files: VerticalLayout {
+                    if file.media == "": FileTile {
+                        file: file;
                     }
-                    open := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            ChatsBridge.open-file(file.id);
-                        }
-                    }
-                    if file.has-thumbnail: Image {
-                        width: parent.width;
-                        height: parent.height;
-                        source: file.thumbnail;
-                        image-fit: contain;
-                    }
-                    if !file.has-thumbnail: HorizontalLayout {
-                        padding-left: 8px;
-                        padding-right: 4px;
-                        spacing: 8px;
-                        Centred {
-                            Icon {
-                                source: file.image ? @image-url("../../assets/icons/image.svg") : @image-url("../../assets/icons/file.svg");
-                                size: 16px;
+                    if file.media == "audio": Rectangle {
+                        height: 44px;
+                        border-radius: Theme.radius-md;
+                        background: Theme.hover;
+                        HorizontalLayout {
+                            padding-right: 4px;
+                            AudioPlayer {
+                                media-id: file.id;
+                                horizontal-stretch: 1;
+                            }
+                            Centred {
+                                IconButton {
+                                    icon: @image-url("../../assets/icons/download.svg");
+                                    label: "Save a copy";
+                                    size: 24px;
+                                    clicked => {
+                                        ChatsBridge.save-file(file.id);
+                                    }
+                                }
                             }
                         }
-                        Text {
-                            text: file.name;
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            color: Theme.text;
-                            font-size: Theme.text-xs;
-                            vertical-alignment: center;
-                            overflow: elide;
+                    }
+                    if file.media == "video": Rectangle {
+                        height: 240px;
+                        border-radius: Theme.radius-md;
+                        clip: true;
+                        VideoPlayer {
+                            media-id: file.id;
+                            poster: file.thumbnail;
+                            has-poster: file.has-thumbnail;
                         }
-                        Centred {
+                        HorizontalLayout {
+                            x: parent.width - self.width - 4px;
+                            y: 4px;
+                            width: 56px;
+                            height: 26px;
+                            spacing: 4px;
+                            IconButton {
+                                icon: @image-url("../../assets/icons/external-link.svg");
+                                label: "Open larger";
+                                size: 26px;
+                                tint: #ffffffb0;
+                                hover-tint: #ffffff;
+                                clicked => {
+                                    ChatsBridge.open-file(file.id);
+                                }
+                            }
                             IconButton {
                                 icon: @image-url("../../assets/icons/download.svg");
                                 label: "Save a copy";
-                                size: 24px;
+                                size: 26px;
+                                tint: #ffffffb0;
+                                hover-tint: #ffffff;
                                 clicked => {
                                     ChatsBridge.save-file(file.id);
                                 }

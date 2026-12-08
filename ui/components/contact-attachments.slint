@@ -3,6 +3,8 @@ import { ContactsBridge } from "../globals/contacts.slint";
 import { SectionHeader } from "section-header.slint";
 import { IconButton } from "icon-button.slint";
 import { Icon } from "icon.slint";
+import { MediaBridge } from "../globals/media.slint";
+import { VideoPlayer, AudioPlayer } from "media-player.slint";
 
 // The open card's files as a grid of tiles: a preview, a picture icon, or a file icon and name. A tile opens the viewer.
 export component ContactAttachments inherits VerticalLayout {
@@ -152,6 +154,10 @@ export component AttachmentViewer inherits Rectangle {
                 ContactsBridge.close-viewer();
                 return accept;
             }
+            if event.text == " " && ContactsBridge.viewer-media != "" {
+                MediaBridge.play(ContactsBridge.viewer-media-id);
+                return accept;
+            }
             if event.text == Key.LeftArrow {
                 ContactsBridge.viewer-step(-1);
                 return accept;
@@ -235,7 +241,21 @@ export component AttachmentViewer inherits Rectangle {
                 source: ContactsBridge.viewer-image;
                 image-fit: contain;
             }
-            if !ContactsBridge.viewer-loading && !ContactsBridge.viewer-failed && !ContactsBridge.viewer-has-image: VerticalLayout {
+            if ContactsBridge.viewer-media == "video": VideoPlayer {
+                x: 16px;
+                y: 16px;
+                width: parent.width - 32px;
+                height: parent.height - 32px;
+                media-id: ContactsBridge.viewer-media-id;
+            }
+            if ContactsBridge.viewer-media == "audio": AudioPlayer {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: min(520px, parent.width - 32px);
+                media-id: ContactsBridge.viewer-media-id;
+                ink: #ffffffcc;
+            }
+            if !ContactsBridge.viewer-loading && !ContactsBridge.viewer-failed && !ContactsBridge.viewer-has-image && ContactsBridge.viewer-media == "": VerticalLayout {
                 alignment: center;
                 spacing: 12px;
                 HorizontalLayout {

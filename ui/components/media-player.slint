@@ -1,0 +1,224 @@
+import { Theme } from "../theme.slint";
+import { MediaBridge } from "../globals/media.slint";
+import { Icon } from "icon.slint";
+import { Centred } from "centred.slint";
+import { FocusRing } from "focus-ring.slint";
+
+component PlayButton inherits Rectangle {
+    in property <bool> playing;
+    in property <color> fill: Theme.accent;
+    in property <color> tint: Theme.surface;
+    callback clicked();
+
+    width: 30px;
+    height: 30px;
+    border-radius: self.height / 2;
+    background: touch.has-hover ? root.fill.brighter(0.12) : root.fill;
+    accessible-role: button;
+    accessible-label: root.playing ? "Pause" : "Play";
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    Icon {
+        width: parent.width;
+        height: parent.height;
+        source: root.playing ? @image-url("../../assets/icons/pause.svg") : @image-url("../../assets/icons/play.svg");
+        size: root.height * 0.46;
+        tint: root.tint;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            scope.focus();
+            root.clicked();
+        }
+    }
+    scope := FocusScope {
+        focus-on-click: false;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    if scope.has-focus: FocusRing {
+        field-width: root.width;
+        field-height: root.height;
+        border-radius: self.height / 2;
+    }
+}
+
+component SeekBar inherits Rectangle {
+    in property <float> progress;
+    in property <color> fill: Theme.accent;
+    in property <color> track: Theme.divider;
+    in property <bool> enabled;
+    callback seek(float);
+
+    height: 18px;
+    min-width: 40px;
+    horizontal-stretch: 1;
+    accessible-role: slider;
+    accessible-label: "Position";
+    accessible-value: round(root.progress * 100);
+
+    Rectangle {
+        height: 4px;
+        border-radius: 2px;
+        background: root.track;
+        Rectangle {
+            x: 0px;
+            width: parent.width * clamp(root.progress, 0, 1);
+            border-radius: 2px;
+            background: root.fill;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.up {
+                root.seek(clamp(self.mouse-x / self.width, 0, 1));
+            }
+        }
+    }
+}
+
+// A voice note or other sound: play, where it is, and how long.
+export component AudioPlayer inherits Rectangle {
+    in property <string> media-id;
+    in property <color> ink: Theme.text;
+
+    property <bool> active: MediaBridge.current == root.media-id;
+    height: 44px;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 8px;
+        Centred {
+            PlayButton {
+                playing: root.active && MediaBridge.playing;
+                clicked => {
+                    MediaBridge.play(root.media-id);
+                }
+            }
+        }
+        if !root.active || !MediaBridge.failed: Centred {
+            horizontal-stretch: 1;
+            SeekBar {
+                progress: root.active ? MediaBridge.progress : 0;
+                enabled: root.active && !MediaBridge.loading;
+                seek(to) => {
+                    MediaBridge.seek(to);
+                }
+            }
+        }
+        Text {
+            text: !root.active ? "" : MediaBridge.failed ? "Can't play this here" : MediaBridge.loading ? "Loading" : MediaBridge.time;
+            horizontal-stretch: root.active && MediaBridge.failed ? 1 : 0;
+            color: root.ink;
+            font-size: Theme.text-2xs;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// A video: its picture (or a poster until it plays), and controls along the bottom.
+export component VideoPlayer inherits Rectangle {
+    in property <string> media-id;
+    in property <image> poster;
+    in property <bool> has-poster;
+
+    property <bool> active: MediaBridge.current == root.media-id;
+    property <bool> shows-frame: root.active && MediaBridge.has-frame;
+    background: #000000;
+    clip: true;
+
+    if root.shows-frame || root.has-poster: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.shows-frame ? MediaBridge.frame : root.poster;
+        image-fit: contain;
+    }
+    // A sound-only file under a video's name.
+    if root.active && !MediaBridge.loading && !MediaBridge.failed && !MediaBridge.has-video: Icon {
+        width: parent.width;
+        height: parent.height;
+        source: @image-url("../../assets/icons/file.svg");
+        size: 40px;
+        tint: #ffffff60;
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            MediaBridge.play(root.media-id);
+        }
+    }
+    if root.active && (MediaBridge.loading || MediaBridge.failed): Text {
+        width: parent.width;
+        height: parent.height;
+        text: MediaBridge.failed ? "This video can't be played here." : "Loading";
+        color: #ffffffb0;
+        font-size: Theme.text-sm;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+    if !root.active || (!MediaBridge.playing && !MediaBridge.loading && !MediaBridge.failed): PlayButton {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 48px;
+        height: 48px;
+        fill: #000000a0;
+        tint: #ffffff;
+        clicked => {
+            MediaBridge.play(root.media-id);
+        }
+    }
+    if root.active && !MediaBridge.loading && !MediaBridge.failed: Rectangle {
+        y: parent.height - self.height;
+        height: 36px;
+        background: #000000a0;
+        // Keeps a click on the bar from pausing.
+        TouchArea { }
+        HorizontalLayout {
+            padding-left: 6px;
+            padding-right: 10px;
+            spacing: 8px;
+            Centred {
+                PlayButton {
+                    width: 24px;
+                    height: 24px;
+                    playing: MediaBridge.playing;
+                    fill: transparent;
+                    tint: #ffffff;
+                    clicked => {
+                        MediaBridge.play(root.media-id);
+                    }
+                }
+            }
+            Centred {
+                horizontal-stretch: 1;
+                SeekBar {
+                    progress: MediaBridge.progress;
+                    enabled: true;
+                    fill: #ffffff;
+                    track: #ffffff40;
+                    seek(to) => {
+                        MediaBridge.seek(to);
+                    }
+                }
+            }
+            Text {
+                text: MediaBridge.time;
+                color: #ffffffd0;
+                font-size: Theme.text-2xs;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

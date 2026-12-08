@@ -587,7 +587,16 @@ pub fn chats(
         "02/03/2026, 10:00 - Ada: Saturday?\n02/03/2026, 10:02 - +44 7700 900123: Yes\n",
     )
     .map_err(failed)?;
-    const VIEWS: [&str; 8] = [
+    let instagram = dir.join("instagram/your_instagram_activity/messages/inbox/hikers_1");
+    std::fs::create_dir_all(&instagram).map_err(failed)?;
+    std::fs::write(
+        instagram.join("message_1.json"),
+        r#"{"title":"Hikers","participants":[{"name":"Ada"},{"name":"Sam"}],"messages":[
+            {"sender_name":"Sam","timestamp_ms":1772445720000,"content":"Yes"},
+            {"sender_name":"Ada","timestamp_ms":1772445600000,"content":"Saturday?"}]}"#,
+    )
+    .map_err(failed)?;
+    const VIEWS: [&str; 9] = [
         "list",
         "collection",
         "thread",
@@ -595,6 +604,7 @@ pub fn chats(
         "find-date",
         "import",
         "import-review",
+        "import-instagram",
         "trash",
     ];
     let steps: Vec<(bool, &'static str)> = [true, false]
@@ -650,6 +660,12 @@ pub fn chats(
                 "import-review" => {
                     bridge.invoke_open_import();
                     controller.borrow_mut().read_chat_export(sample.clone());
+                }
+                "import-instagram" => {
+                    bridge.invoke_open_import();
+                    controller
+                        .borrow_mut()
+                        .read_chat_export(dir.join("instagram"));
                 }
                 _ => {}
             }

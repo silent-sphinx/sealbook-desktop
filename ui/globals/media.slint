@@ -1,0 +1,18 @@
+// The one thing playing, wherever its controls are drawn. The host owns every decision.
+export global MediaBridge {
+    // The file's id, empty when nothing is playing.
+    in property <string> current;
+    in property <bool> loading;
+    in property <bool> failed;
+    in property <bool> playing;
+    in property <float> progress;
+    in property <string> time;
+    in property <bool> has-video;
+    in property <bool> has-frame;
+    in property <image> frame;
+
+    // Starts the file, or pauses and resumes it when it is the current one.
+    callback play(string);
+    callback seek(float);
+    callback stop();
+}

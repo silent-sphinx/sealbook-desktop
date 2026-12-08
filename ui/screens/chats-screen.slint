@@ -297,8 +297,51 @@ component Thread inherits VerticalLayout {
         vertical-stretch: 1;
         mouse-drag-pan-enabled: false;
 
+        // Scrolling near an end loads more. The row held stays where it is on
+        // screen while rows are added and dropped around it.
+        property <string> held-key;
+        property <length> held-y;
+        property <bool> asked;
+        property <bool> forward;
+
+        function load(later: bool) {
+            if self.asked || ChatsBridge.loading || ChatsBridge.messages.length < 2 {
+                return;
+            }
+            self.forward = later;
+            // Not the first or last row, whose day heading can change.
+            let key = ChatsBridge.messages[later ? ChatsBridge.messages.length - 2 : 1].key;
+            if key == self.held-key {
+                self.fetch();
+            } else {
+                // The row with this key notes where it is, then fetches.
+                self.asked = true;
+                self.held-key = key;
+            }
+        }
+        function fetch() {
+            self.asked = false;
+            if self.forward {
+                ChatsBridge.later();
+            } else {
+                ChatsBridge.earlier();
+            }
+        }
+        scrolled => {
+            if ChatsBridge.thread-error != "" {
+                return;
+            }
+            if ChatsBridge.has-earlier && -self.content-y < 600px {
+                self.load(false);
+            } else if ChatsBridge.has-later && self.content-height + self.content-y - self.visible-height < 600px {
+                self.load(true);
+            }
+        }
+
         property <int> request: ChatsBridge.scroll-request;
         changed request => {
+            self.held-key = "";
+            self.asked = false;
             to-end.running = !ChatsBridge.scroll-to-highlight;
         }
         init => {
@@ -327,13 +370,22 @@ component Thread inherits VerticalLayout {
                     text: "Earlier messages";
                     secondary: true;
                     clicked => {
-                        ChatsBridge.earlier();
+                        thread.load(false);
                     }
                 }
             }
             for message in ChatsBridge.messages: ChatBubble {
                 message: message;
                 available-width: thread.visible-width;
+                held: message.key == thread.held-key;
+                hold(y) => {
+                    thread.held-y = y;
+                    thread.fetch();
+                }
+                moved(y) => {
+                    thread.content-y -= y - thread.held-y;
+                    thread.held-y = y;
+                }
                 found(y) => {
                     thread.content-y = clamp(thread.visible-height / 3 - y, min(0px, thread.visible-height - thread.content-height), 0px);
                 }
@@ -346,7 +398,7 @@ component Thread inherits VerticalLayout {
                     text: "Later messages";
                     secondary: true;
                     clicked => {
-                        ChatsBridge.later();
+                        thread.load(true);
                     }
                 }
             }

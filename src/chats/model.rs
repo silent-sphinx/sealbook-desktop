@@ -20,8 +20,9 @@ pub const SORTS: [(&str, &str); 2] = [("recent", "Last message"), ("title", "Tit
 
 /// The most messages on screen at once, which keeps a long history responsive.
 pub const WINDOW: usize = 200;
-/// How far "Earlier" and "Later" move the window.
-pub const STEP: usize = 120;
+/// How far scrolling to an end moves the window. At most a quarter of it, or
+/// the rows on screen are rebuilt rather than kept and the place is lost.
+pub const STEP: usize = 50;
 
 /// Text from another app, with the characters that reorder what follows them
 /// shown instead of obeyed, so a name or a link cannot read as something else.
@@ -38,6 +39,7 @@ pub fn source_name(format: &str) -> &'static str {
     match format {
         "whatsapp" => "WhatsApp",
         "telegram" => "Telegram",
+        "instagram" => "Instagram",
         "sms-backup" => "SMS",
         "csv" => "CSV file",
         _ => "Another app",

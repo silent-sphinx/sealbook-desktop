@@ -249,4 +249,12 @@ mod tests {
         model.apply(next.clone());
         assert_eq!(model.rows.iter().collect::<Vec<_>>(), next);
     }
+
+    #[test]
+    fn sliding_a_conversation_keeps_the_rows_that_stay() {
+        use crate::chats::model::{STEP, WINDOW};
+        let current: Vec<usize> = (STEP..STEP + WINDOW).collect();
+        let earlier: Vec<usize> = (0..WINDOW).collect();
+        assert!(matches!(plan(&current, earlier, |row| *row), Plan::Ops(_)));
+    }
 }

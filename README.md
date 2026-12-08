@@ -17,6 +17,7 @@ A quantum-ready native desktop client for Sealbook, written in Rust. Save, edit,
 - macOS on Apple Silicon. Intel works too.
 - Xcode Command Line Tools: `xcode-select --install`
 - A current stable Rust toolchain: `rustup update stable`. It was built with rustc 1.100.
+- FFmpeg 7 or later, which plays voice notes and video: `brew install ffmpeg pkg-config`
 
 No other setup is needed. The Inter font, the icons and the placeholder photos are all in `assets/`,
 so the app doesn't depend on fonts installed on the machine.
@@ -34,6 +35,9 @@ cargo test           # display rules, mock data and state changes
 ```sh
 ./scripts/package-macos.sh
 ```
+
+The package scripts do not yet ship FFmpeg, so a packaged app only starts on a machine that has it.
+Homebrew's FFmpeg is a GPL build and must not be bundled; a release needs an LGPL one.
 
 This makes a release build, then writes `target/package/Sealbook.app` and
 `target/package/Sealbook-<version>-macos-<arch>.dmg`. It uses only tools that come with macOS and the

@@ -33,6 +33,7 @@ mod drafts;
 mod drive;
 #[cfg(test)]
 pub(crate) mod lock_tests;
+mod media;
 mod network;
 pub(crate) mod notes;
 mod onboarding;
@@ -156,6 +157,7 @@ pub struct Controller {
     drive_state: drive::DriveState,
     chats: ChatsView,
     chats_state: chats::ChatsState,
+    media: media::MediaState,
     virtual_drive: VirtualDrive,
     notes: NotesViewModels,
     note_state: notes::NoteState,
@@ -237,6 +239,7 @@ impl Controller {
             drive_state: drive::DriveState::default(),
             chats: ChatsView::new(ui),
             chats_state: chats::ChatsState::default(),
+            media: media::MediaState::default(),
             virtual_drive,
             notes: NotesViewModels::new(ui),
             note_state: notes::NoteState::default(),
@@ -614,6 +617,7 @@ impl Controller {
                 self.forget_copied_phrase();
                 self.close_search();
                 self.editing = None;
+                self.stop_media();
                 self.close_viewer();
                 self.close_leftovers();
                 self.close_onboarding();
@@ -1315,7 +1319,9 @@ impl Controller {
     }
 
     fn close_viewer(&mut self) {
-        self.viewer = None;
+        if self.viewer.take().is_some() {
+            self.stop_media();
+        }
         self.with_contacts(|bridge| {
             bridge.set_viewer_open(false);
             bridge.set_viewer_image(slint::Image::default());
@@ -1324,11 +1330,14 @@ impl Controller {
 
     /// Shows the viewer's file, fetching it from the cache or the server. A
     /// download that lands after the viewer moved on is dropped.
-    fn load_viewer(&self) {
+    fn load_viewer(&mut self) {
         let Some((index, _, entry)) = self.viewed_attachment() else {
             return;
         };
+        let media = crate::media::kind_of(&entry.filename);
         self.with_contacts(|bridge| {
+            bridge.set_viewer_media(crate::media::screen_name(media).into());
+            bridge.set_viewer_media_id(entry.id.as_str().into());
             bridge.set_viewer_open(true);
             bridge.set_viewer_index(index as i32);
             bridge.set_viewer_name(entry.filename.as_str().into());
@@ -1338,6 +1347,12 @@ impl Controller {
             bridge.set_viewer_has_image(false);
             bridge.set_viewer_image(slint::Image::default());
         });
+        if media.is_some() {
+            self.with_contacts(|bridge| bridge.set_viewer_loading(false));
+            self.start_media(entry.id);
+            return;
+        }
+        self.stop_media();
         let (Some(vault), Some(reference)) =
             (self.vault.clone(), attachments::reference_of(&entry))
         else {
@@ -2344,6 +2359,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     tasks::wire(ui, controller);
     bookmarks::wire(ui, controller);
     drive::wire(ui, controller);
+    media::wire(ui, controller);
     chats::wire(ui, controller);
     notes::wire(ui, controller);
     calendar::wire(ui, controller);

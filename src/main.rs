@@ -15,6 +15,7 @@ mod display;
 mod drive;
 mod files;
 mod images;
+mod media;
 mod notes;
 mod onboarding;
 mod overview;

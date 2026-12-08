@@ -54,6 +54,9 @@ export global ContactsBridge {
     in property <bool> viewer-loading;
     in property <bool> viewer-failed;
     in property <bool> viewer-has-image;
+    // "audio", "video" or "" for what plays, and the id it plays as.
+    in property <string> viewer-media;
+    in property <string> viewer-media-id;
     in property <image> viewer-image;
     // The network map, shown in the detail pane in detailed mode while no card is open.
     in property <bool> network-shown;

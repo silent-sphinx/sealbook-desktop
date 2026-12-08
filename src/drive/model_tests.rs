@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use crate::media::MediaKind;
 use sealbook_core::{
     default_drive_folder_id, drive_file_parse, drive_file_write, drive_folder_parse,
     drive_folder_write, CoreDriveFile, CoreDriveFileDraft, CoreDriveFolder, CoreDriveFolderDraft,
@@ -366,6 +367,10 @@ fn a_preview_is_chosen_from_the_name_and_size() {
     );
     assert_eq!(preview_kind("notes.md", 10_000_000_000), PreviewKind::Text);
     assert_eq!(preview_kind("logo.svg", 10), PreviewKind::Text);
+    assert_eq!(
+        preview_kind("holiday.MOV", 10_000_000_000),
+        PreviewKind::Media(MediaKind::Video)
+    );
     assert_eq!(preview_kind("setup.exe", 10), PreviewKind::External);
     assert_eq!(preview_kind("README", 10), PreviewKind::External);
 }

@@ -11,6 +11,7 @@ use super::model::{CollectionRow, ListRow, ThreadRow};
 use crate::app::keyed_model::KeyedModel;
 use crate::bookmarks::bridge::tone;
 use crate::display::{avatar_colours, initials, Rgb};
+use crate::media;
 use crate::{
     AppWindow, AvatarData, ChatCollectionItem, ChatFile, ChatMessageRow, ChatRow, ChatsBridge,
     DriveTransfer, TrashRow,
@@ -154,6 +155,7 @@ impl ChatsView {
                                     id: file.id.as_str().into(),
                                     name: file.name.as_str().into(),
                                     image: file.image,
+                                    media: media::screen_name(media::kind_of(&file.name)).into(),
                                     has_thumbnail: thumbnail.is_some(),
                                     thumbnail: thumbnail
                                         .cloned()

@@ -67,7 +67,7 @@ export component ChatImportDialog inherits Modal {
             font-weight: Theme.weight-semibold;
         }
         if ChatsBridge.import-stage == ChatImportStage.choose: Note {
-            text: "Choose a WhatsApp chat export (.txt or .zip), a Telegram export folder or result.json, an SMS Backup & Restore file (.xml), or a CSV file. Everything is encrypted before it leaves this device.";
+            text: "Choose a WhatsApp chat export (.txt or .zip), a Telegram export folder or result.json, an Instagram download (.zip, its folder, or a message_1.json), an SMS Backup & Restore file (.xml), or a CSV file. Everything is encrypted before it leaves this device.";
         }
         if ChatsBridge.import-stage == ChatImportStage.reading: Note {
             text: "Reading the export\u{2026}";

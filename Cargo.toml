@@ -32,6 +32,11 @@ arboard = { version = "3.7", default-features = false }
 open = "5"
 notify-rust = { version = "4.19", features = ["preview-macos-un"] }
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "default-themes", "regex-fancy"] }
+# Decodes voice notes, audio and video for playing them in the app. Links FFmpeg's
+# libraries, which must be installed to build and shipped beside the app.
+ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-resampling", "software-scaling"] }
+# Plays decoded sound: Slint has no audio output.
+cpal = "0.18"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Closing to the Dock, saving on Quit and locking with the Mac. Slint's backend already builds all four.

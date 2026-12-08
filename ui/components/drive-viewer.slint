@@ -3,6 +3,8 @@ import { Theme } from "../theme.slint";
 import { DriveBridge } from "../globals/drive.slint";
 import { IconButton } from "icon-button.slint";
 import { Icon } from "icon.slint";
+import { MediaBridge } from "../globals/media.slint";
+import { VideoPlayer, AudioPlayer } from "media-player.slint";
 
 // The full-window viewer over a Drive picture or text file, with save, open elsewhere and close.
 export component DriveViewer inherits Rectangle {
@@ -15,6 +17,10 @@ export component DriveViewer inherits Rectangle {
         key-pressed(event) => {
             if event.text == Key.Escape {
                 DriveBridge.close-viewer();
+                return accept;
+            }
+            if event.text == " " && DriveBridge.viewer-media != "" {
+                MediaBridge.play(DriveBridge.viewer-media-id);
                 return accept;
             }
             reject
@@ -92,7 +98,21 @@ export component DriveViewer inherits Rectangle {
                 source: DriveBridge.viewer-image;
                 image-fit: contain;
             }
-            if !DriveBridge.viewer-loading && !DriveBridge.viewer-failed && !DriveBridge.viewer-has-image: VerticalLayout {
+            if DriveBridge.viewer-media == "video": VideoPlayer {
+                x: 16px;
+                y: 16px;
+                width: parent.width - 32px;
+                height: parent.height - 32px;
+                media-id: DriveBridge.viewer-media-id;
+            }
+            if DriveBridge.viewer-media == "audio": AudioPlayer {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: min(520px, parent.width - 32px);
+                media-id: DriveBridge.viewer-media-id;
+                ink: #ffffffcc;
+            }
+            if !DriveBridge.viewer-loading && !DriveBridge.viewer-failed && !DriveBridge.viewer-has-image && DriveBridge.viewer-media == "": VerticalLayout {
                 x: 16px;
                 width: parent.width - 32px;
                 height: parent.height;

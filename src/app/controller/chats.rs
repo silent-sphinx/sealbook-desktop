@@ -322,7 +322,7 @@ impl Controller {
         } else if !state.view.is_empty() {
             "Nothing in this collection yet. Drag a conversation onto it, or add it from Info."
         } else {
-            "No conversations yet. Import an export from WhatsApp, Telegram, an SMS backup or a CSV file."
+            "No conversations yet. Import an export from WhatsApp, Telegram, Instagram, an SMS backup or a CSV file."
         };
         let trashed: Vec<TrashRow> = match &self.source {
             Source::Demo(_) => Vec::new(),
@@ -607,6 +607,7 @@ impl Controller {
     }
 
     fn close_thread(&mut self) {
+        self.stop_media();
         next(&THREAD);
         next(&SEARCH);
         self.chats_state.thread = None;
@@ -808,7 +809,7 @@ impl Controller {
     }
 
     fn earlier_messages(&mut self) {
-        let Some(thread) = &self.chats_state.thread else {
+        let Some(thread) = self.chats_state.thread.as_ref().filter(|t| !t.loading) else {
             return;
         };
         if thread.window.start > 0 {

@@ -67,6 +67,9 @@ export global DriveBridge {
     in property <bool> viewer-loading;
     in property <bool> viewer-failed;
     in property <bool> viewer-has-image;
+    // "audio", "video" or "" for what plays, and the id it plays as.
+    in property <string> viewer-media;
+    in property <string> viewer-media-id;
     in property <image> viewer-image;
     in property <string> viewer-text;
     // Says when only the start of a long file is shown.

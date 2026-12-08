@@ -9,6 +9,7 @@ use sealbook_core::{
 
 use crate::contacts::books::PALETTE;
 use crate::display::format_timestamp;
+use crate::media::{self, MediaKind};
 
 /// Sort keys and what the menu calls them. Folders always come first.
 pub const SORTS: [(&str, &str); 3] = [
@@ -281,7 +282,7 @@ pub fn kind_label(name: &str) -> &'static str {
         "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "heic" | "tiff" | "svg" => "Image",
         "pdf" => "PDF",
         "mp4" | "mov" | "mkv" | "avi" | "webm" | "m4v" => "Video",
-        "mp3" | "wav" | "flac" | "m4a" | "ogg" | "aac" => "Audio",
+        "mp3" | "wav" | "flac" | "m4a" | "ogg" | "aac" | "opus" | "amr" => "Audio",
         "zip" | "gz" | "tar" | "7z" | "rar" | "bz2" | "xz" | "dmg" | "iso" => "Archive",
         "doc" | "docx" | "odt" | "rtf" | "pages" => "Document",
         "xls" | "xlsx" | "ods" | "csv" | "numbers" => "Spreadsheet",
@@ -997,6 +998,7 @@ pub fn export_plan(
 pub enum PreviewKind {
     Image,
     Text,
+    Media(MediaKind),
     External,
 }
 
@@ -1019,7 +1021,9 @@ pub fn preview_kind(name: &str, size: u64) -> PreviewKind {
         .rsplit_once('.')
         .map_or("", |(_, ext)| ext)
         .to_lowercase();
-    if IMAGE_TYPES.contains(&extension.as_str()) && size <= IMAGE_PREVIEW_LIMIT {
+    if let Some(kind) = media::kind_of(name) {
+        PreviewKind::Media(kind)
+    } else if IMAGE_TYPES.contains(&extension.as_str()) && size <= IMAGE_PREVIEW_LIMIT {
         PreviewKind::Image
     } else if TEXT_TYPES.contains(&extension.as_str()) || extension == "svg" {
         PreviewKind::Text
