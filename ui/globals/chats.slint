@@ -1,5 +1,5 @@
 import { AccentOption } from "shell.slint";
-import { ChatCollectionItem, ChatRow, ChatFound, ChatMessageRow, ChatPerson, ChatReviewRow, ChatReviewPerson, ChatCsvField, TrashRow, Choice, MenuItem, DriveTransfer, DriveFact } from "../models.slint";
+import { ChatCollectionItem, ChatRow, ChatFound, ChatMessageRow, ChatPerson, ChatReviewRow, ChatReviewPerson, ChatCsvField, AvatarData, TrashRow, Choice, MenuItem, DriveTransfer, DriveFact } from "../models.slint";
 
 export enum ChatImportStage { choose, reading, review }
 
@@ -51,6 +51,11 @@ export global ChatsBridge {
     in property <string> open-id;
     in property <string> open-title;
     in property <string> open-detail;
+    in property <AvatarData> open-avatar;
+    // Whether the open conversation's top-level collection has a colour.
+    in property <bool> open-has-tone;
+    // The days of the first and last messages, as one line.
+    in property <string> open-span;
     in property <[ChatMessageRow]> messages;
     in property <bool> has-earlier;
     in property <bool> has-later;
@@ -121,7 +126,7 @@ export global ChatsBridge {
     callback unlink-person(string);
     callback toggle-self(string);
     callback open-contact(string);
-    callback show-colour();
+    // The colour of the top-level collection whose menu asked for it.
     callback pick-colour(string);
     callback close-colour();
     callback export(int);

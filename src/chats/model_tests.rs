@@ -65,13 +65,16 @@ fn the_list_sorts_by_last_message_or_title_and_finds_people() {
     let new = chat("b", "Zed", "2026-12-07T09:30:00", &[("p1", "Zoe", false)]);
     let chats = [&old, &new];
     let today = date(2026, 12, 7);
-    let rows = list(&chats, "", "recent", today);
+    let rows = list(&chats, &HashMap::new(), "", "recent", today);
     assert_eq!(rows[0].id, "b");
     assert_eq!(rows[0].when, "09:30");
     assert_eq!(rows[1].when, "1 Mar 2024");
     assert_eq!(rows[0].preview, "3 messages");
-    assert_eq!(list(&chats, "", "title", today)[0].id, "a");
-    assert_eq!(list(&chats, "zoe", "title", today).len(), 1);
+    assert_eq!(list(&chats, &HashMap::new(), "", "title", today)[0].id, "a");
+    assert_eq!(
+        list(&chats, &HashMap::new(), "zoe", "title", today).len(),
+        1
+    );
 }
 
 #[test]
@@ -247,11 +250,51 @@ fn collections_nest_and_count_what_is_under_them() {
 }
 
 #[test]
+fn everything_wears_the_colour_of_its_top_level_collection() {
+    let coloured = |id: &str, parent: Option<&str>, color: Option<&str>| {
+        let draft = CoreChatCollectionDraft {
+            name: id.into(),
+            parent_id: parent.map(Into::into),
+            color: color.map(Into::into),
+            ..Default::default()
+        };
+        chat_collection_parse(id, &chat_collection_write(&draft, NOW).unwrap())
+    };
+    let all = [
+        coloured("work", None, Some("#e06c75")),
+        coloured("clients", Some("work"), Some("#61afef")),
+        coloured("family", None, None),
+        coloured("cousins", Some("family"), Some("#98c379")),
+    ];
+    let all: Vec<&CoreChatCollection> = all.iter().collect();
+    let shades = tones(&all);
+    assert_eq!(shades.get("clients").map(String::as_str), Some("#e06c75"));
+    assert_eq!(shades.get("cousins"), None);
+    assert!(is_top_level(&all, "work"));
+    assert!(!is_top_level(&all, "clients"));
+
+    let rows = collection_rows(&all, &[], &HashSet::new());
+    let clients = rows.iter().find(|row| row.id == "clients").unwrap();
+    assert_eq!(clients.color.as_deref(), Some("#e06c75"));
+
+    // A conversation's own colour gives way to its collection's.
+    let mut filed = chat("a", "A", NOW, &[]);
+    filed.collection_id = "clients".into();
+    filed.color = Some("#c678dd".into());
+    let mut plain = chat("b", "B", NOW, &[]);
+    plain.collection_id = "cousins".into();
+    plain.color = Some("#c678dd".into());
+    let rows = list(&[&filed, &plain], &shades, "", "title", date(2026, 12, 7));
+    assert_eq!(rows[0].color.as_deref(), Some("#e06c75"));
+    assert_eq!(rows[1].color, None);
+}
+
+#[test]
 fn a_thread_says_which_app_it_is_from_and_shows_a_chosen_name() {
     let mut talk = chat("a", "A", NOW, &[("p1", "+44 7700 900123", false)]);
     talk.participants[0].alias = Some("Bo".into());
     talk.platform = Some("signal".into());
-    let rows = list(&[&talk], "bo", "recent", date(2026, 12, 7));
+    let rows = list(&[&talk], &HashMap::new(), "bo", "recent", date(2026, 12, 7));
     assert_eq!(rows[0].platform, "Signal");
     assert_eq!(platform_name("matrix"), "matrix");
     let messages = [message(1, NOW, "p1", "hi")];

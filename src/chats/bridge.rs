@@ -12,8 +12,8 @@ use crate::app::keyed_model::KeyedModel;
 use crate::bookmarks::bridge::tone;
 use crate::display::{avatar_colours, initials, Rgb};
 use crate::{
-    AppWindow, ChatCollectionItem, ChatFile, ChatMessageRow, ChatRow, ChatsBridge, DriveTransfer,
-    TrashRow,
+    AppWindow, AvatarData, ChatCollectionItem, ChatFile, ChatMessageRow, ChatRow, ChatsBridge,
+    DriveTransfer, TrashRow,
 };
 
 pub struct ChatsView {
@@ -29,26 +29,37 @@ fn colour(rgb: Rgb) -> slint::Color {
     slint::Color::from_rgb_u8(rgb.0, rgb.1, rgb.2)
 }
 
+/// Initials on the conversation's chosen colour, or on one derived from the name.
+pub fn avatar(name: &str, color: Option<&str>, dark: bool) -> AvatarData {
+    let (background, foreground) = avatar_colours(name, dark);
+    AvatarData {
+        initials: initials(name).into(),
+        background: match color {
+            Some(hex) => tone(hex, dark),
+            None => colour(background),
+        },
+        foreground: match color {
+            Some(_) if dark => slint::Color::from_rgb_u8(0x16, 0x16, 0x16),
+            Some(_) => slint::Color::from_rgb_u8(0xff, 0xff, 0xff),
+            None => colour(foreground),
+        },
+        ..Default::default()
+    }
+}
+
 fn list_rows(rows: &[ListRow], open: Option<&str>, dark: bool) -> Vec<ChatRow> {
     rows.iter()
         .map(|row| {
-            let (background, foreground) = avatar_colours(&row.title, dark);
+            let face = avatar(&row.title, row.color.as_deref(), dark);
             ChatRow {
                 id: row.id.as_str().into(),
                 title: row.title.as_str().into(),
                 preview: row.preview.as_str().into(),
                 when: row.when.as_str().into(),
                 platform: row.platform.as_str().into(),
-                initials: initials(&row.title).into(),
-                background: match &row.color {
-                    Some(hex) => tone(hex, dark),
-                    None => colour(background),
-                },
-                foreground: match &row.color {
-                    Some(_) if dark => slint::Color::from_rgb_u8(0x16, 0x16, 0x16),
-                    Some(_) => slint::Color::from_rgb_u8(0xff, 0xff, 0xff),
-                    None => colour(foreground),
-                },
+                initials: face.initials,
+                background: face.background,
+                foreground: face.foreground,
                 selected: open == Some(row.id.as_str()),
             }
         })

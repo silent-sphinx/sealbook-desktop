@@ -116,8 +116,15 @@ pub struct ListRow {
     pub platform: String,
 }
 
-/// The conversations to list, filtered by title and the people in them.
-pub fn list(chats: &[&CoreChatConversation], query: &str, sort: &str, today: Date) -> Vec<ListRow> {
+/// The conversations to list, filtered by title and the people in them, each in
+/// its collection's colour from `tones`.
+pub fn list(
+    chats: &[&CoreChatConversation],
+    tones: &HashMap<String, String>,
+    query: &str,
+    sort: &str,
+    today: Date,
+) -> Vec<ListRow> {
     let needle = query.trim().to_lowercase();
     let mut shown: Vec<&&CoreChatConversation> = chats
         .iter()
@@ -150,7 +157,7 @@ pub fn list(chats: &[&CoreChatConversation], query: &str, sort: &str, today: Dat
                 .and_then(|at| local_time(at, &zone_of(chat)))
                 .map(|at| short_when(at, today))
                 .unwrap_or_default(),
-            color: chat.color.clone(),
+            color: tones.get(&chat.collection_id).cloned(),
             platform: chat.platform_key().map(platform_name).unwrap_or_default(),
         })
         .collect()
@@ -184,6 +191,37 @@ pub fn within(collections: &[&CoreChatCollection], root: &str) -> HashSet<String
     found
 }
 
+/// The colour each collection shows: its top-level collection's own. One under a
+/// missing parent counts as top level, and an uncoloured one is absent.
+pub fn tones(collections: &[&CoreChatCollection]) -> HashMap<String, String> {
+    let parents = resolved_parents(&tree_pairs(collections));
+    let own: HashMap<&str, &str> = collections
+        .iter()
+        .filter_map(|each| {
+            let color = each.color.as_deref()?.trim();
+            (!color.is_empty()).then_some((each.id.as_str(), color))
+        })
+        .collect();
+    parents
+        .keys()
+        .filter_map(|id| {
+            let mut top = id.as_str();
+            // resolved_parents breaks cycles, so this walk ends.
+            while let Some(Some(parent)) = parents.get(top) {
+                top = parent;
+            }
+            Some((id.clone(), own.get(top)?.to_string()))
+        })
+        .collect()
+}
+
+pub fn is_top_level(collections: &[&CoreChatCollection], id: &str) -> bool {
+    matches!(
+        resolved_parents(&tree_pairs(collections)).get(id),
+        Some(None)
+    ) || (id == default_chat_collection_id() && !collections.iter().any(|each| each.id == id))
+}
+
 /// A collection's name, the default one's included before it has been stored.
 /// Empty for one that is not there.
 pub fn collection_name(collections: &[&CoreChatCollection], id: &str) -> String {
@@ -209,6 +247,7 @@ pub fn collection_rows(
     collections.extend(unstored.as_ref());
     let collections = collections.as_slice();
     let parents = resolved_parents(&tree_pairs(collections));
+    let shades = tones(collections);
     let mut children: HashMap<Option<&str>, Vec<&CoreChatCollection>> = HashMap::new();
     for each in collections {
         let parent = parents.get(&each.id).and_then(Option::as_deref);
@@ -243,7 +282,7 @@ pub fn collection_rows(
                 .iter()
                 .filter(|chat| inside.contains(&chat.collection_id))
                 .count(),
-            color: each.color.clone(),
+            color: shades.get(&each.id).cloned(),
             has_children: below.is_some(),
             expanded: open,
         });

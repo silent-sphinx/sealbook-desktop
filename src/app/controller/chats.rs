@@ -88,7 +88,7 @@ pub struct ChatsState {
     collapsed: HashSet<String>,
     renaming: String,
     adding_under: String,
-    /// The conversation or collection the colour dialog is for.
+    /// The top-level collection the colour dialog is for.
     colouring: Option<String>,
     query: String,
     in_trash: bool,
@@ -273,7 +273,8 @@ impl Controller {
         } else {
             Vec::new()
         };
-        let rows = model::list(&linked, "", SORTS[0].0, jiff::Zoned::now().date());
+        let tones = model::tones(&self.source.chat_collections());
+        let rows = model::list(&linked, &tones, "", SORTS[0].0, jiff::Zoned::now().date());
         self.chats.show_for_contact(&rows, self.dark);
     }
 
@@ -306,7 +307,13 @@ impl Controller {
                 .collect()
         };
         let sort = self.prefs.chat_sort;
-        let rows = model::list(&shown, &state.query, sort, today);
+        let rows = model::list(
+            &shown,
+            &model::tones(&collections),
+            &state.query,
+            sort,
+            today,
+        );
         let empty = if !state.query.trim().is_empty() {
             "No conversation matches."
         } else if !state.view.is_empty() {
@@ -487,6 +494,7 @@ impl Controller {
             .map(|person| ChatPerson {
                 id: person.id.as_str().into(),
                 name: model::visible(person.shown_name()).into(),
+                avatar: crate::chats::bridge::avatar(person.shown_name(), None, self.dark),
                 original: person
                     .alias
                     .as_ref()
@@ -524,6 +532,12 @@ impl Controller {
             .last()
             .and_then(|at| model::local_time(at, &jiff::tz::TimeZone::system()))
             .map(|at| at.strftime("%-d %b %Y").to_string());
+        let span = match (day(&chat.first_at), day(&chat.last_at)) {
+            (Some(first), Some(last)) if first != last => format!("{first} to {last}"),
+            (Some(first), _) => first,
+            (None, Some(last)) => last,
+            (None, None) => String::new(),
+        };
         let facts: Vec<DriveFact> = [
             ("From", Some(model::source_name(&chat.source.format).into())),
             ("Messages", Some(chat.message_count.to_string())),
@@ -543,6 +557,10 @@ impl Controller {
         .collect();
         let collections = self.source.chat_collections();
         let filed = model::collection_name(&collections, &chat.collection_id);
+        let tone = model::tones(&collections).remove(&chat.collection_id);
+        let has_tone = tone.is_some();
+        let face =
+            crate::chats::bridge::avatar(&model::visible(&chat.title), tone.as_deref(), self.dark);
         let targets: Vec<Choice> = model::collection_rows(&collections, &[], &HashSet::new())
             .into_iter()
             .map(|row| Choice {
@@ -570,13 +588,14 @@ impl Controller {
             })
             .collect();
         let info = self.prefs.chat_info;
-        let current = chat.color.clone().unwrap_or_default();
         self.with_chats(|bridge| {
             bridge.set_info_open(info);
             bridge.set_people(ModelRc::new(VecModel::from(people)));
             bridge.set_contacts(ModelRc::new(VecModel::from(choices)));
             bridge.set_facts(ModelRc::new(VecModel::from(facts)));
-            bridge.set_colour_current(current.into());
+            bridge.set_open_avatar(face);
+            bridge.set_open_has_tone(has_tone);
+            bridge.set_open_span(span.into());
             bridge.set_open_collection(filed.into());
             bridge.set_collection_choices(ModelRc::new(VecModel::from(targets)));
             bridge.set_platform_choices(ModelRc::new(VecModel::from(platforms)));
@@ -1065,15 +1084,11 @@ impl Controller {
 
     fn open_chat_colour(&mut self, id: String) {
         let current = self
-            .chat(&id)
-            .and_then(|chat| chat.color.clone())
-            .or_else(|| {
-                self.source
-                    .chat_collections()
-                    .into_iter()
-                    .find(|each| each.id == id)
-                    .and_then(|each| each.color.clone())
-            })
+            .source
+            .chat_collections()
+            .into_iter()
+            .find(|each| each.id == id)
+            .and_then(|each| each.color.clone())
             .unwrap_or_default();
         self.chats_state.colouring = Some(id);
         self.with_chats(|bridge| {
@@ -1082,7 +1097,7 @@ impl Controller {
         });
     }
 
-    /// Colours the conversation or collection the dialog was opened for.
+    /// Colours the top-level collection the dialog was opened for.
     fn pick_chat_colour(&mut self, colour: String) {
         self.with_chats(|bridge| bridge.set_colour_open(false));
         let Some(id) = self.chats_state.colouring.take() else {
@@ -1091,14 +1106,11 @@ impl Controller {
         self.write(
             "change a colour",
             move |ctx| {
-                let colour = (!colour.is_empty()).then_some(colour.as_str());
-                if let Some(mut draft) = collection_draft(ctx.model, &id) {
-                    draft.color = colour.map(str::to_string);
-                    return Ok(vec![ctx.editor.chat_collection(&id, &draft)?]);
-                }
-                Ok(chats::set_color(&ctx.editor, ctx.model, &id, colour)?
-                    .into_iter()
-                    .collect())
+                let Some(mut draft) = collection_draft(ctx.model, &id) else {
+                    return Ok(Vec::new());
+                };
+                draft.color = (!colour.is_empty()).then_some(colour);
+                Ok(vec![ctx.editor.chat_collection(&id, &draft)?])
             },
             report(&self.ui, "change the colour"),
         );
@@ -1187,11 +1199,24 @@ impl Controller {
         self.show_chat_list();
     }
 
+    /// What a collection's menu offers: only a top-level one has a colour of its
+    /// own, and the default one cannot be trashed.
+    fn chat_collection_actions(&self, id: &str) -> Vec<(CollectionAction, &'static str)> {
+        let top_level = model::is_top_level(&self.source.chat_collections(), id);
+        let default = id == default_chat_collection_id();
+        COLLECTION_MENU
+            .into_iter()
+            .filter(|(action, _)| match action {
+                CollectionAction::Colour => top_level,
+                CollectionAction::Trash => !default,
+                _ => true,
+            })
+            .collect()
+    }
+
     fn chat_collection_menu_chosen(&mut self, id: String, index: i32) {
-        match usize::try_from(index)
-            .ok()
-            .and_then(|at| COLLECTION_MENU.get(at))
-        {
+        let actions = self.chat_collection_actions(&id);
+        match usize::try_from(index).ok().and_then(|at| actions.get(at)) {
             Some((CollectionAction::AddInside, _)) => self.start_adding_chat_collection(id),
             Some((CollectionAction::Rename, _)) => {
                 self.chats_state.adding_under.clear();
@@ -1848,11 +1873,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_toggle_self, |c, person| c
         .toggle_chat_self(person.into()));
     on!(on_open_contact, |c, person| c.open_chat_contact(&person));
-    on!(on_show_colour, |c| {
-        if let Some(id) = c.open_chat_id() {
-            c.open_chat_colour(id);
-        }
-    });
     on!(on_pick_colour, |c, colour| c
         .pick_chat_colour(colour.into()));
     on!(on_select_collection, |c, id| c
@@ -1873,14 +1893,12 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_cancel_naming, |c| c.cancel_chat_collection_naming());
     on!(on_collection_menu_chosen, |c, id, index| c
         .chat_collection_menu_chosen(id.into(), index));
-    bridge.on_collection_menu(|id| {
-        // Trash is last, so leaving it out keeps the other positions.
-        let default = id == default_chat_collection_id().as_str();
-        let items: Vec<MenuItem> = COLLECTION_MENU
-            .iter()
-            .filter(|(action, _)| !(default && matches!(action, CollectionAction::Trash)))
+    on!(on_collection_menu, |c, id| {
+        let items: Vec<MenuItem> = c
+            .chat_collection_actions(&id)
+            .into_iter()
             .map(|(action, label)| MenuItem {
-                label: (*label).into(),
+                label: label.into(),
                 danger: matches!(action, CollectionAction::Trash),
                 ..Default::default()
             })
