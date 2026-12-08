@@ -339,6 +339,8 @@ export component NoticeLine inherits Rectangle {
                 width: 24px;
                 height: 24px;
                 border-radius: Theme.radius-md;
+                border-width: 1px;
+                border-color: dismiss.has-hover ? Theme.divider-strong : Theme.divider;
                 background: dismiss.has-hover ? Theme.hover : transparent;
                 accessible-role: button;
                 accessible-label: "Dismiss";

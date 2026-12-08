@@ -27,8 +27,9 @@ component BarButton inherits Rectangle {
         root.clicked();
     }
     border-radius: Theme.radius-lg;
-    border-width: root.primary ? 1px : 0px;
-    border-color: touch.has-hover ? Theme.accent-dim : Theme.accent-line;
+    border-width: 1px;
+    border-color: root.primary ? (touch.has-hover ? Theme.accent-dim : Theme.accent-line)
+        : touch.has-hover ? Theme.divider-strong : Theme.divider;
     background: root.primary ? (touch.has-hover ? Theme.accent-line : Theme.accent-soft)
         : touch.has-hover ? (root.danger ? Theme.danger-soft : Theme.hover) : transparent;
 

@@ -219,6 +219,8 @@ export component DriveListRow inherits Rectangle {
                 height: 28px;
                 border-radius: Theme.radius-md;
                 opacity: root.hovered ? 1 : 0;
+                border-width: 1px;
+                border-color: self.hovered ? Theme.divider-strong : Theme.divider;
                 background: self.hovered ? Theme.hover : transparent;
                 accessible-role: button;
                 accessible-label: "More";

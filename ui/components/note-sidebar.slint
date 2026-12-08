@@ -91,6 +91,7 @@ component NotebookRow inherits Rectangle {
         }
 
         edit-button := IconButton {
+            bordered: false;
             opacity: root.hovered ? 1 : 0;
             x: parent.width - self.width - 4px;
             y: (parent.height - self.height) / 2;
@@ -140,6 +141,7 @@ export component NoteSidebar inherits Rectangle {
                     }
                     Centred {
                         IconButton {
+                            bordered: false;
                             icon: @image-url("../../assets/icons/plus.svg");
                             label: "New notebook";
                             size: 24px;

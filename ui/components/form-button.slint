@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Activate } from "activate.slint";
 
-// A full-width button for forms: filled with the accent, or plain text when secondary.
+// A full-width button for forms: filled with the accent, or outlined when secondary.
 export component FormButton inherits Rectangle {
     in property <string> text;
     in property <bool> secondary;
@@ -19,6 +19,8 @@ export component FormButton inherits Rectangle {
         }
     }
     border-radius: Theme.radius-lg;
+    border-width: root.secondary ? 1px : 0px;
+    border-color: Theme.divider-strong;
     opacity: root.enabled ? 1.0 : 0.5;
     background: root.secondary ? (touch.has-hover && root.enabled ? Theme.hover : transparent) : root.danger ? (touch.has-hover ? Theme.danger.brighter(0.1) : Theme.danger) : (touch.pressed ? Theme.accent-dim : touch.has-hover ? Theme.accent.brighter(0.08) : Theme.accent);
 

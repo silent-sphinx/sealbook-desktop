@@ -10,6 +10,8 @@ export component IconButton inherits Rectangle {
     in property <length> icon-size: 16px;
     in property <color> tint: Theme.mute;
     in property <color> hover-tint: Theme.text;
+    // Off where a strip of buttons reads well without frames, such as the sidebars.
+    in property <bool> bordered: true;
     out property <bool> hovered: touch.has-hover;
     callback clicked();
 
@@ -21,6 +23,8 @@ export component IconButton inherits Rectangle {
     accessible-action-default => {
         root.clicked();
     }
+    border-width: root.bordered ? 1px : 0px;
+    border-color: touch.has-hover ? Theme.divider-strong : Theme.divider;
     background: touch.pressed ? Theme.pressed : touch.has-hover ? Theme.hover : transparent;
 
     Icon {

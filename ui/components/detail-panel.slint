@@ -182,6 +182,7 @@ component DetailHeader inherits Rectangle {
                     }
                 }
                 if !ContactsBridge.editing && !root.detail.trashed && !root.detail.is-book: IconButton {
+                    bordered: false;
                     icon: @image-url("../../assets/icons/pencil.svg");
                     label: "Edit contact";
                     clicked => {
@@ -189,6 +190,7 @@ component DetailHeader inherits Rectangle {
                     }
                 }
                 if !ContactsBridge.editing && !root.detail.trashed: IconButton {
+                    bordered: false;
                     icon: @image-url("../../assets/icons/archive.svg");
                     label: "Archive";
                     clicked => {
@@ -196,6 +198,7 @@ component DetailHeader inherits Rectangle {
                     }
                 }
                 if !ContactsBridge.editing && !root.detail.trashed: IconButton {
+                    bordered: false;
                     icon: @image-url("../../assets/icons/trash.svg");
                     label: "Move to trash";
                     tint: Theme.danger;
@@ -205,6 +208,7 @@ component DetailHeader inherits Rectangle {
                     }
                 }
                 if !ContactsBridge.editing && root.detail.trashed: IconButton {
+                    bordered: false;
                     icon: @image-url("../../assets/icons/refresh.svg");
                     label: "Restore";
                     clicked => {
@@ -212,6 +216,7 @@ component DetailHeader inherits Rectangle {
                     }
                 }
                 if !ContactsBridge.editing && root.detail.trashed: IconButton {
+                    bordered: false;
                     icon: @image-url("../../assets/icons/trash.svg");
                     label: "Delete for good";
                     tint: Theme.danger;
@@ -228,6 +233,7 @@ component DetailHeader inherits Rectangle {
                     }
                 }
                 if !ContactsBridge.editing: IconButton {
+                    bordered: false;
                     icon: @image-url("../../assets/icons/close.svg");
                     label: "Close";
                     clicked => {

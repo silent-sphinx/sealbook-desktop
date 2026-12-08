@@ -140,6 +140,7 @@ component CollectionRow inherits VerticalLayout {
             }
 
             edit-button := IconButton {
+                bordered: false;
                 visible: !root.archived;
                 opacity: holder.hovered ? 1 : 0;
                 x: parent.width - self.width - 4px;
@@ -212,6 +213,7 @@ export component BookmarkSidebar inherits Rectangle {
                         }
                         Centred {
                             IconButton {
+                                bordered: false;
                                 icon: @image-url("../../assets/icons/plus.svg");
                                 label: "New bookmark";
                                 size: 24px;
