@@ -77,6 +77,8 @@ impl Controller {
             self.contacts
                 .show_network_graph(&ui, &graph, self.network.every, self.dark);
             self.network.drawn_dark = Some(self.dark);
+        } else {
+            self.contacts.show_network_photos(&graph, self.dark);
         }
         if changed {
             match (&mut self.network.sim, self.network.size) {

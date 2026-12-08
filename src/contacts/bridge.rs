@@ -361,8 +361,7 @@ impl ContactsView {
         }
     }
 
-    /// The map's contacts, legend and notes, set when the graph changes. Avatars
-    /// are decoded here, once, so a frame only moves them.
+    /// The map's contacts, legend and notes, set when the graph changes.
     pub fn show_network_graph(&mut self, ui: &AppWindow, graph: &Graph, every: bool, dark: bool) {
         let photos = &mut self.photos;
         let rows: Vec<NetworkNode> = graph
@@ -401,6 +400,20 @@ impl ContactsView {
         bridge.set_network_every(every);
         bridge.set_network_empty(network::empty_text(every).into());
         bridge.set_network_note(network::cut_note(graph, every).into());
+    }
+
+    /// Fills in the photos decoded since the map's contacts were set.
+    pub fn show_network_photos(&mut self, graph: &Graph, dark: bool) {
+        for (index, node) in graph.nodes.iter().enumerate() {
+            let Some(mut row) = self.network_nodes.row_data(index) else {
+                continue;
+            };
+            let drawn = avatar(&mut self.photos, &node.avatar, dark);
+            if row.avatar != drawn {
+                row.avatar = drawn;
+                self.network_nodes.set_row_data(index, row);
+            }
+        }
     }
 
     /// One frame of the map: where each contact is and the lines between them.
@@ -774,6 +787,37 @@ mod tests {
         photos.keep(&blue);
         photos.sweep();
         assert_eq!(held(&photos), 0);
+    }
+
+    #[test]
+    fn the_map_takes_photos_decoded_after_it_was_drawn() {
+        let (_screen, ui) = crate::app::controller::lock_tests::headless_window();
+        let mut view = ContactsView::new(&ui);
+        let photo = uri("image/png", &crate::images::tests::png(4, 4));
+        let graph = Graph {
+            nodes: vec![network::Node {
+                id: "ada".into(),
+                name: "Ada".into(),
+                avatar: Avatar {
+                    initials: "A".into(),
+                    name: "Ada".into(),
+                    photo: Some(photo),
+                },
+                degree: 0,
+            }],
+            edges: Vec::new(),
+            total: 1,
+        };
+        view.show_network_graph(&ui, &graph, true, true);
+        let shown = |view: &ContactsView| view.network_nodes.row_data(0).unwrap().avatar;
+        assert!(!shown(&view).has_photo);
+
+        let wanted = view.take_wanted_photos();
+        let decoded = wanted.iter().map(|uri| decode_photo_pixels(uri)).collect();
+        view.store_photos(wanted, decoded);
+        view.show_network_photos(&graph, true);
+
+        assert!(shown(&view).has_photo);
     }
 
     #[test]
