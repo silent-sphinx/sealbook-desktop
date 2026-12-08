@@ -9,7 +9,7 @@ import { SectionLabel } from "section-label.slint";
 import { NameInput } from "sidebar-parts.slint";
 import { VDivider } from "divider.slint";
 
-component LinkText inherits Text {
+export component LinkText inherits Text {
     callback clicked();
     color: touch.has-hover ? Theme.text : Theme.accent;
     font-size: Theme.text-xs;

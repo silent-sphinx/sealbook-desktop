@@ -812,9 +812,10 @@ export struct ChatReviewRow {
     title: string,
     detail: string,
     include: bool,
-    // The title of the archived conversation this thread matches, empty for a new one.
-    existing: string,
-    append: bool,
+    // The title of the conversation to add to, empty for a new one.
+    into: string,
+    // What it could be added to, empty when there is nothing.
+    targets: [Choice],
 }
 
 export struct ChatReviewPerson {

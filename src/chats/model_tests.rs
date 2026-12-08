@@ -171,7 +171,10 @@ fn review_ticks_exact_matches_only_and_offers_to_add_to_the_same_thread() {
     assert!(people[0].link, "a shared number is ticked");
     assert!(!people[1].link, "a shared name is only suggested");
     assert!(people[1].contact.is_some());
-    assert!(chats[0].append);
+    assert_eq!(chats[0].into.as_deref(), Some("old"));
+    set_target(&mut chats, 0, "");
+    assert_eq!(chats[0].into, None);
+    set_target(&mut chats, 0, "old");
 
     chats[0].people[1].own = true;
     let sent = request(

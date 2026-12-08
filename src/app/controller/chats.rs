@@ -10,8 +10,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use sealbook_core::{
-    chat_collection_parse, default_chat_collection_id, CoreChatCollection, CoreChatCollectionDraft,
-    CoreChatConversation, CoreChatMessage, CoreChatPart, CoreContact, CorePayloadKind,
+    chat_collection_parse, chat_part_page_start, chat_thread_order, default_chat_collection_id,
+    CoreChatCollection, CoreChatCollectionDraft, CoreChatConversation, CoreChatMessage,
+    CoreChatPart, CoreContact, CorePayloadKind,
 };
 use sealbook_vault::chats::{self, ChatHit, ExportFormat, ExportRead, ReadOptions};
 use sealbook_vault::edits::new_id;
@@ -648,6 +649,7 @@ impl Controller {
             return;
         };
         let parts = self.source.chat_parts_of(&id);
+        let from = chat_part_page_start(&parts, from);
         let held = self
             .chats_state
             .thread
@@ -722,6 +724,7 @@ impl Controller {
             self.show_chat_thread();
             return;
         }
+        let mut messages = chat_thread_order(std::mem::take(&mut messages));
         let added = messages.len();
         messages.append(&mut thread.messages);
         thread.messages = messages;
@@ -1564,13 +1567,14 @@ impl Controller {
                 title: model::visible(&chat.title).into(),
                 detail: format!("{} messages", chat.messages).into(),
                 include: chat.include,
-                existing: chat
-                    .existing
-                    .as_ref()
+                into: chat
+                    .targets
+                    .iter()
+                    .find(|(id, _)| chat.into.as_ref() == Some(id))
                     .map(|(_, title)| model::visible(title))
                     .unwrap_or_default()
                     .into(),
-                append: chat.append,
+                targets: target_choices(chat),
             })
             .collect();
         let people: Vec<ChatReviewPerson> = match import.chats.as_slice() {
@@ -1745,6 +1749,23 @@ const COLLECTION_MENU: [(CollectionAction, &str); 4] = [
 ];
 
 /// The stored collection to change, or the default one before it is stored.
+fn target_choices(chat: &model::ReviewChat) -> ModelRc<Choice> {
+    if chat.targets.is_empty() {
+        return ModelRc::default();
+    }
+    let new = (String::new(), "New conversation".to_string());
+    let choices: Vec<Choice> = std::iter::once(new)
+        .chain(chat.targets.iter().cloned())
+        .map(|(id, title)| Choice {
+            current: chat.into.as_deref().unwrap_or_default() == id,
+            label: model::visible(&title).into(),
+            key: id.into(),
+            ..Default::default()
+        })
+        .collect();
+    ModelRc::new(VecModel::from(choices))
+}
+
 fn collection_draft(model: &VaultModel, id: &str) -> Option<CoreChatCollectionDraft> {
     model
         .chat_collections()
@@ -1899,10 +1920,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
             chat.include = !chat.include;
         }
     }));
-    on!(on_toggle_append, |c, index| c.change_review(|chats| {
-        if let Some(chat) = chats.get_mut(index as usize) {
-            chat.append = !chat.append;
-        }
+    on!(on_set_target, |c, index, id| c.change_review(|chats| {
+        model::set_target(chats, index as usize, &id);
     }));
     on!(on_toggle_own, |c, index| c.change_review(|chats| {
         if let [only] = chats.as_mut_slice() {

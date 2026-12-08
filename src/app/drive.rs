@@ -2900,12 +2900,15 @@ fn chats_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 .iter()
                 .map(|row| {
                     format!(
-                        "{} into {:?} append {}",
-                        row.title, row.existing, row.append
+                        "{} into {:?} of {}",
+                        row.title,
+                        row.into,
+                        row.targets.row_count()
                     )
                 })
                 .collect();
             println!("chats: second review {rows:?}");
+            shot("c2-review-again");
             chats.invoke_run_import();
         }
         44 => {

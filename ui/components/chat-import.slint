@@ -3,6 +3,8 @@ import { Theme } from "../theme.slint";
 import { ChatsBridge, ChatImportStage } from "../globals/chats.slint";
 import { Modal } from "modal.slint";
 import { Menu } from "menu.slint";
+import { ChoiceMenu } from "choice-menu.slint";
+import { LinkText } from "chat-info.slint";
 import { Checkbox } from "checkbox.slint";
 import { FormButton } from "form-button.slint";
 import { FormInput } from "form-controls.slint";
@@ -157,13 +159,24 @@ export component ChatImportDialog inherits Modal {
                                     ChatsBridge.toggle-include(index);
                                 }
                             }
-                            if chat.existing != "": HorizontalLayout {
+                            if chat.targets.length > 0: HorizontalLayout {
                                 padding-left: 26px;
-                                Tick {
-                                    text: "Add new messages to \u{201c}" + chat.existing + "\u{201d}";
-                                    checked: chat.append;
-                                    toggled => {
-                                        ChatsBridge.toggle-append(index);
+                                alignment: start;
+                                VerticalLayout {
+                                    LinkText {
+                                        text: chat.into != "" ? "Add what is missing to \u{201c}" + chat.into + "\u{201d}" : "New conversation. Add to an existing one\u{2026}";
+                                        clicked => {
+                                            targets.open();
+                                        }
+                                    }
+                                    targets := ChoiceMenu {
+                                        height: 0px;
+                                        width: 0px;
+                                        heading: "Add these messages to";
+                                        items: chat.targets;
+                                        chosen(key) => {
+                                            ChatsBridge.set-target(index, key);
+                                        }
                                     }
                                 }
                             }

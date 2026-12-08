@@ -446,10 +446,11 @@ pub struct ReviewChat {
     pub title: String,
     pub messages: usize,
     pub include: bool,
-    /// An archived conversation of the same thread, as id and title.
-    pub existing: Option<(String, String)>,
-    /// Add to `existing` rather than make a second conversation.
-    pub append: bool,
+    /// The archived conversations these messages could join, as id and title:
+    /// those from the same kind of export.
+    pub targets: Vec<(String, String)>,
+    /// The one of `targets` to add to, or `None` to make a new conversation.
+    pub into: Option<String>,
     pub people: Vec<ReviewPerson>,
 }
 
@@ -475,18 +476,26 @@ pub fn review(
         .iter()
         .map(|chat| {
             let matches = chat_contact_matches(&chat.participants, &rows);
-            let existing = archived
-                .iter()
-                .filter(|found| found.source.format == chat.format && found.source.key == chat.key)
+            let alike = || {
+                archived
+                    .iter()
+                    .filter(|found| found.source.format == chat.format)
+            };
+            let into = alike()
+                .filter(|found| found.source.key == chat.key)
                 .max_by(|a, b| a.last_at.cmp(&b.last_at))
-                .map(|found| (found.id.clone(), found.title.clone()));
+                .map(|found| found.id.clone());
+            let mut targets: Vec<(String, String)> = alike()
+                .map(|found| (found.id.clone(), found.title.clone()))
+                .collect();
+            targets.sort_by_key(|(id, title)| (title.to_lowercase(), id.clone()));
             ReviewChat {
                 key: chat.key.clone(),
                 title: chat.title.clone(),
                 messages: chat.messages.len(),
                 include: true,
-                append: existing.is_some(),
-                existing,
+                targets,
+                into,
                 people: chat
                     .participants
                     .iter()
@@ -518,6 +527,21 @@ pub fn review(
         .collect()
 }
 
+/// Sets where one chat of the export goes. Two cannot join the same
+/// conversation, so the choice is taken from any other that had it.
+pub fn set_target(chats: &mut [ReviewChat], index: usize, id: &str) {
+    if index >= chats.len() {
+        return;
+    }
+    let into = (!id.is_empty()).then(|| id.to_string());
+    for chat in chats.iter_mut() {
+        if into.is_some() && chat.into == into {
+            chat.into = None;
+        }
+    }
+    chats[index].into = into;
+}
+
 /// The import the review settled on, or `None` with nothing ticked.
 pub fn request(
     path: PathBuf,
@@ -531,11 +555,7 @@ pub fn request(
         .map(|chat| ChatChoice {
             key: chat.key.clone(),
             title: None,
-            into: chat
-                .existing
-                .as_ref()
-                .filter(|_| chat.append)
-                .map(|(id, _)| id.clone()),
+            into: chat.into.clone(),
             own: chat
                 .people
                 .iter()
