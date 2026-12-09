@@ -1,8 +1,9 @@
 //! The Settings screen's controller half: account work that goes to the vault,
 //! and the imports and exports that need no screen of their own.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use sealbook_core::{
     notes_import, notes_write_json, notes_write_markdown, settings_parse, settings_with_feature,
     stale_device_labels, CoreAccountImport, CoreAccountSettings, CoreBookmarkCollectionDraft,
     CoreBookmarkImport, CoreBookmarkImportOptions, CoreContactFile, CoreDeviceEntry,
-    CoreDeviceLabelObject, CoreNoteDraft, CoreNoteFile, CoreNoteFileEntry, CorePayloadKind,
+    CoreDeviceLabelObject, CoreNoteDraft, CoreNoteFileEntry, CoreNotebook, CorePayloadKind,
     CoreTaskImport, CoreTaskListDraft, DEVICE_LABEL_CONTENT_TYPE,
 };
 use sealbook_vault::edits::{new_id, NotebookEdit};
@@ -40,6 +41,8 @@ const MAX_CONTACT_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_ACCOUNT_BYTES: u64 = 256 * 1024 * 1024;
 /// Core's own limit on a notes file.
 const MAX_NOTES_BYTES: u64 = 128 * 1024 * 1024;
+/// Core's own limit on the notes in one file, held to for a folder too.
+const MAX_FOLDER_NOTES: usize = 500;
 /// A browser profile can hold thousands of folders, more than a preview needs.
 const MAX_PREVIEW_FOLDERS: usize = 100;
 
@@ -62,7 +65,7 @@ pub(super) struct SettingsState {
     task_list_ids: Vec<String>,
     task_import: Option<(String, CoreTaskImport)>,
     contact_import: Option<CoreContactFile>,
-    notes_import: Option<CoreNoteFile>,
+    notes_import: Option<PendingNotes>,
     /// `None` makes a new notebook.
     note_target: Option<String>,
     note_target_ids: Vec<String>,
@@ -77,6 +80,146 @@ pub(super) struct SettingsState {
     task_target: Option<String>,
     /// The demo account's switches, which have no vault to live in.
     demo_features: Option<CoreAccountSettings>,
+}
+
+/// Notes read for import, not yet written.
+#[derive(Debug, Default)]
+struct PendingNotes {
+    /// Each note with the folder it came from under the chosen one, which is
+    /// empty for a single file and for the chosen folder itself.
+    notes: Vec<(PathBuf, CoreNoteFileEntry)>,
+    /// Notes too large to store.
+    too_large: usize,
+    /// Files that could not be read as text.
+    unreadable: usize,
+}
+
+impl PendingNotes {
+    /// Every folder a note sits in, and the folders above those. Parents sort
+    /// before the folders inside them.
+    fn folders(&self) -> BTreeSet<PathBuf> {
+        let mut folders = BTreeSet::new();
+        for (folder, _) in &self.notes {
+            for above in folder.ancestors() {
+                if !above.as_os_str().is_empty() {
+                    folders.insert(above.to_path_buf());
+                }
+            }
+        }
+        folders
+    }
+}
+
+/// The note files in a folder: Markdown and plain text. Hidden files and
+/// folders, such as an editor's settings or a git checkout, are left out.
+fn is_note_file(relative: &Path) -> bool {
+    let hidden = relative
+        .components()
+        .any(|part| part.as_os_str().to_string_lossy().starts_with('.'));
+    let extension = relative
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    !hidden && matches!(extension.as_str(), "md" | "markdown" | "txt")
+}
+
+/// Reads every note file under `root`, keeping the folder each came from.
+/// Blocks, so run it off the UI thread.
+fn read_notes_folder(root: &Path) -> Result<PendingNotes, String> {
+    let tree = super::drive::list_tree(root);
+    let mut pending = PendingNotes::default();
+    let mut budget = MAX_NOTES_BYTES;
+    for relative in tree.files.iter().filter(|path| is_note_file(path)) {
+        let name = relative
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let text = match files::read_capped(&root.join(relative), budget) {
+            Ok(Some(bytes)) => match String::from_utf8(bytes) {
+                Ok(text) => text,
+                Err(_) => {
+                    pending.unreadable += 1;
+                    continue;
+                }
+            },
+            Ok(None) => {
+                return Err(format!(
+                    "The notes in a folder must come to {} MB or less.",
+                    MAX_NOTES_BYTES / (1024 * 1024)
+                ))
+            }
+            Err(_) => {
+                pending.unreadable += 1;
+                continue;
+            }
+        };
+        budget -= text.len() as u64;
+        let file = notes_import(&name, &text, "").map_err(|error| error.to_string())?;
+        pending.too_large += file.skipped.len();
+        let folder = relative.parent().map(Path::to_path_buf).unwrap_or_default();
+        pending
+            .notes
+            .extend(file.notes.into_iter().map(|note| (folder.clone(), note)));
+        if pending.notes.len() > MAX_FOLDER_NOTES {
+            return Err(format!(
+                "That folder holds more than {MAX_FOLDER_NOTES} notes. Import the folders in it one at a time."
+            ));
+        }
+    }
+    Ok(pending)
+}
+
+/// A notebook a folder import has to make.
+#[derive(Debug, PartialEq, Eq)]
+struct MissingNotebook {
+    id: String,
+    name: String,
+    parent: String,
+}
+
+/// Matches each folder to a notebook under `target` by name, taking the
+/// oldest when several share one, so importing a folder again fills the
+/// notebooks it made last time.
+fn plan_notebooks(
+    existing: &[&CoreNotebook],
+    hidden: &HashSet<String>,
+    target: &str,
+    folders: &BTreeSet<PathBuf>,
+) -> (HashMap<PathBuf, String>, Vec<MissingNotebook>) {
+    let mut ids = HashMap::from([(PathBuf::new(), target.to_string())]);
+    let mut missing = Vec::new();
+    for folder in folders {
+        let above = folder.parent().unwrap_or(Path::new(""));
+        let Some(parent) = ids.get(above).cloned() else {
+            continue;
+        };
+        let name = folder
+            .file_name()
+            .map(|name| name.to_string_lossy().trim().to_string())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| "Folder".into());
+        let found = existing
+            .iter()
+            .filter(|book| {
+                !book.archived
+                    && !hidden.contains(&book.id)
+                    && book.parent_id.as_deref() == Some(parent.as_str())
+                    && book.name.trim() == name
+            })
+            .min_by_key(|book| (&book.created_at, &book.id))
+            .map(|book| book.id.clone());
+        let id = found.unwrap_or_else(|| {
+            let id = new_id();
+            missing.push(MissingNotebook {
+                id: id.clone(),
+                name,
+                parent,
+            });
+            id
+        });
+        ids.insert(folder.clone(), id);
+    }
+    (ids, missing)
 }
 
 /// A file ready to be saved, and what to say once it is.
@@ -1518,6 +1661,29 @@ impl Controller {
         );
     }
 
+    fn pick_notes_folder(&mut self) {
+        let _ = slint::spawn_local(async move {
+            let Some(dir) = rfd::AsyncFileDialog::new()
+                .set_title("Import a folder of notes")
+                .pick_folder()
+                .await
+            else {
+                return;
+            };
+            let path = dir.path().to_path_buf();
+            let name = dir.file_name();
+            let read = images::off_thread(move || read_notes_folder(&path))
+                .await
+                .unwrap_or_else(|| Err(format!("Could not read \"{name}\".")));
+            with_controller(|controller| match read {
+                Ok(pending) => controller.review_notes_folder(&name, pending),
+                Err(message) => {
+                    controller.settings_notice(SettingsPage::Notes, NoticeTone::Error, &message);
+                }
+            });
+        });
+    }
+
     /// Shows what a picked file holds before anything is written.
     fn review_notes_import(&mut self, name: &str, text: &str) {
         let page = SettingsPage::Notes;
@@ -1534,19 +1700,62 @@ impl Controller {
             };
             return self.settings_notice(page, NoticeTone::Error, message);
         }
-        let mut summary = format!("{} in {name}.", model::count(file.notes.len(), "note"));
-        if !file.skipped.is_empty() {
+        let pending = PendingNotes {
+            notes: file
+                .notes
+                .into_iter()
+                .map(|note| (PathBuf::new(), note))
+                .collect(),
+            too_large: file.skipped.len(),
+            unreadable: 0,
+        };
+        let summary = format!("{} in {name}.", model::count(pending.notes.len(), "note"));
+        self.show_notes_review(pending, summary);
+    }
+
+    /// Shows what a picked folder holds before anything is written.
+    fn review_notes_folder(&mut self, name: &str, pending: PendingNotes) {
+        if pending.notes.is_empty() {
+            let message = if pending.too_large > 0 {
+                "Every note in that folder was too large to store."
+            } else {
+                "No notes were found in that folder. Expected Markdown or text files."
+            };
+            return self.settings_notice(SettingsPage::Notes, NoticeTone::Error, message);
+        }
+        let notes = model::count(pending.notes.len(), "note");
+        let summary = match pending.folders().len() {
+            0 => format!("{notes} in {name}."),
+            folders => format!(
+                "{notes} in {name}. Its {} become notebooks inside the one you choose.",
+                model::count(folders, "folder")
+            ),
+        };
+        self.show_notes_review(pending, summary);
+    }
+
+    fn show_notes_review(&mut self, pending: PendingNotes, mut summary: String) {
+        if pending.too_large > 0 {
             summary.push_str(&format!(
                 " {} too large to store and skipped.",
-                file.skipped.len()
+                pending.too_large
             ));
         }
-        let preview = preview_rows(
-            file.notes.iter().map(|note| note.title.as_str()),
-            file.notes.len(),
-        );
-        self.settings.notes_import = Some(file);
-        self.settings.note_target = Some(open_notebook);
+        if pending.unreadable > 0 {
+            summary.push_str(&format!(
+                " {} could not be read as text and skipped.",
+                model::count(pending.unreadable, "file")
+            ));
+        }
+        let labels: Vec<String> = pending
+            .notes
+            .iter()
+            .take(3)
+            .map(|(folder, note)| folder.join(&note.title).to_string_lossy().into_owned())
+            .collect();
+        let preview = preview_rows(labels.iter().map(String::as_str), pending.notes.len());
+        self.settings.notes_import = Some(pending);
+        self.settings.note_target = Some(self.note_import_target().0);
         self.show_notes_import_choices();
         self.with_settings(|bridge| {
             bridge.set_notice_text("".into());
@@ -1610,7 +1819,7 @@ impl Controller {
         if self.settings.note_target.is_none() && new_name.is_empty() {
             return self.settings_notice(page, NoticeTone::Error, "Name the new notebook.");
         }
-        let Some(file) = self.settings.notes_import.take() else {
+        let Some(pending) = self.settings.notes_import.take() else {
             return;
         };
         let existing = self.settings.note_target.clone();
@@ -1624,14 +1833,15 @@ impl Controller {
         };
         let mut done = format!(
             "Imported {} into \"{target_name}\".",
-            model::count(file.notes.len(), "note")
+            model::count(pending.notes.len(), "note")
         );
-        if !file.skipped.is_empty() {
+        if pending.too_large > 0 {
             done.push_str(&format!(
                 " {} too large to store and skipped.",
-                file.skipped.len()
+                pending.too_large
             ));
         }
+        let folders = pending.folders();
         self.cancel_notes_import();
         self.set_settings_busy(true);
         self.write(
@@ -1646,13 +1856,24 @@ impl Controller {
                         id
                     }
                 };
-                for entry in file.notes {
-                    // As on the web, everything lands in the one target
-                    // notebook, whatever the file filed it under.
+                let books: Vec<&CoreNotebook> = ctx.model.notebooks().collect();
+                let (ids, missing) =
+                    plan_notebooks(&books, &trash::hidden(ctx.model), &target, &folders);
+                for book in &missing {
+                    let edit = NotebookEdit {
+                        parent_id: Some(&book.parent),
+                        ..NotebookEdit::named(&book.name)
+                    };
+                    writes.push(ctx.editor.notebook(&book.id, &edit)?);
+                }
+                for (folder, entry) in pending.notes {
+                    // As on the web, the notebook a file names is not followed;
+                    // only the folder a note was read from is.
+                    let notebook_id = ids.get(&folder).cloned().unwrap_or_else(|| target.clone());
                     let draft = CoreNoteDraft {
                         title: entry.title,
                         body: entry.body,
-                        notebook_id: target.clone(),
+                        notebook_id,
                         created_at: entry.created_at,
                         pinned: entry.pinned,
                         ..Default::default()
@@ -1982,6 +2203,23 @@ pub fn drive_imports(vcard: &str) {
     with_controller(|controller| controller.review_contact_import("drive.vcf", vcard));
 }
 
+/// For the debug driver, which has no folder picker to press.
+#[cfg(debug_assertions)]
+pub fn drive_notes_folder(dir: &Path) {
+    let name = dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let read = read_notes_folder(dir);
+    with_controller(|controller| match read {
+        Ok(pending) => {
+            controller.review_notes_folder(&name, pending);
+            controller.run_notes_import("");
+        }
+        Err(message) => println!("drive: notes folder: {message}"),
+    });
+}
+
 #[cfg(debug_assertions)]
 pub fn drive_notes_review(name: &str, text: &str) {
     with_controller(|controller| controller.review_notes_import(name, text));
@@ -2068,6 +2306,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_forget_pinned_certificate, |c| c
         .forget_pinned_certificate());
     on!(on_import_notes, |c| c.pick_notes_import());
+    on!(on_import_notes_folder, |c| c.pick_notes_folder());
     on!(on_run_notes_import, |c, name| c.run_notes_import(&name));
     on!(on_cancel_notes_import, |c| c.cancel_notes_import());
     on!(on_choose_notes_import_target, |c, index| c
@@ -2091,7 +2330,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
 
 #[cfg(test)]
 mod tests {
-    use super::preview_rows;
+    use super::*;
 
     fn rows(names: &[&str]) -> Vec<String> {
         preview_rows(names.iter().copied(), names.len())
@@ -2111,5 +2350,120 @@ mod tests {
             rows(&["a", "b", "c", "d", "e"]),
             ["a", "b", "c", "and 2 more"]
         );
+    }
+
+    fn book(id: &str, name: &str, parent: Option<&str>, created: &str) -> CoreNotebook {
+        CoreNotebook {
+            id: id.into(),
+            name: name.into(),
+            parent_id: parent.map(Into::into),
+            color: None,
+            archived: false,
+            hide_from_all: false,
+            trashed_at: None,
+            created_at: Some(created.into()),
+            updated_at: None,
+            readable: true,
+            raw: String::new(),
+        }
+    }
+
+    fn paths(list: &[&str]) -> BTreeSet<PathBuf> {
+        list.iter().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn folders_include_the_ones_above_a_note() {
+        let note = |folder: &str| (PathBuf::from(folder), CoreNoteFileEntry::default());
+        let pending = PendingNotes {
+            notes: vec![note(""), note("a/b/c"), note("d")],
+            ..Default::default()
+        };
+        assert_eq!(pending.folders(), paths(&["a", "a/b", "a/b/c", "d"]));
+    }
+
+    #[test]
+    fn only_visible_markdown_and_text_files_are_notes() {
+        for yes in ["a.md", "b/c.MARKDOWN", "d.txt"] {
+            assert!(is_note_file(Path::new(yes)), "{yes}");
+        }
+        for no in [
+            "a.png",
+            "b/c.json",
+            ".obsidian/x.md",
+            "d/.hidden.md",
+            "readme",
+        ] {
+            assert!(!is_note_file(Path::new(no)), "{no}");
+        }
+    }
+
+    #[test]
+    fn folders_become_notebooks_nested_under_the_target() {
+        let (ids, missing) =
+            plan_notebooks(&[], &HashSet::new(), "top", &paths(&["a", "a/b", "c"]));
+        assert_eq!(ids[Path::new("")], "top");
+        let made: Vec<(&str, &str)> = missing
+            .iter()
+            .map(|book| (book.name.as_str(), book.parent.as_str()))
+            .collect();
+        assert_eq!(
+            made,
+            [
+                ("a", "top"),
+                ("b", ids[Path::new("a")].as_str()),
+                ("c", "top")
+            ]
+        );
+        assert_eq!(ids[Path::new("a/b")], missing[1].id);
+    }
+
+    #[test]
+    fn a_folder_fills_the_oldest_notebook_of_its_name_under_the_same_parent() {
+        let books = [
+            book("newer", "a", Some("top"), "2026-02-01T00:00:00Z"),
+            book("older", "a", Some("top"), "2026-01-01T00:00:00Z"),
+            book("elsewhere", "b", Some("other"), "2026-01-01T00:00:00Z"),
+            book("gone", "b", Some("older"), "2026-01-01T00:00:00Z"),
+        ];
+        let refs: Vec<&CoreNotebook> = books.iter().collect();
+        let hidden = HashSet::from(["gone".to_string()]);
+        let (ids, missing) = plan_notebooks(&refs, &hidden, "top", &paths(&["a", "a/b"]));
+        assert_eq!(ids[Path::new("a")], "older");
+        assert_eq!(missing.len(), 1);
+        assert_eq!(
+            (missing[0].name.as_str(), missing[0].parent.as_str()),
+            ("b", "older")
+        );
+    }
+
+    #[test]
+    fn a_folder_is_read_with_each_note_in_the_folder_it_came_from() {
+        let root = std::env::temp_dir().join(format!("sealbook-notes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Work/Plans")).unwrap();
+        std::fs::create_dir_all(root.join(".obsidian")).unwrap();
+        std::fs::write(root.join("top.md"), "# Top\n\nBody").unwrap();
+        std::fs::write(root.join("Work/Plans/q1.txt"), "Quarter one").unwrap();
+        std::fs::write(root.join("Work/photo.png"), [0u8, 1, 2]).unwrap();
+        std::fs::write(root.join("Work/bad.md"), [0xffu8, 0xfe]).unwrap();
+        std::fs::write(root.join(".obsidian/app.md"), "settings").unwrap();
+        let pending = read_notes_folder(&root);
+        std::fs::remove_dir_all(&root).unwrap();
+        let pending = pending.unwrap();
+        let mut found: Vec<(String, String)> = pending
+            .notes
+            .iter()
+            .map(|(folder, note)| (folder.to_string_lossy().into_owned(), note.title.clone()))
+            .collect();
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                (String::new(), "Top".to_string()),
+                ("Work/Plans".to_string(), "q1".to_string())
+            ]
+        );
+        assert_eq!(pending.unreadable, 1);
     }
 }

@@ -2265,7 +2265,20 @@ fn notes_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 ui.global::<ShellBridge>().get_toast_text()
             );
             notes::drive_photo_note();
+            let folder = dir.join("notes-folder");
+            let _ = std::fs::remove_dir_all(&folder);
+            let made = std::fs::create_dir_all(folder.join("Projects/Garden"))
+                .and_then(|()| std::fs::write(folder.join("Loose.md"), "# Loose\n\nAt the top."))
+                .and_then(|()| std::fs::write(folder.join("Projects/Plan.md"), "# Plan\n\nSteps."))
+                .and_then(|()| {
+                    std::fs::write(folder.join("Projects/Garden/Beds.txt"), "Raised beds.")
+                });
+            match made {
+                Ok(()) => settings::drive_notes_folder(&folder),
+                Err(error) => println!("drive: notes folder not made: {error}"),
+            }
         }
+        23 => report("folder imported"),
         24 => {
             bridge.invoke_press_note(row_id("Photo note"), false, false);
         }

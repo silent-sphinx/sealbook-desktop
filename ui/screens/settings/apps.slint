@@ -248,13 +248,20 @@ export component NotesPage inherits VerticalLayout {
         title: "Import notes";
         meta: ".md .txt .json";
         divided: true;
-        description: "A Markdown file becomes one note, and a Sealbook export restores its notes with their timestamps. You choose the notebook, and see what is in the file first.";
+        description: "A Markdown file becomes one note, and a Sealbook export restores its notes with their timestamps. A folder brings in every Markdown and text file in it, and its folders become notebooks inside the one you choose. You see what is there first.";
         if !SettingsBridge.notes-import-picked: ActionRow {
             SettingsButton {
                 text: "Choose a file...";
                 enabled: !SettingsBridge.busy;
                 clicked => {
                     SettingsBridge.import-notes();
+                }
+            }
+            SettingsButton {
+                text: "Choose a folder...";
+                enabled: !SettingsBridge.busy;
+                clicked => {
+                    SettingsBridge.import-notes-folder();
                 }
             }
         }
