@@ -98,6 +98,16 @@ pub fn purge_writes(ctx: &EditContext<'_>, ids: &[String]) -> Vec<PendingWrite> 
     trash::purge(&ctx.editor, ctx.model, &ids)
 }
 
+/// Like `purge_writes`, for contacts: it also takes the deleted contact out of
+/// the cards that link to it.
+pub fn purge_unlinking_writes(
+    ctx: &EditContext<'_>,
+    ids: &[String],
+) -> Result<Vec<PendingWrite>, CoreError> {
+    let ids = still_trashed(ids, &trash::hidden(ctx.model));
+    trash::purge_unlinking(&ctx.editor, ctx.model, &ids)
+}
+
 #[cfg(test)]
 mod tests {
     use sealbook_core::CorePayloadKind;

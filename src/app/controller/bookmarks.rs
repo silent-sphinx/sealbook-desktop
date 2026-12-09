@@ -18,6 +18,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use super::{report, toast, with_controller, Controller, Shared, Source};
 use crate::app::drafts::BookmarkDraft;
 use crate::app::menu::sectioned;
+use crate::app::trash_list;
 use crate::bookmarks::bridge::{model as list, tag_choices, target_choice};
 use crate::bookmarks::model::{
     self, BookmarkView, BulkEdit, CollectionAction, DetailData, SearchScope, TrashItem, SORTS,
@@ -1046,7 +1047,7 @@ impl Controller {
             }
             Some(Pending::Purge(ids)) => self.write(
                 "purge bookmarks",
-                move |ctx| Ok(trash::purge(&ctx.editor, ctx.model, &ids)),
+                move |ctx| Ok(trash_list::purge_writes(ctx, &ids)),
                 report(&self.ui, "delete it"),
             ),
             None => {}
@@ -1057,11 +1058,7 @@ impl Controller {
     fn restore_bookmark(&self, id: String) {
         self.write(
             "restore bookmark",
-            move |ctx| {
-                Ok(trash::restore(&ctx.editor, ctx.model, &id)?
-                    .into_iter()
-                    .collect())
-            },
+            move |ctx| trash_list::restore_writes(ctx, &id),
             report(&self.ui, "restore it"),
         );
     }
@@ -1381,7 +1378,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
             });
         }};
     }
-    let index = |value: i32| usize::try_from(value).unwrap_or(0);
+    let index = |value: i32| usize::try_from(value).unwrap_or(usize::MAX);
 
     on!(on_select_view, |c, key| c.select_bookmark_view(&key));
     on!(on_toggle_expanded, |c, id| c

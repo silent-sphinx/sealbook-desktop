@@ -2105,7 +2105,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
             });
         }};
     }
-    let index = |value: i32| usize::try_from(value).unwrap_or(0);
+    let index = |value: i32| usize::try_from(value).unwrap_or(usize::MAX);
 
     on!(on_select_view, |c, key| c.select_drive_view(&key));
     on!(on_toggle_expanded, |c, id| c.toggle_drive_expanded(&id));

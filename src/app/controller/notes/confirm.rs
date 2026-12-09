@@ -1,6 +1,7 @@
 //! Trashing, restoring and the confirmations before them.
 
 use super::*;
+use crate::app::trash_list;
 
 impl Controller {
     pub(super) fn confirm_notes(
@@ -100,13 +101,7 @@ impl Controller {
             }
             Pending::Purge(id) => self.write(
                 "purge note",
-                move |ctx| {
-                    Ok(trash::purge(
-                        &ctx.editor,
-                        ctx.model,
-                        std::slice::from_ref(&id),
-                    ))
-                },
+                move |ctx| Ok(trash_list::purge_writes(ctx, std::slice::from_ref(&id))),
                 report(&self.ui, "delete it"),
             ),
         }
@@ -116,11 +111,7 @@ impl Controller {
     pub(super) fn restore_note(&self, id: String) {
         self.write(
             "restore note",
-            move |ctx| {
-                Ok(trash::restore(&ctx.editor, ctx.model, &id)?
-                    .into_iter()
-                    .collect())
-            },
+            move |ctx| trash_list::restore_writes(ctx, &id),
             report(&self.ui, "restore it"),
         );
     }

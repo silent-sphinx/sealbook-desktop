@@ -51,6 +51,7 @@ use super::menu::{self as menus, sectioned};
 use super::prefs::DevicePrefs;
 use super::status::Status;
 use super::theme::{self, ThemeMode};
+use super::trash_list;
 use super::trash_sweep::SweepSchedule;
 use crate::auth::{hand_over, secret};
 use crate::bookmarks::bridge::BookmarksView;
@@ -1920,15 +1921,13 @@ impl Controller {
 
     fn restore_contact(&mut self, id: &str) {
         self.leave_card(id, "restore contact", |ctx, id| {
-            Ok(trash::restore(&ctx.editor, ctx.model, id)?
-                .into_iter()
-                .collect())
+            trash_list::restore_writes(ctx, id)
         });
     }
 
     fn purge_contact(&mut self, id: &str) {
         self.leave_card(id, "delete contact", |ctx, id| {
-            trash::purge_unlinking(&ctx.editor, ctx.model, &[id.to_string()])
+            trash_list::purge_unlinking_writes(ctx, &[id.to_string()])
         });
     }
 
