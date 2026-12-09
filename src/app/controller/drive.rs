@@ -22,6 +22,7 @@ use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedStrin
 
 use super::bookmarks::colour_palette;
 use super::{report, toast, with_controller, Controller, Shared, Source};
+use crate::app::cursor::Cursor;
 use crate::app::menu::sectioned;
 use crate::app::selection::Selection;
 use crate::app::trash_list::forever_prompt;
@@ -78,7 +79,7 @@ pub struct DriveState {
     /// The rows on screen, in order.
     listed: Vec<String>,
     /// The row the keyboard is on, and where a Shift click starts from.
-    cursor: Option<String>,
+    cursor: Cursor,
     drag: Option<Drag>,
     /// What "Properties" was asked about, until the selection or the cursor moves on.
     inspected: Option<String>,
@@ -292,13 +293,7 @@ impl Controller {
 
         state.listed = snapshot.rows.iter().map(|row| row.id.clone()).collect();
         state.selection.keep(&state.listed);
-        if state
-            .cursor
-            .as_ref()
-            .is_some_and(|cursor| !state.listed.contains(cursor))
-        {
-            state.cursor = None;
-        }
+        state.cursor.keep(&state.listed);
         // A sync can take away the row being dragged, which would never be let go.
         let lost = state.drag.as_ref().is_some_and(|drag| {
             if drag.in_list {
@@ -321,7 +316,7 @@ impl Controller {
                 let marked = if !state.selection.is_empty() {
                     state.selection.ordered(&state.listed)
                 } else {
-                    state.cursor.iter().cloned().collect()
+                    state.cursor.id().map(str::to_string).into_iter().collect()
                 };
                 state
                     .inspected
@@ -347,7 +342,7 @@ impl Controller {
                 trash_count,
                 dark,
                 selection: &state.selection,
-                cursor: state.cursor.as_deref(),
+                cursor: state.cursor.id(),
             },
         );
         self.drive.show_sorts(&ui, sort);
@@ -508,7 +503,7 @@ impl Controller {
         state.view = DriveView::from_key(key);
         state.query.clear();
         state.selection.clear();
-        state.cursor = None;
+        state.cursor.clear();
         state.inspected = None;
         state.renaming_row.clear();
         self.refresh_drive();
@@ -924,7 +919,7 @@ impl Controller {
             return;
         };
         self.select_drive_view(&place);
-        self.drive_state.cursor = Some(id);
+        self.drive_state.cursor.set(&id);
         self.refresh_drive();
     }
 
@@ -950,7 +945,7 @@ impl Controller {
             state
                 .selection
                 .press(&state.listed, from.as_deref(), &id, shift);
-            state.cursor = Some(id);
+            state.cursor.set(&id);
             self.refresh_drive();
         } else if self
             .source
@@ -959,7 +954,7 @@ impl Controller {
             .iter()
             .any(|file| file.id == id)
         {
-            self.drive_state.cursor = Some(id);
+            self.drive_state.cursor.set(&id);
             self.refresh_drive();
         } else {
             self.select_drive_view(&id);
@@ -970,7 +965,7 @@ impl Controller {
         self.drive_state.inspected = None;
         let state = &mut self.drive_state;
         state.selection.press(&state.listed, None, &id, shift);
-        state.cursor = Some(id);
+        state.cursor.set(&id);
         self.refresh_drive();
     }
 
@@ -992,26 +987,18 @@ impl Controller {
     fn move_drive_cursor(&mut self, delta: i32) {
         self.drive_state.inspected = None;
         let state = &mut self.drive_state;
-        let Some(last) = state.listed.len().checked_sub(1) else {
-            return;
-        };
-        let next = state
-            .cursor
-            .as_ref()
-            .and_then(|id| state.listed.iter().position(|each| each == id))
-            .map_or(0, |at| at.saturating_add_signed(delta as isize).min(last));
-        state.cursor = Some(state.listed[next].clone());
+        state.cursor.step(&state.listed, delta);
         self.refresh_drive();
     }
 
     fn open_drive_cursor(&mut self) {
-        if let Some(id) = self.drive_state.cursor.clone() {
+        if let Some(id) = self.drive_state.cursor.id().map(str::to_string) {
             self.open_drive_row(id);
         }
     }
 
     fn press_drive_cursor(&mut self) {
-        if let Some(id) = self.drive_state.cursor.clone() {
+        if let Some(id) = self.drive_state.cursor.id().map(str::to_string) {
             self.pick_drive_row(id, false);
         }
     }
@@ -1020,7 +1007,7 @@ impl Controller {
     fn trash_picked_drive(&mut self) {
         let mut ids = self.picked_drive_items();
         if ids.is_empty() {
-            ids.extend(self.drive_state.cursor.clone());
+            ids.extend(self.drive_state.cursor.id().map(str::to_string));
         }
         if !ids.is_empty() {
             self.ask_trash_drive(ids);

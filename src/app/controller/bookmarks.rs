@@ -16,6 +16,7 @@ use sealbook_vault::{trash, EditContext};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::{report, toast, with_controller, Controller, Shared, Source};
+use crate::app::cursor::Cursor;
 use crate::app::drafts::BookmarkDraft;
 use crate::app::menu::sectioned;
 use crate::app::selection::Selection;
@@ -72,7 +73,7 @@ pub struct BookmarkState {
     tag: Option<String>,
     selection: Selection,
     /// The row the keyboard is on.
-    cursor: Option<String>,
+    cursor: Cursor,
     /// The ids listed, in order.
     listed: Vec<String>,
     pane: Pane,
@@ -315,9 +316,8 @@ impl Controller {
             snapshot = build(state);
         }
         state.listed = snapshot.rows.iter().map(|row| row.id.clone()).collect();
-        let listed: HashSet<&String> = state.listed.iter().collect();
         state.selection.keep(&state.listed);
-        state.cursor = state.cursor.take().filter(|id| listed.contains(id));
+        state.cursor.keep(&state.listed);
         *state.history.borrow_mut() = snapshot.tags.iter().map(|(name, _)| name.clone()).collect();
 
         let mut detail = match &state.pane {
@@ -366,7 +366,7 @@ impl Controller {
             &state.view.key(),
             &snapshot,
             &state.selection.picked,
-            state.cursor.as_deref(),
+            state.cursor.id(),
             dark,
         );
         self.bookmarks.show_sorts(&ui, sort);
@@ -550,7 +550,7 @@ impl Controller {
     }
 
     pub(super) fn select_bookmark(&mut self, id: String) {
-        self.bookmark_state.cursor = Some(id.clone());
+        self.bookmark_state.cursor.set(&id);
         // Picking the bookmark being edited again must not reload its fields.
         let editing_it = matches!(&self.bookmark_state.pane, Pane::Open(open) if *open == id)
             && self.unsaved_bookmark_form().is_some();
@@ -654,40 +654,32 @@ impl Controller {
     /// yet, either key starts at the top.
     fn move_bookmark_cursor(&mut self, delta: i32) {
         let state = &mut self.bookmark_state;
-        let Some(last) = state.listed.len().checked_sub(1) else {
-            return;
-        };
-        let next = state
-            .cursor
-            .as_ref()
-            .and_then(|id| state.listed.iter().position(|each| each == id))
-            .map_or(0, |at| at.saturating_add_signed(delta as isize).min(last));
-        state.cursor = Some(state.listed[next].clone());
+        state.cursor.step(&state.listed, delta);
         self.refresh_bookmarks();
     }
 
     fn enter_bookmark_list(&mut self) {
         let state = &mut self.bookmark_state;
-        state.cursor = state.listed.first().cloned();
+        state.cursor.jump_to_first(&state.listed);
         self.refresh_bookmarks();
     }
 
     fn open_cursor_bookmark(&self) {
-        if let Some(id) = &self.bookmark_state.cursor {
+        if let Some(id) = self.bookmark_state.cursor.id() {
             self.open_bookmark_link(id);
         }
     }
 
     /// Does what clicking the keyboard's row would.
     fn press_cursor_bookmark(&mut self) {
-        if let Some(id) = self.bookmark_state.cursor.clone() {
+        if let Some(id) = self.bookmark_state.cursor.id().map(str::to_string) {
             self.press_bookmark(id, false, false);
         }
     }
 
     fn pick_bookmark(&mut self, id: String, shift: bool) {
         let state = &mut self.bookmark_state;
-        state.cursor = Some(id.clone());
+        state.cursor.set(&id);
         let open = match &state.pane {
             Pane::Open(open) => Some(open.as_str()),
             _ => None,
