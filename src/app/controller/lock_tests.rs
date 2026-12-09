@@ -85,7 +85,7 @@ fn locking_leaves_nothing_open_for_the_next_unlock() {
     let (_screen, ui) = headless_window();
     let mut controller = Controller::new(
         &ui,
-        Source::Live(Arc::default()),
+        Source::Live(Default::default()),
         None,
         None,
         ViewState::default(),
@@ -174,7 +174,7 @@ fn the_rail_can_be_used_with_the_keyboard() {
 pub(super) fn bare_controller(ui: &AppWindow) -> Controller {
     Controller::new(
         ui,
-        Source::Live(Arc::default()),
+        Source::Live(Default::default()),
         None,
         None,
         ViewState::default(),
@@ -606,7 +606,7 @@ fn setup_comes_back_after_a_lock_until_it_is_skipped() {
     .unwrap();
     let mut controller = Controller::new(
         &ui,
-        Source::Live(Arc::default()),
+        Source::Live(Default::default()),
         None,
         Some(root.clone()),
         ViewState::default(),
@@ -660,7 +660,7 @@ fn setup_takes_typed_names_and_closes_on_escape() {
     };
     let controller = Rc::new(RefCell::new(Controller::new(
         &ui,
-        Source::Live(Arc::default()),
+        Source::Live(Default::default()),
         None,
         None,
         ViewState::default(),

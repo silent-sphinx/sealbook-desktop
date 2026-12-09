@@ -1,6 +1,7 @@
 //! The Bookmarks screen's half of the controller: what it shows and the writes
 //! its actions make.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -98,7 +99,7 @@ pub struct BookmarkState {
 struct BookmarkData<'a> {
     bookmarks: Vec<&'a CoreBookmark>,
     collections: Vec<&'a CoreBookmarkCollection>,
-    hidden: HashSet<String>,
+    hidden: Cow<'a, HashSet<String>>,
     trash: Vec<TrashItem>,
 }
 
@@ -139,14 +140,15 @@ impl Source {
             Source::Demo(data) => BookmarkData {
                 bookmarks: data.bookmarks.iter().collect(),
                 collections: data.bookmark_collections.iter().collect(),
-                hidden: HashSet::new(),
+                hidden: Cow::Owned(HashSet::new()),
                 trash: Vec::new(),
             },
             Source::Live(vault) => BookmarkData {
                 bookmarks: vault.bookmarks().collect(),
                 collections: vault.bookmark_collections().collect(),
-                hidden: trash::hidden(vault),
-                trash: trash::roots(vault, jiff::Timestamp::now().as_second())
+                hidden: Cow::Borrowed(vault.hidden()),
+                trash: vault
+                    .trash_roots(jiff::Timestamp::now().as_second())
                     .into_iter()
                     .filter(|root| {
                         matches!(

@@ -1,6 +1,7 @@
 //! The Drive screen's half of the controller: what it shows and the writes and
 //! transfers its actions start.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -102,7 +103,7 @@ enum Viewed {
 struct DriveData<'a> {
     files: Vec<&'a CoreDriveFile>,
     folders: Vec<&'a CoreDriveFolder>,
-    hidden: HashSet<String>,
+    hidden: Cow<'a, HashSet<String>>,
     trash: Vec<TrashItem>,
     /// The read-only Messages folder and what is in it.
     locked: &'a HashSet<String>,
@@ -115,7 +116,7 @@ impl Source {
                 locked: &messages.ids,
                 files: data.drive_files.iter().collect(),
                 folders: data.drive_folders.iter().collect(),
-                hidden: data.drive_trashed.iter().cloned().collect(),
+                hidden: Cow::Owned(data.drive_trashed.iter().cloned().collect()),
                 trash: data
                     .drive_trashed
                     .iter()
@@ -130,8 +131,9 @@ impl Source {
                 locked: &messages.ids,
                 files: vault.drive_files().collect(),
                 folders: vault.drive_folders().collect(),
-                hidden: trash::hidden(vault),
-                trash: trash::roots(vault, jiff::Timestamp::now().as_second())
+                hidden: Cow::Borrowed(vault.hidden()),
+                trash: vault
+                    .trash_roots(jiff::Timestamp::now().as_second())
                     .into_iter()
                     .filter(|root| {
                         matches!(

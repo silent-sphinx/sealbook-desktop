@@ -1,12 +1,10 @@
 //! The Overview screen's half of the controller: what it summarises and where
 //! its rows lead.
 
-use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
 use sealbook_core::is_web_url;
-use sealbook_vault::trash;
 use slint::ComponentHandle;
 
 use super::{Controller, Shared, Source};
@@ -54,7 +52,7 @@ impl Controller {
                 chats: data.chats.iter().collect(),
             },
             Source::Live(vault) => {
-                let hidden: HashSet<String> = trash::hidden(vault);
+                let hidden = vault.hidden();
                 let shown = |id: &String| !hidden.contains(id);
                 Inputs {
                     contacts: vault.contacts().filter(|item| shown(&item.id)).collect(),

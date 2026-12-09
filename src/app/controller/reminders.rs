@@ -91,8 +91,7 @@ impl Controller {
         let Source::Live(vault) = &self.source else {
             return;
         };
-        let vault = vault.clone();
-        let hidden = sealbook_vault::trash::hidden(&vault);
+        let hidden = vault.hidden();
         let calendars: Vec<_> = vault
             .calendars()
             .filter(|c| !hidden.contains(&c.id))

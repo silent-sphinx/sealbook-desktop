@@ -317,7 +317,7 @@ fn a_typed_title_is_what_the_field_reloads_with() {
     let (_screen, ui) = crate::app::controller::lock_tests::headless_window();
     let mut controller = Controller::new(
         &ui,
-        crate::app::controller::Source::Live(std::sync::Arc::default()),
+        crate::app::controller::Source::Live(Default::default()),
         None,
         None,
         crate::contacts::model::ViewState::default(),
@@ -336,7 +336,7 @@ fn select_all_then_copy_and_cut_work_on_whole_blocks() {
     let (_screen, ui) = crate::app::controller::lock_tests::headless_window();
     let mut controller = Controller::new(
         &ui,
-        crate::app::controller::Source::Live(std::sync::Arc::default()),
+        crate::app::controller::Source::Live(Default::default()),
         None,
         None,
         crate::contacts::model::ViewState::default(),

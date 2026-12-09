@@ -149,7 +149,7 @@ impl Source {
         match self {
             Source::Demo(data) => data.chats.iter().collect(),
             Source::Live(vault) => {
-                let hidden = trash::hidden(vault);
+                let hidden = vault.hidden();
                 vault
                     .chat_conversations()
                     .filter(|chat| !hidden.contains(&chat.id))
@@ -162,7 +162,7 @@ impl Source {
         match self {
             Source::Demo(data) => data.chat_collections.iter().collect(),
             Source::Live(vault) => {
-                let hidden = trash::hidden(vault);
+                let hidden = vault.hidden();
                 vault
                     .chat_collections()
                     .filter(|each| !hidden.contains(&each.id))
@@ -186,7 +186,7 @@ impl Source {
                 .filter(|contact| contact.trashed_at.is_none())
                 .collect(),
             Source::Live(vault) => {
-                let hidden = trash::hidden(vault);
+                let hidden = vault.hidden();
                 vault
                     .contacts()
                     .filter(|contact| !hidden.contains(&contact.id))
@@ -352,7 +352,8 @@ impl Controller {
         self.chats_state.listed = listed;
         let trashed: Vec<TrashRow> = match &self.source {
             Source::Demo(_) => Vec::new(),
-            Source::Live(vault) => trash::roots(vault, jiff::Timestamp::now().as_second())
+            Source::Live(vault) => vault
+                .trash_roots(jiff::Timestamp::now().as_second())
                 .into_iter()
                 .filter_map(|root| {
                     let title = match root.kind {

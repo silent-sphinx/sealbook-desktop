@@ -27,7 +27,6 @@ mod version;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::Duration;
 
 use app::controller::{self, Controller, Source};
@@ -36,7 +35,7 @@ use app::prefs::DevicePrefs;
 use app::theme;
 use contacts::model::{View, ViewState};
 use sealbook_core::CoreDeviceKind;
-use sealbook_vault::{store, Timing, VaultConfig, VaultHandle, VaultModel};
+use sealbook_vault::{store, Timing, VaultConfig, VaultHandle};
 
 slint::include_modules!();
 
@@ -172,7 +171,7 @@ fn main() -> Result<(), slint::PlatformError> {
             dark,
         )
     } else {
-        let source = Source::Live(Arc::<VaultModel>::default());
+        let source = Source::Live(Default::default());
         let root = session.map(|(_, root)| root);
         Controller::new(&ui, source, vault.clone(), root, ViewState::default(), dark)
     };

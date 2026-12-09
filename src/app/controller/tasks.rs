@@ -1,6 +1,7 @@
 //! The Tasks screen's half of the controller: what it shows and the writes its
 //! actions make.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -87,7 +88,7 @@ pub(super) struct TaskState {
 struct TaskData<'a> {
     tasks: Vec<&'a CoreTask>,
     lists: Vec<&'a CoreTaskList>,
-    hidden: HashSet<String>,
+    hidden: Cow<'a, HashSet<String>>,
 }
 
 impl<'a> TaskData<'a> {
@@ -121,12 +122,12 @@ impl Source {
             Source::Demo(data) => TaskData {
                 tasks: data.tasks.iter().collect(),
                 lists: data.task_lists.iter().collect(),
-                hidden: HashSet::new(),
+                hidden: Cow::Owned(HashSet::new()),
             },
             Source::Live(vault) => TaskData {
                 tasks: vault.tasks().collect(),
                 lists: vault.task_lists().collect(),
-                hidden: trash::hidden(vault),
+                hidden: Cow::Borrowed(vault.hidden()),
             },
         }
     }
@@ -170,7 +171,7 @@ impl Controller {
         let mut snapshot =
             model::build(&data.tasks, &data.lists, &data.hidden, &state.showing, &now);
         if let Source::Live(vault) = &self.source {
-            let roots = trash::roots(vault, jiff::Timestamp::now().as_second());
+            let roots = vault.trash_roots(jiff::Timestamp::now().as_second());
             snapshot.trash = model::trash_rows(&roots, &data.tasks, &data.lists);
         }
         if state.showing.view == TaskView::Trash {

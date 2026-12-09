@@ -7,6 +7,7 @@ mod links;
 mod list;
 mod notebooks;
 mod writes;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -116,7 +117,7 @@ impl NoteState {
 struct NoteData<'a> {
     notes: Vec<&'a CoreNote>,
     notebooks: Vec<&'a CoreNotebook>,
-    hidden: HashSet<String>,
+    hidden: Cow<'a, HashSet<String>>,
     trash: Vec<TrashItem>,
 }
 
@@ -126,14 +127,15 @@ impl Source {
             Source::Demo(data) => NoteData {
                 notes: data.notes.iter().collect(),
                 notebooks: data.notebooks.iter().collect(),
-                hidden: HashSet::new(),
+                hidden: Cow::Owned(HashSet::new()),
                 trash: Vec::new(),
             },
             Source::Live(vault) => NoteData {
                 notes: vault.notes().collect(),
                 notebooks: vault.notebooks().collect(),
-                hidden: trash::hidden(vault),
-                trash: trash::roots(vault, jiff::Timestamp::now().as_second())
+                hidden: Cow::Borrowed(vault.hidden()),
+                trash: vault
+                    .trash_roots(jiff::Timestamp::now().as_second())
                     .into_iter()
                     .filter(|root| {
                         matches!(root.kind, CorePayloadKind::Note | CorePayloadKind::Notebook)

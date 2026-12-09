@@ -4,7 +4,6 @@
 use std::rc::Rc;
 
 use sealbook_core::{CoreSearchHit, CoreSearchKind, VaultIndex};
-use sealbook_vault::trash;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::calendar::short_date;
@@ -62,7 +61,7 @@ impl Controller {
                 ..Inputs::default()
             },
             Source::Live(vault) => {
-                let hidden = trash::hidden(vault);
+                let hidden = vault.hidden();
                 let shown = |id: &String| !hidden.contains(id);
                 Inputs {
                     contacts: vault.contacts().filter(|item| shown(&item.id)).collect(),

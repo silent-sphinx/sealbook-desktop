@@ -16,9 +16,7 @@ use sealbook_core::{
 use sealbook_vault::edits::new_id;
 use sealbook_vault::transfers::Direction;
 use sealbook_vault::{trash, EditContext};
-use sealbook_vault::{
-    AccountEntry, EventSink, SyncStatus, VaultError, VaultEvent, VaultHandle, VaultModel,
-};
+use sealbook_vault::{AccountEntry, EventSink, SyncStatus, VaultError, VaultEvent, VaultHandle};
 use slint::ComponentHandle;
 use slint::{ModelRc, SharedString, VecModel};
 use zeroize::Zeroizing;
@@ -31,6 +29,7 @@ mod certificate;
 mod chats;
 mod drafts;
 mod drive;
+mod live;
 #[cfg(test)]
 pub(crate) mod lock_tests;
 mod media;
@@ -139,7 +138,7 @@ fn show_book_error(ui: &slint::Weak<AppWindow>, message: &str) {
 /// The data on screen: a made-up account, or the unlocked vault's model.
 pub enum Source {
     Demo(Box<DemoData>),
-    Live(Arc<VaultModel>),
+    Live(live::Live),
 }
 
 pub struct Controller {
@@ -541,7 +540,7 @@ impl Controller {
                 if chats_changed || features_changed {
                     self.virtual_drive = chats::virtual_drive_of(&model);
                 }
-                self.source = Source::Live(model);
+                self.source = Source::Live(live::Live::new(model));
                 self.recover_drafts();
                 self.reminders.unlocked();
                 self.refill_reminders();
@@ -624,7 +623,7 @@ impl Controller {
                 self.network = network::NetworkState::default();
                 self.reset_settings();
                 self.reset_add_device();
-                self.source = Source::Live(Arc::default());
+                self.source = Source::Live(live::Live::default());
                 self.state = ViewState::default();
                 self.lock_tasks();
                 self.trash_sweep = SweepSchedule::default();

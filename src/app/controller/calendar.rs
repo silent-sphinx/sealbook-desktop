@@ -135,7 +135,7 @@ impl Controller {
                 Vec::new(),
             ),
             Source::Live(vault) => {
-                let hidden: HashSet<String> = trash::hidden(vault);
+                let hidden = vault.hidden();
                 (
                     vault.events().filter(|e| !hidden.contains(&e.id)).collect(),
                     vault
@@ -154,7 +154,7 @@ impl Controller {
         };
         let events: Vec<&CoreCalendarEvent> = vault.events().collect();
         let calendars: Vec<&CoreCalendar> = vault.calendars().collect();
-        let roots = trash::roots(vault, jiff::Timestamp::now().as_second());
+        let roots = vault.trash_roots(jiff::Timestamp::now().as_second());
         model::trash_rows(&roots, &events, &calendars)
     }
 
