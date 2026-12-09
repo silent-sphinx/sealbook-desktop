@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
 import { TasksBridge } from "../globals/tasks.slint";
 import { TaskRow } from "../models.slint";
 import { Checkbox } from "checkbox.slint";
@@ -7,7 +8,7 @@ import { IconButton } from "icon-button.slint";
 import { ContextMenu } from "context-menu.slint";
 import { HDivider } from "divider.slint";
 import { Centred } from "centred.slint";
-import { TaskDragTouch, TaskDropProbe } from "task-drag.slint";
+import { DragTouch, DropProbe } from "list-drag.slint";
 
 export global PriorityStyle {
     out property <[string]> labels: ["None", "Low", "Medium", "High"];
@@ -111,12 +112,14 @@ component EntryRow inherits Rectangle {
     height: 52px;
     background: root.task.picked ? Theme.accent-faint : root.open ? Theme.accent-soft : root.hovered ? Theme.hover : transparent;
 
-    TaskDropProbe {
+    DropProbe {
+        source: DragSource.tasks;
         key: "into:" + root.task.id;
         edge-key: "beside:" + root.task.id;
     }
 
-    touch := TaskDragTouch {
+    touch := DragTouch {
+        source: DragSource.tasks;
         key: root.task.id;
         draggable: root.draggable;
         tapped(command, shift) => {

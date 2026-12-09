@@ -1,0 +1,40 @@
+import { DriveBridge } from "../globals/drive.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
+import { EdgeScroll } from "edge-scroll.slint";
+
+// Fills a scrolling pane: scrolls it near its edges during a drag and says where it is.
+export component DriveDragScroll inherits Rectangle {
+    // "list" or "sidebar", as on the probes inside the pane.
+    in property <string> place;
+    in-out property <length> content-y;
+    in property <length> limit;
+
+    property <bool> dragging: DragBridge.id != "" && DragBridge.source == DragSource.drive;
+    property <length> offset: root.content-y;
+
+    changed dragging => {
+        if !self.dragging {
+            return;
+        }
+        if root.place == "list" {
+            DriveBridge.list-top = self.absolute-position.y;
+            DriveBridge.list-bottom = self.absolute-position.y + self.height;
+        } else {
+            DriveBridge.tree-top = self.absolute-position.y;
+            DriveBridge.tree-bottom = self.absolute-position.y + self.height;
+        }
+        DragBridge.scrolls += 1;
+    }
+    // The rows move under a pointer that stays still.
+    changed offset => {
+        DragBridge.scrolls += 1;
+    }
+
+    EdgeScroll {
+        dragging: root.dragging;
+        pointer-x: DragBridge.x;
+        pointer-y: DragBridge.y;
+        content-y <=> root.content-y;
+        limit: root.limit;
+    }
+}

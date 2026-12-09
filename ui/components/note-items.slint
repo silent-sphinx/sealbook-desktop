@@ -1,18 +1,20 @@
 import { Theme } from "../theme.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
 import { NotesBridge } from "../globals/notes.slint";
 import { NoteRow, NotebookItem, MenuItem } from "../models.slint";
 import { Checkbox } from "checkbox.slint";
 import { ContextMenu } from "context-menu.slint";
 import { Centred } from "centred.slint";
-import { NoteDragTouch, NoteDropProbe } from "note-drag.slint";
+import { DropProbe } from "list-drag.slint";
+import { NoteTouch } from "note-touch.slint";
 
 // A press that opens, selects, drags or asks for the note's menu, shared by the row and the card.
-component NotePress inherits NoteDragTouch {
+component NotePress inherits NoteTouch {
     tapped(command, shift) => {
-        NotesBridge.press-note(root.note-id, command, shift);
+        NotesBridge.press-note(root.key, command, shift);
     }
     menu-requested(x, y) => {
-        menu.items = NotesBridge.note-menu(root.note-id);
+        menu.items = NotesBridge.note-menu(root.key);
         if menu.items.length > 0 {
             menu.open-at(x, y);
         }
@@ -22,7 +24,7 @@ component NotePress inherits NoteDragTouch {
         x: 0;
         y: 0;
         chosen(index) => {
-            NotesBridge.note-menu-chosen(root.note-id, index);
+            NotesBridge.note-menu-chosen(root.key, index);
         }
     }
 }
@@ -51,7 +53,7 @@ export component NoteListRow inherits Rectangle {
     background: root.note.picked ? Theme.accent.with-alpha(0.12) : press.has-hover ? Theme.hover : transparent;
 
     press := NotePress {
-        note-id: root.note.id;
+        key: root.note.id;
     }
 
     HorizontalLayout {
@@ -125,7 +127,7 @@ export component NoteCard inherits Rectangle {
     background: root.note.picked ? Theme.accent-faint : Theme.surface;
 
     press := NotePress {
-        note-id: root.note.id;
+        key: root.note.id;
     }
 
     VerticalLayout {
@@ -177,14 +179,15 @@ export component NotebookCover inherits Rectangle {
     border-color: touch.has-hover ? Theme.divider-strong : Theme.divider;
     background: Theme.surface.mix(root.notebook.tone, 0.86);
 
-    NoteDropProbe {
-        notebook-id: root.notebook.id;
+    DropProbe {
+        source: DragSource.notes;
+        key: root.notebook.id;
         place: "cover";
     }
 
-    touch := NoteDragTouch {
-        note-id: root.notebook.id;
-        is-notebook: true;
+    touch := NoteTouch {
+        key: root.notebook.id;
+        container: true;
         draggable: root.notebook.movable;
         tapped => {
             NotesBridge.select-view(root.notebook.id);

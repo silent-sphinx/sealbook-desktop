@@ -1443,7 +1443,7 @@ impl Controller {
         }
     }
 
-    fn start_chat_drag(&mut self, id: String, collection: bool) -> String {
+    pub(super) fn start_chat_drag(&mut self, id: String, collection: bool) -> String {
         let (drag, label) = if collection {
             let label = model::collection_name(&self.source.chat_collections(), &id);
             (Drag::Collection(id), label)
@@ -1466,7 +1466,7 @@ impl Controller {
 
     /// Whether what is being dragged would change if dropped on `key`: a
     /// collection's id or "top". Nothing goes into an archived collection.
-    fn can_drop_chat(&self, key: &str) -> bool {
+    pub(super) fn can_drop_chat(&self, key: &str) -> bool {
         let collections = self.source.chat_collections();
         let is_collection =
             key == default_chat_collection_id() || collections.iter().any(|each| each.id == key);
@@ -1496,7 +1496,7 @@ impl Controller {
         }
     }
 
-    fn drop_chat(&mut self, key: String) {
+    pub(super) fn drop_chat(&mut self, key: String) {
         if !self.can_drop_chat(&key) {
             return;
         }
@@ -2223,17 +2223,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     });
     on!(on_row_menu_chosen, |c, id, index| c
         .chat_row_menu_chosen(id.into(), index));
-    on!(on_drag_started, |c, id, collection| SharedString::from(
-        c.start_chat_drag(id.into(), collection)
-    ));
-    on!(on_dropped, |c, key| c.drop_chat(key.into()));
-    // Asked as the pointer moves, which can be while a write is being applied.
-    let shared = Rc::clone(controller);
-    bridge.on_can_drop(move |key| {
-        shared
-            .try_borrow()
-            .is_ok_and(|controller| controller.can_drop_chat(&key))
-    });
     on!(on_move_to_collection, |c, id| c.move_chat_to(id.into()));
     on!(on_move_to_new_collection, |c, name| {
         let name = name.trim().to_string();

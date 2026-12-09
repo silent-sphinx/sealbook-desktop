@@ -1,4 +1,5 @@
 import { FocusRing } from "focus-ring.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
 import { Theme } from "../theme.slint";
 import { ChatRow, ChatMessageRow, ChatFile, DriveTransfer } from "../models.slint";
 import { ChatsBridge } from "../globals/chats.slint";
@@ -6,7 +7,7 @@ import { Icon } from "icon.slint";
 import { IconButton } from "icon-button.slint";
 import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
-import { ChatDragTouch } from "chat-drag.slint";
+import { DragTouch } from "list-drag.slint";
 import { VideoPlayer, AudioPlayer } from "media-player.slint";
 
 export component ChatListRow inherits Rectangle {
@@ -25,7 +26,8 @@ export component ChatListRow inherits Rectangle {
         root.clicked(false, false);
     }
 
-    touch := ChatDragTouch {
+    touch := DragTouch {
+        source: DragSource.chats;
         key: root.entry.id;
         tapped(command, shift) => {
             root.clicked(command, shift);

@@ -39,20 +39,11 @@ export global DriveBridge {
     // How many tiles a row of the grid holds, for the arrow keys. Set by the grid.
     in-out property <int> grid-columns: 2;
 
-    // The row or folder under the pointer while something is dragged, "" otherwise.
-    in-out property <string> drag-id;
-    in-out property <string> drag-label;
-    in-out property <length> drag-x;
-    in-out property <length> drag-y;
-    // "top" or a folder's id, and the part of the screen it was found in.
-    in-out property <string> drop-target;
-    in-out property <string> drop-place;
     // Where the list and the folder tree can be seen, and a count of their scrolls, during a drag.
     in-out property <length> list-top;
     in-out property <length> list-bottom;
     in-out property <length> tree-top;
     in-out property <length> tree-bottom;
-    in-out property <int> drag-scrolls;
 
     // The folder being renamed in the sidebar, and where a new one is being named: "" nowhere, "top", or a parent's id.
     in property <string> renaming-id;
@@ -108,9 +99,6 @@ export global DriveBridge {
     callback move-to(string, string);
     callback move-chosen(string);
     // Takes the id and whether it is a list row, and returns what to write by the pointer.
-    callback drag-started(string, bool) -> string;
-    callback can-drop(string) -> bool;
-    callback dropped(string);
     callback press-row(string, bool, bool);
     callback pick-row(string, bool);
     callback select-all();

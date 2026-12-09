@@ -33,7 +33,9 @@ use crate::drive::actions::{self, DriveAction, FolderSubject};
 use crate::drive::bridge::{shown_tone, Shown};
 use crate::drive::model::{self, DriveView, TrashItem, SORTS};
 use crate::drive::thumbnail;
-use crate::{images, AppWindow, Choice, DriveBridge, DriveTransfer, Route, ShellBridge};
+use crate::{
+    images, AppWindow, Choice, DragBridge, DriveBridge, DriveTransfer, Route, ShellBridge,
+};
 use sealbook_client::UploadedAttachment;
 
 /// What a confirmation is about to do.
@@ -305,9 +307,9 @@ impl Controller {
         });
         if lost {
             state.drag = None;
-            let bridge = ui.global::<DriveBridge>();
-            bridge.set_drag_id("".into());
-            bridge.set_drop_target("".into());
+            let bridge = ui.global::<DragBridge>();
+            bridge.set_id("".into());
+            bridge.set_target("".into());
         }
         let info_open = self.prefs.drive_info;
         let info = match &state.view {
@@ -1528,7 +1530,7 @@ impl Controller {
         self.refresh_drive();
     }
 
-    fn start_drive_drag(&mut self, id: String, in_list: bool) -> String {
+    pub(super) fn start_drive_drag(&mut self, id: String, in_list: bool) -> String {
         let ids = if in_list && self.drive_state.selection.picked.contains(&id) {
             self.picked_drive_items()
         } else {
@@ -1557,7 +1559,7 @@ impl Controller {
         label
     }
 
-    fn can_drop_drive(&self, key: &str) -> bool {
+    pub(super) fn can_drop_drive(&self, key: &str) -> bool {
         let Some(drag) = &self.drive_state.drag else {
             return false;
         };
@@ -1568,7 +1570,7 @@ impl Controller {
             && model::may_drop(&data.files, &data.folders, &data.hidden, &drag.ids, &target)
     }
 
-    fn drop_drive(&mut self, key: String) {
+    pub(super) fn drop_drive(&mut self, key: String) {
         if !self.can_drop_drive(&key) {
             return;
         }
@@ -2139,10 +2141,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         c.drive_state.selection.clear();
         c.move_drive_items(ids, target.into())
     });
-    on!(on_drag_started, |c, id, in_list| SharedString::from(
-        c.start_drive_drag(id.into(), in_list)
-    ));
-    on!(on_dropped, |c, key| c.drop_drive(key.into()));
     on!(on_press_row, |c, id, command, shift| c.press_drive_row(
         id.into(),
         command,
@@ -2194,13 +2192,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
             bridge.on_folder_menu(answer);
         }
     }
-    // Asked as the pointer moves, which can be while a write is being applied.
-    let shared = Rc::clone(controller);
-    bridge.on_can_drop(move |key| {
-        shared
-            .try_borrow()
-            .is_ok_and(|controller| controller.can_drop_drive(&key))
-    });
 }
 
 #[cfg(test)]

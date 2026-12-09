@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
 import { BookmarksBridge } from "../globals/bookmarks.slint";
 import { BookmarkRow, BookmarkCollectionItem } from "../models.slint";
 import { Icon } from "icon.slint";
@@ -7,7 +8,7 @@ import { HDivider } from "divider.slint";
 import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
 import { ChoiceMenu } from "choice-menu.slint";
-import { DragTouch, DropProbe } from "bookmark-drag.slint";
+import { DragTouch, DropProbe } from "list-drag.slint";
 
 // The collection's dot, which is also the row's tick box: it grows on hover, is a ring while selecting,
 // and holds a check once picked.
@@ -79,6 +80,7 @@ export component BookmarkListRow inherits Rectangle {
         : root.hovered || root.current ? Theme.hover : transparent;
 
     touch := DragTouch {
+        source: DragSource.bookmarks;
         key: root.bookmark.id;
         tapped(command, shift) => {
             root.pressed();
@@ -266,8 +268,9 @@ export component CollectionCard inherits Rectangle {
     }
 
     touch := DragTouch {
+        source: DragSource.bookmarks;
         key: root.collection.id;
-        is-collection: true;
+        container: true;
         tapped => {
             BookmarksBridge.select-view(root.collection.id);
         }
@@ -286,7 +289,8 @@ export component CollectionCard inherits Rectangle {
     }
 
     DropProbe {
+        source: DragSource.bookmarks;
         key: root.collection.id;
-        card: true;
+        place: "card";
     }
 }

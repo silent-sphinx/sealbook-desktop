@@ -30,18 +30,6 @@ export global ChatsBridge {
     callback row-menu(string) -> [MenuItem];
     callback row-menu-chosen(string, int);
 
-    // A conversation or collection being dragged ("" for none), where the pointer is in the window, and what it is over.
-    in-out property <string> drag-id;
-    in-out property <bool> drag-is-collection;
-    in-out property <string> drag-label;
-    in-out property <length> drag-x;
-    in-out property <length> drag-y;
-    // A collection's id, "top", or "".
-    in-out property <string> drop-target;
-    callback drag-started(string, bool) -> string;
-    callback can-drop(string) -> bool;
-    callback dropped(string);
-
     // Where the open conversation is filed and which app it is from.
     in property <string> open-platform;
     in property <string> open-collection;

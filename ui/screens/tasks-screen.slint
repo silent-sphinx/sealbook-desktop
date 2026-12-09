@@ -1,4 +1,5 @@
 import { ListView } from "std-widgets.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
 import { Theme } from "../theme.slint";
 import { DragGhost } from "../components/drag-ghost.slint";
 import { TasksBridge } from "../globals/tasks.slint";
@@ -6,7 +7,7 @@ import { TaskSidebar } from "../components/task-sidebar.slint";
 import { TaskListRow } from "../components/task-row.slint";
 import { TaskDetail } from "../components/task-detail.slint";
 import { TaskFormPane } from "../components/task-form.slint";
-import { TaskTopZone } from "../components/task-drag.slint";
+import { TaskTopZone } from "../components/task-top-zone.slint";
 import { EdgeScroll } from "../components/edge-scroll.slint";
 import { BulkBar } from "../components/bulk-bar.slint";
 import { ChoiceMenu } from "../components/choice-menu.slint";
@@ -260,7 +261,7 @@ export component TasksScreen inherits Rectangle {
                             }
                         }
 
-                        if TasksBridge.drag-id != "" && !TasksBridge.drag-is-list: HorizontalLayout {
+                        if DragBridge.id != "" && DragBridge.source == DragSource.tasks && !DragBridge.container: HorizontalLayout {
                             padding: 6px;
                             TaskTopZone { }
                         }
@@ -285,9 +286,9 @@ export component TasksScreen inherits Rectangle {
                                 }
                             }
                             EdgeScroll {
-                                dragging: TasksBridge.drag-id != "" && !TasksBridge.drag-is-list;
-                                pointer-x: TasksBridge.drag-x;
-                                pointer-y: TasksBridge.drag-y;
+                                dragging: DragBridge.id != "" && DragBridge.source == DragSource.tasks && !DragBridge.container;
+                                pointer-x: DragBridge.x;
+                                pointer-y: DragBridge.y;
                                 content-y <=> list-view.content-y;
                                 limit: min(0px, list-view.visible-height - list-view.content-height);
                             }
@@ -349,10 +350,10 @@ export component TasksScreen inherits Rectangle {
             }
         }
 
-        if TasksBridge.drag-id != "": DragGhost {
-            x: TasksBridge.drag-x - root.absolute-position.x + 12px;
-            y: TasksBridge.drag-y - root.absolute-position.y + 12px;
-            label: TasksBridge.drag-label;
+        if DragBridge.id != "" && DragBridge.source == DragSource.tasks: DragGhost {
+            x: DragBridge.x - root.absolute-position.x + 12px;
+            y: DragBridge.y - root.absolute-position.y + 12px;
+            label: DragBridge.label;
         }
     }
 }

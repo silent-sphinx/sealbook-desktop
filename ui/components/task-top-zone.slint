@@ -1,0 +1,22 @@
+import { Theme } from "../theme.slint";
+import { DragSource } from "../globals/drag.slint";
+import { DropProbe } from "list-drag.slint";
+
+// The strip that appears while something nested is dragged.
+export component TaskTopZone inherits Rectangle {
+    height: 32px;
+    border-radius: Theme.radius-lg;
+    background: Theme.accent-faint;
+
+    Text {
+        text: "Move to top level";
+        color: Theme.mute;
+        font-size: Theme.text-xs;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    DropProbe {
+        source: DragSource.tasks;
+        key: "top";
+    }
+}

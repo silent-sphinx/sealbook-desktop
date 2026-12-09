@@ -28,6 +28,7 @@ mod calendar_data;
 mod certificate;
 mod chats;
 mod drafts;
+mod drag;
 mod drive;
 mod live;
 #[cfg(test)]
@@ -2349,6 +2350,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     crate::app::choices::wire(ui);
     tasks::wire(ui, controller);
     bookmarks::wire(ui, controller);
+    drag::wire(ui, controller);
     drive::wire(ui, controller);
     media::wire(ui, controller);
     chats::wire(ui, controller);

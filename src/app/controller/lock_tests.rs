@@ -405,19 +405,21 @@ fn dragging_near_the_bottom_edge_scrolls_the_bookmark_list() {
     let top = picture();
 
     // Held in the middle of the list, nothing moves.
-    bridge.set_drag_x(700.0);
-    bridge.set_drag_y(400.0);
-    bridge.set_drag_id("row".into());
+    let drag = ui.global::<crate::DragBridge>();
+    drag.set_source(crate::DragSource::Bookmarks);
+    drag.set_x(700.0);
+    drag.set_y(400.0);
+    drag.set_id("row".into());
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(picture() == top, "the middle is not an edge");
 
     // Held at the bottom edge, the list moves.
-    bridge.set_drag_y(HEIGHT as f32 - 4.0);
+    drag.set_y(HEIGHT as f32 - 4.0);
     std::thread::sleep(std::time::Duration::from_millis(200));
     assert!(picture() != top, "the list should have scrolled");
 
     // Dropped, it stays where it is.
-    bridge.set_drag_id("".into());
+    drag.set_id("".into());
     let stopped = picture();
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(picture() == stopped, "scrolling stops with the drag");
@@ -548,15 +550,17 @@ fn dragging_near_the_bottom_edge_scrolls_the_task_list() {
     picture();
 
     // A drop strip opens above the list, so the held picture is the baseline.
-    bridge.set_drag_x(700.0);
-    bridge.set_drag_y(400.0);
-    bridge.set_drag_id("task".into());
+    let drag = ui.global::<crate::DragBridge>();
+    drag.set_source(crate::DragSource::Tasks);
+    drag.set_x(700.0);
+    drag.set_y(400.0);
+    drag.set_id("task".into());
     std::thread::sleep(std::time::Duration::from_millis(100));
     let top = picture();
     std::thread::sleep(std::time::Duration::from_millis(100));
     assert!(picture() == top, "the middle is not an edge");
 
-    bridge.set_drag_y(HEIGHT as f32 - 4.0);
+    drag.set_y(HEIGHT as f32 - 4.0);
     std::thread::sleep(std::time::Duration::from_millis(200));
     assert!(picture() != top, "the list should have scrolled");
 }

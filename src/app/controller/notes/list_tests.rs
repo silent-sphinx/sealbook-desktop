@@ -204,17 +204,17 @@ fn a_note_dragged_onto_a_sidebar_notebook_is_dropped_there() {
         });
     }
 
-    let bridge = list.ui.global::<NotesBridge>();
-    assert_eq!(bridge.get_note_drag_id(), "groceries");
-    assert_eq!(bridge.get_note_drag_label(), "Groceries");
-    assert_eq!(bridge.get_note_drop_target(), "teaching");
-    assert_eq!(bridge.get_note_drop_place(), "sidebar");
+    let bridge = list.ui.global::<crate::DragBridge>();
+    assert_eq!(bridge.get_id(), "groceries");
+    assert_eq!(bridge.get_label(), "Groceries");
+    assert_eq!(bridge.get_target(), "teaching");
+    assert_eq!(bridge.get_place(), "sidebar");
 
     list.pointer(WindowEvent::PointerReleased {
         position: notebook,
         button,
     });
-    assert_eq!(bridge.get_note_drag_id(), "");
+    assert_eq!(bridge.get_id(), "");
     assert!(
         list.controller.borrow().note_state.dragged.is_empty(),
         "the drop was taken"
@@ -302,16 +302,16 @@ fn a_sidebar_notebook_dragged_onto_another_is_dropped_there() {
         });
     }
 
-    let bridge = list.ui.global::<NotesBridge>();
-    assert!(bridge.get_note_drag_is_notebook());
-    assert_eq!(bridge.get_note_drag_label(), "Home");
-    assert_eq!(bridge.get_note_drop_target(), "teaching");
+    let bridge = list.ui.global::<crate::DragBridge>();
+    assert!(bridge.get_container());
+    assert_eq!(bridge.get_label(), "Home");
+    assert_eq!(bridge.get_target(), "teaching");
 
     list.pointer(WindowEvent::PointerReleased {
         position: teaching,
         button,
     });
-    assert_eq!(bridge.get_note_drag_id(), "");
+    assert_eq!(bridge.get_id(), "");
     let controller = list.controller.borrow();
     assert!(
         controller.note_state.dragged_notebook.is_none(),
@@ -340,5 +340,5 @@ fn the_default_notebook_does_not_drag() {
     list.pointer(WindowEvent::PointerMoved {
         position: LogicalPosition::new(130.0, 160.0),
     });
-    assert_eq!(list.ui.global::<NotesBridge>().get_note_drag_id(), "");
+    assert_eq!(list.ui.global::<crate::DragBridge>().get_id(), "");
 }

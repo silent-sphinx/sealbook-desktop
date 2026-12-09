@@ -1,0 +1,145 @@
+import { Theme } from "../theme.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
+
+// A press that clicks, asks for a menu, or after a small movement drags the row it is on.
+export component DragTouch inherits TouchArea {
+    in property <DragSource> source;
+    in property <string> key;
+    // Whether the row is a container, such as a collection, notebook or list.
+    in property <bool> container;
+    // False for what cannot be moved, such as an archived collection.
+    in property <bool> draggable: true;
+    callback tapped(bool, bool);
+    callback menu-requested(length, length);
+    callback went-down();
+
+    property <bool> dragged;
+
+    mouse-cursor: DragBridge.id != "" ? MouseCursor.grabbing : MouseCursor.pointer;
+
+    // Positions are read here, in an event, because `absolute-position` is not watched after layout.
+    function follow() {
+        DragBridge.x = self.absolute-position.x + self.mouse-x;
+        DragBridge.y = self.absolute-position.y + self.mouse-y;
+    }
+
+    function end-drag() {
+        DragBridge.id = "";
+        DragBridge.target = "";
+        DragBridge.place = "";
+    }
+
+    moved => {
+        if !root.pressed || !root.draggable {
+            return;
+        }
+        if !root.dragged && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 6px {
+            root.dragged = true;
+            root.follow();
+            DragBridge.target = "";
+            DragBridge.place = "";
+            DragBridge.source = root.source;
+            DragBridge.container = root.container;
+            DragBridge.label = DragBridge.started(root.source, root.key, root.container);
+            DragBridge.id = root.key;
+        } else if root.dragged {
+            root.follow();
+        }
+    }
+
+    pointer-event(event) => {
+        if event.kind == PointerEventKind.down {
+            root.dragged = false;
+            root.went-down();
+            if event.button == PointerEventButton.right {
+                root.menu-requested(self.mouse-x, self.mouse-y);
+            }
+            return;
+        }
+        if event.kind == PointerEventKind.cancel && root.dragged {
+            root.end-drag();
+            return;
+        }
+        if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+            if root.dragged {
+                if DragBridge.id != "" && DragBridge.target != "" {
+                    DragBridge.dropped(root.source, DragBridge.target);
+                }
+                root.end-drag();
+            } else if self.has-hover {
+                root.tapped(event.modifiers.control || event.modifiers.meta, event.modifiers.shift);
+            }
+        }
+    }
+}
+
+// Fills something that can be dropped on, marking it as the target while the pointer is over it.
+export component DropProbe inherits Rectangle {
+    in property <DragSource> source;
+    // What this stands for, such as a collection's id, or "top".
+    in property <string> key;
+    // Which of the places showing the same target this is, as they must not clear each other.
+    in property <string> place;
+    // For a row: its top and bottom quarters drop beside it instead, as this target.
+    in property <string> edge-key;
+    // The span of the pane this sits in that is on screen. A row scrolled out of it
+    // still has a position, over whatever is there instead.
+    in property <length> visible-top: -1000000px;
+    in property <length> visible-bottom: 1000000px;
+
+    property <length> pointer-x: DragBridge.x;
+    property <length> pointer-y: DragBridge.y;
+    property <bool> dragging: DragBridge.id != "" && DragBridge.source == root.source;
+    property <int> scrolls: DragBridge.scrolls;
+    property <bool> into: DragBridge.target == root.key && DragBridge.place == root.place;
+    property <bool> beside: root.edge-key != "" && DragBridge.target == root.edge-key;
+
+    function look() {
+        if !root.dragging {
+            return;
+        }
+        if root.pointer-x >= self.absolute-position.x && root.pointer-x < self.absolute-position.x + self.width
+            && root.pointer-y >= self.absolute-position.y && root.pointer-y < self.absolute-position.y + self.height
+            && root.pointer-y >= root.visible-top && root.pointer-y < root.visible-bottom {
+            if root.edge-key != "" && (root.pointer-y < self.absolute-position.y + self.height / 4
+                || root.pointer-y >= self.absolute-position.y + self.height * 3 / 4) {
+                if DragBridge.can-drop(root.source, root.edge-key) {
+                    DragBridge.target = root.edge-key;
+                    DragBridge.place = "";
+                    return;
+                }
+            } else if DragBridge.can-drop(root.source, root.key) {
+                DragBridge.target = root.key;
+                DragBridge.place = root.place;
+                return;
+            }
+        }
+        if root.into || root.beside {
+            DragBridge.target = "";
+        }
+    }
+
+    changed pointer-x => {
+        root.look();
+    }
+    changed pointer-y => {
+        root.look();
+    }
+    changed dragging => {
+        root.look();
+    }
+    changed scrolls => {
+        root.look();
+    }
+
+    border-radius: Theme.radius-lg;
+    border-width: root.dragging && root.into ? 2px : 0px;
+    border-color: Theme.accent;
+
+    // A line along the row for a drop that lands beside it.
+    if root.dragging && root.beside: Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: Theme.accent;
+    }
+}

@@ -25,7 +25,7 @@ use crate::tasks::bridge::{form_of, form_values, list_choice, row_height};
 use crate::tasks::bulk::{self, BulkEdit, RowAction, Selection};
 use crate::tasks::form::{parent_candidates, Editing, Values, WEEKLY};
 use crate::tasks::model::{self, ListAction, RowData, RowKind, Showing, TaskView};
-use crate::{AppWindow, Choice, MenuItem, ShellBridge, TasksBridge};
+use crate::{AppWindow, Choice, DragBridge, MenuItem, ShellBridge, TasksBridge};
 
 /// The sidebar field naming a list: the one renamed, or the parent of a new one.
 #[derive(Default)]
@@ -463,11 +463,13 @@ impl Controller {
     pub(super) fn lock_tasks(&mut self) {
         self.task_state = TaskState::default();
         self.set_task_search(String::new());
+        if let Some(ui) = self.ui.upgrade() {
+            ui.global::<DragBridge>().set_id("".into());
+        }
         self.with_tasks(|bridge| {
             bridge.set_confirm_open(false);
             bridge.set_colour_open(false);
             bridge.set_due_open(false);
-            bridge.set_drag_id("".into());
             bridge.set_form(form_of(&Values::default()));
             bridge.set_detail(Default::default());
             bridge.set_tag_typed("".into());
@@ -1328,7 +1330,7 @@ impl Controller {
         }
     }
 
-    fn drag_started(&mut self, id: &str, list: bool) -> String {
+    pub(super) fn drag_started(&mut self, id: &str, list: bool) -> String {
         let data = self.source.task_data();
         let label = if list {
             data.list(id).map(|list| list.name.clone())
@@ -1351,14 +1353,14 @@ impl Controller {
         data.task(id).map(|task| task.parent_id.clone())
     }
 
-    fn can_drop_task(&self, target: &str) -> bool {
+    pub(super) fn can_drop_task(&self, target: &str) -> bool {
         let Some(ui) = self.ui.upgrade() else {
             return false;
         };
-        let bridge = ui.global::<TasksBridge>();
-        let id = bridge.get_drag_id().to_string();
+        let bridge = ui.global::<DragBridge>();
+        let id = bridge.get_id().to_string();
         let data = self.source.task_data();
-        if bridge.get_drag_is_list() {
+        if bridge.get_container() {
             let lists: Vec<CoreTaskList> = data.lists.iter().map(|list| (*list).clone()).collect();
             let parent = match target {
                 "top" => None,
@@ -1380,14 +1382,14 @@ impl Controller {
         plan.refusal.is_none() && !plan.tasks.is_empty()
     }
 
-    fn drop_dragged(&mut self, target: &str) {
+    pub(super) fn drop_dragged(&mut self, target: &str) {
         if !self.can_drop_task(target) {
             return;
         }
         let Some(ui) = self.ui.upgrade() else { return };
-        let bridge = ui.global::<TasksBridge>();
-        let id = bridge.get_drag_id().to_string();
-        if bridge.get_drag_is_list() {
+        let bridge = ui.global::<DragBridge>();
+        let id = bridge.get_id().to_string();
+        if bridge.get_container() {
             let parent = target.strip_prefix("into:").unwrap_or("top");
             self.move_task_list(id, parent);
             return;
@@ -1629,11 +1631,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     });
     on!(on_pick_colour, |c, key| c.pick_list_colour(key.into()));
     on!(on_close_colour, |c| c.close_list_colour());
-    on!(on_drag_started, |c, id, list| c
-        .drag_started(&id, list)
-        .into());
-    on!(on_can_drop, |c, target| c.can_drop_task(&target));
-    on!(on_dropped, |c, target| c.drop_dragged(&target));
 
     wire_tags(&bridge, controller.borrow().tasks.known_tags.clone());
 

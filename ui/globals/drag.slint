@@ -1,0 +1,29 @@
+// What kinds of list can be dragged from. Only one drag happens at a time.
+export enum DragSource {
+    bookmarks,
+    chats,
+    drive,
+    notes,
+    tasks,
+}
+
+// The drag in progress, for every list that moves its rows between containers.
+export global DragBridge {
+    // Where the drag began, so a screen ignores a drag that is not its own.
+    in-out property <DragSource> source;
+    // What is being dragged ("" for nothing), named by `label`.
+    in-out property <string> id;
+    in-out property <string> label;
+    // Whether a container is being dragged, such as a collection, notebook or list.
+    in-out property <bool> container;
+    in-out property <length> x;
+    in-out property <length> y;
+    // What the pointer is over, and which of the places showing it, as one can show in several.
+    in-out property <string> target;
+    in-out property <string> place;
+    // Counts moves of the rows under a pointer that stays still.
+    in-out property <int> scrolls;
+    callback started(DragSource, string, bool) -> string;
+    callback can-drop(DragSource, string) -> bool;
+    callback dropped(DragSource, string);
+}

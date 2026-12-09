@@ -1,4 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
 import { Theme } from "../theme.slint";
 import { TasksBridge } from "../globals/tasks.slint";
 import { TaskListItem } from "../models.slint";
@@ -10,7 +11,8 @@ import { IconButton } from "icon-button.slint";
 import { HDivider, VDivider } from "divider.slint";
 import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
-import { TaskDragTouch, TaskDropProbe, TaskTopZone } from "task-drag.slint";
+import { DragTouch, DropProbe } from "list-drag.slint";
+import { TaskTopZone } from "task-top-zone.slint";
 
 // A list in the sidebar, with its right-click menu and the fields that name it or a new sublist in place.
 component ListEntry inherits VerticalLayout {
@@ -47,13 +49,15 @@ component ListEntry inherits VerticalLayout {
             TasksBridge.select-view(root.list.id);
         }
 
-        TaskDropProbe {
+        DropProbe {
+            source: DragSource.tasks;
             key: "into:" + root.list.id;
         }
 
-        touch := TaskDragTouch {
+        touch := DragTouch {
+            source: DragSource.tasks;
             key: root.list.id;
-            is-list: true;
+            container: true;
             draggable: !root.archived;
             tapped => {
                 TasksBridge.select-view(root.list.id);
@@ -226,7 +230,7 @@ export component TaskSidebar inherits Rectangle {
                         list: list;
                     }
 
-                    if TasksBridge.drag-id != "" && TasksBridge.drag-is-list: TaskTopZone { }
+                    if DragBridge.id != "" && DragBridge.source == DragSource.tasks && DragBridge.container: TaskTopZone { }
 
                     if TasksBridge.archived-lists.length > 0: ArchivedHeading {
                         description: "Archived lists";
@@ -246,9 +250,9 @@ export component TaskSidebar inherits Rectangle {
                 }
             }
             EdgeScroll {
-                dragging: TasksBridge.drag-id != "";
-                pointer-x: TasksBridge.drag-x;
-                pointer-y: TasksBridge.drag-y;
+                dragging: DragBridge.id != "" && DragBridge.source == DragSource.tasks;
+                pointer-x: DragBridge.x;
+                pointer-y: DragBridge.y;
                 content-y <=> rail.content-y;
                 limit: min(0px, rail.visible-height - rail.content-height);
             }

@@ -166,7 +166,7 @@ impl Controller {
 
     /// Starts dragging the selection when `id` is one of several picked, else
     /// just `id`, and names what is dragged.
-    pub(super) fn start_note_drag(&mut self, id: String) -> String {
+    pub(in crate::app::controller) fn start_note_drag(&mut self, id: String) -> String {
         let state = &self.note_state;
         let (ids, label) =
             if state.selection.picked.len() > 1 && state.selection.picked.contains(&id) {
@@ -188,7 +188,7 @@ impl Controller {
 
     /// What is dragged, notes or a notebook, may be dropped on `key`: a
     /// notebook's id, or "top" for the top level of notebooks.
-    pub(super) fn can_drop_on_notebook(&self, key: &str) -> bool {
+    pub(in crate::app::controller) fn can_drop_on_notebook(&self, key: &str) -> bool {
         if self.note_state.dragged_notebook.is_some() {
             self.can_drop_notebook(key)
         } else {
@@ -196,7 +196,7 @@ impl Controller {
         }
     }
 
-    pub(super) fn drop_on_notebook(&mut self, key: String) {
+    pub(in crate::app::controller) fn drop_on_notebook(&mut self, key: String) {
         if self.note_state.dragged_notebook.is_some() {
             self.drop_notebook(key);
         } else {

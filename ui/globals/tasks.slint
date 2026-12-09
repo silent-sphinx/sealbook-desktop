@@ -125,16 +125,4 @@ export global TasksBridge {
     in property <string> colour-current;
     callback pick-colour(string);
     callback close-colour();
-
-    // Dragging a task onto a task, or a list onto a list. "" when nothing is dragged.
-    in-out property <string> drag-id;
-    in-out property <bool> drag-is-list;
-    in-out property <string> drag-label;
-    in-out property <length> drag-x;
-    in-out property <length> drag-y;
-    // "into:<id>", "beside:<id>" or "top".
-    in-out property <string> drop-target;
-    callback drag-started(string, bool) -> string;
-    callback can-drop(string) -> bool;
-    callback dropped(string);
 }

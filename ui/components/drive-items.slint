@@ -1,4 +1,5 @@
 import { Theme } from "../theme.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
 import { DriveBridge } from "../globals/drive.slint";
 import { DriveRow, DriveTransfer } from "../models.slint";
 import { Icon } from "icon.slint";
@@ -7,7 +8,7 @@ import { HDivider } from "divider.slint";
 import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
 import { NameInput } from "sidebar-parts.slint";
-import { DriveDragTouch, DriveDropProbe } from "drive-drag.slint";
+import { DragTouch, DropProbe } from "list-drag.slint";
 
 // The tick that takes the icon's place on hover or while anything is ticked.
 component PickBox inherits Rectangle {
@@ -40,9 +41,10 @@ component PickBox inherits Rectangle {
         }
     }
 
-    touch := DriveDragTouch {
+    touch := DragTouch {
+        source: DragSource.drive;
         key: root.entry.id;
-        in-list: true;
+        container: true;
         tapped(command, shift) => {
             DriveBridge.pick-row(root.entry.id, shift);
         }
@@ -99,9 +101,10 @@ export component DriveListRow inherits Rectangle {
         DriveBridge.open-row(root.entry.id);
     }
 
-    touch := DriveDragTouch {
+    touch := DragTouch {
+        source: DragSource.drive;
         key: root.entry.id;
-        in-list: true;
+        container: true;
         draggable: DriveBridge.renaming-row != root.entry.id;
         double-clicked => {
             if !root.entry.is-folder && DriveBridge.selected-count == 0 {
@@ -249,9 +252,12 @@ export component DriveListRow inherits Rectangle {
     HDivider {
         y: parent.height - 1px;
     }
-    if root.entry.is-folder: DriveDropProbe {
+    if root.entry.is-folder: DropProbe {
+        source: DragSource.drive;
         key: root.entry.id;
         place: "list";
+        visible-top: DriveBridge.list-top;
+        visible-bottom: DriveBridge.list-bottom;
     }
 }
 
@@ -280,9 +286,10 @@ export component DriveTile inherits Rectangle {
         DriveBridge.open-row(root.entry.id);
     }
 
-    touch := DriveDragTouch {
+    touch := DragTouch {
+        source: DragSource.drive;
         key: root.entry.id;
-        in-list: true;
+        container: true;
         draggable: DriveBridge.renaming-row != root.entry.id;
         double-clicked => {
             if !root.entry.is-folder && DriveBridge.selected-count == 0 {
@@ -363,9 +370,12 @@ export component DriveTile inherits Rectangle {
         entry: root.entry;
         opacity: root.hovered || root.entry.picked || DriveBridge.selected-count > 0 ? 1 : 0;
     }
-    if root.entry.is-folder: DriveDropProbe {
+    if root.entry.is-folder: DropProbe {
+        source: DragSource.drive;
         key: root.entry.id;
         place: "list";
+        visible-top: DriveBridge.list-top;
+        visible-bottom: DriveBridge.list-bottom;
     }
 }
 

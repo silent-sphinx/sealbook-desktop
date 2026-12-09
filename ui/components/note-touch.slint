@@ -1,0 +1,11 @@
+import { NotesBridge } from "../globals/notes.slint";
+import { DragSource } from "../globals/drag.slint";
+import { DragTouch } from "list-drag.slint";
+
+// A press on a note or notebook. A note drags the selection it is part of.
+export component NoteTouch inherits DragTouch {
+    source: DragSource.notes;
+    went-down => {
+        NotesBridge.list-pressed += 1;
+    }
+}

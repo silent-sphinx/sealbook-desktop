@@ -136,20 +136,6 @@ export global NotesBridge {
     // Goes up each time a note in the list is pressed, so the list takes the keyboard.
     in-out property <int> list-pressed;
 
-    // A note being dragged ("" for none), named by `drag-label` (the selection's
-    // count when it is one of several), where the pointer is in the window, and
-    // the notebook it is over (or "top") with where that notebook is shown.
-    // Set when a notebook is dragged, to nest it in another, in place of notes.
-    in-out property <string> note-drag-id;
-    in-out property <bool> note-drag-is-notebook;
-    in-out property <string> note-drag-label;
-    in-out property <length> note-drag-x;
-    in-out property <length> note-drag-y;
-    in-out property <string> note-drop-target;
-    in-out property <string> note-drop-place;
-    callback note-drag-started(string, bool) -> string;
-    callback can-drop-notes(string) -> bool;
-    callback notes-dropped(string);
     callback notebook-menu(string) -> [MenuItem];
     callback notebook-menu-chosen(string, int);
 

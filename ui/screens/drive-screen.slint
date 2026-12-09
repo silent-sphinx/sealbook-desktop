@@ -1,4 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
 import { Theme } from "../theme.slint";
 import { DriveBridge } from "../globals/drive.slint";
 import { DriveSidebar } from "../components/drive-sidebar.slint";
@@ -17,7 +18,8 @@ import { SectionLabel } from "../components/section-label.slint";
 import { HDivider } from "../components/divider.slint";
 import { BulkBar } from "../components/bulk-bar.slint";
 import { Centred } from "../components/centred.slint";
-import { DriveDropProbe, DriveDragScroll } from "../components/drive-drag.slint";
+import { DropProbe } from "../components/list-drag.slint";
+import { DriveDragScroll } from "../components/drive-drag-scroll.slint";
 import { DragGhost } from "../components/drag-ghost.slint";
 import { DriveInfoPane } from "../components/drive-info.slint";
 
@@ -112,7 +114,8 @@ component Crumbs inherits HorizontalLayout {
                 DriveBridge.go-home();
             }
         }
-        DriveDropProbe {
+        DropProbe {
+            source: DragSource.drive;
             key: "top";
             place: "crumb";
         }
@@ -138,7 +141,8 @@ component Crumbs inherits HorizontalLayout {
                     DriveBridge.select-view(crumb.id);
                 }
             }
-            DriveDropProbe {
+            DropProbe {
+                source: DragSource.drive;
                 key: crumb.id;
                 place: "crumb";
             }
@@ -523,10 +527,10 @@ export component DriveScreen inherits Rectangle {
         }
     }
 
-    if DriveBridge.drag-id != "": DragGhost {
-        x: DriveBridge.drag-x - root.absolute-position.x + 12px;
-        y: DriveBridge.drag-y - root.absolute-position.y + 12px;
-        label: DriveBridge.drag-label;
+    if DragBridge.id != "" && DragBridge.source == DragSource.drive: DragGhost {
+        x: DragBridge.x - root.absolute-position.x + 12px;
+        y: DragBridge.y - root.absolute-position.y + 12px;
+        label: DragBridge.label;
     }
 
     move-menu := ChoiceMenu {

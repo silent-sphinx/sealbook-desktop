@@ -1,4 +1,5 @@
 import { ScrollView, ListView } from "std-widgets.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
 import { Theme } from "../theme.slint";
 import { NotesBridge } from "../globals/notes.slint";
 import { NoteSidebar } from "../components/note-sidebar.slint";
@@ -507,9 +508,9 @@ export component NotesScreen inherits Rectangle {
         }
     }
 
-    if NotesBridge.note-drag-id != "": DragGhost {
-        x: NotesBridge.note-drag-x - root.absolute-position.x + 12px;
-        y: NotesBridge.note-drag-y - root.absolute-position.y + 12px;
-        label: NotesBridge.note-drag-label;
+    if DragBridge.id != "" && DragBridge.source == DragSource.notes: DragGhost {
+        x: DragBridge.x - root.absolute-position.x + 12px;
+        y: DragBridge.y - root.absolute-position.y + 12px;
+        label: DragBridge.label;
     }
 }

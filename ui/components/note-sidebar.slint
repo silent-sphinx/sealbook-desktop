@@ -1,4 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
 import { Theme } from "../theme.slint";
 import { NotesBridge } from "../globals/notes.slint";
 import { NotebookItem } from "../models.slint";
@@ -9,7 +10,8 @@ import { IconButton } from "icon-button.slint";
 import { HDivider, VDivider } from "divider.slint";
 import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
-import { NoteDragTouch, NoteDropProbe } from "note-drag.slint";
+import { DropProbe } from "list-drag.slint";
+import { NoteTouch } from "note-touch.slint";
 import { EdgeScroll } from "edge-scroll.slint";
 
 // A notebook: a book in its colour, then its name and how many notes it holds.
@@ -72,9 +74,9 @@ component NotebookRow inherits Rectangle {
             }
         }
 
-        touch := NoteDragTouch {
-            note-id: root.notebook.id;
-            is-notebook: true;
+        touch := NoteTouch {
+            key: root.notebook.id;
+            container: true;
             draggable: root.notebook.movable && !root.archived;
             tapped => {
                 NotesBridge.select-view(root.notebook.id);
@@ -93,8 +95,9 @@ component NotebookRow inherits Rectangle {
             }
         }
 
-        NoteDropProbe {
-            notebook-id: root.notebook.id;
+        DropProbe {
+            source: DragSource.notes;
+            key: root.notebook.id;
             place: "sidebar";
         }
 
@@ -166,7 +169,7 @@ export component NoteSidebar inherits Rectangle {
                         notebook: notebook;
                     }
 
-                    if NotesBridge.note-drag-id != "" && NotesBridge.note-drag-is-notebook: Rectangle {
+                    if DragBridge.id != "" && DragBridge.source == DragSource.notes && DragBridge.container: Rectangle {
                         height: 34px;
                         border-radius: Theme.radius-lg;
                         border-width: 1px;
@@ -178,8 +181,9 @@ export component NoteSidebar inherits Rectangle {
                             horizontal-alignment: center;
                             vertical-alignment: center;
                         }
-                        NoteDropProbe {
-                            notebook-id: "top";
+                        DropProbe {
+                            source: DragSource.notes;
+                            key: "top";
                             place: "sidebar";
                         }
                     }
@@ -207,9 +211,9 @@ export component NoteSidebar inherits Rectangle {
                 }
             }
             EdgeScroll {
-                dragging: NotesBridge.note-drag-id != "";
-                pointer-x: NotesBridge.note-drag-x;
-                pointer-y: NotesBridge.note-drag-y;
+                dragging: DragBridge.id != "" && DragBridge.source == DragSource.notes;
+                pointer-x: DragBridge.x;
+                pointer-y: DragBridge.y;
                 content-y <=> list.content-y;
                 limit: min(0px, list.visible-height - list.content-height);
             }

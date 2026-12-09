@@ -1,4 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
 import { Theme } from "../theme.slint";
 import { BookmarksBridge } from "../globals/bookmarks.slint";
 import { BookmarkCollectionItem } from "../models.slint";
@@ -9,7 +10,7 @@ import { IconButton } from "icon-button.slint";
 import { HDivider, VDivider } from "divider.slint";
 import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
-import { DragTouch, DropProbe } from "bookmark-drag.slint";
+import { DragTouch, DropProbe } from "list-drag.slint";
 import { EdgeScroll } from "edge-scroll.slint";
 
 component CollectionRow inherits VerticalLayout {
@@ -98,8 +99,9 @@ component CollectionRow inherits VerticalLayout {
             }
 
             touch := DragTouch {
+                source: DragSource.bookmarks;
                 key: root.collection.id;
-                is-collection: true;
+                container: true;
                 draggable: !root.archived;
                 tapped => {
                     BookmarksBridge.select-view(root.collection.id);
@@ -154,6 +156,7 @@ component CollectionRow inherits VerticalLayout {
             }
 
             if !root.archived: DropProbe {
+                source: DragSource.bookmarks;
                 key: root.collection.id;
             }
         }
@@ -248,7 +251,7 @@ export component BookmarkSidebar inherits Rectangle {
                         }
                     }
 
-                    if BookmarksBridge.drag-id != "" && BookmarksBridge.drag-is-collection: Rectangle {
+                    if DragBridge.id != "" && DragBridge.source == DragSource.bookmarks && DragBridge.container: Rectangle {
                         height: 34px;
                         border-radius: Theme.radius-lg;
                         border-width: 1px;
@@ -261,6 +264,7 @@ export component BookmarkSidebar inherits Rectangle {
                             vertical-alignment: center;
                         }
                         DropProbe {
+                            source: DragSource.bookmarks;
                             key: "top";
                         }
                     }
@@ -288,9 +292,9 @@ export component BookmarkSidebar inherits Rectangle {
                 }
             }
             EdgeScroll {
-                dragging: BookmarksBridge.drag-id != "";
-                pointer-x: BookmarksBridge.drag-x;
-                pointer-y: BookmarksBridge.drag-y;
+                dragging: DragBridge.id != "" && DragBridge.source == DragSource.bookmarks;
+                pointer-x: DragBridge.x;
+                pointer-y: DragBridge.y;
                 content-y <=> list.content-y;
                 limit: min(0px, list.visible-height - list.content-height);
             }

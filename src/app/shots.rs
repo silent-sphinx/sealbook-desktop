@@ -433,7 +433,7 @@ pub fn drive(
     dir: PathBuf,
     controller: &Shared,
 ) -> Result<(), slint::PlatformError> {
-    use crate::{DriveBridge, Route, ShellBridge};
+    use crate::{DragBridge, DriveBridge, Route, ShellBridge};
 
     std::fs::create_dir_all(&dir)
         .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
@@ -493,9 +493,10 @@ pub fn drive(
             let bridge = ui.global::<DriveBridge>();
             bridge.invoke_close_colour();
             // Let go of the last view's drag without dropping it.
-            if !bridge.get_drag_id().is_empty() {
-                bridge.set_drag_id("".into());
-                bridge.set_drop_target("".into());
+            let drag = ui.global::<DragBridge>();
+            if !drag.get_id().is_empty() {
+                drag.set_id("".into());
+                drag.set_target("".into());
                 release_pointer(&ui);
             }
             bridge.invoke_set_search("".into());

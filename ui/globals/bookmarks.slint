@@ -135,17 +135,4 @@ export global BookmarksBridge {
     pure callback add-tags([string], string) -> [string];
     pure callback remove-tag([string], int) -> [string];
     pure callback suggest-tags([string], string) -> [string];
-
-    // A bookmark or collection being dragged ("" for none), where the pointer is in the window, and what it is over.
-    in-out property <string> drag-id;
-    in-out property <bool> drag-is-collection;
-    in-out property <string> drag-label;
-    in-out property <length> drag-x;
-    in-out property <length> drag-y;
-    // A collection's id, "top" for the top-level zone, or "".
-    in-out property <string> drop-target;
-    in-out property <bool> drop-on-card;
-    callback drag-started(string, bool) -> string;
-    callback can-drop(string) -> bool;
-    callback dropped(string);
 }

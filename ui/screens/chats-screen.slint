@@ -1,4 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
 import { Theme } from "../theme.slint";
 import { ChatsBridge } from "../globals/chats.slint";
 import { ChatListRow, ChatBubble, ImportRow } from "../components/chat-items.slint";
@@ -475,9 +476,9 @@ export component ChatsScreen inherits Rectangle {
         if ChatsBridge.open-id != "" && ChatsBridge.info-open: ChatInfoPane { }
     }
 
-    if ChatsBridge.drag-id != "": DragGhost {
-        x: ChatsBridge.drag-x - root.absolute-position.x + 12px;
-        y: ChatsBridge.drag-y - root.absolute-position.y + 12px;
-        label: ChatsBridge.drag-label;
+    if DragBridge.id != "" && DragBridge.source == DragSource.chats: DragGhost {
+        x: DragBridge.x - root.absolute-position.x + 12px;
+        y: DragBridge.y - root.absolute-position.y + 12px;
+        label: DragBridge.label;
     }
 }

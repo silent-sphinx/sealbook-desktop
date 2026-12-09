@@ -1193,7 +1193,7 @@ impl Controller {
         });
     }
 
-    fn start_bookmark_drag(&mut self, id: String, collection: bool) -> String {
+    pub(super) fn start_bookmark_drag(&mut self, id: String, collection: bool) -> String {
         let data = self.source.bookmark_data();
         let (ids, label) = if collection {
             (vec![id.clone()], data.collection_name(&id))
@@ -1216,7 +1216,7 @@ impl Controller {
     }
 
     /// Whether what is being dragged would change if dropped on `key`.
-    fn can_drop_bookmarks(&self, key: &str) -> bool {
+    pub(super) fn can_drop_bookmarks(&self, key: &str) -> bool {
         let Some(drag) = &self.bookmark_state.drag else {
             return false;
         };
@@ -1239,7 +1239,7 @@ impl Controller {
         current != parent && model::can_move_collection(&data.live_collections(), id, parent)
     }
 
-    fn drop_bookmarks(&mut self, key: String) {
+    pub(super) fn drop_bookmarks(&mut self, key: String) {
         if !self.can_drop_bookmarks(&key) {
             return;
         }
@@ -1426,10 +1426,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_ask_empty_trash, |c| c.ask_empty_bookmark_trash());
     on!(on_confirm, |c| c.confirm_bookmark_dialog());
     on!(on_cancel_confirm, |c| c.cancel_bookmark_confirm());
-    on!(on_drag_started, |c, id, collection| SharedString::from(
-        c.start_bookmark_drag(id.into(), collection)
-    ));
-    on!(on_dropped, |c, key| c.drop_bookmarks(key.into()));
 
     // These answer questions while a press is being handled, and only read.
     let shared = Rc::clone(controller);
@@ -1443,13 +1439,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
             bridge.on_collection_menu(answer);
         }
     }
-    // Asked as the pointer moves, which can be while a write is being applied.
-    let shared = Rc::clone(controller);
-    bridge.on_can_drop(move |key| {
-        shared
-            .try_borrow()
-            .is_ok_and(|controller| controller.can_drop_bookmarks(&key))
-    });
 }
 
 #[cfg(test)]

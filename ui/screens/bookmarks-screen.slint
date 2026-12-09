@@ -1,4 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
 import { Theme } from "../theme.slint";
 import { DragGhost } from "../components/drag-ghost.slint";
 import { BookmarksBridge } from "../globals/bookmarks.slint";
@@ -125,9 +126,9 @@ component ListPane inherits Rectangle {
             }
         }
         EdgeScroll {
-            dragging: BookmarksBridge.drag-id != "";
-            pointer-x: BookmarksBridge.drag-x;
-            pointer-y: BookmarksBridge.drag-y;
+            dragging: DragBridge.id != "" && DragBridge.source == DragSource.bookmarks;
+            pointer-x: DragBridge.x;
+            pointer-y: DragBridge.y;
             content-y <=> list.content-y;
             limit: min(0px, list.visible-height - list.content-height);
         }
@@ -435,10 +436,10 @@ export component BookmarksScreen inherits Rectangle {
             }
         }
 
-        if BookmarksBridge.drag-id != "": DragGhost {
-            x: BookmarksBridge.drag-x - root.absolute-position.x + 12px;
-            y: BookmarksBridge.drag-y - root.absolute-position.y + 12px;
-            label: BookmarksBridge.drag-label;
+        if DragBridge.id != "" && DragBridge.source == DragSource.bookmarks: DragGhost {
+            x: DragBridge.x - root.absolute-position.x + 12px;
+            y: DragBridge.y - root.absolute-position.y + 12px;
+            label: DragBridge.label;
         }
     }
 }

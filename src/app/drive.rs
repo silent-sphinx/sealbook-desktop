@@ -20,8 +20,8 @@ use slint::{ComponentHandle, Model};
 use super::shots::save;
 use crate::{
     AddDeviceBridge, AddDeviceStage, AppWindow, AuthBridge, AuthStep, BookmarksBridge,
-    CalendarBridge, ContactsBridge, DialogKind, NotesBridge, OnboardingBridge, Route,
-    SettingsBridge, SettingsPage, ShellBridge, TasksBridge, Theme,
+    CalendarBridge, ContactsBridge, DialogKind, DragBridge, DragSource, NotesBridge,
+    OnboardingBridge, Route, SettingsBridge, SettingsPage, ShellBridge, TasksBridge, Theme,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1390,15 +1390,16 @@ fn tasks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 tasks.get_colour_current()
             );
             tasks.invoke_pick_colour("#f7768e".into());
-            tasks.set_drag_is_list(true);
-            tasks.set_drag_id(list("Errands"));
+            let drag = ui.global::<DragBridge>();
+            drag.set_container(true);
+            drag.set_id(list("Errands"));
             let target = format!("into:{}", list("Work"));
             println!(
                 "drive: list can drop {}",
-                tasks.invoke_can_drop(target.as_str().into())
+                drag.invoke_can_drop(DragSource::Tasks, target.as_str().into())
             );
-            tasks.invoke_dropped(target.into());
-            tasks.set_drag_id("".into());
+            drag.invoke_dropped(DragSource::Tasks, target.into());
+            drag.set_id("".into());
         }
         31 => {
             report("list nested");
@@ -1408,14 +1409,15 @@ fn tasks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         33 => {
             tasks.invoke_select_view("all".into());
             let target = format!("into:{}", row("Loose end"));
-            tasks.set_drag_is_list(false);
-            tasks.set_drag_id(row("Standup"));
+            let drag = ui.global::<DragBridge>();
+            drag.set_container(false);
+            drag.set_id(row("Standup"));
             println!(
                 "drive: task can drop {}",
-                tasks.invoke_can_drop(target.as_str().into())
+                drag.invoke_can_drop(DragSource::Tasks, target.as_str().into())
             );
-            tasks.invoke_dropped(target.into());
-            tasks.set_drag_id("".into());
+            drag.invoke_dropped(DragSource::Tasks, target.into());
+            drag.set_id("".into());
         }
         35 => {
             report("task nested");
@@ -3312,15 +3314,16 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             bridge.invoke_move_to(row_id("journal"), folder_id("Holiday"));
         }
         42 => {
+            let drag = ui.global::<DragBridge>();
             report("one moved");
             // A file dragged onto a folder, then a folder made inside that one.
-            let label = bridge.invoke_drag_started(row_id("sunset"), true);
+            let label = drag.invoke_started(DragSource::Drive, row_id("sunset"), true);
             let target = folder_id("Holiday");
             println!(
                 "drive: dragging {label} can drop {}",
-                bridge.invoke_can_drop(target.clone())
+                drag.invoke_can_drop(DragSource::Drive, target.clone())
             );
-            bridge.invoke_dropped(target);
+            drag.invoke_dropped(DragSource::Drive, target);
             bridge.invoke_start_add(folder_id("Holiday"));
             bridge.invoke_commit_add("Inner".into());
         }
@@ -3329,21 +3332,22 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             bridge.invoke_select_view(folder_id("Holiday"));
         }
         46 => {
+            let drag = ui.global::<DragBridge>();
             report("holiday after drop");
             let holiday = folder_id("Holiday");
             let inner = row_id("Inner");
-            bridge.invoke_drag_started(holiday.clone(), false);
+            drag.invoke_started(DragSource::Drive, holiday.clone(), false);
             println!(
                 "drive: folder into its own subfolder {}",
-                bridge.invoke_can_drop(inner.clone())
+                drag.invoke_can_drop(DragSource::Drive, inner.clone())
             );
-            bridge.invoke_drag_started(inner, false);
+            drag.invoke_started(DragSource::Drive, inner, false);
             println!(
                 "drive: inner onto its parent {} onto top {}",
-                bridge.invoke_can_drop(holiday),
-                bridge.invoke_can_drop("top".into())
+                drag.invoke_can_drop(DragSource::Drive, holiday),
+                drag.invoke_can_drop(DragSource::Drive, "top".into())
             );
-            bridge.invoke_dropped("top".into());
+            drag.invoke_dropped(DragSource::Drive, "top".into());
         }
         49 => {
             bridge.invoke_go_home();
@@ -3545,20 +3549,22 @@ fn bookmarks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             bridge.invoke_select_view(collection_id("Reading"));
         }
         24 => {
+            let drag = ui.global::<DragBridge>();
             report("reading open");
-            bridge.invoke_drag_started(collection_id("Papers"), true);
+            drag.invoke_started(DragSource::Bookmarks, collection_id("Papers"), true);
             println!(
                 "drive: Papers can drop top {} on itself {}",
-                bridge.invoke_can_drop("top".into()),
-                bridge.invoke_can_drop(collection_id("Papers"))
+                drag.invoke_can_drop(DragSource::Bookmarks, "top".into()),
+                drag.invoke_can_drop(DragSource::Bookmarks, collection_id("Papers"))
             );
-            bridge.invoke_dropped("top".into());
+            drag.invoke_dropped(DragSource::Bookmarks, "top".into());
         }
         26 => {
+            let drag = ui.global::<DragBridge>();
             report("papers at the top");
             bridge.invoke_select_view("all".into());
-            bridge.invoke_drag_started(row_id("example.com"), false);
-            bridge.invoke_dropped(collection_id("Papers"));
+            drag.invoke_started(DragSource::Bookmarks, row_id("example.com"), false);
+            drag.invoke_dropped(DragSource::Bookmarks, collection_id("Papers"));
         }
         28 => {
             report("dropped on papers");

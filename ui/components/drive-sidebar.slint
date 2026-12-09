@@ -1,4 +1,5 @@
 import { ScrollView } from "std-widgets.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
 import { Theme } from "../theme.slint";
 import { DriveBridge } from "../globals/drive.slint";
 import { DriveFolderItem } from "../models.slint";
@@ -9,7 +10,8 @@ import { IconButton } from "icon-button.slint";
 import { HDivider, VDivider } from "divider.slint";
 import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
-import { DriveDragTouch, DriveDropProbe, DriveDragScroll } from "drive-drag.slint";
+import { DragTouch, DropProbe } from "list-drag.slint";
+import { DriveDragScroll } from "drive-drag-scroll.slint";
 
 component FolderRow inherits VerticalLayout {
     in property <DriveFolderItem> folder;
@@ -84,7 +86,8 @@ component FolderRow inherits VerticalLayout {
                 }
             }
 
-            touch := DriveDragTouch {
+            touch := DragTouch {
+                source: DragSource.drive;
                 key: root.folder.id;
                 tapped => {
                     DriveBridge.select-view(root.folder.id);
@@ -118,9 +121,12 @@ component FolderRow inherits VerticalLayout {
                 }
             }
 
-            DriveDropProbe {
+            DropProbe {
+                source: DragSource.drive;
                 key: root.folder.id;
                 place: "sidebar";
+                visible-top: DriveBridge.tree-top;
+                visible-bottom: DriveBridge.tree-bottom;
             }
         }
     }
@@ -199,9 +205,12 @@ export component DriveSidebar inherits Rectangle {
                                 DriveBridge.go-home();
                             }
                         }
-                        DriveDropProbe {
+                        DropProbe {
+                            source: DragSource.drive;
                             key: "top";
                             place: "sidebar";
+                            visible-top: DriveBridge.tree-top;
+                            visible-bottom: DriveBridge.tree-bottom;
                         }
                     }
 

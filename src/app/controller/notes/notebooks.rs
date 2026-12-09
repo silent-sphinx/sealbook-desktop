@@ -58,7 +58,7 @@ impl Controller {
     }
 
     /// Starts dragging a notebook to nest it in another, and names it.
-    pub(super) fn start_notebook_drag(&mut self, id: String) -> String {
+    pub(in crate::app::controller) fn start_notebook_drag(&mut self, id: String) -> String {
         let name = self.source.notebook(&id).map_or_else(
             || sealbook_core::DEFAULT_NOTEBOOK_NAME.to_string(),
             |book| book.name.clone(),
