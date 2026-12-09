@@ -1,0 +1,113 @@
+import { Theme } from "../theme.slint";
+import { NotesBridge } from "../globals/notes.slint";
+
+// A press on a note or notebook that clicks, asks for a menu, or after a small movement drags it.
+// A note drags the selection it is part of.
+export component NoteDragTouch inherits TouchArea {
+    // A note's id, or a notebook's with `is-notebook`.
+    in property <string> note-id;
+    in property <bool> is-notebook;
+    in property <bool> draggable: true;
+    callback tapped(bool, bool);
+    callback menu-requested(length, length);
+
+    property <bool> dragged;
+
+    mouse-cursor: NotesBridge.note-drag-id != "" ? MouseCursor.grabbing : MouseCursor.pointer;
+
+    // Positions are read here, in an event, because `absolute-position` is not watched after layout.
+    function follow() {
+        NotesBridge.note-drag-x = self.absolute-position.x + self.mouse-x;
+        NotesBridge.note-drag-y = self.absolute-position.y + self.mouse-y;
+    }
+
+    function end-drag() {
+        NotesBridge.note-drag-id = "";
+        NotesBridge.note-drop-place = "";
+        NotesBridge.note-drop-target = "";
+    }
+
+    moved => {
+        if !root.pressed || !root.draggable {
+            return;
+        }
+        if !root.dragged && abs(self.mouse-x - self.pressed-x) + abs(self.mouse-y - self.pressed-y) > 6px {
+            root.dragged = true;
+            root.follow();
+            NotesBridge.note-drop-place = "";
+            NotesBridge.note-drop-target = "";
+            NotesBridge.note-drag-is-notebook = root.is-notebook;
+            NotesBridge.note-drag-label = NotesBridge.note-drag-started(root.note-id, root.is-notebook);
+            NotesBridge.note-drag-id = root.note-id;
+        } else if root.dragged {
+            root.follow();
+        }
+    }
+
+    pointer-event(event) => {
+        if event.kind == PointerEventKind.down {
+            root.dragged = false;
+            NotesBridge.list-pressed += 1;
+            if event.button == PointerEventButton.right {
+                root.menu-requested(self.mouse-x, self.mouse-y);
+            }
+            return;
+        }
+        if event.kind == PointerEventKind.cancel && root.dragged {
+            root.end-drag();
+            return;
+        }
+        if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+            if root.dragged {
+                if NotesBridge.note-drop-target != "" {
+                    NotesBridge.notes-dropped(NotesBridge.note-drop-target);
+                }
+                root.end-drag();
+            } else if self.has-hover {
+                root.tapped(event.modifiers.control || event.modifiers.meta, event.modifiers.shift);
+            }
+        }
+    }
+}
+
+// Fills a notebook that notes or notebooks can be dropped on, marking it while the pointer is over it.
+export component NoteDropProbe inherits Rectangle {
+    // A notebook's id, or "top" for the top level of notebooks.
+    in property <string> notebook-id;
+    // Where the notebook is shown, as one notebook can be shown twice at once.
+    in property <string> place;
+
+    property <length> pointer-x: NotesBridge.note-drag-x;
+    property <length> pointer-y: NotesBridge.note-drag-y;
+    property <bool> dragging: NotesBridge.note-drag-id != "";
+    property <bool> targeted: NotesBridge.note-drop-place == root.place && NotesBridge.note-drop-target == root.notebook-id;
+
+    function look() {
+        if !root.dragging {
+            return;
+        }
+        if root.pointer-x >= self.absolute-position.x && root.pointer-x < self.absolute-position.x + self.width
+            && root.pointer-y >= self.absolute-position.y && root.pointer-y < self.absolute-position.y + self.height
+            && NotesBridge.can-drop-notes(root.notebook-id) {
+            NotesBridge.note-drop-place = root.place;
+            NotesBridge.note-drop-target = root.notebook-id;
+        } else if root.targeted {
+            NotesBridge.note-drop-place = "";
+            NotesBridge.note-drop-target = "";
+        }
+    }
+
+    changed pointer-x => {
+        root.look();
+    }
+    changed pointer-y => {
+        root.look();
+    }
+    changed dragging => {
+        root.look();
+    }
+
+    border-radius: Theme.radius-lg;
+    border-width: root.dragging && root.targeted ? 2px : 0px;
+    border-color: Theme.accent;
+}

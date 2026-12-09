@@ -17,6 +17,7 @@ import { FormButton } from "../components/form-button.slint";
 import { EmptyState } from "../components/empty-state.slint";
 import { HDivider } from "../components/divider.slint";
 import { Centred } from "../components/centred.slint";
+import { DragGhost } from "../components/drag-ghost.slint";
 
 // The strip shown while notes are picked.
 component SelectionBar inherits Rectangle {
@@ -117,6 +118,7 @@ component CardGrid inherits Rectangle {
 component OverviewPane inherits Rectangle {
     ScrollView {
         content-width: self.visible-width;
+        mouse-drag-pan-enabled: false;
         VerticalLayout {
             width: root.width - 16px;
             padding: Theme.gutter;
@@ -240,6 +242,7 @@ component NotebookPane inherits Rectangle {
             }
             ListView {
                 vertical-stretch: 1;
+                mouse-drag-pan-enabled: false;
                 for note in NotesBridge.rows: NoteListRow {
                     note: note;
                     table: true;
@@ -251,6 +254,7 @@ component NotebookPane inherits Rectangle {
             vertical-stretch: 1;
             ScrollView {
                 content-width: self.visible-width;
+                mouse-drag-pan-enabled: false;
                 VerticalLayout {
                     width: area.width - 16px;
                     padding: Theme.gutter;
@@ -356,121 +360,156 @@ export component NotesScreen inherits Rectangle {
             horizontal-stretch: 1;
         }
 
-        if NotesBridge.open-id == "": VerticalLayout {
+        // Holds the keyboard on arrival and once a note is pressed, so keys act on the list.
+        if NotesBridge.open-id == "": keys := FocusScope {
             horizontal-stretch: 1;
-
-            PaneHeader {
-                title: NotesBridge.title;
-                count: NotesBridge.total;
-
-                show-sidebar-toggle: !root.sidebar-open;
-                toggle-sidebar => {
-                    root.toggle-sidebar();
+            init => {
+                self.focus();
+            }
+            // Bound here, as `changed` does not watch a global's property directly.
+            property <int> list-pressed: NotesBridge.list-pressed;
+            changed list-pressed => {
+                self.focus();
+            }
+            key-pressed(event) => {
+                if NotesBridge.view-key == "trash" {
+                    return reject;
                 }
-
-                if NotesBridge.view-key != "trash" && !NotesBridge.notebook-archived: Centred {
-                    PrimaryButton {
-                        text: "New note";
-                        icon: @image-url("../../assets/icons/plus.svg");
-                        compact: root.in-notebook && root.width < 1100px;
-                        clicked => {
-                            NotesBridge.new-note();
-                        }
+                if event.text == Key.Escape && NotesBridge.selected-count > 0 {
+                    NotesBridge.clear-selection();
+                    return accept;
+                }
+                // Slint reports Cmd as control on a Mac.
+                if event.text == "a" && event.modifiers.control && !event.modifiers.alt {
+                    if NotesBridge.selected-count < NotesBridge.rows.length {
+                        NotesBridge.select-all();
                     }
+                    return accept;
                 }
-                if NotesBridge.view-key != "trash": Centred {
-                    SearchField {
-                        placeholder: "Search notes";
-                        text: NotesBridge.query;
-                        edited(text) => {
-                            NotesBridge.set-search(text);
-                        }
-                    }
-                }
-                if root.in-notebook: Centred {
-                    Picker {
-                        width: 160px;
-                        height: 28px;
-                        text: NotesBridge.sort-label;
-                        items: NotesBridge.sort-items;
-                        chosen(index) => {
-                            NotesBridge.pick-sort(index);
-                        }
-                    }
-                }
-                if root.in-notebook: Centred {
-                    Segmented {
-                        width: 130px;
-                        height: 28px;
-                        labels: ["Grid", "Table"];
-                        current: NotesBridge.table-view ? 1 : 0;
-                        picked(index) => {
-                            NotesBridge.set-table-view(index == 1);
-                        }
-                    }
-                }
-                if root.in-notebook: Centred {
-                    IconButton {
-                        icon: @image-url("../../assets/icons/pencil.svg");
-                        label: "Edit notebook";
-                        clicked => {
-                            NotesBridge.edit-notebook(NotesBridge.view-key);
-                        }
-                    }
-                }
+                return reject;
             }
 
-            if root.in-notebook: Rectangle {
-                height: 36px;
-                HorizontalLayout {
-                    padding-left: Theme.gutter;
-                    padding-right: Theme.gutter;
-                    spacing: 6px;
-                    alignment: start;
+            VerticalLayout {
 
-                    Text {
-                        text: "All notebooks";
-                        color: home.has-hover ? Theme.text : Theme.mute;
-                        font-size: Theme.text-sm;
-                        vertical-alignment: center;
-                        home := TouchArea {
-                            mouse-cursor: pointer;
+                PaneHeader {
+                    title: NotesBridge.title;
+                    count: NotesBridge.total;
+
+                    show-sidebar-toggle: !root.sidebar-open;
+                    toggle-sidebar => {
+                        root.toggle-sidebar();
+                    }
+
+                    if NotesBridge.view-key != "trash" && !NotesBridge.notebook-archived: Centred {
+                        PrimaryButton {
+                            text: "New note";
+                            icon: @image-url("../../assets/icons/plus.svg");
+                            compact: root.in-notebook && root.width < 1100px;
                             clicked => {
-                                NotesBridge.select-view("overview");
+                                NotesBridge.new-note();
                             }
                         }
                     }
-                    for crumb in NotesBridge.crumbs: Text {
-                        text: "/  " + crumb.name;
-                        color: up.has-hover ? Theme.text : Theme.mute;
-                        font-size: Theme.text-sm;
-                        vertical-alignment: center;
-                        max-width: 140px;
-                        overflow: elide;
-                        up := TouchArea {
-                            mouse-cursor: pointer;
+                    if NotesBridge.view-key != "trash": Centred {
+                        SearchField {
+                            placeholder: "Search notes";
+                            text: NotesBridge.query;
+                            edited(text) => {
+                                NotesBridge.set-search(text);
+                            }
+                        }
+                    }
+                    if root.in-notebook: Centred {
+                        Picker {
+                            width: 160px;
+                            height: 28px;
+                            text: NotesBridge.sort-label;
+                            items: NotesBridge.sort-items;
+                            chosen(index) => {
+                                NotesBridge.pick-sort(index);
+                            }
+                        }
+                    }
+                    if root.in-notebook: Centred {
+                        Segmented {
+                            width: 130px;
+                            height: 28px;
+                            labels: ["Grid", "Table"];
+                            current: NotesBridge.table-view ? 1 : 0;
+                            picked(index) => {
+                                NotesBridge.set-table-view(index == 1);
+                            }
+                        }
+                    }
+                    if root.in-notebook: Centred {
+                        IconButton {
+                            icon: @image-url("../../assets/icons/pencil.svg");
+                            label: "Edit notebook";
                             clicked => {
-                                NotesBridge.select-view(crumb.id);
+                                NotesBridge.edit-notebook(NotesBridge.view-key);
                             }
                         }
                     }
                 }
-                HDivider {
-                    y: parent.height - 1px;
+
+                if root.in-notebook: Rectangle {
+                    height: 36px;
+                    HorizontalLayout {
+                        padding-left: Theme.gutter;
+                        padding-right: Theme.gutter;
+                        spacing: 6px;
+                        alignment: start;
+
+                        Text {
+                            text: "All notebooks";
+                            color: home.has-hover ? Theme.text : Theme.mute;
+                            font-size: Theme.text-sm;
+                            vertical-alignment: center;
+                            home := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    NotesBridge.select-view("overview");
+                                }
+                            }
+                        }
+                        for crumb in NotesBridge.crumbs: Text {
+                            text: "/  " + crumb.name;
+                            color: up.has-hover ? Theme.text : Theme.mute;
+                            font-size: Theme.text-sm;
+                            vertical-alignment: center;
+                            max-width: 140px;
+                            overflow: elide;
+                            up := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    NotesBridge.select-view(crumb.id);
+                                }
+                            }
+                        }
+                    }
+                    HDivider {
+                        y: parent.height - 1px;
+                    }
                 }
-            }
 
-            if NotesBridge.selected-count > 0: SelectionBar { }
+                if NotesBridge.selected-count > 0: SelectionBar { }
 
-            if NotesBridge.view-key == "overview": OverviewPane {
-                vertical-stretch: 1;
-            }
-            if root.in-notebook: NotebookPane {
-                vertical-stretch: 1;
-            }
-            if NotesBridge.view-key == "trash": TrashPane {
-                vertical-stretch: 1;
+                if NotesBridge.view-key == "overview": OverviewPane {
+                    vertical-stretch: 1;
+                }
+                if root.in-notebook: NotebookPane {
+                    vertical-stretch: 1;
+                }
+                if NotesBridge.view-key == "trash": TrashPane {
+                    vertical-stretch: 1;
+                }
             }
         }
+    }
+
+    if NotesBridge.note-drag-id != "": DragGhost {
+        x: NotesBridge.note-drag-x - root.absolute-position.x + 12px;
+        y: NotesBridge.note-drag-y - root.absolute-position.y + 12px;
+        label: NotesBridge.note-drag-label;
     }
 }

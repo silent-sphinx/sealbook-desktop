@@ -9,10 +9,13 @@ import { IconButton } from "icon-button.slint";
 import { HDivider, VDivider } from "divider.slint";
 import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
+import { NoteDragTouch, NoteDropProbe } from "note-drag.slint";
+import { EdgeScroll } from "edge-scroll.slint";
 
 // A notebook: a book in its colour, then its name and how many notes it holds.
 component NotebookRow inherits Rectangle {
     in property <NotebookItem> notebook;
+    in property <bool> archived;
 
     property <bool> active: NotesBridge.view-key == root.notebook.id;
     property <bool> hovered: touch.has-hover || edit-button.hovered;
@@ -69,16 +72,16 @@ component NotebookRow inherits Rectangle {
             }
         }
 
-        touch := TouchArea {
-            mouse-cursor: pointer;
-            clicked => {
+        touch := NoteDragTouch {
+            note-id: root.notebook.id;
+            is-notebook: true;
+            draggable: root.notebook.movable && !root.archived;
+            tapped => {
                 NotesBridge.select-view(root.notebook.id);
             }
-            pointer-event(event) => {
-                if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                    menu.items = NotesBridge.notebook-menu(root.notebook.id);
-                    menu.open-at(self.mouse-x, self.mouse-y);
-                }
+            menu-requested(x, y) => {
+                menu.items = NotesBridge.notebook-menu(root.notebook.id);
+                menu.open-at(x, y);
             }
         }
 
@@ -88,6 +91,11 @@ component NotebookRow inherits Rectangle {
             chosen(index) => {
                 NotesBridge.notebook-menu-chosen(root.notebook.id, index);
             }
+        }
+
+        NoteDropProbe {
+            notebook-id: root.notebook.id;
+            place: "sidebar";
         }
 
         edit-button := IconButton {
@@ -123,58 +131,87 @@ export component NoteSidebar inherits Rectangle {
             }
         }
 
-        ScrollView {
-            VerticalLayout {
-                padding: 8px;
-                padding-top: 12px;
-                spacing: 2px;
-                alignment: start;
+        Rectangle {
+            list := ScrollView {
+                mouse-drag-pan-enabled: false;
+                VerticalLayout {
+                    padding: 8px;
+                    padding-top: 12px;
+                    spacing: 2px;
+                    alignment: start;
 
-                HorizontalLayout {
-                    height: 28px;
-                    padding-left: 8px;
-                    padding-right: 4px;
-                    spacing: 4px;
-                    SidebarHeading {
-                        text: "Notebooks";
-                        horizontal-stretch: 1;
+                    HorizontalLayout {
+                        height: 28px;
+                        padding-left: 8px;
+                        padding-right: 4px;
+                        spacing: 4px;
+                        SidebarHeading {
+                            text: "Notebooks";
+                            horizontal-stretch: 1;
+                        }
+                        Centred {
+                            IconButton {
+                                bordered: false;
+                                icon: @image-url("../../assets/icons/plus.svg");
+                                label: "New notebook";
+                                size: 24px;
+                                clicked => {
+                                    NotesBridge.new-notebook();
+                                }
+                            }
+                        }
                     }
-                    Centred {
-                        IconButton {
-                            bordered: false;
-                            icon: @image-url("../../assets/icons/plus.svg");
-                            label: "New notebook";
-                            size: 24px;
-                            clicked => {
-                                NotesBridge.new-notebook();
+
+                    for notebook in NotesBridge.notebooks: NotebookRow {
+                        notebook: notebook;
+                    }
+
+                    if NotesBridge.note-drag-id != "" && NotesBridge.note-drag-is-notebook: Rectangle {
+                        height: 34px;
+                        border-radius: Theme.radius-lg;
+                        border-width: 1px;
+                        border-color: Theme.divider-strong;
+                        Text {
+                            text: "Move to top level";
+                            color: Theme.mute;
+                            font-size: Theme.text-xs;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        NoteDropProbe {
+                            notebook-id: "top";
+                            place: "sidebar";
+                        }
+                    }
+
+                    if NotesBridge.archived-notebooks.length > 0: VerticalLayout {
+                        padding-top: 10px;
+                        spacing: 2px;
+
+                        ArchivedHeading {
+                            description: "Archived notebooks";
+                            count: NotesBridge.archived-notebooks.length;
+                            expanded: root.archived-expanded;
+                            toggle => {
+                                root.toggle-archived();
+                            }
+                        }
+                        if root.archived-expanded: VerticalLayout {
+                            spacing: 2px;
+                            for notebook in NotesBridge.archived-notebooks: NotebookRow {
+                                notebook: notebook;
+                                archived: true;
                             }
                         }
                     }
                 }
-
-                for notebook in NotesBridge.notebooks: NotebookRow {
-                    notebook: notebook;
-                }
-
-                if NotesBridge.archived-notebooks.length > 0: VerticalLayout {
-                    padding-top: 10px;
-                    spacing: 2px;
-
-                    ArchivedHeading {
-                        description: "Archived notebooks";
-                        count: NotesBridge.archived-notebooks.length;
-                        expanded: root.archived-expanded;
-                        toggle => {
-                            root.toggle-archived();
-                        }
-                    }
-                    if root.archived-expanded: VerticalLayout {
-                        spacing: 2px;
-                        for notebook in NotesBridge.archived-notebooks: NotebookRow {
-                            notebook: notebook;
-                        }
-                    }
-                }
+            }
+            EdgeScroll {
+                dragging: NotesBridge.note-drag-id != "";
+                pointer-x: NotesBridge.note-drag-x;
+                pointer-y: NotesBridge.note-drag-y;
+                content-y <=> list.content-y;
+                limit: min(0px, list.visible-height - list.content-height);
             }
         }
 

@@ -4,21 +4,17 @@ import { NoteRow, NotebookItem, MenuItem } from "../models.slint";
 import { Checkbox } from "checkbox.slint";
 import { ContextMenu } from "context-menu.slint";
 import { Centred } from "centred.slint";
+import { NoteDragTouch, NoteDropProbe } from "note-drag.slint";
 
-// A press that opens, selects or asks for the note's menu, shared by the row and the card.
-component NotePress inherits TouchArea {
-    in property <string> note-id;
-    mouse-cursor: pointer;
-
-    pointer-event(event) => {
-        if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && self.has-hover {
-            NotesBridge.press-note(root.note-id, event.modifiers.control || event.modifiers.meta, event.modifiers.shift);
-        }
-        if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-            menu.items = NotesBridge.note-menu(root.note-id);
-            if menu.items.length > 0 {
-                menu.open-at(self.mouse-x, self.mouse-y);
-            }
+// A press that opens, selects, drags or asks for the note's menu, shared by the row and the card.
+component NotePress inherits NoteDragTouch {
+    tapped(command, shift) => {
+        NotesBridge.press-note(root.note-id, command, shift);
+    }
+    menu-requested(x, y) => {
+        menu.items = NotesBridge.note-menu(root.note-id);
+        if menu.items.length > 0 {
+            menu.open-at(x, y);
         }
     }
 
@@ -181,16 +177,21 @@ export component NotebookCover inherits Rectangle {
     border-color: touch.has-hover ? Theme.divider-strong : Theme.divider;
     background: Theme.surface.mix(root.notebook.tone, 0.86);
 
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
+    NoteDropProbe {
+        notebook-id: root.notebook.id;
+        place: "cover";
+    }
+
+    touch := NoteDragTouch {
+        note-id: root.notebook.id;
+        is-notebook: true;
+        draggable: root.notebook.movable;
+        tapped => {
             NotesBridge.select-view(root.notebook.id);
         }
-        pointer-event(event) => {
-            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                menu.items = NotesBridge.notebook-menu(root.notebook.id);
-                menu.open-at(self.mouse-x, self.mouse-y);
-            }
+        menu-requested(x, y) => {
+            menu.items = NotesBridge.notebook-menu(root.notebook.id);
+            menu.open-at(x, y);
         }
         menu := ContextMenu {
             x: 0;

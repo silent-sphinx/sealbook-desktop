@@ -17,7 +17,7 @@ use sealbook_core::{
 };
 use sealbook_vault::edits::{new_id, NotebookEdit};
 use sealbook_vault::{trash, EditContext};
-use slint::{ComponentHandle, Model, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 mod editing;
 
@@ -69,6 +69,10 @@ pub struct NoteState {
     anchor: Option<String>,
     /// The ids listed, in order.
     listed: Vec<String>,
+    /// The notes being dragged to a notebook.
+    dragged: Vec<String>,
+    /// The notebook being dragged into another, in place of notes.
+    dragged_notebook: Option<String>,
     open: Option<String>,
     /// A note just made, opened once the vault reports it.
     opening: Option<String>,
@@ -494,6 +498,14 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         let picked = c.picked_notes();
         c.ask_trash_notes(picked)
     });
+    on!(on_note_drag_started, |c, id, notebook| SharedString::from(
+        if notebook {
+            c.start_notebook_drag(id.into())
+        } else {
+            c.start_note_drag(id.into())
+        }
+    ));
+    on!(on_notes_dropped, |c, id| c.drop_on_notebook(id.into()));
     on!(on_note_menu, |c, id| c.note_menu(&id));
     on!(on_note_menu_chosen, |c, id, at| c
         .note_menu_chosen(id.into(), index(at)));
@@ -521,5 +533,12 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_close_dialog, |c| c.close_note_dialog());
     on!(on_restore, |c, id| c.restore_note(id.into()));
     on!(on_purge, |c, id| c.ask_purge_note(id.into()));
+    // Asked as the pointer moves, which can be while a write is being applied.
+    let shared = Rc::clone(controller);
+    bridge.on_can_drop_notes(move |id| {
+        shared
+            .try_borrow()
+            .is_ok_and(|controller| controller.can_drop_on_notebook(&id))
+    });
     editing::wire(ui, controller);
 }

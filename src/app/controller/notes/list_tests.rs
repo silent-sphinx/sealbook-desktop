@@ -1,0 +1,325 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use slint::platform::software_renderer::MinimalSoftwareWindow;
+use slint::platform::{Key, WindowEvent};
+
+use super::*;
+use crate::app::controller::lock_tests::headless_window;
+use crate::{AuthBridge, AuthStep, Route, ShellBridge};
+
+/// The window on the notes overview, drawn, with its controller wired.
+struct List {
+    screen: Rc<MinimalSoftwareWindow>,
+    ui: AppWindow,
+    controller: Shared,
+}
+
+impl List {
+    fn open() -> Self {
+        Self::with(crate::demo::data())
+    }
+
+    fn with(data: crate::demo::DemoData) -> Self {
+        let (screen, ui) = headless_window();
+        ui.show().unwrap();
+        screen.set_size(slint::PhysicalSize::new(1200, 800));
+        ui.global::<AuthBridge>().set_step(AuthStep::Main);
+        ui.global::<ShellBridge>().set_route(Route::Notes);
+        let controller = Rc::new(RefCell::new(Controller::new(
+            &ui,
+            Source::Demo(Box::new(data)),
+            None,
+            None,
+            crate::contacts::model::ViewState::default(),
+            false,
+        )));
+        crate::app::controller::wire(&ui, &controller);
+        controller.borrow_mut().select_notes_view("overview");
+        let list = Self {
+            screen,
+            ui,
+            controller,
+        };
+        list.draw();
+        list
+    }
+
+    fn draw(&self) {
+        let mut pixels = vec![slint::Rgb8Pixel::default(); 1200 * 800];
+        for _ in 0..3 {
+            slint::platform::update_timers_and_animations();
+            self.screen.request_redraw();
+            self.screen.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, 1200);
+            });
+        }
+    }
+
+    fn key(&self, key: impl Into<slint::SharedString>, command: bool) {
+        let key: slint::SharedString = key.into();
+        let send = |text: slint::SharedString, down: bool| {
+            self.ui.window().dispatch_event(if down {
+                WindowEvent::KeyPressed { text }
+            } else {
+                WindowEvent::KeyReleased { text }
+            });
+        };
+        // Slint's name for Command on a Mac.
+        if command {
+            send(Key::Control.into(), true);
+        }
+        send(key.clone(), true);
+        send(key, false);
+        if command {
+            send(Key::Control.into(), false);
+        }
+        self.draw();
+    }
+
+    fn pointer(&self, event: WindowEvent) {
+        self.ui.window().dispatch_event(event);
+        self.draw();
+    }
+
+    fn listed(&self) -> Vec<String> {
+        self.controller.borrow().note_state.listed.clone()
+    }
+
+    fn picked(&self) -> Vec<String> {
+        self.controller.borrow().picked_notes()
+    }
+}
+
+#[test]
+fn command_a_selects_every_listed_note_and_escape_clears_them() {
+    let list = List::open();
+    assert!(list.listed().len() > 2);
+
+    list.key("a", true);
+    assert_eq!(list.picked(), list.listed());
+
+    // Pressed again it keeps them all, rather than toggling them off.
+    list.key("a", true);
+    assert_eq!(list.picked(), list.listed());
+
+    list.key(Key::Escape, false);
+    assert!(list.picked().is_empty());
+}
+
+#[test]
+fn a_plain_a_does_not_select() {
+    let list = List::open();
+    list.key("a", false);
+    assert!(list.picked().is_empty());
+}
+
+#[test]
+fn shift_click_selects_the_run_between_two_notes() {
+    let list = List::open();
+    let listed = list.listed();
+    let mut controller = list.controller.borrow_mut();
+
+    controller.press_note(listed[1].clone(), true, false);
+    controller.press_note(listed[3].clone(), false, true);
+    assert_eq!(controller.picked_notes(), listed[1..=3]);
+
+    // Back up past the anchor, the run reaches the other way too.
+    controller.press_note(listed[0].clone(), false, true);
+    assert_eq!(controller.picked_notes(), listed[0..=3]);
+}
+
+#[test]
+fn shift_click_after_opening_a_note_selects_from_it() {
+    let list = List::open();
+    let listed = list.listed();
+    let mut controller = list.controller.borrow_mut();
+
+    controller.press_note(listed[2].clone(), false, false);
+    controller.close_note();
+    controller.press_note(listed[0].clone(), false, true);
+    assert_eq!(controller.picked_notes(), listed[0..=2]);
+}
+
+#[test]
+fn dragging_a_picked_note_drags_the_whole_selection() {
+    let list = List::open();
+    let listed = list.listed();
+    let mut controller = list.controller.borrow_mut();
+    controller.pick_note(listed[0].clone(), false);
+    controller.pick_note(listed[1].clone(), false);
+
+    assert_eq!(controller.start_note_drag(listed[1].clone()), "2 notes");
+    assert_eq!(controller.note_state.dragged, listed[0..=1]);
+
+    // A note outside the selection is dragged alone, by its title.
+    let title = controller.source.note(&listed[2]).unwrap().title.clone();
+    assert_eq!(controller.start_note_drag(listed[2].clone()), title);
+    assert_eq!(controller.note_state.dragged, [listed[2].clone()]);
+}
+
+#[test]
+fn notes_drop_only_on_a_notebook_that_would_move_them() {
+    let list = List::open();
+    let mut controller = list.controller.borrow_mut();
+
+    controller.start_note_drag("groceries".into());
+    assert!(controller.can_drop_notes("teaching"));
+    assert!(!controller.can_drop_notes("home"), "already there");
+    assert!(!controller.can_drop_notes("no-such-notebook"));
+}
+
+#[test]
+fn notes_do_not_drop_on_an_archived_notebook() {
+    let mut data = crate::demo::data();
+    for book in &mut data.notebooks {
+        book.archived = book.id == "teaching";
+    }
+    let list = List::with(data);
+    let mut controller = list.controller.borrow_mut();
+
+    controller.start_note_drag("groceries".into());
+    assert!(!controller.can_drop_notes("teaching"));
+}
+
+#[test]
+fn a_note_dragged_onto_a_sidebar_notebook_is_dropped_there() {
+    use slint::platform::PointerEventButton;
+    use slint::LogicalPosition;
+
+    let list = List::open();
+    // Groceries' row in the overview, then Teaching in the sidebar.
+    let row = LogicalPosition::new(600.0, 520.0);
+    let notebook = LogicalPosition::new(130.0, 174.0);
+    let button = PointerEventButton::Left;
+    list.pointer(WindowEvent::PointerMoved { position: row });
+    list.pointer(WindowEvent::PointerPressed {
+        position: row,
+        button,
+    });
+    for step in 1..=10 {
+        let at = |from: f32, to: f32| from + (to - from) * step as f32 / 10.0;
+        list.pointer(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(at(row.x, notebook.x), at(row.y, notebook.y)),
+        });
+    }
+
+    let bridge = list.ui.global::<NotesBridge>();
+    assert_eq!(bridge.get_note_drag_id(), "groceries");
+    assert_eq!(bridge.get_note_drag_label(), "Groceries");
+    assert_eq!(bridge.get_note_drop_target(), "teaching");
+    assert_eq!(bridge.get_note_drop_place(), "sidebar");
+
+    list.pointer(WindowEvent::PointerReleased {
+        position: notebook,
+        button,
+    });
+    assert_eq!(bridge.get_note_drag_id(), "");
+    assert!(
+        list.controller.borrow().note_state.dragged.is_empty(),
+        "the drop was taken"
+    );
+    assert!(
+        list.controller.borrow().note_state.open.is_none(),
+        "not opened"
+    );
+}
+
+#[test]
+fn a_notebook_nests_only_where_it_would_move_and_not_inside_itself() {
+    let list = List::open();
+    let mut controller = list.controller.borrow_mut();
+
+    assert_eq!(controller.start_notebook_drag("home".into()), "Home");
+    assert!(controller.can_drop_on_notebook("teaching"));
+    assert!(controller.can_drop_on_notebook("seminars"));
+    assert!(!controller.can_drop_on_notebook("home"), "into itself");
+    assert!(!controller.can_drop_on_notebook("top"), "already at the top");
+
+    controller.start_notebook_drag("teaching".into());
+    assert!(!controller.can_drop_on_notebook("seminars"), "into its own child");
+
+    controller.start_notebook_drag("seminars".into());
+    assert!(!controller.can_drop_on_notebook("teaching"), "already there");
+    assert!(controller.can_drop_on_notebook("home"));
+    assert!(controller.can_drop_on_notebook("top"));
+
+    controller.start_notebook_drag(sealbook_core::default_notebook_id());
+    assert!(!controller.can_drop_on_notebook("home"), "the default stays put");
+}
+
+#[test]
+fn a_notebook_does_not_nest_in_an_archived_one() {
+    let mut data = crate::demo::data();
+    for book in &mut data.notebooks {
+        book.archived = book.id == "teaching";
+    }
+    let list = List::with(data);
+    let mut controller = list.controller.borrow_mut();
+
+    controller.start_notebook_drag("home".into());
+    assert!(!controller.can_drop_on_notebook("teaching"));
+}
+
+#[test]
+fn notes_never_drop_on_the_top_level() {
+    let list = List::open();
+    let mut controller = list.controller.borrow_mut();
+    controller.start_note_drag("groceries".into());
+    assert!(!controller.can_drop_on_notebook("top"));
+}
+
+#[test]
+fn a_sidebar_notebook_dragged_onto_another_is_dropped_there() {
+    use slint::platform::PointerEventButton;
+    use slint::LogicalPosition;
+
+    let list = List::open();
+    // Home, then Teaching, both in the sidebar.
+    let home = LogicalPosition::new(130.0, 140.0);
+    let teaching = LogicalPosition::new(130.0, 174.0);
+    let button = PointerEventButton::Left;
+    list.pointer(WindowEvent::PointerMoved { position: home });
+    list.pointer(WindowEvent::PointerPressed {
+        position: home,
+        button,
+    });
+    for step in 1..=5 {
+        list.pointer(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(home.x, home.y + 34.0 * step as f32 / 5.0),
+        });
+    }
+
+    let bridge = list.ui.global::<NotesBridge>();
+    assert!(bridge.get_note_drag_is_notebook());
+    assert_eq!(bridge.get_note_drag_label(), "Home");
+    assert_eq!(bridge.get_note_drop_target(), "teaching");
+
+    list.pointer(WindowEvent::PointerReleased {
+        position: teaching,
+        button,
+    });
+    assert_eq!(bridge.get_note_drag_id(), "");
+    let controller = list.controller.borrow();
+    assert!(controller.note_state.dragged_notebook.is_none(), "the drop was taken");
+    assert_eq!(controller.note_state.view, NotesView::Overview, "not opened");
+}
+
+#[test]
+fn the_default_notebook_does_not_drag() {
+    use slint::platform::PointerEventButton;
+    use slint::LogicalPosition;
+
+    let list = List::open();
+    let default = LogicalPosition::new(130.0, 106.0);
+    let button = PointerEventButton::Left;
+    list.pointer(WindowEvent::PointerMoved { position: default });
+    list.pointer(WindowEvent::PointerPressed {
+        position: default,
+        button,
+    });
+    list.pointer(WindowEvent::PointerMoved {
+        position: LogicalPosition::new(130.0, 160.0),
+    });
+    assert_eq!(list.ui.global::<NotesBridge>().get_note_drag_id(), "");
+}

@@ -117,6 +117,8 @@ impl Controller {
         if shift || command || !self.note_state.picked.is_empty() {
             self.pick_note(id, shift);
         } else {
+            // A Shift-click back in the list selects from the note last opened.
+            self.note_state.anchor = Some(id.clone());
             self.open_note(id);
         }
     }
@@ -180,6 +182,64 @@ impl Controller {
             report(&self.ui, "move the notes"),
         );
         self.refresh_notes();
+    }
+
+    /// Starts dragging the selection when `id` is one of several picked, else
+    /// just `id`, and names what is dragged.
+    pub(super) fn start_note_drag(&mut self, id: String) -> String {
+        let state = &self.note_state;
+        let (ids, label) = if state.picked.len() > 1 && state.picked.contains(&id) {
+            let ids = self.picked_notes();
+            let label = counted(ids.len());
+            (ids, label)
+        } else {
+            let title = self
+                .source
+                .note(&id)
+                .map(|note| note.title.clone())
+                .unwrap_or_default();
+            (vec![id], title)
+        };
+        self.note_state.dragged = ids;
+        self.note_state.dragged_notebook = None;
+        label
+    }
+
+    /// What is dragged, notes or a notebook, may be dropped on `key`: a
+    /// notebook's id, or "top" for the top level of notebooks.
+    pub(super) fn can_drop_on_notebook(&self, key: &str) -> bool {
+        if self.note_state.dragged_notebook.is_some() {
+            self.can_drop_notebook(key)
+        } else {
+            key != "top" && self.can_drop_notes(key)
+        }
+    }
+
+    pub(super) fn drop_on_notebook(&mut self, key: String) {
+        if self.note_state.dragged_notebook.is_some() {
+            self.drop_notebook(key);
+        } else {
+            self.drop_notes(key);
+        }
+    }
+
+    /// Whether dropping the dragged notes on `notebook` would move any of them.
+    fn can_drop_notes(&self, notebook: &str) -> bool {
+        let state = &self.note_state;
+        state.move_targets.iter().any(|target| target == notebook)
+            && state.dragged.iter().any(|id| {
+                self.source
+                    .note(id)
+                    .is_some_and(|note| note.readable && note.notebook_id != notebook)
+            })
+    }
+
+    fn drop_notes(&mut self, notebook: String) {
+        if !self.can_drop_notes(&notebook) {
+            return;
+        }
+        let dragged = std::mem::take(&mut self.note_state.dragged);
+        self.move_notes(dragged, notebook);
     }
 
     pub(super) fn move_selected(&mut self, index: usize) {
@@ -272,3 +332,7 @@ impl Controller {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "list_tests.rs"]
+mod tests;

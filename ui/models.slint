@@ -495,6 +495,8 @@ export struct NotebookItem {
     depth: int,
     tone: color,
     hidden-from-all: bool,
+    // False for the default notebook, which always stays at the top level.
+    movable: bool,
 }
 
 export struct TrashRow {

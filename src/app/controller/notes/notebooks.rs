@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// What a rewrite of a stored notebook changes. `None` keeps what is stored.
+#[derive(Default)]
+pub(super) struct Rewrite {
+    archived: Option<bool>,
+    hidden: Option<bool>,
+    /// The new parent, `Some(None)` for the top level.
+    parent: Option<Option<String>>,
+}
+
 impl Controller {
     pub(super) fn notebook_actions(&self, id: &str) -> Vec<(NotebookAction, &'static str)> {
         let book = self.source.notebook(id);
@@ -37,12 +46,69 @@ impl Controller {
                     .source
                     .notebook(&id)
                     .is_some_and(|book| book.hide_from_all);
-                self.rewrite_notebook(id, "change the notebook", None, Some(hide));
+                self.rewrite_notebook(
+                    id,
+                    "change the notebook",
+                    Rewrite {
+                        hidden: Some(hide),
+                        ..Rewrite::default()
+                    },
+                );
             }
             NotebookAction::Archive => self.set_notebook_archived(id, true),
             NotebookAction::Unarchive => self.set_notebook_archived(id, false),
             NotebookAction::Delete => self.ask_trash_notebook(id),
         }
+    }
+
+    /// Starts dragging a notebook to nest it in another, and names it.
+    pub(super) fn start_notebook_drag(&mut self, id: String) -> String {
+        let name = self.source.notebook(&id).map_or_else(
+            || sealbook_core::DEFAULT_NOTEBOOK_NAME.to_string(),
+            |book| book.name.clone(),
+        );
+        self.note_state.dragged.clear();
+        self.note_state.dragged_notebook = Some(id);
+        name
+    }
+
+    /// Whether the dragged notebook may go inside `key`, or to the top level
+    /// for "top". Archived notebooks take nothing in, as with notes.
+    pub(super) fn can_drop_notebook(&self, key: &str) -> bool {
+        let Some(id) = &self.note_state.dragged_notebook else {
+            return false;
+        };
+        let parent = (key != "top").then_some(key);
+        if parent.is_some_and(|parent| !self.note_state.move_targets.iter().any(|t| t == parent)) {
+            return false;
+        }
+        let data = self.source.note_data();
+        let books: Vec<&CoreNotebook> = data
+            .notebooks
+            .iter()
+            .copied()
+            .filter(|book| !data.hidden.contains(&book.id))
+            .collect();
+        model::can_nest(&books, id, parent)
+    }
+
+    pub(super) fn drop_notebook(&mut self, key: String) {
+        if !self.can_drop_notebook(&key) {
+            return;
+        }
+        let Some(id) = self.note_state.dragged_notebook.take() else {
+            return;
+        };
+        let parent = (key != "top").then_some(key);
+        self.rewrite_notebook(
+            id,
+            "move the notebook",
+            Rewrite {
+                parent: Some(parent),
+                ..Rewrite::default()
+            },
+        );
+        self.refresh_notes();
     }
 
     pub(super) fn add_subnotebook(&mut self, id: String) {
@@ -252,18 +318,24 @@ impl Controller {
         } else {
             "restore the notebook"
         };
-        self.rewrite_notebook(id, failure, Some(archived), None);
+        self.rewrite_notebook(
+            id,
+            failure,
+            Rewrite {
+                archived: Some(archived),
+                ..Rewrite::default()
+            },
+        );
         self.refresh_notes();
     }
 
-    /// Writes a stored notebook again with the named flags changed.
-    pub(super) fn rewrite_notebook(
-        &self,
-        id: String,
-        failure: &'static str,
-        archived: Option<bool>,
-        hidden: Option<bool>,
-    ) {
+    /// Writes a stored notebook again with what `change` names changed.
+    pub(super) fn rewrite_notebook(&self, id: String, failure: &'static str, change: Rewrite) {
+        let Rewrite {
+            archived,
+            hidden,
+            parent,
+        } = change;
         self.write(
             "edit notebook",
             move |ctx| {
@@ -274,7 +346,10 @@ impl Controller {
                 }
                 let edit = NotebookEdit {
                     name: stored.map_or(sealbook_core::DEFAULT_NOTEBOOK_NAME, |book| &book.name),
-                    parent_id: stored.and_then(|book| book.parent_id.as_deref()),
+                    parent_id: match &parent {
+                        Some(parent) => parent.as_deref(),
+                        None => stored.and_then(|book| book.parent_id.as_deref()),
+                    },
                     color: stored.and_then(|book| book.color.as_deref()),
                     archived: archived.unwrap_or_else(|| stored.is_some_and(|book| book.archived)),
                     hide_from_all: hidden

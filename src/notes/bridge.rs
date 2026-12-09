@@ -213,6 +213,7 @@ fn notebook(data: &NotebookData) -> NotebookItem {
         depth: data.depth,
         tone: colour(&data.tone),
         hidden_from_all: data.hidden,
+        movable: data.id != sealbook_core::default_notebook_id(),
     }
 }
 

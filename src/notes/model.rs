@@ -503,6 +503,17 @@ pub fn note_row_actions(
 }
 
 /// The notebooks `id` may be moved under: not itself, not anything inside it.
+/// Whether `id` may be moved under `parent` (None for the top level): not the
+/// default notebook, not where it already is, and not inside itself.
+pub fn can_nest(notebooks: &[&CoreNotebook], id: &str, parent: Option<&str>) -> bool {
+    let Some(book) = notebooks.iter().find(|book| book.id == id) else {
+        return false;
+    };
+    id != default_notebook_id()
+        && book.parent_id.as_deref() != parent
+        && may_reparent(&pairs(notebooks), id, parent)
+}
+
 pub fn parent_choices(notebooks: &[&CoreNotebook], id: &str) -> Vec<(String, String, i32)> {
     let items = pairs(notebooks);
     tree_order(notebooks)
