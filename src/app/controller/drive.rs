@@ -7,6 +7,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 use sealbook_core::{
     default_drive_folder_id, CoreDriveFile, CoreDriveFileDraft, CoreDriveFolder,
@@ -69,6 +70,7 @@ pub struct DriveState {
     already_stored: usize,
     pub(super) thumbnails: HashMap<String, SharedPixelBuffer<Rgba8Pixel>>,
     fetching: HashSet<String>,
+    thumbnail_refresh: slint::Timer,
     /// What the open "Move to" menu will move.
     move_ids: Vec<String>,
     move_request: i32,
@@ -92,6 +94,9 @@ pub struct DriveState {
 /// Names the latest viewer request, so a slow fetch cannot fill a viewer that was
 /// closed or reopened on another file. Global, so a lock does not restart it.
 static VIEWER: AtomicU32 = AtomicU32::new(0);
+
+/// How long arriving thumbnails are gathered before the screens redraw.
+const THUMBNAIL_BATCH: Duration = Duration::from_millis(50);
 
 enum Viewed {
     Image(SharedPixelBuffer<Rgba8Pixel>),
@@ -152,6 +157,27 @@ impl Source {
         data.folders.extend(&messages.folders);
         data.files.extend(&messages.files);
         data
+    }
+
+    /// How to fetch the preview of each of `ids` that has one, found in one pass.
+    fn preview_references(
+        &self,
+        messages: &VirtualDrive,
+        ids: &[String],
+    ) -> HashMap<String, UploadedAttachment> {
+        let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let files: Box<dyn Iterator<Item = &CoreDriveFile> + '_> = match self {
+            Source::Demo(data) => Box::new(data.drive_files.iter()),
+            Source::Live(vault) => Box::new(vault.drive_files()),
+        };
+        files
+            .chain(&messages.files)
+            .filter(|file| wanted.contains(file.id.as_str()))
+            .filter_map(|file| {
+                let reference = reference_of(file.preview.as_ref()?)?;
+                Some((file.id.clone(), reference))
+            })
+            .collect()
     }
 }
 
@@ -358,19 +384,14 @@ impl Controller {
         let Some(vault) = self.vault.clone() else {
             return;
         };
+        let mut references = self.source.preview_references(&self.virtual_drive, &ids);
         for id in ids {
             if self.drive_state.fetching.len() >= 4 || self.drive_state.fetching.contains(&id) {
                 continue;
             }
-            let reference = {
-                let data = self.source.drive_data(&self.virtual_drive);
-                data.files
-                    .iter()
-                    .find(|file| file.id == id)
-                    .and_then(|file| file.preview.as_ref())
-                    .and_then(reference_of)
+            let Some(reference) = references.remove(&id) else {
+                continue;
             };
-            let Some(reference) = reference else { continue };
             self.drive_state.fetching.insert(id.clone());
             let vault = vault.clone();
             let _ = slint::spawn_local(async move {
@@ -388,12 +409,28 @@ impl Controller {
                     controller.drive_state.fetching.remove(&id);
                     if let Some(pixels) = pixels {
                         controller.drive_state.thumbnails.insert(id, pixels);
-                        controller.show_chat_thread();
                     }
-                    controller.refresh_drive();
+                    controller.schedule_thumbnail_refresh();
                 });
             });
         }
+    }
+
+    /// Redraws once for the thumbnails that arrive close together, instead of once each.
+    fn schedule_thumbnail_refresh(&mut self) {
+        if self.drive_state.thumbnail_refresh.running() {
+            return;
+        }
+        self.drive_state.thumbnail_refresh.start(
+            slint::TimerMode::SingleShot,
+            THUMBNAIL_BATCH,
+            || {
+                with_controller(|controller| {
+                    controller.refresh_open_chat_thread();
+                    controller.refresh_drive();
+                });
+            },
+        );
     }
 
     pub(super) fn drive_locked(&mut self) {
@@ -2189,6 +2226,60 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sealbook_core::CoreNoteAttachment;
+
+    fn attachment(id: &str) -> CoreNoteAttachment {
+        CoreNoteAttachment {
+            id: id.into(),
+            filename: "preview.png".into(),
+            mime_type: "image/png".into(),
+            byte_size: 10,
+            width: None,
+            height: None,
+            adk: "key".into(),
+            content_hash: "hash".into(),
+            chunk_size: 10,
+            chunk_count: 1,
+            display_width: None,
+            thumbnail: None,
+            extra: "{}".into(),
+        }
+    }
+
+    fn file(id: &str, preview: Option<CoreNoteAttachment>) -> CoreDriveFile {
+        CoreDriveFile {
+            id: id.into(),
+            name: id.into(),
+            folder_id: "folder".into(),
+            file: None,
+            preview,
+            created_at: None,
+            updated_at: None,
+            trashed_at: None,
+            readable: true,
+            raw: String::new(),
+        }
+    }
+
+    #[test]
+    fn preview_references_come_from_one_pass_over_the_wanted_files() {
+        let uuid = "7d6f4a4e-3f0b-4c0e-9c3a-0a1b2c3d4e5f";
+        let mut data = crate::demo::data();
+        data.drive_files = vec![
+            file("with", Some(attachment(uuid))),
+            file("without", None),
+            file("unwanted", Some(attachment(uuid))),
+            file("bad-id", Some(attachment("not-a-uuid"))),
+        ];
+        let source = Source::Demo(Box::new(data));
+        let messages = VirtualDrive::default();
+        let ids = ["with", "without", "bad-id", "missing"].map(String::from);
+
+        let found = source.preview_references(&messages, &ids);
+
+        assert_eq!(found.len(), 1);
+        assert_eq!(found["with"].attachment_id.to_string(), uuid);
+    }
 
     #[test]
     fn a_tree_lists_folders_before_what_is_in_them_and_skips_links() {

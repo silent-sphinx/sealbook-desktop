@@ -434,6 +434,13 @@ impl Controller {
         });
     }
 
+    /// Redraws the open conversation, if any, for a thumbnail that has arrived.
+    pub(super) fn refresh_open_chat_thread(&mut self) {
+        if self.chats_state.thread.is_some() {
+            self.show_chat_thread();
+        }
+    }
+
     pub(super) fn show_chat_thread(&mut self) {
         let Some(thread) = &self.chats_state.thread else {
             self.chats
