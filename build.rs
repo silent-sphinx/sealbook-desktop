@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::process::Command;
 use std::{env, fs};
@@ -9,6 +10,62 @@ fn main() {
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         build_swift();
+    }
+
+    if env::var_os("CARGO_FEATURE_FFMPEG_STATIC").is_some() {
+        link_ffmpeg_dependencies();
+    }
+}
+
+/// With `static`, `ffmpeg-sys-next` links FFmpeg's own libraries from
+/// `FFMPEG_DIR` but not the system libraries and frameworks they call, which
+/// FFmpeg lists in its pkg-config files.
+fn link_ffmpeg_dependencies() {
+    const FFMPEG_LIBRARIES: [&str; 7] = [
+        "avcodec",
+        "avdevice",
+        "avfilter",
+        "avformat",
+        "avutil",
+        "swresample",
+        "swscale",
+    ];
+    println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
+    let dir = env::var_os("FFMPEG_DIR")
+        .expect("the ffmpeg-static feature needs FFMPEG_DIR; see scripts/build-ffmpeg.sh");
+    let pkgconfig = PathBuf::from(dir).join("lib/pkgconfig");
+    let entries =
+        fs::read_dir(&pkgconfig).unwrap_or_else(|e| panic!("read {}: {e}", pkgconfig.display()));
+
+    let mut links = BTreeSet::new();
+    for entry in entries {
+        let path = entry.expect("list FFmpeg's pkg-config files").path();
+        if path.extension().is_none_or(|ext| ext != "pc") {
+            continue;
+        }
+        println!("cargo:rerun-if-changed={}", path.display());
+        let text =
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let flags = text.lines().filter_map(|line| {
+            line.strip_prefix("Libs:")
+                .or(line.strip_prefix("Libs.private:"))
+        });
+        for line in flags {
+            let mut words = line.split_whitespace();
+            while let Some(word) = words.next() {
+                if word == "-framework" {
+                    let name = words.next().expect("-framework is followed by a name");
+                    links.insert(format!("framework={name}"));
+                } else if let Some(name) = word.strip_prefix("-l") {
+                    if !FFMPEG_LIBRARIES.contains(&name) {
+                        links.insert(name.to_string());
+                    }
+                }
+            }
+        }
+    }
+    for link in links {
+        println!("cargo:rustc-link-lib={link}");
     }
 }
 

@@ -19,15 +19,26 @@ OUT="target/package"
 APP="$OUT/$APP_NAME.app"
 DMG="$OUT/$APP_NAME-$VERSION-macos-$ARCH.dmg"
 
-cargo build --release --locked
+# FFmpeg is linked into the binary, so the app needs nothing installed. Its build
+# is kept between runs, outside $OUT.
+export FFMPEG_DIR="$PWD/target/ffmpeg/$ARCH"
+scripts/build-ffmpeg.sh "$FFMPEG_DIR"
+cargo build --release --locked --features ffmpeg-static
 
 rm -rf "$OUT"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/sealbook-desktop "$APP/Contents/MacOS/"
 strip "$APP/Contents/MacOS/sealbook-desktop"
+# Anything outside the system's libraries would be missing on another Mac, and the
+# hardened runtime refuses libraries signed by anyone else.
+if otool -L "$APP/Contents/MacOS/sealbook-desktop" | tail -n +2 | grep -v -E '^[[:space:]]+(/usr/lib/|/System/)'; then
+  echo "the binary links the libraries above, which are not part of macOS" >&2
+  exit 1
+fi
 
 cp ../sealbook/LICENSE ../sealbook/NOTICE "$APP/Contents/Resources/"
 cp assets/fonts/OFL.txt "$APP/Contents/Resources/Inter-OFL.txt"
+cp "$FFMPEG_DIR/COPYING.LGPLv2.1" "$APP/Contents/Resources/FFmpeg-LGPL.txt"
 
 ICONSET="$OUT/$APP_NAME.iconset"
 mkdir "$ICONSET"

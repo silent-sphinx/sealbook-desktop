@@ -36,12 +36,18 @@ cargo test           # display rules, mock data and state changes
 ./scripts/package-macos.sh
 ```
 
-The package scripts do not yet ship FFmpeg, so a packaged app only starts on a machine that has it.
-Homebrew's FFmpeg is a GPL build and must not be bundled; a release needs an LGPL one.
+On macOS the script first runs `scripts/build-ffmpeg.sh`, which downloads a pinned FFmpeg release,
+checks its hash and builds an LGPL-only copy with just the formats the player reads into
+`target/ffmpeg/`. The app links it statically, so it needs nothing installed. The first run takes
+about a minute longer; later runs reuse the build. On Intel Macs this needs `nasm` (`brew install nasm`).
+Homebrew's FFmpeg, which `cargo run` uses, is a GPL build and must never be packaged.
+
+The Linux and Windows package scripts do not yet ship FFmpeg, so those packages only start on a
+machine that has it.
 
 This makes a release build, then writes `target/package/Sealbook.app` and
 `target/package/Sealbook-<version>-macos-<arch>.dmg`. It uses only tools that come with macOS and the
-Command Line Tools. Each run replaces `target/package/`.
+Command Line Tools, plus `nasm` on Intel. Each run replaces `target/package/`.
 
 The app is ad-hoc signed with the hardened runtime. If it needs another protected resource, such as the
 microphone, add the entitlement to `packaging/macos/entitlements.plist`, or macOS will refuse it.
