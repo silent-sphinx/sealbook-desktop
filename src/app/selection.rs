@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 /// The ticked rows, and the one a Shift click extends from.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
     pub picked: HashSet<String>,
     anchor: Option<String>,

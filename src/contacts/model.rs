@@ -12,6 +12,7 @@ use sealbook_core::{
     CoreFoodPolarity, DEFAULT_ADDRESS_BOOK_NAME,
 };
 
+use crate::app::selection::Selection;
 use crate::display::{
     date_order, format_date_range, format_partial_date, format_timestamp, initials, subtitle,
 };
@@ -29,10 +30,8 @@ pub struct ViewState {
     pub view: View,
     pub selected: Option<String>,
     pub search: String,
-    /// The cards ticked for a bulk change, in the order they were ticked.
-    pub checked: Vec<String>,
-    /// The last card ticked, where a shift-click range starts.
-    pub anchor: Option<String>,
+    /// The cards ticked for a bulk change.
+    pub selection: Selection,
     /// Archived books switched on, kept on this device only: an archived book is off until asked for.
     pub shown_archived: HashSet<String>,
     /// The account's detailed contacts mode: the profile, people and history on
@@ -46,8 +45,7 @@ impl Default for ViewState {
             view: View::Contacts,
             selected: None,
             search: String::new(),
-            checked: Vec::new(),
-            anchor: None,
+            selection: Selection::default(),
             shown_archived: HashSet::new(),
             detailed: false,
         }
@@ -59,65 +57,7 @@ impl ViewState {
         if self.view != view {
             self.view = view;
             self.selected = None;
-            self.clear_checked();
-        }
-    }
-
-    pub fn clear_checked(&mut self) {
-        self.checked.clear();
-        self.anchor = None;
-    }
-
-    /// Ticks or unticks one card.
-    pub fn toggle_checked(&mut self, id: &str) {
-        match self.checked.iter().position(|checked| checked == id) {
-            Some(at) => {
-                self.checked.remove(at);
-            }
-            None => self.checked.push(id.to_string()),
-        }
-        self.anchor = Some(id.to_string());
-    }
-
-    /// Ticks every card between the anchor and `id` in the list's order, or just
-    /// `id` when there is no anchor in the list.
-    pub fn check_range(&mut self, id: &str, order: &[String]) {
-        let to = order.iter().position(|shown| shown == id);
-        let from = self
-            .anchor
-            .as_deref()
-            .and_then(|anchor| order.iter().position(|shown| shown == anchor));
-        let (Some(to), Some(from)) = (to, from) else {
-            self.toggle_checked(id);
-            return;
-        };
-        for shown in &order[from.min(to)..=from.max(to)] {
-            if !self.checked.contains(shown) {
-                self.checked.push(shown.clone());
-            }
-        }
-        self.anchor = Some(id.to_string());
-    }
-
-    /// Ticks every listed card, or clears the ticks when every one already is.
-    pub fn check_all(&mut self, order: &[String]) {
-        if !order.is_empty() && order.iter().all(|id| self.checked.contains(id)) {
-            self.clear_checked();
-        } else {
-            self.checked = order.to_vec();
-        }
-    }
-
-    /// Forgets ticked cards that are no longer listed, such as one trashed on
-    /// another device.
-    pub fn keep_listed(&mut self, order: &[String]) {
-        self.checked.retain(|id| order.contains(id));
-        if self
-            .anchor
-            .as_ref()
-            .is_some_and(|anchor| !order.contains(anchor))
-        {
-            self.anchor = None;
+            self.selection.clear();
         }
     }
 }
@@ -1111,7 +1051,7 @@ pub fn build(all: &[&CoreContact], books: &[&CoreAddressBook], state: &ViewState
             let mut row = row(
                 contact,
                 state.selected.as_deref() == Some(contact.id.as_str()),
-                state.checked.contains(&contact.id),
+                state.selection.picked.contains(&contact.id),
             );
             if !one_book {
                 (row.book_name, row.book_tone) = book_badge(contact, books);
@@ -1667,65 +1607,12 @@ mod tests {
         assert_eq!(detail.modified, "20 Oct 2026, 19:45");
     }
 
-    fn order() -> Vec<String> {
-        ["a", "b", "c", "d"].map(String::from).to_vec()
-    }
-
     #[test]
-    fn ticking_toggles_and_remembers_the_anchor() {
+    fn changing_view_forgets_the_ticks() {
         let mut state = ViewState::default();
-        state.toggle_checked("b");
-        state.toggle_checked("c");
-        assert_eq!(state.checked, ["b", "c"]);
-        state.toggle_checked("b");
-        assert_eq!(state.checked, ["c"]);
-        assert_eq!(state.anchor.as_deref(), Some("b"));
-    }
-
-    #[test]
-    fn ticking_all_selects_the_list_and_a_second_time_clears_it() {
-        let mut state = ViewState::default();
-        state.toggle_checked("b");
-        state.check_all(&order());
-        assert_eq!(state.checked, order());
-        state.check_all(&order());
-        assert!(state.checked.is_empty());
-        state.check_all(&[]);
-        assert!(state.checked.is_empty());
-    }
-
-    #[test]
-    fn shift_ticks_the_range_from_the_anchor_either_way() {
-        let mut state = ViewState::default();
-        state.toggle_checked("c");
-        state.check_range("a", &order());
-        assert_eq!(state.checked, ["c", "a", "b"]);
-
-        let mut state = ViewState::default();
-        state.toggle_checked("b");
-        state.check_range("d", &order());
-        assert_eq!(state.checked, ["b", "c", "d"]);
-    }
-
-    #[test]
-    fn shift_with_no_listed_anchor_ticks_just_the_card() {
-        let mut state = ViewState::default();
-        state.check_range("c", &order());
-        assert_eq!(state.checked, ["c"]);
-    }
-
-    #[test]
-    fn unlisted_ticks_and_changing_view_are_forgotten() {
-        let mut state = ViewState::default();
-        state.toggle_checked("a");
-        state.toggle_checked("z");
-        state.keep_listed(&order());
-        assert_eq!(state.checked, ["a"]);
-        assert_eq!(state.anchor, None);
-
-        state.toggle_checked("a");
+        state.selection.press(&["a".to_string()], None, "a", false);
         state.select_view(View::Trash);
-        assert!(state.checked.is_empty());
+        assert!(state.selection.is_empty());
     }
 
     #[test]
@@ -1733,7 +1620,9 @@ mod tests {
         let vault = vault();
         let mut state = state(View::Contacts);
         let first = vault.snapshot(&state).rows[0].id.clone();
-        state.toggle_checked(&first);
+        state
+            .selection
+            .press(std::slice::from_ref(&first), None, &first, false);
         let snapshot = vault.snapshot(&state);
         assert_eq!(snapshot.checked_count, 1);
         assert!(snapshot.rows[0].checked);

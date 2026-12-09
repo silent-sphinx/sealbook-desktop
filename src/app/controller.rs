@@ -450,7 +450,7 @@ impl Controller {
             Source::Live(model) => (model.contacts().collect(), model.address_books().collect()),
         };
         let order = model::listed_ids(&contacts, &books, &self.state);
-        self.state.keep_listed(&order);
+        self.state.selection.keep(&order);
         let mut snapshot = model::build(&contacts, &books, &self.state);
         // The pane shows the draft while one is open, so a sync never overwrites what was typed.
         if let Some(editing) = &self.editing {
@@ -955,12 +955,8 @@ impl Controller {
     }
 
     fn toggle_check(&mut self, id: &str, range: bool) {
-        if range {
-            let order = self.listed_ids();
-            self.state.check_range(id, &order);
-        } else {
-            self.state.toggle_checked(id);
-        }
+        let order = self.listed_ids();
+        self.state.selection.press(&order, None, id, range);
         self.refresh();
     }
 
@@ -970,15 +966,15 @@ impl Controller {
             return;
         }
         let order = self.listed_ids();
-        self.state.check_all(&order);
+        self.state.selection.toggle_all(&order);
         self.refresh();
     }
 
     /// The row menu's entries for one card: the whole selection's when the card
     /// is part of a larger one, else that card's own.
     fn row_actions(&self, id: &str) -> Vec<(RowAction, String)> {
-        let count = self.state.checked.len();
-        if count > 1 && self.state.checked.iter().any(|checked| checked == id) {
+        let count = self.state.selection.picked.len();
+        if count > 1 && self.state.selection.picked.contains(id) {
             let noun = format!("{count} contacts");
             let archive = if self.state.view == View::ArchivedContacts {
                 (
@@ -1081,8 +1077,8 @@ impl Controller {
             + Send
             + 'static,
     ) {
-        let ids = std::mem::take(&mut self.state.checked);
-        self.state.anchor = None;
+        let ids = self.state.selection.ordered(&self.listed_ids());
+        self.state.selection.clear();
         if let Some(open) = &self.state.selected {
             if ids.contains(open) {
                 self.state.selected = None;
@@ -1138,8 +1134,8 @@ impl Controller {
         }
         self.close_dialog();
         let book_id = new_id();
-        let ids = std::mem::take(&mut self.state.checked);
-        self.state.anchor = None;
+        let ids = self.state.selection.ordered(&self.listed_ids());
+        self.state.selection.clear();
         self.refresh();
         self.write(
             "move contacts",
@@ -1842,7 +1838,7 @@ impl Controller {
         if self.state.selected.as_deref() == Some(id.as_str()) {
             self.state.selected = None;
         }
-        self.state.checked.retain(|checked| *checked != id);
+        self.state.selection.picked.remove(&id);
         self.refresh();
         self.write(what, move |ctx| build(ctx, &id), report(&self.ui, what));
     }
@@ -2392,7 +2388,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     let shared = Rc::clone(controller);
     bridge.on_clear_checked(move || {
         let mut controller = shared.borrow_mut();
-        controller.state.clear_checked();
+        controller.state.selection.clear();
         controller.refresh();
     });
     let shared = Rc::clone(controller);
