@@ -79,7 +79,7 @@ impl Controller {
             Pending::TrashNotes(ids) => {
                 // A waiting title must land before the trash stamp does.
                 self.save_open_note();
-                self.note_state.picked.clear();
+                self.note_state.selection.clear();
                 self.write(
                     "trash notes",
                     move |ctx| {

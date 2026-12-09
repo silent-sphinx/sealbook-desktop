@@ -18,6 +18,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use super::{report, toast, with_controller, Controller, Shared, Source};
 use crate::app::drafts::BookmarkDraft;
 use crate::app::menu::sectioned;
+use crate::app::selection::Selection;
 use crate::app::trash_list;
 use crate::bookmarks::bridge::{model as list, tag_choices, target_choice};
 use crate::bookmarks::model::{
@@ -69,11 +70,9 @@ pub struct BookmarkState {
     query: String,
     scope: SearchScope,
     tag: Option<String>,
-    picked: HashSet<String>,
+    selection: Selection,
     /// The row the keyboard is on.
     cursor: Option<String>,
-    /// Where a Shift-click selects from.
-    anchor: Option<String>,
     /// The ids listed, in order.
     listed: Vec<String>,
     pane: Pane,
@@ -317,7 +316,7 @@ impl Controller {
         }
         state.listed = snapshot.rows.iter().map(|row| row.id.clone()).collect();
         let listed: HashSet<&String> = state.listed.iter().collect();
-        state.picked.retain(|id| listed.contains(id));
+        state.selection.keep(&state.listed);
         state.cursor = state.cursor.take().filter(|id| listed.contains(id));
         *state.history.borrow_mut() = snapshot.tags.iter().map(|(name, _)| name.clone()).collect();
 
@@ -359,14 +358,14 @@ impl Controller {
             data.bookmarks
                 .iter()
                 .copied()
-                .filter(|entry| state.picked.contains(&entry.id)),
+                .filter(|entry| state.selection.picked.contains(&entry.id)),
         );
 
         self.bookmarks.show(
             &ui,
             &state.view.key(),
             &snapshot,
-            &state.picked,
+            &state.selection.picked,
             state.cursor.as_deref(),
             dark,
         );
@@ -395,8 +394,7 @@ impl Controller {
         }
         let state = &mut self.bookmark_state;
         state.view = view;
-        state.picked.clear();
-        state.anchor = None;
+        state.selection.clear();
         if state.view == BookmarkView::Trash {
             state.pane = Pane::Closed;
         }
@@ -582,8 +580,7 @@ impl Controller {
         state.query.clear();
         state.scope = SearchScope::default();
         state.tag = None;
-        state.picked.clear();
-        state.anchor = None;
+        state.selection.clear();
         self.select_bookmark(id);
     }
 
@@ -646,7 +643,7 @@ impl Controller {
     }
 
     fn press_bookmark(&mut self, id: String, command: bool, shift: bool) {
-        if shift || command || !self.bookmark_state.picked.is_empty() {
+        if shift || command || !self.bookmark_state.selection.is_empty() {
             self.pick_bookmark(id, shift);
         } else {
             self.select_bookmark(id);
@@ -691,50 +688,29 @@ impl Controller {
     fn pick_bookmark(&mut self, id: String, shift: bool) {
         let state = &mut self.bookmark_state;
         state.cursor = Some(id.clone());
-        let at = |wanted: &str| state.listed.iter().position(|each| each == wanted);
-        let range = state
-            .anchor
-            .as_deref()
-            .filter(|_| shift)
-            .and_then(|anchor| Some((at(anchor)?, at(&id)?)));
-        match range {
-            Some((from, to)) => {
-                let span = from.min(to)..=from.max(to);
-                state.picked.extend(state.listed[span].iter().cloned());
-            }
-            None => {
-                if !state.picked.remove(&id) {
-                    state.picked.insert(id.clone());
-                }
-                state.anchor = Some(id);
-            }
-        }
+        let open = match &state.pane {
+            Pane::Open(open) => Some(open.as_str()),
+            _ => None,
+        };
+        state.selection.press(&state.listed, open, &id, shift);
         self.refresh_bookmarks();
     }
 
     fn select_all_bookmarks(&mut self) {
         let state = &mut self.bookmark_state;
-        if state.picked.len() == state.listed.len() {
-            state.picked.clear();
-        } else {
-            state.picked = state.listed.iter().cloned().collect();
-        }
+        state.selection.toggle_all(&state.listed);
         self.refresh_bookmarks();
     }
 
     fn clear_bookmark_selection(&mut self) {
-        self.bookmark_state.picked.clear();
+        self.bookmark_state.selection.clear();
         self.refresh_bookmarks();
     }
 
     /// The picked ids in the order they are listed.
     fn picked_bookmarks(&self) -> Vec<String> {
-        self.bookmark_state
-            .listed
-            .iter()
-            .filter(|id| self.bookmark_state.picked.contains(*id))
-            .cloned()
-            .collect()
+        let state = &self.bookmark_state;
+        state.selection.ordered(&state.listed)
     }
 
     fn set_bookmark_error(&self, text: &str) {
@@ -861,19 +837,19 @@ impl Controller {
 
     /// Puts `ids` back in the selection after an edit that cleared it failed.
     pub(super) fn reselect_bookmarks(&mut self, ids: Vec<String>) {
-        self.bookmark_state.picked.extend(ids);
+        self.bookmark_state.selection.picked.extend(ids);
         self.refresh_bookmarks();
     }
 
     fn move_picked(&mut self, target: String) {
         let ids = self.picked_bookmarks();
-        self.bookmark_state.picked.clear();
+        self.bookmark_state.selection.clear();
         self.edit_bookmarks(ids, BulkEdit::MoveTo(target), "move the bookmarks");
     }
 
     fn move_picked_to_new(&mut self, name: String) {
         let ids = self.picked_bookmarks();
-        self.bookmark_state.picked.clear();
+        self.bookmark_state.selection.clear();
         self.move_to_new_collection(ids, name);
         self.refresh_bookmarks();
     }
@@ -899,7 +875,7 @@ impl Controller {
     /// How many bookmarks a row's menu covers: the selection when the row is in
     /// one of several, else just the row.
     fn row_menu_count(&self, id: &str) -> usize {
-        let picked = &self.bookmark_state.picked;
+        let picked = &self.bookmark_state.selection.picked;
         if picked.len() > 1 && picked.contains(id) {
             picked.len()
         } else {
@@ -1017,7 +993,10 @@ impl Controller {
                 }
             }
             Some(Pending::TrashBookmarks(ids)) => {
-                self.bookmark_state.picked.retain(|id| !ids.contains(id));
+                self.bookmark_state
+                    .selection
+                    .picked
+                    .retain(|id| !ids.contains(id));
                 let reselect = ids.clone();
                 self.write(
                     "trash bookmarks",
@@ -1232,7 +1211,9 @@ impl Controller {
         let data = self.source.bookmark_data();
         let (ids, label) = if collection {
             (vec![id.clone()], data.collection_name(&id))
-        } else if self.bookmark_state.picked.contains(&id) && self.bookmark_state.picked.len() > 1 {
+        } else if self.bookmark_state.selection.picked.contains(&id)
+            && self.bookmark_state.selection.picked.len() > 1
+        {
             let ids = self.picked_bookmarks();
             let label = counted(ids.len());
             (ids, label)
@@ -1280,7 +1261,7 @@ impl Controller {
             return;
         };
         if !drag.collection {
-            self.bookmark_state.picked.clear();
+            self.bookmark_state.selection.clear();
             self.edit_bookmarks(drag.ids, BulkEdit::MoveTo(key), "move the bookmarks");
         } else if let Some(id) = drag.ids.into_iter().next() {
             let parent = (key != "top").then_some(key);
@@ -1745,11 +1726,17 @@ mod tests {
             .cloned()
             .collect();
         assert_eq!(ids.len(), 2, "the demo has bookmarks to pick");
-        assert!(controller.bookmark_state.picked.is_empty());
+        assert!(controller.bookmark_state.selection.picked.is_empty());
 
         controller.reselect_bookmarks(ids.clone());
 
-        let mut picked: Vec<_> = controller.bookmark_state.picked.iter().cloned().collect();
+        let mut picked: Vec<_> = controller
+            .bookmark_state
+            .selection
+            .picked
+            .iter()
+            .cloned()
+            .collect();
         picked.sort();
         ids.sort();
         assert_eq!(picked, ids);

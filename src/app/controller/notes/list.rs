@@ -33,7 +33,7 @@ impl Controller {
         let state = &mut self.note_state;
         state.view = NotesView::from_key(key);
         state.query.clear();
-        state.picked.clear();
+        state.selection.clear();
         state.open = None;
         state.opening = None;
         self.refresh_notes();
@@ -81,7 +81,7 @@ impl Controller {
 
     pub(in crate::app::controller) fn open_note(&mut self, id: String) {
         self.save_open_note();
-        self.note_state.picked.clear();
+        self.note_state.selection.clear();
         self.note_state.open = Some(id);
         self.refresh_notes();
     }
@@ -114,68 +114,48 @@ impl Controller {
     }
 
     pub(super) fn press_note(&mut self, id: String, command: bool, shift: bool) {
-        if shift || command || !self.note_state.picked.is_empty() {
+        if shift || command || !self.note_state.selection.is_empty() {
             self.pick_note(id, shift);
         } else {
-            // A Shift-click back in the list selects from the note last opened.
-            self.note_state.anchor = Some(id.clone());
+            self.note_state.last_opened = Some(id.clone());
             self.open_note(id);
         }
     }
 
     pub(super) fn pick_note(&mut self, id: String, shift: bool) {
         let state = &mut self.note_state;
-        let at = |wanted: &str| state.listed.iter().position(|each| each == wanted);
-        let range = state
-            .anchor
-            .as_deref()
-            .filter(|_| shift)
-            .and_then(|anchor| Some((at(anchor)?, at(&id)?)));
-        match range {
-            Some((from, to)) => {
-                let span = from.min(to)..=from.max(to);
-                state.picked.extend(state.listed[span].iter().cloned());
-            }
-            None => {
-                if !state.picked.remove(&id) {
-                    state.picked.insert(id.clone());
-                }
-                state.anchor = Some(id);
-            }
+        // A Shift-click back in the list selects from the note last opened.
+        if let (true, None, Some(last)) = (shift, &state.open, &state.last_opened) {
+            state.selection.start_from(last);
         }
+        state
+            .selection
+            .press(&state.listed, state.open.as_deref(), &id, shift);
         self.refresh_notes();
     }
 
     pub(super) fn select_all_notes(&mut self) {
         let state = &mut self.note_state;
-        if state.picked.len() == state.listed.len() {
-            state.picked.clear();
-        } else {
-            state.picked = state.listed.iter().cloned().collect();
-        }
+        state.selection.toggle_all(&state.listed);
         self.refresh_notes();
     }
 
     pub(super) fn clear_note_selection(&mut self) {
-        self.note_state.picked.clear();
+        self.note_state.selection.clear();
         self.refresh_notes();
     }
 
     /// The picked ids in the order they are listed.
     pub(super) fn picked_notes(&self) -> Vec<String> {
-        self.note_state
-            .listed
-            .iter()
-            .filter(|id| self.note_state.picked.contains(*id))
-            .cloned()
-            .collect()
+        let state = &self.note_state;
+        state.selection.ordered(&state.listed)
     }
 
     pub(super) fn move_notes(&mut self, picked: Vec<String>, target: String) {
         if picked.is_empty() {
             return;
         }
-        self.note_state.picked.clear();
+        self.note_state.selection.clear();
         self.write(
             "move notes",
             move |ctx| move_writes(ctx, &picked, &target),
@@ -188,18 +168,19 @@ impl Controller {
     /// just `id`, and names what is dragged.
     pub(super) fn start_note_drag(&mut self, id: String) -> String {
         let state = &self.note_state;
-        let (ids, label) = if state.picked.len() > 1 && state.picked.contains(&id) {
-            let ids = self.picked_notes();
-            let label = counted(ids.len());
-            (ids, label)
-        } else {
-            let title = self
-                .source
-                .note(&id)
-                .map(|note| note.title.clone())
-                .unwrap_or_default();
-            (vec![id], title)
-        };
+        let (ids, label) =
+            if state.selection.picked.len() > 1 && state.selection.picked.contains(&id) {
+                let ids = self.picked_notes();
+                let label = counted(ids.len());
+                (ids, label)
+            } else {
+                let title = self
+                    .source
+                    .note(&id)
+                    .map(|note| note.title.clone())
+                    .unwrap_or_default();
+                (vec![id], title)
+            };
         self.note_state.dragged = ids;
         self.note_state.dragged_notebook = None;
         label
@@ -254,7 +235,7 @@ impl Controller {
         if name.is_empty() || picked.is_empty() {
             return;
         }
-        self.note_state.picked.clear();
+        self.note_state.selection.clear();
         self.write(
             "move notes",
             move |ctx| {
@@ -282,7 +263,7 @@ impl Controller {
     /// How many notes a row's menu covers: the selection when the row is in
     /// one of several, else just the row.
     fn note_menu_count(&self, id: &str) -> usize {
-        let picked = &self.note_state.picked;
+        let picked = &self.note_state.selection.picked;
         if picked.len() > 1 && picked.contains(id) {
             picked.len()
         } else {

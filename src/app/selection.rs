@@ -18,16 +18,22 @@ impl Selection {
         *self = Self::default();
     }
 
+    /// Where the next Shift click starts when nothing is ticked and no row is
+    /// open, such as the row last opened.
+    pub fn start_from(&mut self, id: &str) {
+        self.anchor = Some(id.to_string());
+    }
+
     /// A press that ticks. With nothing ticked, the open row is where the
     /// selection starts: Shift takes the run to the pressed row, Ctrl/Cmd the two.
     pub fn press(&mut self, listed: &[String], open: Option<&str>, id: &str, shift: bool) {
-        let starting = self.picked.is_empty();
-        if starting {
-            self.anchor = open
+        if self.picked.is_empty() {
+            let open = open
                 .filter(|open| *open != id && listed.iter().any(|row| row == open))
                 .map(str::to_string);
-            if let Some(open) = &self.anchor {
+            if let Some(open) = open {
                 self.picked.insert(open.clone());
+                self.anchor = Some(open);
             }
         }
         let at = |wanted: &str| listed.iter().position(|row| row == wanted);
@@ -97,6 +103,15 @@ mod tests {
         assert_eq!(pair.ordered(&listed), ids(&["a", "c"]));
         pair.press(&listed, Some("a"), "d", true);
         assert_eq!(pair.ordered(&listed), ids(&["a", "c", "d"]));
+    }
+
+    #[test]
+    fn a_shift_click_starts_from_the_row_last_opened() {
+        let listed = ids(&["a", "b", "c", "d"]);
+        let mut selection = Selection::default();
+        selection.start_from("d");
+        selection.press(&listed, None, "b", true);
+        assert_eq!(selection.ordered(&listed), ids(&["b", "c", "d"]));
     }
 
     #[test]

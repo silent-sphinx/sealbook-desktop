@@ -29,6 +29,7 @@ use writes::{move_writes, note_write, trash_writes};
 
 use super::{report, toast, with_controller, Controller, Shared, Source};
 use crate::app::menu::sectioned;
+use crate::app::selection::Selection;
 use crate::contacts::attachments;
 use crate::contacts::books;
 use crate::images;
@@ -65,9 +66,7 @@ enum Dialog {
 pub struct NoteState {
     pub(super) view: NotesView,
     query: String,
-    picked: HashSet<String>,
-    /// Where a Shift-click selects from.
-    anchor: Option<String>,
+    selection: Selection,
     /// The ids listed, in order.
     listed: Vec<String>,
     /// The notes being dragged to a notebook.
@@ -75,6 +74,9 @@ pub struct NoteState {
     /// The notebook being dragged into another, in place of notes.
     dragged_notebook: Option<String>,
     open: Option<String>,
+    /// The note last opened from the list, which stays where a Shift-click starts
+    /// after it is closed.
+    last_opened: Option<String>,
     /// A note just made, opened once the vault reports it.
     opening: Option<String>,
     /// The note the title field was last loaded for.
@@ -238,8 +240,7 @@ impl Controller {
             sort: self.prefs.note_sort,
         });
         state.listed = snapshot.rows.iter().map(|row| row.id.clone()).collect();
-        let listed: HashSet<&String> = state.listed.iter().collect();
-        state.picked.retain(|id| listed.contains(id));
+        state.selection.keep(&state.listed);
 
         let live = |id: &String| {
             data.notes
@@ -264,7 +265,7 @@ impl Controller {
         state.move_targets = targets.iter().map(|(id, _)| id.clone()).collect();
 
         self.notes
-            .show(&ui, &state.view.key(), &snapshot, &state.picked);
+            .show(&ui, &state.view.key(), &snapshot, &state.selection.picked);
         let bridge = ui.global::<NotesBridge>();
         bridge.set_query(state.query.as_str().into());
         bridge.set_table_view(self.prefs.note_table);
