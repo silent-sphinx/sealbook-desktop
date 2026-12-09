@@ -9,6 +9,7 @@ use sealbook_core::{resolve_task_list_id, task_relist_plan, task_reopen, CoreTas
 use super::model::complete_writes;
 use crate::app::menu::{Section, Tone};
 pub use crate::app::selection::Selection;
+use crate::display::counted;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum BulkEdit {
@@ -26,8 +27,10 @@ pub fn unwritable<'a>(picked: impl IntoIterator<Item = &'a CoreTask>) -> usize {
 }
 
 pub fn skipped_note(skipped: usize) -> String {
-    let noun = if skipped == 1 { "task" } else { "tasks" };
-    format!("{skipped} {noun} left alone: written by a newer version of Sealbook.")
+    format!(
+        "{} left alone: written by a newer version of Sealbook.",
+        counted(skipped, "task")
+    )
 }
 
 fn has_picked_ancestor(
@@ -140,28 +143,20 @@ pub enum RowAction {
     DeletePicked,
 }
 
-impl RowAction {
-    pub fn tone(self) -> Tone {
+impl crate::app::menu::MenuAction for RowAction {
+    fn tone(self) -> Tone {
         match self {
             Self::Delete | Self::DeletePicked => Tone::Danger,
             _ => Tone::Plain,
         }
     }
 
-    pub fn section(self) -> Section {
+    fn section(self) -> Section {
         match self {
             Self::Edit | Self::AddSubtask => Section::Create,
             Self::Delete | Self::DeletePicked => Section::Remove,
             _ => Section::Change,
         }
-    }
-}
-
-fn tasks_word(count: usize) -> String {
-    if count == 1 {
-        "1 task".into()
-    } else {
-        format!("{count} tasks")
     }
 }
 
@@ -173,11 +168,14 @@ pub fn more_actions(picked: &[&CoreTask]) -> Vec<(RowAction, String)> {
     if open > 0 {
         actions.push((
             RowAction::Complete,
-            format!("Complete {}", tasks_word(open)),
+            format!("Complete {}", counted(open, "task")),
         ));
     }
     if done > 0 {
-        actions.push((RowAction::Reopen, format!("Reopen {}", tasks_word(done))));
+        actions.push((
+            RowAction::Reopen,
+            format!("Reopen {}", counted(done, "task")),
+        ));
     }
     if picked.iter().any(|task| task.due_date.is_some()) {
         actions.push((RowAction::ClearDue, "Clear due date".into()));
@@ -191,7 +189,7 @@ pub fn row_actions(picked: &[&CoreTask], on_picked: bool) -> Vec<(RowAction, Str
         let mut actions = more_actions(picked);
         actions.push((
             RowAction::DeletePicked,
-            format!("Delete {}", tasks_word(picked.len())),
+            format!("Delete {}", counted(picked.len(), "task")),
         ));
         return actions;
     }

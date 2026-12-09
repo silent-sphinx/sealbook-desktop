@@ -10,6 +10,8 @@ use sealbook_core::{
 };
 use uuid::Uuid;
 
+use crate::display::counted;
+
 pub const MIN_USERNAME_CHARS: usize = 3;
 pub const MAX_USERNAME_CHARS: usize = 64;
 
@@ -123,22 +125,18 @@ pub fn sign_out_warning(pending: usize, only_device: bool) -> String {
     text
 }
 
-pub fn count(number: usize, noun: &str) -> String {
-    format!("{number} {noun}{}", if number == 1 { "" } else { "s" })
-}
-
 /// The picked export file's line, and what to warn about before importing it.
 pub fn import_review(import: &CoreAccountImport, username: &str) -> (String, String) {
     let summary = format!(
         "{} from {}",
-        count(import.objects.len(), "item"),
+        counted(import.objects.len(), "item"),
         import.source
     );
     let mut warnings = Vec::new();
     if import.unreadable > 0 {
         warnings.push(format!(
             "This file is incomplete: {} could not be opened by the device that exported it, and importing will not bring them back.",
-            count(import.unreadable as usize, "item")
+            counted(import.unreadable as usize, "item")
         ));
     }
     if !import.source.starts_with(&format!("{username} at ")) {

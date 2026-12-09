@@ -16,6 +16,7 @@ use sealbook_vault::calendar::{agenda_days, AgendaDay, AgendaEntry};
 
 use crate::bookmarks::model::host;
 use crate::contacts::model::{avatar, hidden_books, AvatarData, ViewState};
+use crate::display::counted;
 use crate::notes::model::{filed_in, preview};
 use crate::tasks::model::{due_label, due_local};
 
@@ -398,17 +399,13 @@ fn when_away(date: &UpcomingDate<'_>) -> String {
     }
 }
 
-fn plural(count: usize, one: &str) -> String {
-    format!("{count} {one}{}", if count == 1 { "" } else { "s" })
-}
-
 fn date_detail(date: &UpcomingDate<'_>) -> String {
     match date.years {
         None => date.label.clone(),
         Some(years) if date.kind == CoreContactDateKind::Birthday => {
             format!("{} · turns {years}", date.label)
         }
-        Some(years) => format!("{} · {}", date.label, plural(years as usize, "year")),
+        Some(years) => format!("{} · {}", date.label, counted(years as usize, "year")),
     }
 }
 
@@ -562,7 +559,7 @@ pub fn build(
             key: "calendar",
             label: "Today",
             value: on_today,
-            detail: format!("{} in {AGENDA_DAYS} days", plural(in_week.len(), "event")),
+            detail: format!("{} in {AGENDA_DAYS} days", counted(in_week.len(), "event")),
             warn: false,
         });
         (overview.days, overview.more_events) = agenda_card(&agenda, today);
@@ -598,7 +595,7 @@ pub fn build(
                 .filter(|contact| !contact.archived)
                 .count(),
             detail: if this_week > 0 {
-                format!("{} this week", plural(this_week, "date"))
+                format!("{} this week", counted(this_week, "date"))
             } else {
                 "No dates this week".into()
             },

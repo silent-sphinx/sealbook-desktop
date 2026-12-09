@@ -17,9 +17,10 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use super::bookmarks::colour_palette;
 use super::{report, toast, toast_with_action, with_controller, Controller, Shared, Source};
-use crate::app::menu::sectioned;
+use crate::app::menu::actions;
 use crate::app::trash_list;
 use crate::bookmarks::model as tags;
+use crate::display::counted;
 use crate::tasks::bridge::{form_of, form_values, list_choice, row_height};
 use crate::tasks::bulk::{self, BulkEdit, RowAction, Selection};
 use crate::tasks::form::{parent_candidates, Editing, Values, WEEKLY};
@@ -851,10 +852,9 @@ impl Controller {
             return;
         }
         let count = picked.len();
-        let noun = if count == 1 { "task" } else { "tasks" };
         self.task_state.pending = Some(Pending::TrashTasks(picked));
         self.show_task_confirm(
-            &format!("Move {count} {noun} to the trash?"),
+            &format!("Move {} to the trash?", counted(count, "task")),
             "They and their subtasks can be restored from the trash for 30 days.",
             "Move to trash",
         );
@@ -1576,13 +1576,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_new_in_section, |c, id| c.new_task_in_section(&id));
     on!(on_add_subtask, |c, id| c.add_subtask(id.into()));
     on!(on_trash_task, |c, id| c.ask_trash_task(id.into()));
-    on!(on_row_menu, |c, id| sectioned(
-        c.task_row_menu(&id).into_iter().map(|(action, label)| (
-            label,
-            action.tone(),
-            action.section()
-        ))
-    ));
+    on!(on_row_menu, |c, id| actions(c.task_row_menu(&id)));
     on!(on_row_menu_chosen, |c, id, index| c.task_row_menu_chosen(
         id.into(),
         usize::try_from(index).unwrap_or(usize::MAX)
@@ -1619,13 +1613,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_confirm, |c| c.confirm_task_dialog());
     on!(on_cancel_confirm, |c| c.cancel_task_confirm());
     on!(on_add_list, |c, name| c.add_top_list(name.into()));
-    on!(on_list_menu, |c, id| sectioned(
-        c.list_menu(&id).into_iter().map(|(action, label)| (
-            label,
-            action.tone(),
-            action.section()
-        ))
-    ));
+    on!(on_list_menu, |c, id| actions(c.list_menu(&id)));
     on!(on_list_menu_chosen, |c, id, index| c.list_menu_chosen(
         id.into(),
         usize::try_from(index).unwrap_or(usize::MAX)

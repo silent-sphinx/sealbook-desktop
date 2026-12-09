@@ -18,7 +18,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use super::{report, toast, with_controller, Controller, Shared, Source};
 use crate::app::cursor::Cursor;
 use crate::app::drafts::BookmarkDraft;
-use crate::app::menu::sectioned;
+use crate::app::menu::actions;
 use crate::app::selection::Selection;
 use crate::app::trash_list;
 use crate::bookmarks::bridge::{model as list, tag_choices, target_choice};
@@ -26,6 +26,7 @@ use crate::bookmarks::model::{
     self, BookmarkView, BulkEdit, CollectionAction, DetailData, SearchScope, TrashItem, SORTS,
 };
 use crate::contacts::books;
+use crate::display::counted;
 use crate::notes::bridge::colour;
 use crate::notes::model::payload_fits;
 use crate::{AccentOption, AppWindow, BookmarkForm, BookmarksBridge, Choice};
@@ -250,13 +251,6 @@ fn new_collection(
         ..Default::default()
     };
     ctx.editor.bookmark_collection(id, &draft)
-}
-
-fn counted(count: usize) -> String {
-    match count {
-        1 => "1 bookmark".into(),
-        count => format!("{count} bookmarks"),
-    }
 }
 
 const RESTORABLE: &str = "It can be restored from the trash for 30 days.";
@@ -915,7 +909,7 @@ impl Controller {
                 };
                 format!("Move \u{201c}{}\u{201d} to the trash?", bookmark.title)
             }
-            several => format!("Move {} to the trash?", counted(several.len())),
+            several => format!("Move {} to the trash?", counted(several.len(), "bookmark")),
         };
         self.confirm_bookmarks(
             Pending::TrashBookmarks(ids),
@@ -1207,7 +1201,7 @@ impl Controller {
             && self.bookmark_state.selection.picked.len() > 1
         {
             let ids = self.picked_bookmarks();
-            let label = counted(ids.len());
+            let label = counted(ids.len(), "bookmark");
             (ids, label)
         } else {
             let title = data
@@ -1439,26 +1433,10 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
 
     // These answer questions while a press is being handled, and only read.
     let shared = Rc::clone(controller);
-    bridge.on_row_menu(move |id| {
-        sectioned(
-            shared
-                .borrow()
-                .bookmark_row_menu(&id)
-                .into_iter()
-                .map(|(action, label)| (label, action.tone(), action.section())),
-        )
-    });
+    bridge.on_row_menu(move |id| actions(shared.borrow().bookmark_row_menu(&id)));
     for card in [false, true] {
         let shared = Rc::clone(controller);
-        let answer = move |id: SharedString| {
-            sectioned(
-                shared
-                    .borrow()
-                    .collection_menu(&id, card)
-                    .into_iter()
-                    .map(|(action, label)| (label, action.tone(), action.section())),
-            )
-        };
+        let answer = move |id: SharedString| actions(shared.borrow().collection_menu(&id, card));
         if card {
             bridge.on_card_menu(answer);
         } else {

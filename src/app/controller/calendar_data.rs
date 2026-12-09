@@ -15,12 +15,14 @@ use zeroize::Zeroizing;
 
 use super::calendar::Confirm;
 use super::{toast, with_controller, Controller, Shared};
+use crate::app::menu::plain;
 use crate::auth::{hand_over, secret};
-use crate::calendar::bridge::{hex_color, menu_items, strings};
+use crate::calendar::bridge::{hex_color, strings};
 use crate::calendar::bulk::{self, BulkForm, LISTED_MATCHES, MATCH_KINDS, TITLE_ACTIONS};
 use crate::calendar::io::{self, Import};
 use crate::calendar::model;
 use crate::calendar::prefs::system_timezone;
+use crate::display::counted;
 use crate::files;
 use crate::images;
 use crate::{AppWindow, BulkFields, BulkRow, CalendarBridge, DialogKind, ShellBridge};
@@ -40,10 +42,6 @@ pub struct DataState {
     import_name: String,
     export_source: Option<String>,
     export_json: bool,
-}
-
-fn plural(count: usize, word: &str) -> String {
-    format!("{count} {word}{}", if count == 1 { "" } else { "s" })
 }
 
 fn zone_label(name: &str) -> String {
@@ -241,13 +239,13 @@ impl Controller {
                 .map_or(0, |i| i as i32 + 1)
         };
         let active: Vec<&CoreCalendar> = active.into_iter().copied().collect();
-        bridge.set_match_choices(menu_items(MATCH_KINDS.iter().map(|m| m.1.to_string())));
-        bridge.set_bulk_calendar_choices(menu_items(
+        bridge.set_match_choices(plain(MATCH_KINDS.iter().map(|m| m.1.to_string())));
+        bridge.set_bulk_calendar_choices(plain(
             std::iter::once("All calendars".to_string())
                 .chain(listed.iter().map(|c| c.name.clone())),
         ));
-        bridge.set_title_choices(menu_items(TITLE_ACTIONS.iter().map(|s| s.to_string())));
-        bridge.set_target_choices(menu_items(
+        bridge.set_title_choices(plain(TITLE_ACTIONS.iter().map(|s| s.to_string())));
+        bridge.set_target_choices(plain(
             std::iter::once("Leave where they are".to_string())
                 .chain(active.iter().map(|c| c.name.clone())),
         ));
@@ -276,7 +274,7 @@ impl Controller {
             let mut summary = format!(
                 "Detected {} · {} found",
                 import.format,
-                plural(import.events.len(), "event")
+                counted(import.events.len(), "event")
             );
             if import.skipped > 0 {
                 summary.push_str(&format!(" · {} unreadable and skipped", import.skipped));
@@ -284,7 +282,7 @@ impl Controller {
             if import.dropped_rules > 0 {
                 summary.push_str(&format!(
                     " · {} not supported",
-                    plural(import.dropped_rules as usize, "repeat rule")
+                    counted(import.dropped_rules as usize, "repeat rule")
                 ));
             }
             bridge.set_import_summary(summary.into());
@@ -299,7 +297,7 @@ impl Controller {
                 .collect();
             bridge.set_import_preview(strings(&preview));
         }
-        bridge.set_import_target_choices(menu_items(
+        bridge.set_import_target_choices(plain(
             active
                 .iter()
                 .map(|c| c.name.clone())
@@ -319,7 +317,7 @@ impl Controller {
                 .filter(|e| id.is_none() || e.calendar_id.as_deref() == id)
                 .count()
         };
-        bridge.set_export_source_choices(menu_items(
+        bridge.set_export_source_choices(plain(
             std::iter::once(format!("All calendars ({})", count(None))).chain(
                 listed
                     .iter()
@@ -463,7 +461,7 @@ impl Controller {
         if writes.is_empty() {
             return;
         }
-        let done = format!("Updated {}.", plural(writes.len(), "event"));
+        let done = format!("Updated {}.", counted(writes.len(), "event"));
         self.change_data(|data| data.busy = true);
         self.write(
             "bulk edit events",
@@ -496,7 +494,7 @@ impl Controller {
         if ids.is_empty() {
             return;
         }
-        let count = plural(ids.len(), "event");
+        let count = counted(ids.len(), "event");
         self.calendar.confirm = Some(Confirm::BulkDelete(ids));
         self.with_calendar(|bridge| {
             bridge.set_confirm_title(format!("Delete {count}?").into());
@@ -511,7 +509,7 @@ impl Controller {
 
     /// Deletes for good, as the web's bulk delete does.
     pub(super) fn bulk_delete_confirmed(&mut self, ids: Vec<String>) {
-        let done = format!("Deleted {}.", plural(ids.len(), "event"));
+        let done = format!("Deleted {}.", counted(ids.len(), "event"));
         self.change_data(|data| data.busy = true);
         self.write(
             "bulk delete events",
@@ -642,7 +640,7 @@ impl Controller {
             .collect();
         let mut done = format!(
             "Imported {} into \"{name}\".",
-            plural(events.len(), "event")
+            counted(events.len(), "event")
         );
         if import.skipped > 0 {
             done.push_str(&format!(
@@ -761,7 +759,7 @@ impl Controller {
                     Ok(()) => (
                         format!(
                             "Exported {} as \"{}\".",
-                            plural(count, "event"),
+                            counted(count, "event"),
                             file.file_name()
                         ),
                         false,

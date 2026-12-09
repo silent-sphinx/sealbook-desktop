@@ -23,11 +23,12 @@ use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedStrin
 use super::bookmarks::colour_palette;
 use super::{report, toast, with_controller, Controller, Shared, Source};
 use crate::app::cursor::Cursor;
-use crate::app::menu::sectioned;
+use crate::app::menu::actions;
 use crate::app::selection::Selection;
 use crate::app::trash_list::forever_prompt;
 use crate::chats::virtual_drive::VirtualDrive;
 use crate::contacts::attachments::reference_of;
+use crate::display::counted;
 use crate::drive::actions::{self, DriveAction, FolderSubject};
 use crate::drive::bridge::{shown_tone, Shown};
 use crate::drive::model::{self, DriveView, TrashItem, SORTS};
@@ -218,11 +219,11 @@ fn upload_summary(transfers: &[TransferInfo]) -> (String, bool) {
     let failed = uploads
         .filter(|info| matches!(info.state, TransferState::Failed(_)))
         .count();
-    let noun = if total == 1 { "upload" } else { "uploads" };
+    let uploads = counted(total, "upload");
     let text = match (total, failed) {
         (0, _) => String::new(),
-        (_, 0) => format!("{total} {noun}"),
-        _ => format!("{total} {noun}, {failed} failed"),
+        (_, 0) => uploads,
+        _ => format!("{uploads}, {failed} failed"),
     };
     (text, failed > 0)
 }
@@ -2186,15 +2187,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
 
     for in_list in [true, false] {
         let shared = Rc::clone(controller);
-        let answer = move |id: SharedString| {
-            sectioned(
-                shared
-                    .borrow()
-                    .drive_actions(&id, in_list)
-                    .into_iter()
-                    .map(|(action, label)| (label, action.tone(), action.section())),
-            )
-        };
+        let answer = move |id: SharedString| actions(shared.borrow().drive_actions(&id, in_list));
         if in_list {
             bridge.on_row_menu(answer);
         } else {

@@ -13,9 +13,10 @@ use super::editor::table::{fit_columns, move_line, ROW_HEIGHTS};
 use super::model::{NotebookData, Snapshot};
 use super::render::{self, Cell, DisplayBlock, Kind};
 use crate::app::keyed_model::{sync_rows, KeyedModel};
+use crate::display::Rgb;
 use crate::{
-    AppWindow, MenuItem, NoteBlock, NoteBlockKind, NoteCell, NoteCommand, NoteCrumb, NoteHeading,
-    NoteRow, NoteTrashRow, NotebookItem, NotesBridge,
+    AppWindow, NoteBlock, NoteBlockKind, NoteCell, NoteCommand, NoteCrumb, NoteHeading, NoteRow,
+    NoteTrashRow, NotebookItem, NotesBridge,
 };
 
 /// A note photo as far as it has loaded.
@@ -86,8 +87,8 @@ fn row_key(row: &NoteBlock) -> (i32, i32, i32) {
 
 /// A `#rrggbb` tone as a colour.
 pub fn colour(hex: &str) -> Color {
-    u32::from_str_radix(hex.trim_start_matches('#'), 16)
-        .map(|value| Color::from_argb_encoded(0xff00_0000 | value))
+    Rgb::parse_hex(hex)
+        .map(|Rgb(r, g, b)| Color::from_rgb_u8(r, g, b))
         .unwrap_or_default()
 }
 
@@ -230,18 +231,6 @@ pub fn column_edges(shares: &ModelRc<i32>, room: f32, line: usize, moved: f32) -
         }))
         .collect();
     ModelRc::new(VecModel::from(edges))
-}
-
-pub fn menu(labels: impl IntoIterator<Item = (String, bool)>) -> ModelRc<MenuItem> {
-    let items: Vec<MenuItem> = labels
-        .into_iter()
-        .map(|(label, danger)| MenuItem {
-            label: label.into(),
-            danger,
-            ..Default::default()
-        })
-        .collect();
-    ModelRc::new(VecModel::from(items))
 }
 
 impl NotesViewModels {

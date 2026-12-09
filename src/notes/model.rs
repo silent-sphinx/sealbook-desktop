@@ -396,8 +396,8 @@ pub enum NotebookAction {
     Delete,
 }
 
-impl NotebookAction {
-    pub fn tone(self) -> Tone {
+impl crate::app::menu::MenuAction for NotebookAction {
+    fn tone(self) -> Tone {
         match self {
             Self::Delete => Tone::Danger,
             Self::Archive => Tone::Caution,
@@ -405,7 +405,7 @@ impl NotebookAction {
         }
     }
 
-    pub fn section(self) -> Section {
+    fn section(self) -> Section {
         match self {
             Self::Open | Self::NewNote | Self::AddSub => Section::Create,
             Self::Edit | Self::ToggleHidden => Section::Change,
@@ -460,15 +460,15 @@ pub enum NoteRowAction {
     Delete,
 }
 
-impl NoteRowAction {
-    pub fn tone(self) -> Tone {
+impl crate::app::menu::MenuAction for NoteRowAction {
+    fn tone(self) -> Tone {
         match self {
             Self::Delete => Tone::Danger,
             _ => Tone::Plain,
         }
     }
 
-    pub fn section(self) -> Section {
+    fn section(self) -> Section {
         match self {
             Self::Open => Section::Create,
             Self::Rename | Self::MoveTo(_) => Section::Change,
@@ -796,6 +796,7 @@ pub fn build(inputs: &Inputs) -> Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::menu::MenuAction;
     use sealbook_core::{note_parse, note_write, notebook_parse, notebook_write};
 
     const NOW: &str = "2026-10-01T10:00:00Z";

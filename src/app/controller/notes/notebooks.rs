@@ -22,11 +22,7 @@ impl Controller {
     }
 
     pub(super) fn notebook_menu(&self, id: &str) -> ModelRc<MenuItem> {
-        sectioned(
-            self.notebook_actions(id)
-                .into_iter()
-                .map(|(action, label)| (label, action.tone(), action.section())),
-        )
+        actions(self.notebook_actions(id))
     }
 
     pub(super) fn notebook_menu_chosen(&mut self, id: String, index: usize) {
@@ -213,11 +209,11 @@ impl Controller {
                 || "No parent notebook".to_string(),
                 |book| format!("Inside {}", book.name),
             );
-        let mut rows = vec![("No parent notebook".to_string(), false)];
+        let mut rows = vec!["No parent notebook".to_string()];
         rows.extend(
             choices
                 .iter()
-                .map(|(_, name, depth)| (format!("{}{name}", "  ".repeat(*depth as usize)), false)),
+                .map(|(_, name, depth)| format!("{}{name}", "  ".repeat(*depth as usize))),
         );
         let mut ids = vec![None];
         ids.extend(choices.into_iter().map(|(id, _, _)| Some(id)));
@@ -226,7 +222,7 @@ impl Controller {
         self.note_state.parent_choices = ids;
         self.with_notes(|bridge| {
             bridge.set_parent_label(label.into());
-            bridge.set_parent_items(menu(rows));
+            bridge.set_parent_items(plain(rows));
         });
     }
 

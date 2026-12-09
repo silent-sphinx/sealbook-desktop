@@ -25,13 +25,15 @@ use zeroize::Zeroizing;
 
 use super::tasks::{read_import, MAX_IMPORT_BYTES};
 use super::{sign_out, toast, with_controller, Controller, Shared, Source, CURRENT};
+use crate::app::menu::plain;
 use crate::auth::{flows, hand_over, secret, touch_id, trust};
 use crate::contacts::books;
+use crate::display::counted;
 use crate::files;
 use crate::images;
 use crate::settings::model;
 use crate::{
-    AppWindow, DeviceRow, FeatureRow, ImportFolderRow, MenuItem, NoticeTone, Route, SettingsBridge,
+    AppWindow, DeviceRow, FeatureRow, ImportFolderRow, NoticeTone, Route, SettingsBridge,
     SettingsModal, SettingsPage, ShellBridge,
 };
 
@@ -237,17 +239,6 @@ pub(super) fn describe(error: &VaultError) -> String {
         }
         other => other.to_string(),
     }
-}
-
-fn strings_to_menu(labels: impl IntoIterator<Item = String>) -> ModelRc<MenuItem> {
-    let items: Vec<MenuItem> = labels
-        .into_iter()
-        .map(|label| MenuItem {
-            label: label.into(),
-            ..Default::default()
-        })
-        .collect();
-    ModelRc::new(VecModel::from(items))
 }
 
 fn label_objects(vault: &VaultModel) -> Vec<CoreDeviceLabelObject> {
@@ -1056,7 +1047,7 @@ impl Controller {
                         })
                         .collect();
                     let unreadable = u32::try_from(export.vault.unreadable).unwrap_or(u32::MAX);
-                    let mut done = format!("Exported {}", model::count(objects.len(), "item"));
+                    let mut done = format!("Exported {}", counted(objects.len(), "item"));
                     if unreadable > 0 {
                         done.push_str(&format!(
                             ". {unreadable} could not be opened on this device and are not in the file"
@@ -1158,7 +1149,7 @@ impl Controller {
                 result
                     .map(|outcome| {
                         let mut text =
-                            format!("Imported {}.", model::count(outcome.imported, "item"));
+                            format!("Imported {}.", counted(outcome.imported, "item"));
                         if outcome.skipped > 0 {
                             text.push_str(&format!(
                                 " {} already in this vault left alone; tick \"Replace\" to restore those too.",
@@ -1220,11 +1211,11 @@ impl Controller {
         let names: Vec<String> = books.iter().map(|(_, name)| name.clone()).collect();
         self.settings.book_ids = books.into_iter().map(|(id, _)| id).collect();
         self.with_settings(|bridge| {
-            bridge.set_import_books(strings_to_menu(
+            bridge.set_import_books(plain(
                 names.iter().cloned().chain(std::iter::once(new_book)),
             ));
             bridge.set_import_book_new(making);
-            bridge.set_export_books(strings_to_menu(
+            bridge.set_export_books(plain(
                 std::iter::once("All address books".to_string()).chain(names),
             ));
             bridge.set_import_book_label(import_label.into());
@@ -1267,10 +1258,7 @@ impl Controller {
             Ok(file) => file,
             Err(message) => return self.settings_notice(page, NoticeTone::Error, &message),
         };
-        let mut summary = format!(
-            "{} in {name}.",
-            model::count(file.contacts.len(), "contact")
-        );
+        let mut summary = format!("{} in {name}.", counted(file.contacts.len(), "contact"));
         if !file.skipped.is_empty() {
             summary.push_str(&format!(" {} could not be read.", file.skipped.len()));
         }
@@ -1320,7 +1308,7 @@ impl Controller {
                 .clone()
                 .unwrap_or_else(default_address_book_id)
         };
-        let mut done = format!("Imported {}.", model::count(file.contacts.len(), "contact"));
+        let mut done = format!("Imported {}.", counted(file.contacts.len(), "contact"));
         if !file.skipped.is_empty() {
             done.push_str(&format!(" {} could not be read.", file.skipped.len()));
         }
@@ -1373,7 +1361,7 @@ impl Controller {
             Ok(Document {
                 name: format.file_name(&today()),
                 text,
-                done: format!("Exported {}", model::count(written, "contact")),
+                done: format!("Exported {}", counted(written, "contact")),
             })
         });
     }
@@ -1408,9 +1396,9 @@ impl Controller {
             .filter(|found| !found.folder.is_empty())
             .map(|found| found.folder.as_slice())
             .collect();
-        let mut summary = model::count(import.bookmarks.len(), "bookmark");
+        let mut summary = counted(import.bookmarks.len(), "bookmark");
         if !folders.is_empty() {
-            summary.push_str(&format!(" in {}", model::count(folders.len(), "folder")));
+            summary.push_str(&format!(" in {}", counted(folders.len(), "folder")));
         }
         summary.push('.');
         if import.skipped > 0 {
@@ -1449,12 +1437,12 @@ impl Controller {
                 target.name
             )
         });
-        let menu = strings_to_menu(names.chain(std::iter::once(new_collection)));
+        let menu = plain(names.chain(std::iter::once(new_collection)));
         state.bookmark_target_ids = targets.into_iter().map(|target| target.id).collect();
         let folders = state.bookmark_folders;
         self.with_settings(|bridge| {
             bridge.set_bookmark_import_has_folders(has_folders);
-            bridge.set_bookmark_import_folder_choices(strings_to_menu(
+            bridge.set_bookmark_import_folder_choices(plain(
                 model::FolderHandling::ALL
                     .iter()
                     .map(|choice| choice.label().to_string()),
@@ -1493,7 +1481,7 @@ impl Controller {
                 name: folder.name.as_str().into(),
                 // A collection that only holds others has no count to show.
                 detail: if folder.count > 0 {
-                    model::count(folder.count, "bookmark").into()
+                    counted(folder.count, "bookmark").into()
                 } else {
                     SharedString::new()
                 },
@@ -1571,10 +1559,7 @@ impl Controller {
         };
         let target = self.settings.bookmark_target.clone();
         let depth = self.settings.bookmark_folders.depth();
-        let mut done = format!(
-            "Imported {}.",
-            model::count(import.bookmarks.len(), "bookmark")
-        );
+        let mut done = format!("Imported {}.", counted(import.bookmarks.len(), "bookmark"));
         if import.skipped > 0 {
             done.push_str(&format!(" {} could not be read.", import.skipped));
         }
@@ -1646,7 +1631,7 @@ impl Controller {
             Ok(Document {
                 name: format!("sealbook-bookmarks-{}.{extension}", today()),
                 text,
-                done: format!("Exported {}", model::count(bookmarks.len(), "bookmark")),
+                done: format!("Exported {}", counted(bookmarks.len(), "bookmark")),
             })
         });
     }
@@ -1709,7 +1694,7 @@ impl Controller {
             too_large: file.skipped.len(),
             unreadable: 0,
         };
-        let summary = format!("{} in {name}.", model::count(pending.notes.len(), "note"));
+        let summary = format!("{} in {name}.", counted(pending.notes.len(), "note"));
         self.show_notes_review(pending, summary);
     }
 
@@ -1723,12 +1708,12 @@ impl Controller {
             };
             return self.settings_notice(SettingsPage::Notes, NoticeTone::Error, message);
         }
-        let notes = model::count(pending.notes.len(), "note");
+        let notes = counted(pending.notes.len(), "note");
         let summary = match pending.folders().len() {
             0 => format!("{notes} in {name}."),
             folders => format!(
                 "{notes} in {name}. Its {} become notebooks inside the one you choose.",
-                model::count(folders, "folder")
+                counted(folders, "folder")
             ),
         };
         self.show_notes_review(pending, summary);
@@ -1744,7 +1729,7 @@ impl Controller {
         if pending.unreadable > 0 {
             summary.push_str(&format!(
                 " {} could not be read as text and skipped.",
-                model::count(pending.unreadable, "file")
+                counted(pending.unreadable, "file")
             ));
         }
         let labels: Vec<String> = pending
@@ -1777,7 +1762,7 @@ impl Controller {
             .and_then(|id| targets.iter().find(|(target, _)| target == id))
             .map_or_else(|| new_notebook.clone(), |(_, name)| name.trim().to_string());
         let making = state.note_target.is_none();
-        let menu = strings_to_menu(
+        let menu = plain(
             targets
                 .iter()
                 .map(|(_, name)| name.clone())
@@ -1833,7 +1818,7 @@ impl Controller {
         };
         let mut done = format!(
             "Imported {} into \"{target_name}\".",
-            model::count(pending.notes.len(), "note")
+            counted(pending.notes.len(), "note")
         );
         if pending.too_large > 0 {
             done.push_str(&format!(
@@ -1936,7 +1921,7 @@ impl Controller {
         Ok(Document {
             name,
             text,
-            done: format!("Exported {}", model::count(notes.len(), "note")),
+            done: format!("Exported {}", counted(notes.len(), "note")),
         })
     }
 
@@ -1950,7 +1935,7 @@ impl Controller {
             Ok(Document {
                 name: format!("sealbook-tasks-{}.json", today()),
                 text,
-                done: format!("Exported {}", model::count(written, "task")),
+                done: format!("Exported {}", counted(written, "task")),
             })
         });
     }
@@ -1983,11 +1968,9 @@ impl Controller {
         let names: Vec<String> = lists.iter().map(|(_, name, _)| name.clone()).collect();
         self.settings.task_list_ids = lists.into_iter().map(|(id, _, _)| id).collect();
         self.with_settings(|bridge| {
-            bridge.set_task_export_lists(strings_to_menu(std::iter::once(all).chain(labels)));
+            bridge.set_task_export_lists(plain(std::iter::once(all).chain(labels)));
             bridge.set_task_export_label(export_label.into());
-            bridge.set_task_import_lists(strings_to_menu(
-                names.into_iter().chain(std::iter::once(new_list)),
-            ));
+            bridge.set_task_import_lists(plain(names.into_iter().chain(std::iter::once(new_list))));
             bridge.set_task_import_label(target_label.into());
             bridge.set_task_import_new(making);
         });
@@ -2052,7 +2035,7 @@ impl Controller {
                 return self.settings_notice(SettingsPage::Tasks, NoticeTone::Error, &message)
             }
         };
-        let mut summary = format!("{} in {name}.", model::count(import.tasks.len(), "task"));
+        let mut summary = format!("{} in {name}.", counted(import.tasks.len(), "task"));
         if import.skipped > 0 {
             summary.push_str(&format!(" {} without a title skipped.", import.skipped));
         }
@@ -2111,7 +2094,7 @@ impl Controller {
         };
         let mut done = format!(
             "Imported {} into \u{201c}{list_name}\u{201d}.",
-            model::count(import.tasks.len(), "task")
+            counted(import.tasks.len(), "task")
         );
         if import.skipped > 0 {
             done.push_str(&format!(" {} without a title skipped.", import.skipped));

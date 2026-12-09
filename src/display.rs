@@ -12,6 +12,21 @@ impl Rgb {
     pub fn from_hex(hex: u32) -> Self {
         Rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
     }
+
+    /// `#rrggbb`, with or without the `#`. Nothing else is a colour, so each
+    /// caller picks what a malformed one looks like.
+    pub fn parse_hex(hex: &str) -> Option<Self> {
+        let digits = hex.strip_prefix('#').unwrap_or(hex);
+        if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return None;
+        }
+        u32::from_str_radix(digits, 16).ok().map(Self::from_hex)
+    }
+}
+
+/// "1 note" or "2 notes": the noun with a plural `s` unless there is exactly one.
+pub fn counted(count: usize, noun: &str) -> String {
+    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
 }
 
 /// First letters of the first and last words, or the first character, or "?".
@@ -240,6 +255,22 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_noun_is_pluralised_unless_there_is_one() {
+        assert_eq!(counted(0, "note"), "0 notes");
+        assert_eq!(counted(1, "note"), "1 note");
+        assert_eq!(counted(2, "note"), "2 notes");
+    }
+
+    #[test]
+    fn only_six_digit_hex_is_a_colour() {
+        assert_eq!(Rgb::parse_hex("#7aa2f7"), Some(Rgb(0x7a, 0xa2, 0xf7)));
+        assert_eq!(Rgb::parse_hex("7AA2F7"), Some(Rgb(0x7a, 0xa2, 0xf7)));
+        for bad in ["", "#", "#fff", "#7aa2f7ff", "#+aa2f7", "#gggggg", "red"] {
+            assert_eq!(Rgb::parse_hex(bad), None, "{bad:?}");
+        }
+    }
+
     use super::*;
 
     #[test]

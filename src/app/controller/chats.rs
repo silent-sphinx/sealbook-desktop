@@ -22,21 +22,16 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::bookmarks::colour_palette;
 use super::{report, toast, with_controller, Controller, Shared, Source};
+use crate::app::menu::ticked;
 use crate::app::selection::Selection;
 use crate::app::trash_list::{forever_prompt, purge_writes, restore_writes};
 use crate::chats::model::{self, ReviewChat, SORTS};
 use crate::chats::virtual_drive::VirtualDrive;
+use crate::display::counted;
 use crate::{
     images, AppWindow, ChatCsvField, ChatFound, ChatImportStage, ChatPerson, ChatReviewPerson,
     ChatReviewRow, ChatsBridge, Choice, DriveFact, DriveTransfer, MenuItem, Route, TrashRow,
 };
-
-fn counted(count: usize) -> String {
-    match count {
-        1 => "1 conversation".into(),
-        count => format!("{count} conversations"),
-    }
-}
 
 #[derive(Clone, Debug)]
 enum Pending {
@@ -406,16 +401,7 @@ impl Controller {
                 })
             })
             .collect();
-        let sorts: Vec<MenuItem> = SORTS
-            .iter()
-            .map(|(key, label)| {
-                let mark = if *key == sort { "\u{2713} " } else { "    " };
-                MenuItem {
-                    label: format!("{mark}{label}").into(),
-                    ..Default::default()
-                }
-            })
-            .collect();
+        let sorts = ticked(SORTS.iter().map(|(key, label)| (label, *key == sort)));
         let keep = self.prefs.chat_keep_downloaded;
         let state = &self.chats_state;
         self.with_chats(|bridge| {
@@ -429,7 +415,7 @@ impl Controller {
             bridge.set_in_trash(state.in_trash);
             bridge.set_trash_count(trash_count);
             bridge.set_empty_text(empty.into());
-            bridge.set_sort_items(ModelRc::new(VecModel::from(sorts)));
+            bridge.set_sort_items(sorts);
             bridge.set_keep_downloaded(keep);
             bridge.set_found(ModelRc::new(VecModel::from(found)));
             bridge.set_found_note(state.found_note.as_str().into());
@@ -1105,7 +1091,7 @@ impl Controller {
         if ids.is_empty() {
             return;
         }
-        let title = format!("Move {} to the trash?", counted(ids.len()));
+        let title = format!("Move {} to the trash?", counted(ids.len(), "conversation"));
         self.chats_state.pending = Some(Pending::TrashChats(ids));
         self.ask_chats(
             &title,
@@ -1465,7 +1451,7 @@ impl Controller {
             && self.chats_state.selection.picked.len() > 1
         {
             let ids = self.picked_chats();
-            let label = counted(ids.len());
+            let label = counted(ids.len(), "conversation");
             (Drag::Conversations(ids), label)
         } else {
             let label = self

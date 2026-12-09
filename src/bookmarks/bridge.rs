@@ -7,11 +7,11 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::model::{CollectionData, DetailData, Snapshot, Target, SORTS};
 use crate::app::keyed_model::KeyedModel;
+use crate::app::menu::ticked;
 use crate::display::{tone_on_surface, Rgb};
-use crate::notes::bridge::colour;
 use crate::{
     AppWindow, BookmarkCollectionItem, BookmarkForm, BookmarkRow, BookmarkTrashRow,
-    BookmarksBridge, Choice, MenuItem,
+    BookmarksBridge, Choice,
 };
 
 pub struct BookmarksView {
@@ -24,9 +24,11 @@ pub struct BookmarksView {
 
 /// A collection's tone as it reads on this theme's background.
 pub(crate) fn tone(hex: &str, dark: bool) -> slint::Color {
-    let plain = colour(hex);
-    let adjusted = tone_on_surface(Rgb(plain.red(), plain.green(), plain.blue()), dark);
-    slint::Color::from_rgb_u8(adjusted.0, adjusted.1, adjusted.2)
+    let Some(plain) = Rgb::parse_hex(hex) else {
+        return slint::Color::default();
+    };
+    let Rgb(r, g, b) = tone_on_surface(plain, dark);
+    slint::Color::from_rgb_u8(r, g, b)
 }
 
 fn item(collection: &CollectionData, dark: bool) -> BookmarkCollectionItem {
@@ -45,19 +47,6 @@ fn item(collection: &CollectionData, dark: bool) -> BookmarkCollectionItem {
 
 pub fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::new(VecModel::from(items))
-}
-
-pub fn menu(labels: impl IntoIterator<Item = (String, bool)>) -> ModelRc<MenuItem> {
-    model(
-        labels
-            .into_iter()
-            .map(|(label, danger)| MenuItem {
-                label: label.into(),
-                danger,
-                ..Default::default()
-            })
-            .collect(),
-    )
 }
 
 pub fn target_choice(target: &Target, current: Option<&str>, dark: bool) -> Choice {
@@ -157,15 +146,11 @@ impl BookmarksView {
 
     /// The sort menu, with the current order ticked.
     pub fn show_sorts(&self, ui: &AppWindow, current: sealbook_core::CoreBookmarkSort) {
-        ui.global::<BookmarksBridge>()
-            .set_sort_items(menu(SORTS.iter().map(|(sort, _, label)| {
-                let mark = if *sort == current {
-                    "\u{2713} "
-                } else {
-                    "    "
-                };
-                (format!("{mark}{label}"), false)
-            })));
+        ui.global::<BookmarksBridge>().set_sort_items(ticked(
+            SORTS
+                .iter()
+                .map(|(sort, _, label)| (label, *sort == current)),
+        ));
     }
 
     /// Opens the pane, or closes it on `None`. Reloading the fields only when

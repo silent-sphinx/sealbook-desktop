@@ -10,18 +10,14 @@ use crate::app::trash_list::TrashRowData;
 use crate::display::{contrast, tone_on_surface, Rgb};
 use crate::{
     AppWindow, CalBlock, CalCell, CalChip, CalColumn, CalEntry, CalMiniCell, CalMiniMonth, CalTask,
-    CalendarBridge, CalendarItem, MenuItem, TrashRow,
+    CalendarBridge, CalendarItem, TrashRow,
 };
 
 const DARK_BACKGROUND: Rgb = Rgb(0x16, 0x16, 0x16);
 const DARK_TEXT: Rgb = Rgb(0xec, 0xec, 0xec);
 
 pub fn rgb(hex: &str) -> Rgb {
-    hex.strip_prefix('#')
-        .filter(|digits| digits.len() == 6)
-        .and_then(|digits| u32::from_str_radix(digits, 16).ok())
-        .map(Rgb::from_hex)
-        .unwrap_or(Rgb::from_hex(0x7aa2f7))
+    Rgb::parse_hex(hex).unwrap_or(Rgb::from_hex(0x7aa2f7))
 }
 
 fn color(Rgb(r, g, b): Rgb) -> Color {
@@ -45,22 +41,6 @@ fn ink(hex: &str, dark: bool) -> Color {
     } else {
         color(tone_on_surface(tone, false))
     }
-}
-
-fn menu(labels: impl IntoIterator<Item = String>) -> ModelRc<MenuItem> {
-    let items: Vec<MenuItem> = labels
-        .into_iter()
-        .map(|label| MenuItem {
-            label: label.into(),
-            danger: false,
-            ..Default::default()
-        })
-        .collect();
-    ModelRc::new(VecModel::from(items))
-}
-
-pub fn menu_items(labels: impl IntoIterator<Item = String>) -> ModelRc<MenuItem> {
-    menu(labels)
 }
 
 fn chip(chip: &Chip, dark: bool) -> CalChip {

@@ -1,6 +1,7 @@
 use sealbook_core::{bookmark_collection_parse, bookmark_parse};
 
 use super::*;
+use crate::app::menu::MenuAction;
 
 fn at(id: &str, json: serde_json::Value) -> CoreBookmark {
     bookmark_parse(id, &json.to_string())

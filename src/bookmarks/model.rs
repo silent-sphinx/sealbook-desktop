@@ -174,8 +174,8 @@ pub enum CollectionAction {
     Delete,
 }
 
-impl CollectionAction {
-    pub fn tone(self) -> Tone {
+impl crate::app::menu::MenuAction for CollectionAction {
+    fn tone(self) -> Tone {
         match self {
             Self::Delete => Tone::Danger,
             Self::Archive => Tone::Caution,
@@ -183,7 +183,7 @@ impl CollectionAction {
         }
     }
 
-    pub fn section(self) -> Section {
+    fn section(self) -> Section {
         match self {
             Self::AddSub => Section::Create,
             Self::Rename | Self::Colour | Self::ToggleHidden => Section::Change,
@@ -239,15 +239,15 @@ pub enum RowAction {
     Delete,
 }
 
-impl RowAction {
-    pub fn tone(self) -> Tone {
+impl crate::app::menu::MenuAction for RowAction {
+    fn tone(self) -> Tone {
         match self {
             Self::Delete => Tone::Danger,
             _ => Tone::Plain,
         }
     }
 
-    pub fn section(self) -> Section {
+    fn section(self) -> Section {
         match self {
             Self::Edit | Self::AddTag | Self::RemoveTag => Section::Change,
             Self::Delete => Section::Remove,

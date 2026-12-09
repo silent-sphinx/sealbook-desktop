@@ -27,7 +27,7 @@ impl Controller {
         let title = if ids.len() == 1 {
             "Delete this note?".to_string()
         } else {
-            format!("Delete {}?", counted(ids.len()))
+            format!("Delete {}?", counted(ids.len(), "note"))
         };
         self.confirm_notes(
             Pending::TrashNotes(ids),

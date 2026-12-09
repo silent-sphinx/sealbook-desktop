@@ -8,7 +8,7 @@ use sealbook_core::{
 };
 
 use crate::contacts::books::PALETTE;
-use crate::display::format_timestamp;
+use crate::display::{counted, format_timestamp};
 use crate::media::{self, MediaKind};
 
 /// Sort keys and what the menu calls them. Folders always come first.
@@ -752,11 +752,6 @@ fn exact_size(bytes: u64) -> String {
         grouped.push(digit);
     }
     format!("{} ({grouped} bytes)", format_size(bytes))
-}
-
-fn counted(count: usize, thing: &str) -> String {
-    let plural = if count == 1 { "" } else { "s" };
-    format!("{count} {thing}{plural}")
 }
 
 fn byte_size(file: &CoreDriveFile) -> u64 {

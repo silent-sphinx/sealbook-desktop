@@ -47,7 +47,7 @@ pub(crate) mod tasks;
 
 use super::accents::{ACCENTS_DARK, ACCENTS_LIGHT, DEFAULT_ACCENT};
 use super::idle::{self, Idle};
-use super::menu::{self as menus, sectioned};
+use super::menu::{self as menus, actions};
 use super::prefs::DevicePrefs;
 use super::status::Status;
 use super::theme::{self, ThemeMode};
@@ -67,6 +67,7 @@ use crate::contacts::model::{self, View, ViewState};
 use crate::contacts::partial_date;
 use crate::contacts::photo;
 use crate::demo::DemoData;
+use crate::display::Rgb;
 use crate::drive::bridge::DriveView;
 use crate::files;
 use crate::images;
@@ -108,7 +109,7 @@ enum RowAction {
     BulkTrash,
 }
 
-impl RowAction {
+impl crate::app::menu::MenuAction for RowAction {
     fn tone(self) -> menus::Tone {
         match self {
             Self::Trash | Self::Purge | Self::BulkTrash => menus::Tone::Danger,
@@ -1008,11 +1009,7 @@ impl Controller {
     }
 
     fn row_menu(&self, id: &str) -> ModelRc<MenuItem> {
-        sectioned(
-            self.row_actions(id)
-                .into_iter()
-                .map(|(action, label)| (label, action.tone(), action.section())),
-        )
+        actions(self.row_actions(id))
     }
 
     fn row_chosen(&mut self, id: &str, index: usize) {
@@ -1587,8 +1584,8 @@ impl Controller {
         let swatch = |hex: &&str| AccentOption {
             key: (*hex).into(),
             label: "".into(),
-            color: u32::from_str_radix(&hex[1..], 16)
-                .map(|value| slint::Color::from_argb_encoded(0xff00_0000 | value))
+            color: Rgb::parse_hex(hex)
+                .map(|Rgb(r, g, b)| slint::Color::from_rgb_u8(r, g, b))
                 .unwrap_or_default(),
         };
         let palette: Vec<ModelRc<AccentOption>> = books::PALETTE
@@ -2421,15 +2418,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     let shared = Rc::clone(controller);
     bridge.on_new_contact(move || shared.borrow_mut().new_contact(None));
     let shared = Rc::clone(controller);
-    bridge.on_book_menu(move |id| {
-        sectioned(
-            shared
-                .borrow()
-                .book_menu(&id)
-                .into_iter()
-                .map(|(action, label)| (label, action.tone(), action.section())),
-        )
-    });
+    bridge.on_book_menu(move |id| actions(shared.borrow().book_menu(&id)));
     let shared = Rc::clone(controller);
     bridge.on_book_menu_chosen(move |id, index| {
         shared
@@ -2791,6 +2780,7 @@ pub fn event_sink() -> EventSink {
 #[cfg(test)]
 mod row_action_tests {
     use super::*;
+    use crate::app::menu::MenuAction;
 
     #[test]
     fn archiving_a_contact_is_a_caution_and_deleting_it_a_danger() {

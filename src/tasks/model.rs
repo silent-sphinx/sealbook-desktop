@@ -17,6 +17,7 @@ use sealbook_core::{
 
 use crate::app::menu::{Section, Tone};
 use crate::app::trash_list::{self, TrashRowData};
+use crate::display::counted;
 
 /// How many undated tasks Up next shows before asking.
 const UNDATED_LIMIT: usize = 10;
@@ -169,8 +170,8 @@ pub enum ListAction {
     Delete,
 }
 
-impl ListAction {
-    pub fn tone(self) -> Tone {
+impl crate::app::menu::MenuAction for ListAction {
+    fn tone(self) -> Tone {
         match self {
             Self::Delete => Tone::Danger,
             Self::Archive => Tone::Caution,
@@ -178,7 +179,7 @@ impl ListAction {
         }
     }
 
-    pub fn section(self) -> Section {
+    fn section(self) -> Section {
         match self {
             Self::AddSub => Section::Create,
             Self::Rename | Self::Colour | Self::Move | Self::ToggleHidden => Section::Change,
@@ -968,8 +969,8 @@ pub fn build(
                     count => (
                         "All clear".to_string(),
                         format!(
-                            "{count} {} done today. Nothing else is open.",
-                            if count == 1 { "task" } else { "tasks" }
+                            "{} done today. Nothing else is open.",
+                            counted(count, "task")
                         ),
                     ),
                 }

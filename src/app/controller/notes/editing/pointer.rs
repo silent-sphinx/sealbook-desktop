@@ -1,6 +1,7 @@
 //! Clicks, drops and the menus they open.
 
 use super::*;
+use crate::app::menu::MenuAction as _;
 
 /// Clicks the window at a point.
 pub(super) fn click_window(ui: &AppWindow, x: f32, y: f32) {

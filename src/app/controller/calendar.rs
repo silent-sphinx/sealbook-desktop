@@ -20,9 +20,9 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::calendar_data::DataState;
 use super::{report, toast, Controller, Shared, Source};
-use crate::app::menu::sectioned;
+use crate::app::menu::{actions, plain};
 use crate::app::trash_list::{self, TrashRowData};
-use crate::calendar::bridge::{entries, hex_color, menu_items, strings};
+use crate::calendar::bridge::{entries, hex_color, strings};
 use crate::calendar::layout::{day_key, parse_day};
 use crate::calendar::model::{
     self, CalendarAction, Context, Cursor, DayEntry, Editing, Mode, Repeat, RepeatEnd, FREQUENCIES,
@@ -30,6 +30,7 @@ use crate::calendar::model::{
 };
 use crate::calendar::prefs::CalendarPrefs;
 use crate::contacts::books::PALETTE;
+use crate::display::counted;
 use crate::{AccentOption, AppWindow, CalendarBridge, EventForm};
 
 /// Suggestions the participant field offers at once, as the web's.
@@ -664,15 +665,12 @@ impl Controller {
                     .map(hex_color)
                     .unwrap_or_else(|| hex_color(sealbook_core::DEFAULT_CALENDAR_COLOR)),
             );
-            bridge.set_repeat_choices(menu_items(model::repeat_labels(start_day)));
-            bridge
-                .set_frequency_choices(menu_items(FREQUENCY_LABELS.iter().map(|s| s.to_string())));
-            bridge.set_repeat_end_choices(menu_items(
-                RepeatEnd::LABELS.iter().map(|s| s.to_string()),
-            ));
-            bridge.set_calendar_choices(menu_items(calendar_labels));
+            bridge.set_repeat_choices(plain(model::repeat_labels(start_day)));
+            bridge.set_frequency_choices(plain(FREQUENCY_LABELS.iter().map(|s| s.to_string())));
+            bridge.set_repeat_end_choices(plain(RepeatEnd::LABELS.iter().map(|s| s.to_string())));
+            bridge.set_calendar_choices(plain(calendar_labels));
             bridge.set_alerts(strings(&alerts));
-            bridge.set_alert_choices(menu_items(offered));
+            bridge.set_alert_choices(plain(offered));
             bridge.set_participants(strings(&participants));
             if reload {
                 bridge.set_form(fields.clone());
@@ -1282,13 +1280,12 @@ impl Controller {
             .iter()
             .filter(|e| e.calendar_id.as_deref() == Some(calendar.id.as_str()))
             .count();
-        let plural = |n: usize| if n == 1 { "event" } else { "events" };
         let (title, body, action) = match &confirm {
             Confirm::Purge(_) => (
                 format!("Move every event in \u{201c}{}\u{201d} to the trash?", calendar.name),
                 format!(
-                    "All {count} {} in this calendar move to the trash, where they can be restored for 30 days. The calendar itself will remain.",
-                    plural(count)
+                    "All {} in this calendar move to the trash, where they can be restored for 30 days. The calendar itself will remain.",
+                    counted(count, "event")
                 ),
                 "Move to trash",
             ),
@@ -1298,8 +1295,8 @@ impl Controller {
                     "It can be restored from the trash for 30 days.".to_string()
                 } else {
                     format!(
-                        "The calendar and its {count} {} can be restored from the trash for 30 days.",
-                        plural(count)
+                        "The calendar and its {} can be restored from the trash for 30 days.",
+                        counted(count, "event")
                     )
                 },
                 "Delete calendar",
@@ -1474,15 +1471,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
             usize::try_from(index).unwrap_or(usize::MAX)
         ));
     let shared = Rc::clone(controller);
-    bridge.on_calendar_menu(move |id| {
-        sectioned(
-            shared
-                .borrow()
-                .calendar_menu(&id)
-                .into_iter()
-                .map(|(action, label)| (label, action.tone(), action.section())),
-        )
-    });
+    bridge.on_calendar_menu(move |id| actions(shared.borrow().calendar_menu(&id)));
     on!(on_confirm_action, || |c: &mut Controller| c
         .confirm_calendar_action());
     on!(on_cancel_confirm, || |c: &mut Controller| c

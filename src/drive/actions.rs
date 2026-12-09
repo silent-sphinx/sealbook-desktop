@@ -23,15 +23,17 @@ impl DriveAction {
     pub fn reads_only(self) -> bool {
         matches!(self, Self::Download | Self::Properties)
     }
+}
 
-    pub fn tone(self) -> Tone {
+impl crate::app::menu::MenuAction for DriveAction {
+    fn tone(self) -> Tone {
         match self {
             Self::Trash => Tone::Danger,
             _ => Tone::Plain,
         }
     }
 
-    pub fn section(self) -> Section {
+    fn section(self) -> Section {
         match self {
             Self::Open
             | Self::NewSubfolder
@@ -120,6 +122,7 @@ pub fn picked_actions(count: usize) -> Vec<(DriveAction, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::menu::MenuAction;
 
     fn offered(folder: Option<FolderSubject>) -> Vec<DriveAction> {
         item_actions(folder, true)

@@ -9,11 +9,12 @@ use slint::{
 
 use super::model::{Info, Snapshot, SORTS};
 use crate::app::keyed_model::KeyedModel;
+use crate::app::menu::ticked;
 use crate::app::selection::Selection;
 use crate::bookmarks::bridge::tone;
 use crate::{
     AppWindow, DriveBridge, DriveCrumb, DriveFact, DriveFolderItem, DriveInfo, DriveRow,
-    DriveTransfer, MenuItem, TrashRow,
+    DriveTransfer, TrashRow,
 };
 
 /// A stored colour adjusted to stay readable on the current theme.
@@ -37,19 +38,6 @@ pub struct DriveView {
     crumbs: KeyedModel<DriveCrumb, SharedString>,
     trash: KeyedModel<TrashRow, SharedString>,
     transfers: KeyedModel<DriveTransfer, SharedString>,
-}
-
-fn menu(labels: impl IntoIterator<Item = (String, bool)>) -> ModelRc<MenuItem> {
-    ModelRc::new(VecModel::from(
-        labels
-            .into_iter()
-            .map(|(label, danger)| MenuItem {
-                label: label.into(),
-                danger,
-                ..Default::default()
-            })
-            .collect::<Vec<_>>(),
-    ))
 }
 
 impl DriveView {
@@ -201,10 +189,8 @@ impl DriveView {
 
     /// The sort menu, with the current order ticked.
     pub fn show_sorts(&self, ui: &AppWindow, current: &str) {
-        ui.global::<DriveBridge>()
-            .set_sort_items(menu(SORTS.iter().map(|(key, label)| {
-                let mark = if *key == current { "\u{2713} " } else { "    " };
-                (format!("{mark}{label}"), false)
-            })));
+        ui.global::<DriveBridge>().set_sort_items(ticked(
+            SORTS.iter().map(|(key, label)| (label, *key == current)),
+        ));
     }
 }

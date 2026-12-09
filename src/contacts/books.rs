@@ -56,8 +56,8 @@ pub enum BookAction {
     Trash,
 }
 
-impl BookAction {
-    pub fn tone(self) -> Tone {
+impl crate::app::menu::MenuAction for BookAction {
+    fn tone(self) -> Tone {
         match self {
             Self::Trash => Tone::Danger,
             Self::Archive => Tone::Caution,
@@ -65,7 +65,7 @@ impl BookAction {
         }
     }
 
-    pub fn section(self) -> Section {
+    fn section(self) -> Section {
         match self {
             Self::NewContact => Section::Create,
             Self::Edit | Self::ToggleShown => Section::Change,

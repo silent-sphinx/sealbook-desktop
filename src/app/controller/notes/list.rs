@@ -171,7 +171,7 @@ impl Controller {
         let (ids, label) =
             if state.selection.picked.len() > 1 && state.selection.picked.contains(&id) {
                 let ids = self.picked_notes();
-                let label = counted(ids.len());
+                let label = counted(ids.len(), "note");
                 (ids, label)
             } else {
                 let title = self
@@ -277,11 +277,7 @@ impl Controller {
     }
 
     pub(super) fn note_menu(&mut self, id: &str) -> ModelRc<MenuItem> {
-        sectioned(
-            self.note_row_actions(id)
-                .into_iter()
-                .map(|(action, label)| (label, action.tone(), action.section())),
-        )
+        actions(self.note_row_actions(id))
     }
 
     pub(super) fn with_move_names<T>(

@@ -31,13 +31,12 @@ use crate::{
 /// `#rrggbb`, which is how a tone is stored. Anything else is a neutral grey, so
 /// a malformed colour from another client cannot break a row.
 fn tone(hex: &str, dark: bool) -> Color {
-    let digits = hex.strip_prefix('#').unwrap_or(hex);
-    match u32::from_str_radix(digits, 16) {
-        Ok(value) if digits.len() == 6 => {
-            let Rgb(r, g, b) = tone_on_surface(Rgb::from_hex(value), dark);
+    match Rgb::parse_hex(hex) {
+        Some(plain) => {
+            let Rgb(r, g, b) = tone_on_surface(plain, dark);
             Color::from_rgb_u8(r, g, b)
         }
-        _ => Color::from_rgb_u8(0x88, 0x88, 0x88),
+        None => Color::from_rgb_u8(0x88, 0x88, 0x88),
     }
 }
 

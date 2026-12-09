@@ -28,12 +28,13 @@ pub use editing::{drive_attach_photo, drive_note_markdown};
 use writes::{move_writes, note_write, trash_writes};
 
 use super::{report, toast, with_controller, Controller, Shared, Source};
-use crate::app::menu::sectioned;
+use crate::app::menu::{actions, plain, ticked};
 use crate::app::selection::Selection;
 use crate::contacts::attachments;
 use crate::contacts::books;
+use crate::display::counted;
 use crate::images;
-use crate::notes::bridge::{colour, menu, Photo};
+use crate::notes::bridge::{colour, Photo};
 use crate::notes::editor::ops::Focus;
 use crate::notes::model::{self, Inputs, NotebookAction, NotesView, TrashItem, SORTS};
 use crate::{AccentOption, AppWindow, MenuItem, NoteCrumb, NotesBridge, NotesDialog};
@@ -167,13 +168,6 @@ impl Source {
     }
 }
 
-fn counted(count: usize) -> String {
-    match count {
-        1 => "1 note".into(),
-        count => format!("{count} notes"),
-    }
-}
-
 fn word_meta(body: &str, updated_at: Option<&str>) -> String {
     let words = model::word_count(body);
     let mut meta = match words {
@@ -275,11 +269,13 @@ impl Controller {
             .position(|(sort, _)| *sort == self.prefs.note_sort)
             .unwrap_or(0);
         bridge.set_sort_label(SORTS[current].1.into());
-        bridge.set_sort_items(menu(SORTS.iter().enumerate().map(|(index, (_, label))| {
-            let tick = if index == current { "\u{2713} " } else { "" };
-            (format!("{tick}{label}"), false)
-        })));
-        bridge.set_move_items(menu(targets.iter().map(|(_, name)| (name.clone(), false))));
+        bridge.set_sort_items(ticked(
+            SORTS
+                .iter()
+                .enumerate()
+                .map(|(index, (_, label))| (label, index == current)),
+        ));
+        bridge.set_move_items(plain(targets.iter().map(|(_, name)| name.clone())));
 
         let open = state
             .open

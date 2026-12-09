@@ -62,8 +62,8 @@ pub(super) enum MenuAction {
     SelectColumns,
 }
 
-impl MenuAction {
-    pub(super) fn tone(self) -> Tone {
+impl crate::app::menu::MenuAction for MenuAction {
+    fn tone(self) -> Tone {
         match self {
             Self::Act(TableAction::DeleteRow | TableAction::DeleteColumn | TableAction::Delete) => {
                 Tone::Danger
@@ -72,7 +72,7 @@ impl MenuAction {
         }
     }
 
-    pub(super) fn section(self) -> Section {
+    fn section(self) -> Section {
         match self {
             Self::Act(
                 TableAction::InsertRow

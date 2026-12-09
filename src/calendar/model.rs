@@ -1190,8 +1190,8 @@ pub enum CalendarAction {
     Delete,
 }
 
-impl CalendarAction {
-    pub fn tone(self) -> Tone {
+impl crate::app::menu::MenuAction for CalendarAction {
+    fn tone(self) -> Tone {
         match self {
             Self::PurgeEvents | Self::Delete => Tone::Danger,
             Self::Archive => Tone::Caution,
@@ -1199,7 +1199,7 @@ impl CalendarAction {
         }
     }
 
-    pub fn section(self) -> Section {
+    fn section(self) -> Section {
         match self {
             Self::Edit | Self::ToggleShown | Self::ToggleFavourite => Section::Change,
             Self::Archive | Self::Unarchive | Self::PurgeEvents | Self::Delete => Section::Remove,

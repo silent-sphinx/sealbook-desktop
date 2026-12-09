@@ -33,14 +33,6 @@ fn shared(items: &[String]) -> ModelRc<SharedString> {
     list_of(items.iter().map(SharedString::from).collect())
 }
 
-fn colour(hex: &str, dark: bool) -> slint::Color {
-    if hex.is_empty() {
-        Default::default()
-    } else {
-        tone(hex, dark)
-    }
-}
-
 fn row(row: &RowData, picked: &HashSet<String>, dark: bool) -> TaskRow {
     TaskRow {
         kind: match row.kind {
@@ -56,7 +48,7 @@ fn row(row: &RowData, picked: &HashSet<String>, dark: bool) -> TaskRow {
         done: row.done,
         depth: row.depth,
         list_name: row.list_name.as_str().into(),
-        list_tone: colour(&row.list_tone, dark),
+        list_tone: tone(&row.list_tone, dark),
         parent_title: row.parent_title.as_str().into(),
         priority: row.priority,
         repeats: row.repeats,
@@ -77,7 +69,7 @@ fn list_item(list: &ListData, dark: bool) -> TaskListItem {
         open_count: list.open_count,
         depth: list.depth,
         hidden_from_all: list.hidden_from_all,
-        tone: colour(&list.tone, dark),
+        tone: tone(&list.tone, dark),
     }
 }
 
@@ -86,7 +78,7 @@ pub fn list_choice(list: &ListData, current: &str, dark: bool) -> Choice {
     Choice {
         key: list.id.as_str().into(),
         label: list.name.as_str().into(),
-        tone: colour(&list.tone, dark),
+        tone: tone(&list.tone, dark),
         has_tone: true,
         depth: list.depth,
         current: list.id == current,
@@ -138,7 +130,7 @@ fn detail_data(detail: &DetailData, dark: bool) -> TaskDetailData {
         title: detail.title.as_str().into(),
         done: detail.done,
         list_name: detail.list_name.as_str().into(),
-        list_tone: colour(&detail.list_tone, dark),
+        list_tone: tone(&detail.list_tone, dark),
         due_label: detail.due_label.as_str().into(),
         overdue: detail.overdue,
         parent_id: detail.parent_id.as_str().into(),
