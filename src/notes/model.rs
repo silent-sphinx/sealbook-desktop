@@ -7,11 +7,12 @@ use std::collections::{HashMap, HashSet};
 use super::editor::doc;
 use crate::app::menu::{Section, Tone};
 use crate::app::trash_list;
+use crate::app::tree::{pairs, top_levels, Forest};
 use sealbook_core::markdown::{self, NOTE_LINK_PREFIX};
 use sealbook_core::{
-    ancestor_ids, default_notebook_id, flagged_with_descendants, may_reparent, name_key,
-    notebook_tone, order_by_recency, order_containers, resolved_parents, subtree_ids, CoreNote,
-    CoreNoteDraft, CoreNotebook, CoreOrderItem, DEFAULT_NOTEBOOK_NAME,
+    ancestor_ids, default_notebook_id, may_reparent, name_key, notebook_tone, order_by_recency,
+    order_containers, resolved_parents, subtree_ids, CoreNote, CoreNoteDraft, CoreNotebook,
+    CoreOrderItem, DEFAULT_NOTEBOOK_NAME,
 };
 
 /// How many notes the overview lists.
@@ -297,35 +298,21 @@ pub fn sort_notes(notes: &mut Vec<&CoreNote>, sort: NoteSort) {
     }
 }
 
-fn pairs(notebooks: &[&CoreNotebook]) -> Vec<(String, Option<String>)> {
-    notebooks
-        .iter()
-        .map(|book| (book.id.clone(), book.parent_id.clone()))
-        .collect()
-}
+pub(crate) use crate::app::tree::flagged;
 
-/// The notebooks flagged by `flag`, and everything nested under one.
-pub(crate) fn flagged(
-    notebooks: &[&CoreNotebook],
-    flag: impl Fn(&CoreNotebook) -> bool,
-) -> HashSet<String> {
-    let items: Vec<_> = notebooks
+/// What a notebook shows as its colour, worked out for each of `notebooks` at
+/// once: a nested one wears the colour of the top-level notebook it sits under.
+pub fn tones(notebooks: &[&CoreNotebook]) -> impl Fn(&str) -> String {
+    let tops = top_levels(notebooks);
+    let colours: HashMap<String, Option<String>> = notebooks
         .iter()
-        .map(|book| (book.id.clone(), book.parent_id.clone(), flag(book)))
+        .map(|book| (book.id.clone(), book.color.clone()))
         .collect();
-    flagged_with_descendants(&items)
-}
-
-/// A nested notebook wears the colour of the top-level notebook it sits under.
-pub fn tone_in(notebooks: &[&CoreNotebook], id: &str) -> String {
-    let root = ancestor_ids(&pairs(notebooks), id)
-        .pop()
-        .unwrap_or_else(|| id.to_string());
-    let colour = notebooks
-        .iter()
-        .find(|book| book.id == root)
-        .and_then(|book| book.color.as_deref());
-    notebook_tone(&root, colour)
+    move |id| {
+        let top = tops.get(id).map_or(id, String::as_str);
+        let colour = colours.get(top).and_then(|colour| colour.as_deref());
+        notebook_tone(top, colour)
+    }
 }
 
 /// The notebook a note is filed in. One naming a notebook that is gone counts
@@ -351,35 +338,23 @@ pub fn tree_order(notebooks: &[&CoreNotebook]) -> Vec<(String, String, i32)> {
         })
         .collect();
     let parents = resolved_parents(&pairs(notebooks));
-    let mut children: HashMap<Option<&str>, Vec<String>> = HashMap::new();
-    for id in order_containers(&default_notebook_id(), &items) {
-        let Some((id_ref, parent)) = parents.get_key_value(&id) else {
-            continue;
-        };
-        children
-            .entry(parent.as_deref())
-            .or_default()
-            .push(id_ref.clone());
-    }
+    let sorted = order_containers(&default_notebook_id(), &items);
+    let forest = Forest::new(
+        sorted
+            .iter()
+            .filter_map(|id| parents.get_key_value(id))
+            .map(|(id, parent)| (id.as_str(), parent.as_deref())),
+    );
     let names: HashMap<&str, &str> = notebooks
         .iter()
         .map(|book| (book.id.as_str(), book.name.as_str()))
         .collect();
     let mut out = Vec::new();
-    let mut stack: Vec<(String, i32)> = children
-        .get(&None)
-        .into_iter()
-        .flatten()
-        .rev()
-        .map(|id| (id.clone(), 0))
-        .collect();
-    while let Some((id, depth)) = stack.pop() {
-        for child in children.get(&Some(id.as_str())).into_iter().flatten().rev() {
-            stack.push((child.clone(), depth + 1));
-        }
-        let name = names.get(id.as_str()).copied().unwrap_or_default();
-        out.push((id.clone(), name.to_string(), depth));
-    }
+    forest.walk(|id, depth| {
+        let name = names.get(id).copied().unwrap_or_default();
+        out.push((id.to_string(), name.to_string(), depth));
+        true
+    });
     out
 }
 
@@ -647,12 +622,13 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         .map(|book| (book.id.as_str(), book.name.as_str()))
         .collect();
     let name_of = |id: &str| names.get(id).copied().unwrap_or(DEFAULT_NOTEBOOK_NAME);
+    let tone_of = tones(&books);
     let data = |id: &str, depth: i32| NotebookData {
         id: id.to_string(),
         name: name_of(id).to_string(),
         count: counts.get(id).copied().unwrap_or(0),
         depth,
-        tone: tone_in(&books, id),
+        tone: tone_of(id),
         hidden: books.iter().any(|book| book.id == id && book.hide_from_all),
     };
 
@@ -693,7 +669,7 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             title: note.title.clone(),
             preview: preview(&note.body),
             notebook_name: name_of(book).to_string(),
-            tone: tone_in(&books, book),
+            tone: tone_of(book),
             updated: day_label(note.updated_at.as_deref().or(note.created_at.as_deref())),
             created: day_label(note.created_at.as_deref()),
         }

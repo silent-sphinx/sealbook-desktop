@@ -7,6 +7,7 @@ use sealbook_core::{
     ancestor_ids, default_drive_folder_id, resolved_parents, CoreDriveFile, CoreDriveFolder,
 };
 
+use crate::app::tree::{inherited_colours, Forest};
 use crate::contacts::books::PALETTE;
 use crate::display::{counted, format_timestamp};
 use crate::media::{self, MediaKind};
@@ -158,54 +159,27 @@ pub fn tree_order(folders: &[&CoreDriveFolder], hidden: &HashSet<String>) -> Vec
     let items = pairs(folders, hidden);
     let parents = resolved_parents(&items);
     let known = live(folders, hidden);
-    let mut children: HashMap<Option<String>, Vec<&str>> = HashMap::new();
-    for (id, _) in &items {
-        children
-            .entry(parents.get(id).cloned().flatten())
-            .or_default()
-            .push(id);
-    }
-    for siblings in children.values_mut() {
-        siblings.sort_by_cached_key(|id| known[*id].name.to_lowercase());
-    }
+    let mut by_name: Vec<&str> = items.iter().map(|(id, _)| id.as_str()).collect();
+    by_name.sort_by_cached_key(|id| known[*id].name.to_lowercase());
+    let forest = Forest::new(by_name.iter().map(|id| (*id, parents[*id].as_deref())));
     let mut out = Vec::new();
-    let mut stack: Vec<(&str, i32)> = children
-        .get(&None)
-        .into_iter()
-        .flatten()
-        .rev()
-        .map(|id| (*id, 0))
-        .collect();
-    while let Some((id, depth)) = stack.pop() {
+    forest.walk(|id, depth| {
         out.push((id.to_string(), depth));
-        if let Some(kids) = children.get(&Some(id.to_string())) {
-            stack.extend(kids.iter().rev().map(|kid| (*kid, depth + 1)));
-        }
-    }
+        true
+    });
     out
 }
 
 /// The colour each folder shows: its top-level folder's own. A folder under a
 /// trashed or missing parent counts as top level, and an uncoloured one is absent.
 pub fn tones(folders: &[&CoreDriveFolder], hidden: &HashSet<String>) -> HashMap<String, String> {
-    let known = live(folders, hidden);
-    let mut out = HashMap::new();
-    let mut inherited: Option<String> = None;
-    // Tree order puts a top-level folder right before everything inside it.
-    for (id, depth) in tree_order(folders, hidden) {
-        if depth == 0 {
-            inherited = known[&id]
-                .color
-                .as_deref()
-                .map(str::trim)
-                .filter(|color| !color.is_empty())
-                .map(str::to_string);
-        }
-        if let Some(color) = &inherited {
-            out.insert(id, color.clone());
-        }
-    }
-    out
+    let root = default_drive_folder_id();
+    let live: Vec<&CoreDriveFolder> = folders
+        .iter()
+        .copied()
+        .filter(|folder| folder.id != root && !hidden.contains(&folder.id))
+        .collect();
+    inherited_colours(&live)
 }
 
 pub fn is_top_level(folders: &[&CoreDriveFolder], hidden: &HashSet<String>, id: &str) -> bool {

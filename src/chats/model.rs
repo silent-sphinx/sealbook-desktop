@@ -5,14 +5,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
 
+use crate::app::tree::{flagged, inherited_colours, pairs, Forest};
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use sealbook_core::{
-    chat_collection_parse, chat_contact_matches, default_chat_collection_id,
-    flagged_with_descendants, may_reparent, resolved_parents, subtree_ids, CoreChatCollection,
-    CoreChatConversation, CoreChatMessage, CoreChatMessageKind, CoreChatParticipant, CoreChatRow,
-    CoreContact, CHAT_PLATFORMS,
+    chat_collection_parse, chat_contact_matches, default_chat_collection_id, may_reparent,
+    resolved_parents, subtree_ids, CoreChatCollection, CoreChatConversation, CoreChatMessage,
+    CoreChatMessageKind, CoreChatParticipant, CoreChatRow, CoreContact, CHAT_PLATFORMS,
 };
 use sealbook_vault::chats::{ChatChoice, ExportRead, ImportRequest, ReadOptions};
 
@@ -178,18 +178,9 @@ pub struct CollectionRow {
     pub expanded: bool,
 }
 
-fn tree_pairs(collections: &[&CoreChatCollection]) -> Vec<(String, Option<String>)> {
-    collections
-        .iter()
-        .map(|each| (each.id.clone(), each.parent_id.clone()))
-        .collect()
-}
-
 /// `root` and every collection under it.
 pub fn within(collections: &[&CoreChatCollection], root: &str) -> HashSet<String> {
-    let mut found: HashSet<String> = subtree_ids(&tree_pairs(collections), root)
-        .into_iter()
-        .collect();
+    let mut found: HashSet<String> = subtree_ids(&pairs(collections), root).into_iter().collect();
     found.insert(root.to_string());
     found
 }
@@ -197,34 +188,12 @@ pub fn within(collections: &[&CoreChatCollection], root: &str) -> HashSet<String
 /// The colour each collection shows: its top-level collection's own. One under a
 /// missing parent counts as top level, and an uncoloured one is absent.
 pub fn tones(collections: &[&CoreChatCollection]) -> HashMap<String, String> {
-    let parents = resolved_parents(&tree_pairs(collections));
-    let own: HashMap<&str, &str> = collections
-        .iter()
-        .filter_map(|each| {
-            let color = each.color.as_deref()?.trim();
-            (!color.is_empty()).then_some((each.id.as_str(), color))
-        })
-        .collect();
-    parents
-        .keys()
-        .filter_map(|id| {
-            let mut top = id.as_str();
-            // resolved_parents breaks cycles, so this walk ends.
-            while let Some(Some(parent)) = parents.get(top) {
-                top = parent;
-            }
-            Some((id.clone(), own.get(top)?.to_string()))
-        })
-        .collect()
+    inherited_colours(collections)
 }
 
 /// The archived collections and every collection under them.
 pub fn put_away(collections: &[&CoreChatCollection]) -> HashSet<String> {
-    let items: Vec<(String, Option<String>, bool)> = collections
-        .iter()
-        .map(|each| (each.id.clone(), each.parent_id.clone(), each.archived))
-        .collect();
-    flagged_with_descendants(&items)
+    flagged(collections, |each| each.archived)
 }
 
 /// The collections whose conversations a view lists: "" for all, else a
@@ -280,7 +249,7 @@ pub fn can_move_collection(
     if away.contains(id) || parent.is_some_and(|parent| away.contains(parent)) {
         return false;
     }
-    let mut pairs = tree_pairs(collections);
+    let mut pairs = pairs(collections);
     if !pairs.iter().any(|(each, _)| *each == default) {
         pairs.push((default, None));
     }
@@ -288,10 +257,8 @@ pub fn can_move_collection(
 }
 
 pub fn is_top_level(collections: &[&CoreChatCollection], id: &str) -> bool {
-    matches!(
-        resolved_parents(&tree_pairs(collections)).get(id),
-        Some(None)
-    ) || (id == default_chat_collection_id() && !collections.iter().any(|each| each.id == id))
+    matches!(resolved_parents(&pairs(collections)).get(id), Some(None))
+        || (id == default_chat_collection_id() && !collections.iter().any(|each| each.id == id))
 }
 
 /// A collection's name, the default one's included before it has been stored.
@@ -318,35 +285,32 @@ pub fn collection_rows(
     let mut collections = collections.to_vec();
     collections.extend(unstored.as_ref());
     let collections = collections.as_slice();
-    let parents = resolved_parents(&tree_pairs(collections));
+    let parents = resolved_parents(&pairs(collections));
     let shades = tones(collections);
     let away = put_away(collections);
-    let mut children: HashMap<Option<&str>, Vec<&CoreChatCollection>> = HashMap::new();
-    for each in collections.iter().filter(|each| !away.contains(&each.id)) {
-        let parent = parents.get(&each.id).and_then(Option::as_deref);
-        children.entry(parent).or_default().push(each);
-    }
-    for siblings in children.values_mut() {
-        siblings.sort_by_key(|each| {
-            (
-                each.id != default,
-                each.name.to_lowercase(),
-                each.id.clone(),
-            )
-        });
-    }
-    let mut rows = Vec::new();
-    let mut stack: Vec<(&CoreChatCollection, i32)> = children
-        .get(&None)
-        .into_iter()
-        .flatten()
-        .rev()
-        .map(|each| (*each, 0))
+    let mut shown: Vec<&CoreChatCollection> = collections
+        .iter()
+        .copied()
+        .filter(|each| !away.contains(&each.id))
         .collect();
-    while let Some((each, depth)) = stack.pop() {
-        let below = children.get(&Some(each.id.as_str()));
-        let open = !collapsed.contains(&each.id);
-        let inside = view_scope(collections, &away, &each.id).unwrap_or_default();
+    shown.sort_by_key(|each| {
+        (
+            each.id != default,
+            each.name.to_lowercase(),
+            each.id.clone(),
+        )
+    });
+    let by_id: HashMap<&str, &CoreChatCollection> =
+        shown.iter().map(|each| (each.id.as_str(), *each)).collect();
+    let forest = Forest::new(shown.iter().map(|each| {
+        let parent = parents.get(&each.id).and_then(Option::as_deref);
+        (each.id.as_str(), parent)
+    }));
+    let mut rows = Vec::new();
+    forest.walk(|id, depth| {
+        let each = by_id[id];
+        let open = !collapsed.contains(id);
+        let inside = view_scope(collections, &away, id).unwrap_or_default();
         rows.push(CollectionRow {
             id: each.id.clone(),
             name: visible(&each.name),
@@ -355,20 +319,12 @@ pub fn collection_rows(
                 .iter()
                 .filter(|chat| inside.contains(&chat.collection_id))
                 .count(),
-            color: shades.get(&each.id).cloned(),
-            has_children: below.is_some(),
+            color: shades.get(id).cloned(),
+            has_children: forest.has_children(id),
             expanded: open,
         });
-        if open {
-            stack.extend(
-                below
-                    .into_iter()
-                    .flatten()
-                    .rev()
-                    .map(|child| (*child, depth + 1)),
-            );
-        }
-    }
+        open
+    });
     rows
 }
 
@@ -377,7 +333,7 @@ pub fn archived_rows(
     collections: &[&CoreChatCollection],
     chats: &[&CoreChatConversation],
 ) -> Vec<CollectionRow> {
-    let parents = resolved_parents(&tree_pairs(collections));
+    let parents = resolved_parents(&pairs(collections));
     let away = put_away(collections);
     let shades = tones(collections);
     let mut tops: Vec<&CoreChatCollection> = collections

@@ -8,15 +8,15 @@ use std::sync::RwLock;
 use jiff::tz::TimeZone;
 use jiff::Zoned;
 use sealbook_core::{
-    default_task_list_id, flagged_with_descendants, name_key, order_tasks, task_agenda,
-    task_complete, task_export, task_list_can_move, task_list_tone, CorePayloadKind,
-    CoreRecurrence, CoreRecurrenceFrequency, CoreTask, CoreTaskAgendaItem, CoreTaskClock,
-    CoreTaskDraft, CoreTaskImport, CoreTaskList, CoreTaskOrderItem, TrashRoot,
-    DEFAULT_TASK_LIST_NAME as DEFAULT_LIST_NAME,
+    default_task_list_id, name_key, order_tasks, task_agenda, task_complete, task_export,
+    task_list_can_move, task_list_tone, CorePayloadKind, CoreRecurrence, CoreRecurrenceFrequency,
+    CoreTask, CoreTaskAgendaItem, CoreTaskClock, CoreTaskDraft, CoreTaskImport, CoreTaskList,
+    CoreTaskOrderItem, TrashRoot, DEFAULT_TASK_LIST_NAME as DEFAULT_LIST_NAME,
 };
 
 use crate::app::menu::{Section, Tone};
 use crate::app::trash_list::{self, TrashRowData};
+use crate::app::tree::Forest;
 use crate::display::counted;
 
 /// How many undated tasks Up next shows before asking.
@@ -460,13 +460,7 @@ struct Stored {
 
 /// The lists flagged by `flag`, and everything nested under one: archiving or
 /// hiding a list covers its sublists.
-pub fn flagged(lists: &[&CoreTaskList], flag: impl Fn(&CoreTaskList) -> bool) -> HashSet<String> {
-    let items: Vec<_> = lists
-        .iter()
-        .map(|list| (list.id.clone(), list.parent_id.clone(), flag(list)))
-        .collect();
-    flagged_with_descendants(&items)
-}
+pub(crate) use crate::app::tree::flagged;
 
 /// Lists that appear in the sidebar, children after their parent, the default
 /// list first. It is added when nothing stored stands for it.
@@ -503,35 +497,28 @@ pub fn list_rows(
             .then_with(|| name_key(&a.name).cmp(&name_key(&b.name)))
             .then_with(|| a.id.cmp(&b.id))
     });
-    let present: HashSet<&str> = visible.iter().map(|list| list.id.as_str()).collect();
-    let mut stack: Vec<(&Stored, i32)> = visible
+    let by_id: HashMap<&str, &Stored> = visible
         .iter()
-        .rev()
-        .filter(|list| {
-            list.parent
-                .as_deref()
-                .is_none_or(|parent| !present.contains(parent))
-        })
-        .map(|list| (list, 0))
+        .map(|list| (list.id.as_str(), list))
         .collect();
+    let forest = Forest::new(
+        visible
+            .iter()
+            .map(|list| (list.id.as_str(), list.parent.as_deref())),
+    );
     let mut rows = Vec::with_capacity(visible.len());
-    while let Some((list, depth)) = stack.pop() {
+    forest.walk(|id, depth| {
+        let list = by_id[id];
         rows.push(ListData {
             id: list.id.clone(),
             name: list.name.clone(),
-            open_count: open.get(list.id.as_str()).copied().unwrap_or(0),
+            open_count: open.get(id).copied().unwrap_or(0),
             depth,
             hidden_from_all: list.hidden,
-            tone: task_list_tone(&owned, &list.id),
+            tone: task_list_tone(&owned, id),
         });
-        for child in visible
-            .iter()
-            .rev()
-            .filter(|child| child.parent.as_deref() == Some(list.id.as_str()))
-        {
-            stack.push((child, depth + 1));
-        }
-    }
+        true
+    });
     rows
 }
 
@@ -805,34 +792,20 @@ fn tree_rows(
     let order = ordered(shown);
     let by_id: HashMap<&str, &CoreTask> =
         shown.iter().map(|task| (task.id.as_str(), *task)).collect();
-    let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
-    let mut roots: Vec<&str> = Vec::new();
-    for id in &order {
-        let task = by_id[id.as_str()];
-        match task
-            .parent_id
-            .as_deref()
-            .filter(|parent| by_id.contains_key(parent))
-        {
-            Some(parent) => children.entry(parent).or_default().push(id),
-            None => roots.push(id),
-        }
-    }
+    let forest = Forest::new(
+        order
+            .iter()
+            .map(|id| (id.as_str(), by_id[id.as_str()].parent_id.as_deref())),
+    );
     let mut rows = Vec::new();
-    let mut stack: Vec<(&str, i32)> = roots.iter().rev().map(|id| (*id, 0)).collect();
-    while let Some((id, depth)) = stack.pop() {
+    forest.walk(|id, depth| {
         let mut row = context.row(by_id[id], depth);
-        let below = children.get(id);
-        row.has_children = below.is_some();
+        row.has_children = forest.has_children(id);
         row.expanded = row.has_children && expanded.contains(id);
         let open = row.expanded;
         rows.push(row);
-        if open {
-            for child in below.into_iter().flatten().rev() {
-                stack.push((child, depth + 1));
-            }
-        }
-    }
+        open
+    });
     rows
 }
 

@@ -20,3 +20,4 @@ pub mod system_lock;
 pub mod theme;
 pub mod trash_list;
 pub mod trash_sweep;
+pub mod tree;

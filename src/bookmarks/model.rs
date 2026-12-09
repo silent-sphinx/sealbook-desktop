@@ -5,12 +5,13 @@ use std::collections::{HashMap, HashSet};
 
 use crate::app::menu::{Section, Tone};
 use crate::app::trash_list;
+use crate::app::tree::{pairs, Forest};
 use sealbook_core::{
-    ancestor_ids, bookmark_collection_tone, default_bookmark_collection_id,
-    flagged_with_descendants, is_web_url, may_reparent, normalize_tags, normalize_url,
-    order_bookmarks, order_containers, resolve_collection_id, resolved_parents, subtree_ids,
-    CoreBookmark, CoreBookmarkCollection, CoreBookmarkDraft, CoreBookmarkOrderItem,
-    CoreBookmarkSort, CoreOrderItem, BOOKMARK_URL_SCHEME, DEFAULT_BOOKMARK_COLLECTION_NAME,
+    ancestor_ids, bookmark_collection_tone, default_bookmark_collection_id, is_web_url,
+    may_reparent, normalize_tags, normalize_url, order_bookmarks, order_containers,
+    resolve_collection_id, resolved_parents, subtree_ids, CoreBookmark, CoreBookmarkCollection,
+    CoreBookmarkDraft, CoreBookmarkOrderItem, CoreBookmarkSort, CoreOrderItem, BOOKMARK_URL_SCHEME,
+    DEFAULT_BOOKMARK_COLLECTION_NAME,
 };
 
 /// The sorts the menu offers, in menu order, with the key each is saved under.
@@ -306,24 +307,7 @@ pub fn matches(bookmark: &CoreBookmark, query: &str) -> bool {
         || bookmark.notes.to_lowercase().contains(&needle)
 }
 
-fn pairs(collections: &[&CoreBookmarkCollection]) -> Vec<(String, Option<String>)> {
-    collections
-        .iter()
-        .map(|entry| (entry.id.clone(), entry.parent_id.clone()))
-        .collect()
-}
-
-/// The collections flagged by `flag`, and everything nested under one.
-pub(crate) fn flagged(
-    collections: &[&CoreBookmarkCollection],
-    flag: impl Fn(&CoreBookmarkCollection) -> bool,
-) -> HashSet<String> {
-    let items: Vec<_> = collections
-        .iter()
-        .map(|entry| (entry.id.clone(), entry.parent_id.clone(), flag(entry)))
-        .collect();
-    flagged_with_descendants(&items)
-}
+pub(crate) use crate::app::tree::flagged;
 
 /// Every collection in tree order, the default first then by name, as (id, depth).
 pub fn tree_order(collections: &[&CoreBookmarkCollection]) -> Vec<(String, i32)> {
@@ -337,29 +321,18 @@ pub fn tree_order(collections: &[&CoreBookmarkCollection]) -> Vec<(String, i32)>
         })
         .collect();
     let parents = resolved_parents(&pairs(collections));
-    let mut children: HashMap<Option<&str>, Vec<String>> = HashMap::new();
-    for id in order_containers(&default_bookmark_collection_id(), &items) {
-        if let Some((id, parent)) = parents.get_key_value(&id) {
-            children
-                .entry(parent.as_deref())
-                .or_default()
-                .push(id.clone());
-        }
-    }
+    let sorted = order_containers(&default_bookmark_collection_id(), &items);
+    let forest = Forest::new(
+        sorted
+            .iter()
+            .filter_map(|id| parents.get_key_value(id))
+            .map(|(id, parent)| (id.as_str(), parent.as_deref())),
+    );
     let mut out = Vec::new();
-    let mut stack: Vec<(String, i32)> = children
-        .get(&None)
-        .into_iter()
-        .flatten()
-        .rev()
-        .map(|id| (id.clone(), 0))
-        .collect();
-    while let Some((id, depth)) = stack.pop() {
-        for child in children.get(&Some(id.as_str())).into_iter().flatten().rev() {
-            stack.push((child.clone(), depth + 1));
-        }
-        out.push((id, depth));
-    }
+    forest.walk(|id, depth| {
+        out.push((id.to_string(), depth));
+        true
+    });
     out
 }
 
