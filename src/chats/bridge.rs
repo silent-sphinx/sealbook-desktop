@@ -1,7 +1,7 @@
 //! Puts the Messages screen's data on screen through keyed models, so one
 //! change redraws one row.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use slint::{
     ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
@@ -49,7 +49,12 @@ pub fn avatar(name: &str, color: Option<&str>, dark: bool) -> AvatarData {
     }
 }
 
-fn list_rows(rows: &[ListRow], open: Option<&str>, dark: bool) -> Vec<ChatRow> {
+fn list_rows(
+    rows: &[ListRow],
+    open: Option<&str>,
+    picked: &HashSet<String>,
+    dark: bool,
+) -> Vec<ChatRow> {
     rows.iter()
         .map(|row| {
             let face = avatar(&row.title, row.color.as_deref(), dark);
@@ -63,6 +68,7 @@ fn list_rows(rows: &[ListRow], open: Option<&str>, dark: bool) -> Vec<ChatRow> {
                 background: face.background,
                 foreground: face.foreground,
                 selected: open == Some(row.id.as_str()),
+                picked: picked.contains(&row.id),
             }
         })
         .collect()
@@ -109,12 +115,19 @@ impl ChatsView {
         view
     }
 
-    pub fn show_list(&mut self, rows: &[ListRow], open: Option<&str>, dark: bool) {
-        self.rows.apply(list_rows(rows, open, dark));
+    pub fn show_list(
+        &mut self,
+        rows: &[ListRow],
+        open: Option<&str>,
+        picked: &HashSet<String>,
+        dark: bool,
+    ) {
+        self.rows.apply(list_rows(rows, open, picked, dark));
     }
 
     pub fn show_for_contact(&mut self, rows: &[ListRow], dark: bool) {
-        self.for_contact.apply(list_rows(rows, None, dark));
+        self.for_contact
+            .apply(list_rows(rows, None, &HashSet::new(), dark));
     }
 
     pub fn show_collections(

@@ -7,7 +7,8 @@ export component ChatDragTouch inherits TouchArea {
     in property <bool> is-collection;
     // False for what cannot be moved, such as an archived collection.
     in property <bool> draggable: true;
-    callback tapped();
+    // Whether Ctrl or Cmd, and whether Shift, were held.
+    callback tapped(bool, bool);
     callback menu-requested(length, length);
 
     property <bool> dragged;
@@ -57,7 +58,7 @@ export component ChatDragTouch inherits TouchArea {
                 ChatsBridge.drag-id = "";
                 ChatsBridge.drop-target = "";
             } else if self.has-hover {
-                root.tapped();
+                root.tapped(event.modifiers.control || event.modifiers.meta, event.modifiers.shift);
             }
         }
     }

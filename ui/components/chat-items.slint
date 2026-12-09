@@ -11,20 +11,24 @@ import { VideoPlayer, AudioPlayer } from "media-player.slint";
 
 export component ChatListRow inherits Rectangle {
     in property <ChatRow> entry;
-    callback clicked();
+    // False where there is nothing to do with several, such as on a contact's card.
+    in property <bool> selectable: true;
+    callback clicked(bool, bool);
+
+    property <bool> selecting: root.selectable && ChatsBridge.selected-count > 0;
 
     height: 60px;
-    background: root.entry.selected ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
+    background: root.entry.picked ? Theme.accent.with-alpha(0.12) : root.entry.selected ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.entry.title;
     accessible-action-default => {
-        root.clicked();
+        root.clicked(false, false);
     }
 
     touch := ChatDragTouch {
         key: root.entry.id;
-        tapped => {
-            root.clicked();
+        tapped(command, shift) => {
+            root.clicked(command, shift);
         }
         menu-requested(x, y) => {
             menu.items = ChatsBridge.row-menu(root.entry.id);
@@ -43,16 +47,41 @@ export component ChatListRow inherits Rectangle {
         padding-right: 14px;
         spacing: 10px;
         Centred {
+            // The avatar is also the tick box: a ring on hover or while selecting, a check once picked.
             Rectangle {
                 width: 36px;
                 height: 36px;
                 border-radius: 18px;
-                background: root.entry.background;
-                Text {
+                border-width: root.selectable && !root.entry.picked && (root.selecting || tick.has-hover) ? 2px : 0px;
+                border-color: Theme.accent;
+                background: root.entry.picked ? Theme.accent : root.entry.background;
+                accessible-role: checkbox;
+                accessible-label: "Select " + root.entry.title;
+                accessible-checked: root.entry.picked;
+                accessible-action-default => {
+                    if root.selectable {
+                        ChatsBridge.pick-row(root.entry.id, false);
+                    }
+                }
+                if !root.entry.picked: Text {
                     text: root.entry.initials;
                     color: root.entry.foreground;
                     font-size: Theme.text-xs;
                     font-weight: Theme.weight-semibold;
+                }
+                if root.entry.picked: Icon {
+                    source: @image-url("../../assets/icons/check.svg");
+                    size: 16px;
+                    tint: Theme.on-accent;
+                }
+                tick := TouchArea {
+                    enabled: root.selectable;
+                    mouse-cursor: root.selectable ? MouseCursor.pointer : MouseCursor.default;
+                    pointer-event(event) => {
+                        if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && self.has-hover {
+                            ChatsBridge.pick-row(root.entry.id, event.modifiers.shift);
+                        }
+                    }
                 }
             }
         }
@@ -420,6 +449,7 @@ export component ContactChats inherits VerticalLayout {
     }
     for entry in ChatsBridge.for-contact: ChatListRow {
         entry: entry;
+        selectable: false;
         clicked => {
             ChatsBridge.open-from-contact(entry.id);
         }

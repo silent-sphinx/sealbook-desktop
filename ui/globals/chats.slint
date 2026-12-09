@@ -119,6 +119,17 @@ export global ChatsBridge {
     in property <string> import-note;
     in property <bool> import-ready;
 
+    // How many conversations are ticked, and where they can be moved to.
+    in property <int> selected-count;
+    in property <[Choice]> bulk-targets;
+    callback press-row(string, bool, bool);
+    callback pick-row(string, bool);
+    callback select-all();
+    callback clear-selection();
+    callback bulk-move(string);
+    callback bulk-move-new(string);
+    callback bulk-trash();
+
     callback select(string);
     callback set-search(string);
     callback search-messages();

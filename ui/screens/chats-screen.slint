@@ -14,6 +14,7 @@ import { SearchField } from "../components/search-field.slint";
 import { EmptyState } from "../components/empty-state.slint";
 import { Menu } from "../components/menu.slint";
 import { Checkbox } from "../components/checkbox.slint";
+import { BulkBar } from "../components/bulk-bar.slint";
 import { Pill } from "../components/pill.slint";
 import { Centred } from "../components/centred.slint";
 import { SectionLabel } from "../components/section-label.slint";
@@ -81,7 +82,32 @@ component ListPane inherits VerticalLayout {
         }
     }
 
-    if !ChatsBridge.in-trash: HorizontalLayout {
+    if !ChatsBridge.in-trash && ChatsBridge.selected-count > 0: BulkBar {
+        count: ChatsBridge.selected-count;
+        total: ChatsBridge.rows.length;
+        can-move: !ChatsBridge.view-archived;
+        has-more: false;
+        narrow: true;
+        move-heading: "Move to";
+        move-choices: ChatsBridge.bulk-targets;
+        create-label: "New collection";
+        clear => {
+            ChatsBridge.clear-selection();
+        }
+        toggle-all => {
+            ChatsBridge.select-all();
+        }
+        move-to(id) => {
+            ChatsBridge.bulk-move(id);
+        }
+        move-new(name) => {
+            ChatsBridge.bulk-move-new(name);
+        }
+        trash => {
+            ChatsBridge.bulk-trash();
+        }
+    }
+    if !ChatsBridge.in-trash && ChatsBridge.selected-count == 0: HorizontalLayout {
         padding: 10px;
         SearchField {
             horizontal-stretch: 1;
@@ -126,14 +152,28 @@ component ListPane inherits VerticalLayout {
             wrap: word-wrap;
             horizontal-alignment: center;
         }
+        keys := FocusScope {
+            key-pressed(event) => {
+                if event.text == Key.Escape && ChatsBridge.selected-count > 0 {
+                    ChatsBridge.clear-selection();
+                    return accept;
+                }
+                if event.text == "a" && (event.modifiers.control || event.modifiers.meta) {
+                    ChatsBridge.select-all();
+                    return accept;
+                }
+                return reject;
+            }
+        }
         ScrollView {
             mouse-drag-pan-enabled: false;
             VerticalLayout {
                 alignment: start;
                 for entry in ChatsBridge.rows: ChatListRow {
                     entry: entry;
-                    clicked => {
-                        ChatsBridge.select(entry.id);
+                    clicked(command, shift) => {
+                        keys.focus();
+                        ChatsBridge.press-row(entry.id, command, shift);
                     }
                 }
                 if ChatsBridge.found.length > 0 || ChatsBridge.found-note != "": VerticalLayout {

@@ -73,6 +73,8 @@ export component BulkBar inherits Rectangle {
     in property <int> count;
     in property <int> total;
     in property <bool> can-move: true;
+    // Lists with nothing for More to hold hide it.
+    in property <bool> has-more: true;
     in property <string> move-heading;
     in property <[Choice]> move-choices;
     in property <string> create-label;
@@ -177,7 +179,7 @@ export component BulkBar inherits Rectangle {
                 }
             }
         }
-        VerticalLayout {
+        if root.has-more: VerticalLayout {
             alignment: center;
             BarButton {
                 text: "More";

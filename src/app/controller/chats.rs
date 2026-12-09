@@ -30,9 +30,17 @@ use crate::{
     ChatReviewRow, ChatsBridge, Choice, DriveFact, DriveTransfer, MenuItem, Route, TrashRow,
 };
 
+fn counted(count: usize) -> String {
+    match count {
+        1 => "1 conversation".into(),
+        count => format!("{count} conversations"),
+    }
+}
+
 #[derive(Clone, Debug)]
 enum Pending {
     Trash(String),
+    TrashChats(Vec<String>),
     Purge(String),
     Link(String),
 }
@@ -73,7 +81,7 @@ struct Find {
 /// What is being dragged in the Messages screen.
 #[derive(Clone, Debug)]
 enum Drag {
-    Conversation(String),
+    Conversations(Vec<String>),
     Collection(String),
 }
 
@@ -110,6 +118,12 @@ pub struct ChatsState {
     import: Option<Import>,
     prefetching: bool,
     drag: Option<Drag>,
+    /// Conversations ticked for a bulk change.
+    picked: HashSet<String>,
+    /// Where a Shift-click selects from.
+    anchor: Option<String>,
+    /// The ids listed, in order.
+    listed: Vec<String>,
 }
 
 /// Names the latest request of each kind, so a slow reply cannot fill a thread,
@@ -317,6 +331,16 @@ impl Controller {
             sort,
             today,
         );
+        let listed: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
+        let bulk_targets: Vec<Choice> = model::collection_rows(&collections, &[], &HashSet::new())
+            .into_iter()
+            .map(|row| Choice {
+                key: row.id.into(),
+                label: row.name.into(),
+                depth: row.depth,
+                ..Default::default()
+            })
+            .collect();
         let empty = if !state.query.trim().is_empty() {
             "No conversation matches."
         } else if !state.view.is_empty() {
@@ -324,6 +348,8 @@ impl Controller {
         } else {
             "No conversations yet. Import an export from WhatsApp, Telegram, Instagram, an SMS backup or a CSV file."
         };
+        self.chats_state.picked.retain(|id| listed.contains(id));
+        self.chats_state.listed = listed;
         let trashed: Vec<TrashRow> = match &self.source {
             Source::Demo(_) => Vec::new(),
             Source::Live(vault) => trash::roots(vault, jiff::Timestamp::now().as_second())
@@ -354,7 +380,8 @@ impl Controller {
         };
         self.chats.show_collections(&tree, &archived, self.dark);
         let open = self.open_chat_id();
-        self.chats.show_list(&rows, open.as_deref(), self.dark);
+        self.chats
+            .show_list(&rows, open.as_deref(), &self.chats_state.picked, self.dark);
         let trash_count = trashed.len() as i32;
         self.chats.show_trash(trashed);
 
@@ -401,6 +428,8 @@ impl Controller {
             bridge.set_keep_downloaded(keep);
             bridge.set_found(ModelRc::new(VecModel::from(found)));
             bridge.set_found_note(state.found_note.as_str().into());
+            bridge.set_selected_count(state.picked.len() as i32);
+            bridge.set_bulk_targets(ModelRc::new(VecModel::from(bulk_targets)));
         });
     }
 
@@ -912,6 +941,7 @@ impl Controller {
     fn set_chat_query(&mut self, query: String) {
         next(&SEARCH);
         self.chats_state.query = query;
+        self.chats_state.picked.clear();
         self.chats_state.found.clear();
         self.chats_state.found_note.clear();
         self.show_chat_list();
@@ -1018,6 +1048,20 @@ impl Controller {
                 },
                 report(&self.ui, "move it to the trash"),
             ),
+            Some(Pending::TrashChats(ids)) => {
+                self.chats_state.picked.clear();
+                self.write(
+                    "move to trash",
+                    move |ctx| {
+                        let mut writes = Vec::new();
+                        for id in &ids {
+                            writes.extend(trash::trash(&ctx.editor, ctx.model, id, ctx.now)?);
+                        }
+                        Ok(writes)
+                    },
+                    report(&self.ui, "move them to the trash"),
+                );
+            }
             Some(Pending::Purge(id)) => self.write(
                 "delete for good",
                 move |ctx| Ok(purge_writes(ctx, std::slice::from_ref(&id))),
@@ -1037,6 +1081,23 @@ impl Controller {
         self.ask_chats(
             "Move this conversation to the trash?",
             "Its messages and files can be restored from the trash until it is emptied.",
+            "Move to trash",
+            true,
+        );
+    }
+
+    fn ask_trash_chats(&mut self, ids: Vec<String>) {
+        if let [id] = ids.as_slice() {
+            return self.ask_trash_chat(id.clone());
+        }
+        if ids.is_empty() {
+            return;
+        }
+        let title = format!("Move {} to the trash?", counted(ids.len()));
+        self.chats_state.pending = Some(Pending::TrashChats(ids));
+        self.ask_chats(
+            &title,
+            "Their messages and files can be restored from the trash until it is emptied.",
             "Move to trash",
             true,
         );
@@ -1121,6 +1182,7 @@ impl Controller {
     fn select_chat_collection(&mut self, id: String) {
         self.chats_state.view = id;
         self.chats_state.in_trash = false;
+        self.chats_state.picked.clear();
         self.show_chat_list();
     }
 
@@ -1144,7 +1206,7 @@ impl Controller {
         &mut self,
         name: String,
         parent: Option<String>,
-        conversation: Option<String>,
+        conversations: Vec<String>,
     ) {
         let id = new_id();
         self.write(
@@ -1157,8 +1219,9 @@ impl Controller {
                 };
                 let mut writes = vec![ctx.editor.chat_collection(&id, &draft)?];
                 // The new collection is not in the model yet, so it is set directly.
-                if let Some(chat) = conversation
-                    .and_then(|chat| ctx.model.chat_conversations().find(|each| each.id == chat))
+                for chat in conversations
+                    .iter()
+                    .filter_map(|chat| ctx.model.chat_conversations().find(|each| each.id == *chat))
                 {
                     let mut draft = chat.draft();
                     draft.collection_id = id.clone();
@@ -1174,7 +1237,7 @@ impl Controller {
         let under = std::mem::take(&mut self.chats_state.adding_under);
         let name = name.trim().to_string();
         if !under.is_empty() && !name.is_empty() {
-            self.add_chat_collection(name, (under != "top").then_some(under), None);
+            self.add_chat_collection(name, (under != "top").then_some(under), Vec::new());
         }
         self.show_chat_list();
     }
@@ -1283,17 +1346,99 @@ impl Controller {
     }
 
     fn move_chat_into(&self, id: String, collection: String) {
+        self.move_chats_into(vec![id], collection);
+    }
+
+    fn move_chats_into(&self, ids: Vec<String>, collection: String) {
         self.write(
-            "move a conversation",
+            "move conversations",
             move |ctx| {
-                Ok(
-                    chats::move_to_collection(&ctx.editor, ctx.model, &id, &collection)?
-                        .into_iter()
-                        .collect(),
-                )
+                let mut writes = Vec::new();
+                for id in &ids {
+                    writes.extend(chats::move_to_collection(
+                        &ctx.editor,
+                        ctx.model,
+                        id,
+                        &collection,
+                    )?);
+                }
+                Ok(writes)
             },
-            report(&self.ui, "move it"),
+            report(&self.ui, "move them"),
         );
+    }
+
+    fn bulk_move_chats(&mut self, collection: String) {
+        let ids = self.picked_chats();
+        self.chats_state.picked.clear();
+        self.move_chats_into(ids, collection);
+    }
+
+    fn bulk_move_chats_new(&mut self, name: String) {
+        let name = name.trim().to_string();
+        let ids = self.picked_chats();
+        if name.is_empty() || ids.is_empty() {
+            return;
+        }
+        self.chats_state.picked.clear();
+        self.add_chat_collection(name, None, ids);
+    }
+
+    fn press_chat(&mut self, id: String, command: bool, shift: bool) {
+        if command || shift || !self.chats_state.picked.is_empty() {
+            self.pick_chat(id, shift);
+        } else {
+            self.open_chat(&id);
+        }
+    }
+
+    fn pick_chat(&mut self, id: String, shift: bool) {
+        let state = &mut self.chats_state;
+        let at = |wanted: &str| state.listed.iter().position(|each| each == wanted);
+        let range = state
+            .anchor
+            .as_deref()
+            .filter(|_| shift)
+            .and_then(|anchor| Some((at(anchor)?, at(&id)?)));
+        match range {
+            Some((from, to)) => {
+                let span = from.min(to)..=from.max(to);
+                state.picked.extend(state.listed[span].iter().cloned());
+            }
+            None => {
+                if !state.picked.remove(&id) {
+                    state.picked.insert(id.clone());
+                }
+                state.anchor = Some(id);
+            }
+        }
+        self.show_chat_list();
+    }
+
+    fn select_all_chats(&mut self) {
+        let state = &mut self.chats_state;
+        if state.picked.len() == state.listed.len() {
+            state.picked.clear();
+        } else {
+            state.picked = state.listed.iter().cloned().collect();
+        }
+        self.show_chat_list();
+    }
+
+    fn clear_chat_selection(&mut self) {
+        self.chats_state.picked.clear();
+        self.show_chat_list();
+    }
+
+    /// The picked ids in the order they are listed.
+    fn picked_chats(&self) -> Vec<String> {
+        let state = &self.chats_state;
+        state
+            .listed
+            .iter()
+            .filter(|id| state.picked.contains(*id))
+            .cloned()
+            .collect()
     }
 
     /// What a conversation's menu in the list offers.
@@ -1301,30 +1446,42 @@ impl Controller {
         if self.chat(id).is_none() {
             return Vec::new();
         }
+        if self.chats_state.picked.len() > 1 && self.chats_state.picked.contains(id) {
+            return vec![(RowAction::Trash, "Move selected to trash")];
+        }
         vec![(RowAction::Trash, "Move to trash")]
     }
 
     fn chat_row_menu_chosen(&mut self, id: String, index: i32) {
         let actions = self.chat_row_actions(&id);
         match usize::try_from(index).ok().and_then(|at| actions.get(at)) {
-            Some((RowAction::Trash, _)) => self.ask_trash_chat(id),
+            Some((RowAction::Trash, _)) => {
+                if self.chats_state.picked.len() > 1 && self.chats_state.picked.contains(&id) {
+                    self.ask_trash_chats(self.picked_chats());
+                } else {
+                    self.ask_trash_chat(id);
+                }
+            }
             None => {}
         }
     }
 
     fn start_chat_drag(&mut self, id: String, collection: bool) -> String {
-        let label = if collection {
-            model::collection_name(&self.source.chat_collections(), &id)
+        let (drag, label) = if collection {
+            let label = model::collection_name(&self.source.chat_collections(), &id);
+            (Drag::Collection(id), label)
+        } else if self.chats_state.picked.contains(&id) && self.chats_state.picked.len() > 1 {
+            let ids = self.picked_chats();
+            let label = counted(ids.len());
+            (Drag::Conversations(ids), label)
         } else {
-            self.chat(&id)
+            let label = self
+                .chat(&id)
                 .map(|chat| model::visible(&chat.title))
-                .unwrap_or_default()
+                .unwrap_or_default();
+            (Drag::Conversations(vec![id]), label)
         };
-        self.chats_state.drag = Some(if collection {
-            Drag::Collection(id)
-        } else {
-            Drag::Conversation(id)
-        });
+        self.chats_state.drag = Some(drag);
         label
     }
 
@@ -1339,11 +1496,11 @@ impl Controller {
         }
         match &self.chats_state.drag {
             None => false,
-            Some(Drag::Conversation(id)) => {
-                let Some(chat) = self.chat(id) else {
-                    return false;
-                };
-                is_collection && chat.collection_id != key
+            Some(Drag::Conversations(ids)) => {
+                is_collection
+                    && ids
+                        .iter()
+                        .any(|id| self.chat(id).is_some_and(|chat| chat.collection_id != key))
             }
             Some(Drag::Collection(id)) => {
                 let parent = match key {
@@ -1365,7 +1522,10 @@ impl Controller {
             return;
         }
         match self.chats_state.drag.take() {
-            Some(Drag::Conversation(id)) => self.move_chat_into(id, key),
+            Some(Drag::Conversations(ids)) => {
+                self.chats_state.picked.clear();
+                self.move_chats_into(ids, key);
+            }
             Some(Drag::Collection(id)) => {
                 let parent = (key != "top").then_some(key);
                 if let Some(parent) = &parent {
@@ -1966,6 +2126,21 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     }
 
     on!(on_select, |c, id| c.open_chat(&id));
+    on!(on_press_row, |c, id, command, shift| c.press_chat(
+        id.into(),
+        command,
+        shift
+    ));
+    on!(on_pick_row, |c, id, shift| c.pick_chat(id.into(), shift));
+    on!(on_select_all, |c| c.select_all_chats());
+    on!(on_clear_selection, |c| c.clear_chat_selection());
+    on!(on_bulk_move, |c, id| c.bulk_move_chats(id.into()));
+    on!(on_bulk_move_new, |c, name| c
+        .bulk_move_chats_new(name.into()));
+    on!(on_bulk_trash, |c| {
+        let ids = c.picked_chats();
+        c.ask_trash_chats(ids);
+    });
     on!(on_open_from_contact, |c, id| {
         c.go_to(Route::Chats);
         c.open_chat(&id);
@@ -1989,6 +2164,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     });
     on!(on_show_trash, |c, on| {
         c.chats_state.in_trash = on;
+        c.chats_state.picked.clear();
         c.show_chat_list();
     });
     on!(on_restore, |c, id| c.restore_chat(id.into()));
@@ -2082,9 +2258,9 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_move_to_collection, |c, id| c.move_chat_to(id.into()));
     on!(on_move_to_new_collection, |c, name| {
         let name = name.trim().to_string();
-        let conversation = c.open_chat_id();
-        if !name.is_empty() && conversation.is_some() {
-            c.add_chat_collection(name, None, conversation);
+        let conversations: Vec<String> = c.open_chat_id().into_iter().collect();
+        if !name.is_empty() && !conversations.is_empty() {
+            c.add_chat_collection(name, None, conversations);
         }
     });
     on!(on_set_platform, |c, key| c.set_chat_platform(key.into()));
@@ -2141,6 +2317,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
 mod tests {
     use super::super::lock_tests::headless_window;
     use super::super::*;
+    use super::Pending;
 
     fn demo_controller(ui: &AppWindow) -> Controller {
         Controller::new(
@@ -2216,5 +2393,103 @@ mod tests {
             .collect();
         assert_eq!(labels, ["Move to trash"]);
         assert!(controller.chat_row_actions("no-such-chat").is_empty());
+    }
+
+    fn controller_listing_chats(ui: &AppWindow) -> Controller {
+        let mut controller = demo_controller(ui);
+        controller.show_chat_list();
+        controller
+    }
+
+    #[test]
+    fn pressing_a_row_opens_it_until_something_is_picked() {
+        let (_screen, ui) = headless_window();
+        let mut controller = controller_listing_chats(&ui);
+        controller.press_chat("demo-chat".into(), false, false);
+        assert_eq!(controller.open_chat_id().as_deref(), Some("demo-chat"));
+        assert!(controller.chats_state.picked.is_empty());
+
+        controller.press_chat("demo-chat-2".into(), true, false);
+        assert_eq!(controller.picked_chats(), ["demo-chat-2"]);
+        // With a selection under way a plain press ticks, so the open thread stays.
+        controller.press_chat("demo-chat".into(), false, false);
+        assert_eq!(controller.picked_chats().len(), 2);
+        assert_eq!(controller.open_chat_id().as_deref(), Some("demo-chat"));
+    }
+
+    #[test]
+    fn shift_picks_a_range_and_select_all_toggles() {
+        let (_screen, ui) = headless_window();
+        let mut controller = controller_listing_chats(&ui);
+        let listed = controller.chats_state.listed.clone();
+        assert!(listed.len() >= 2);
+
+        controller.pick_chat(listed[0].clone(), false);
+        controller.pick_chat(listed[listed.len() - 1].clone(), true);
+        assert_eq!(controller.picked_chats(), listed);
+
+        controller.clear_chat_selection();
+        assert!(controller.chats_state.picked.is_empty());
+        controller.select_all_chats();
+        assert_eq!(controller.picked_chats(), listed);
+        controller.select_all_chats();
+        assert!(controller.chats_state.picked.is_empty());
+    }
+
+    #[test]
+    fn a_selection_drops_what_leaves_the_list() {
+        let (_screen, ui) = headless_window();
+        let mut controller = controller_listing_chats(&ui);
+        controller.pick_chat("demo-chat".into(), false);
+        controller.chats_state.picked.insert("gone".into());
+        controller.show_chat_list();
+        assert_eq!(controller.picked_chats(), ["demo-chat"]);
+        assert!(!controller.chats_state.picked.contains("gone"));
+
+        controller.select_chat_collection("demo-deliveries".into());
+        assert!(controller.chats_state.picked.is_empty());
+    }
+
+    #[test]
+    fn dragging_a_picked_row_carries_the_whole_selection() {
+        let (_screen, ui) = headless_window();
+        let mut controller = controller_listing_chats(&ui);
+        controller.select_all_chats();
+        assert_eq!(
+            controller.start_chat_drag("demo-chat".into(), false),
+            "2 conversations"
+        );
+        assert!(
+            controller.can_drop_chat("demo-walks"),
+            "one of them is elsewhere"
+        );
+        assert!(!controller.can_drop_chat("no-such-collection"));
+
+        // A row outside the selection drags alone.
+        controller.clear_chat_selection();
+        controller.pick_chat("demo-chat-2".into(), false);
+        assert_eq!(
+            controller.start_chat_drag("demo-chat".into(), false),
+            "Weekend plans"
+        );
+    }
+
+    #[test]
+    fn the_menu_of_a_picked_row_trashes_the_selection() {
+        let (_screen, ui) = headless_window();
+        let mut controller = controller_listing_chats(&ui);
+        controller.select_all_chats();
+        let labels: Vec<&str> = controller
+            .chat_row_actions("demo-chat")
+            .into_iter()
+            .map(|(_, label)| label)
+            .collect();
+        assert_eq!(labels, ["Move selected to trash"]);
+
+        controller.chat_row_menu_chosen("demo-chat".into(), 0);
+        match &controller.chats_state.pending {
+            Some(Pending::TrashChats(ids)) => assert_eq!(ids.len(), 2),
+            other => panic!("expected a bulk trash to be pending, got {other:?}"),
+        }
     }
 }

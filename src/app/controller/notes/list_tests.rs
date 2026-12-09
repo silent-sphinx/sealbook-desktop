@@ -234,18 +234,30 @@ fn a_notebook_nests_only_where_it_would_move_and_not_inside_itself() {
     assert!(controller.can_drop_on_notebook("teaching"));
     assert!(controller.can_drop_on_notebook("seminars"));
     assert!(!controller.can_drop_on_notebook("home"), "into itself");
-    assert!(!controller.can_drop_on_notebook("top"), "already at the top");
+    assert!(
+        !controller.can_drop_on_notebook("top"),
+        "already at the top"
+    );
 
     controller.start_notebook_drag("teaching".into());
-    assert!(!controller.can_drop_on_notebook("seminars"), "into its own child");
+    assert!(
+        !controller.can_drop_on_notebook("seminars"),
+        "into its own child"
+    );
 
     controller.start_notebook_drag("seminars".into());
-    assert!(!controller.can_drop_on_notebook("teaching"), "already there");
+    assert!(
+        !controller.can_drop_on_notebook("teaching"),
+        "already there"
+    );
     assert!(controller.can_drop_on_notebook("home"));
     assert!(controller.can_drop_on_notebook("top"));
 
     controller.start_notebook_drag(sealbook_core::default_notebook_id());
-    assert!(!controller.can_drop_on_notebook("home"), "the default stays put");
+    assert!(
+        !controller.can_drop_on_notebook("home"),
+        "the default stays put"
+    );
 }
 
 #[test]
@@ -301,8 +313,15 @@ fn a_sidebar_notebook_dragged_onto_another_is_dropped_there() {
     });
     assert_eq!(bridge.get_note_drag_id(), "");
     let controller = list.controller.borrow();
-    assert!(controller.note_state.dragged_notebook.is_none(), "the drop was taken");
-    assert_eq!(controller.note_state.view, NotesView::Overview, "not opened");
+    assert!(
+        controller.note_state.dragged_notebook.is_none(),
+        "the drop was taken"
+    );
+    assert_eq!(
+        controller.note_state.view,
+        NotesView::Overview,
+        "not opened"
+    );
 }
 
 #[test]
