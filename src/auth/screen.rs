@@ -14,7 +14,7 @@ use sealbook_core::{
 };
 use sealbook_vault::store::{self, Store, StoreError};
 use sealbook_vault::{AccountEntry, ServerTrust, VaultError, VaultHandle};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, ModelRc};
 use zeroize::Zeroizing;
 
 use super::flows::{
@@ -24,6 +24,7 @@ use super::qr;
 use super::touch_id;
 use super::trust::{self, Standing};
 use super::{hand_over, secret};
+use crate::app::models::strings;
 use crate::{AppWindow, AuthBridge, AuthStep};
 
 /// A registered account that has not yet proved its phrase was written down.
@@ -91,11 +92,6 @@ pub struct Auth {
 }
 
 pub type Shared = Rc<RefCell<Auth>>;
-
-fn strings(items: impl IntoIterator<Item = String>) -> ModelRc<SharedString> {
-    let items: Vec<SharedString> = items.into_iter().map(Into::into).collect();
-    ModelRc::new(VecModel::from(items))
-}
 
 /// Deletes the saved copy of an account and drops it from the list. Its data
 /// stays on the server, so it can be added again by pairing or recovery. The
@@ -262,7 +258,7 @@ impl Auth {
         self.with_bridge(|bridge| {
             bridge.set_busy(false);
             bridge.set_error("".into());
-            bridge.set_phrase_words(strings([]));
+            bridge.set_phrase_words(ModelRc::default());
             bridge.set_step(AuthStep::Main);
         });
     }

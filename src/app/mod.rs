@@ -11,6 +11,7 @@ pub mod input_drag;
 pub mod keyed_model;
 pub mod lifecycle;
 pub mod menu;
+pub mod models;
 pub mod prefs;
 pub mod selection;
 pub mod shortcuts;

@@ -7,10 +7,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use sealbook_vault::store::{create_private_dir, write_private};
 use serde_json::{json, Value};
 
 use super::layout::WeekStart;
+use crate::files;
 
 const FILE_NAME: &str = "calendar-prefs.json";
 
@@ -107,13 +107,8 @@ impl CalendarPrefs {
         .to_string()
     }
 
-    /// Writes beside the target and renames over it, so a crash never leaves half a file.
     pub fn save(&self, data_root: &Path) -> io::Result<()> {
-        create_private_dir(data_root)?;
-        let target = Self::path(data_root);
-        let staged = target.with_extension("json.tmp");
-        write_private(&staged, self.to_json().as_bytes())?;
-        fs::rename(staged, target)
+        files::write_atomically(&Self::path(data_root), self.to_json().as_bytes())
     }
 }
 

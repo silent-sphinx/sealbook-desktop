@@ -14,10 +14,11 @@ use sealbook_core::{
 };
 use sealbook_vault::edits::new_id;
 use sealbook_vault::trash;
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model};
 
 use super::{report, toast, toast_with_action, with_controller, Controller, Shared, Source};
 use crate::app::menu::actions;
+use crate::app::models::{read_strings, strings, vec_model};
 use crate::app::trash_list;
 use crate::bookmarks::model as tags;
 use crate::display::counted;
@@ -138,10 +139,6 @@ fn now_local() -> String {
     model::now().strftime("%Y-%m-%dT%H:%M").to_string()
 }
 
-fn menu_model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
-    ModelRc::new(VecModel::from(items))
-}
-
 /// Runs `apply` once the controller is free again: a write can report from
 /// inside the call that made it.
 fn later(apply: impl FnOnce(&mut Controller) + 'static) {
@@ -241,7 +238,7 @@ impl Controller {
             .iter()
             .filter_map(|id| data.task(id))
             .collect();
-        bridge.set_bulk_more(menu_model(
+        bridge.set_bulk_more(vec_model(
             bulk::more_actions(&picked)
                 .into_iter()
                 .map(|(_, label)| MenuItem {
@@ -250,7 +247,7 @@ impl Controller {
                 })
                 .collect(),
         ));
-        bridge.set_move_choices(menu_model(
+        bridge.set_move_choices(vec_model(
             snapshot
                 .lists
                 .iter()
@@ -323,8 +320,8 @@ impl Controller {
             bridge.set_form_saving(saving);
             bridge.set_form_list_label(list_label.into());
             bridge.set_form_parent_label(parent_label.into());
-            bridge.set_form_lists(menu_model(list_choices));
-            bridge.set_form_parents(menu_model(parents));
+            bridge.set_form_lists(vec_model(list_choices));
+            bridge.set_form_parents(vec_model(parents));
         });
     }
 
@@ -1253,7 +1250,7 @@ impl Controller {
         drop(data);
         self.task_state.moving_list = Some(id);
         self.with_tasks(|bridge| {
-            bridge.set_list_move_choices(menu_model(choices));
+            bridge.set_list_move_choices(vec_model(choices));
             bridge.set_list_move_request(bridge.get_list_move_request() + 1);
         });
     }
@@ -1462,27 +1459,29 @@ impl Controller {
 /// The tag field's helpers. They only work on what they are given, so they
 /// never need the controller, which may be mid-refresh when a field asks.
 fn wire_tags(bridge: &TasksBridge<'_>, known: Rc<RefCell<Vec<String>>>) {
-    fn strings(model: &ModelRc<SharedString>) -> Vec<String> {
-        model.iter().map(|text| text.to_string()).collect()
-    }
-    fn shared(tags: Vec<String>) -> ModelRc<SharedString> {
-        menu_model(tags.into_iter().map(SharedString::from).collect())
-    }
     let history = known.clone();
     bridge.on_add_tags(move |tags, typed| {
-        shared(tags::add_tags(&strings(&tags), &typed, &history.borrow()))
+        strings(tags::add_tags(
+            &read_strings(&tags),
+            &typed,
+            &history.borrow(),
+        ))
     });
     bridge.on_suggest_tags(move |tags, typed| {
-        shared(tags::suggest_tags(&strings(&tags), &typed, &known.borrow()))
+        strings(tags::suggest_tags(
+            &read_strings(&tags),
+            &typed,
+            &known.borrow(),
+        ))
     });
     bridge.on_remove_tag(|tags, index| {
-        let mut tags = strings(&tags);
+        let mut tags = read_strings(&tags);
         if let Ok(index) = usize::try_from(index) {
             if index < tags.len() {
                 tags.remove(index);
             }
         }
-        shared(tags)
+        strings(tags)
     });
 }
 

@@ -22,8 +22,9 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use super::calendar_data::DataState;
 use super::{report, toast, Controller, Shared, Source};
 use crate::app::menu::{actions, plain};
+use crate::app::models::strings;
 use crate::app::trash_list::{self, TrashRowData};
-use crate::calendar::bridge::{entries, hex_color, strings};
+use crate::calendar::bridge::{entries, hex_color};
 use crate::calendar::layout::{day_key, parse_day};
 use crate::calendar::model::{
     self, CalendarAction, Context, Cursor, DayEntry, Editing, Mode, Repeat, RepeatEnd, FREQUENCIES,

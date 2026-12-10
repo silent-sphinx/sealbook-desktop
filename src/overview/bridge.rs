@@ -1,8 +1,9 @@
 //! Puts an [`Overview`] on the screen.
 
-use slint::{Color, ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{Color, ComponentHandle, SharedString};
 
 use super::model::{DateRowData, DayData, Overview, RecentRowData, StatData, TaskGroupData};
+use crate::app::models::vec_model;
 use crate::calendar::bridge::hex_color;
 use crate::contacts::bridge::{avatar, PhotoCache};
 use crate::{
@@ -16,10 +17,6 @@ pub struct OverviewView {
     /// What is on screen. An unchanged summary is not set again, which would
     /// rebuild every row under the pointer.
     shown: Option<(Overview, bool)>,
-}
-
-fn list<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
-    ModelRc::new(VecModel::from(items))
 }
 
 fn count(value: usize) -> i32 {
@@ -43,7 +40,7 @@ fn stat(data: &StatData) -> OverviewStat {
 fn day(data: &DayData) -> OverviewDay {
     OverviewDay {
         heading: text(&data.heading),
-        rows: list(
+        rows: vec_model(
             data.rows
                 .iter()
                 .map(|row| OverviewEvent {
@@ -63,7 +60,7 @@ fn task_group(data: &TaskGroupData) -> OverviewTaskGroup {
     OverviewTaskGroup {
         label: text(data.label),
         overdue: data.overdue,
-        rows: list(
+        rows: vec_model(
             data.rows
                 .iter()
                 .map(|row| OverviewTask {
@@ -114,16 +111,18 @@ impl OverviewView {
         let bridge = ui.global::<OverviewBridge>();
         bridge.set_greeting(text(&overview.greeting));
         bridge.set_date_line(text(&overview.date_line));
-        bridge.set_stats(list(overview.stats.iter().map(stat).collect()));
-        bridge.set_days(list(overview.days.iter().map(day).collect()));
+        bridge.set_stats(vec_model(overview.stats.iter().map(stat).collect()));
+        bridge.set_days(vec_model(overview.days.iter().map(day).collect()));
         bridge.set_more_events(count(overview.more_events));
-        bridge.set_task_groups(list(overview.task_groups.iter().map(task_group).collect()));
+        bridge.set_task_groups(vec_model(
+            overview.task_groups.iter().map(task_group).collect(),
+        ));
         bridge.set_more_tasks(count(overview.more_tasks));
-        bridge.set_dates(list(dates));
+        bridge.set_dates(vec_model(dates));
         bridge.set_more_dates(count(overview.more_dates));
-        bridge.set_notes(list(overview.notes.iter().map(recent).collect()));
-        bridge.set_bookmarks(list(overview.bookmarks.iter().map(recent).collect()));
-        bridge.set_files(list(overview.files.iter().map(recent).collect()));
+        bridge.set_notes(vec_model(overview.notes.iter().map(recent).collect()));
+        bridge.set_bookmarks(vec_model(overview.bookmarks.iter().map(recent).collect()));
+        bridge.set_files(vec_model(overview.files.iter().map(recent).collect()));
         self.shown = Some((overview, dark));
     }
 }

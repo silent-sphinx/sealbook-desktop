@@ -8,13 +8,13 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use sealbook_core::CoreBookmarkSort;
-use sealbook_vault::store::{create_private_dir, write_private};
 use serde_json::{json, Value};
 
 use super::idle::{CHOICES_MINUTES, DEFAULT_MINUTES};
 use super::theme::ThemeMode;
 use crate::bookmarks::model::{sort_from_key, sort_key};
 use crate::drive::model::SORTS as DRIVE_SORTS;
+use crate::files;
 use crate::notes::model::NoteSort;
 
 const FILE_NAME: &str = "device-prefs.json";
@@ -163,13 +163,8 @@ impl DevicePrefs {
         .to_string()
     }
 
-    /// Writes beside the target and renames over it, so a crash never leaves half a file.
     pub fn save(self, data_root: &Path) -> io::Result<()> {
-        create_private_dir(data_root)?;
-        let target = Self::path(data_root);
-        let staged = target.with_extension("json.tmp");
-        write_private(&staged, self.to_json().as_bytes())?;
-        fs::rename(staged, target)
+        files::write_atomically(&Self::path(data_root), self.to_json().as_bytes())
     }
 }
 

@@ -20,9 +20,10 @@ use super::{report, toast, with_controller, Controller, Shared, Source};
 use crate::app::cursor::Cursor;
 use crate::app::drafts::BookmarkDraft;
 use crate::app::menu::actions;
+use crate::app::models::{read_strings, strings, vec_model};
 use crate::app::selection::Selection;
 use crate::app::trash_list;
-use crate::bookmarks::bridge::{model as list, tag_choices, target_choice};
+use crate::bookmarks::bridge::{tag_choices, target_choice};
 use crate::bookmarks::model::{
     self, BookmarkView, BulkEdit, CollectionAction, DetailData, SearchScope, TrashItem, SORTS,
 };
@@ -366,11 +367,11 @@ impl Controller {
         );
         self.bookmarks.show_sorts(&ui, sort);
         let bridge = ui.global::<BookmarksBridge>();
-        bridge.set_targets(list(targets));
+        bridge.set_targets(vec_model(targets));
         bridge.set_tag(state.tag.as_deref().unwrap_or_default().into());
-        bridge.set_tag_choices(list(tag_choices(&snapshot.tags, state.tag.as_deref())));
-        bridge.set_add_tag_choices(list(add_tags));
-        bridge.set_remove_tag_choices(list(tag_choices(&on_picked, None)));
+        bridge.set_tag_choices(vec_model(tag_choices(&snapshot.tags, state.tag.as_deref())));
+        bridge.set_add_tag_choices(vec_model(add_tags));
+        bridge.set_remove_tag_choices(vec_model(tag_choices(&on_picked, None)));
         bridge.set_query(state.query.as_str().into());
         bridge.set_search_everywhere(state.scope == SearchScope::All);
         bridge.set_notice(state.notice.as_str().into());
@@ -1253,7 +1254,7 @@ impl Controller {
 
 /// The swatches a collection or a task list can be coloured from.
 pub(super) fn colour_palette() -> ModelRc<ModelRc<AccentOption>> {
-    list(
+    vec_model(
         books::PALETTE
             .iter()
             .map(|shade| {
@@ -1275,32 +1276,32 @@ pub(super) fn colour_palette() -> ModelRc<ModelRc<AccentOption>> {
 /// The tag field and menu helpers, which only work on what they are given.
 fn wire_helpers(ui: &AppWindow, history: Rc<RefCell<Vec<String>>>) {
     let bridge = ui.global::<BookmarksBridge>();
-    let strings =
-        |tags: &ModelRc<SharedString>| -> Vec<String> { tags.iter().map(String::from).collect() };
-    let shared =
-        |tags: Vec<String>| list(tags.into_iter().map(SharedString::from).collect::<Vec<_>>());
     let known = Rc::clone(&history);
     bridge.on_add_tags(move |tags, typed| {
-        shared(model::add_tags(&strings(&tags), &typed, &known.borrow()))
+        strings(model::add_tags(
+            &read_strings(&tags),
+            &typed,
+            &known.borrow(),
+        ))
     });
     bridge.on_remove_tag(move |tags, index| {
-        let mut tags = strings(&tags);
+        let mut tags = read_strings(&tags);
         if let Ok(index) = usize::try_from(index) {
             if index < tags.len() {
                 tags.remove(index);
             }
         }
-        shared(tags)
+        strings(tags)
     });
     bridge.on_suggest_tags(move |tags, typed| {
-        shared(model::suggest_tags(
-            &strings(&tags),
+        strings(model::suggest_tags(
+            &read_strings(&tags),
             &typed,
             &history.borrow(),
         ))
     });
     bridge.on_only(|choices, key| {
-        list(
+        vec_model(
             choices
                 .iter()
                 .filter(|choice| choice.key == key)
@@ -1308,7 +1309,7 @@ fn wire_helpers(ui: &AppWindow, history: Rc<RefCell<Vec<String>>>) {
         )
     });
     bridge.on_ticked(|choices, key| {
-        list(
+        vec_model(
             choices
                 .iter()
                 .map(|mut choice| {

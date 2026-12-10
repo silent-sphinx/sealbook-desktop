@@ -696,14 +696,9 @@ fn header(section: &str, title: &str, count: usize) -> RowData {
     }
 }
 
-/// The rows of Up next: `live` holds the tasks of the lists it covers.
-fn agenda_rows(
-    live: &[&CoreTask],
-    all_by_id: &HashMap<&str, &CoreTask>,
-    folds: Folds,
-    context: &RowContext<'_>,
-) -> Vec<RowData> {
-    let items: Vec<CoreTaskAgendaItem> = live
+/// The tasks as the core's agenda reads them, with their times in local form.
+pub fn agenda_items(tasks: &[&CoreTask]) -> Vec<CoreTaskAgendaItem> {
+    tasks
         .iter()
         .map(|task| CoreTaskAgendaItem {
             id: task.id.clone(),
@@ -713,8 +708,17 @@ fn agenda_rows(
             completed_local: task.completed_at.as_deref().and_then(due_local),
             priority: task.priority,
         })
-        .collect();
-    let agenda = task_agenda(&items, context.now_local);
+        .collect()
+}
+
+/// The rows of Up next: `live` holds the tasks of the lists it covers.
+fn agenda_rows(
+    live: &[&CoreTask],
+    all_by_id: &HashMap<&str, &CoreTask>,
+    folds: Folds,
+    context: &RowContext<'_>,
+) -> Vec<RowData> {
+    let agenda = task_agenda(&agenda_items(live), context.now_local);
     let sections = [
         ("overdue", "Overdue", agenda.overdue),
         ("today", "Today", agenda.today),

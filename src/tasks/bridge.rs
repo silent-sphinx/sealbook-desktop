@@ -5,11 +5,12 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, SharedString};
 
 use super::form::Values;
 use super::model::{DetailData, ListData, RowData, RowKind, Snapshot};
 use crate::app::keyed_model::KeyedModel;
+use crate::app::models::{strings, vec_model};
 use crate::bookmarks::bridge::tone;
 use crate::{
     AppWindow, Choice, TaskDetailData, TaskForm, TaskListItem, TaskRow, TaskSubtask, TasksBridge,
@@ -23,14 +24,6 @@ pub fn row_height(kind: RowKind) -> f32 {
         RowKind::Header => 34.0,
         RowKind::Note | RowKind::More => 36.0,
     }
-}
-
-fn list_of<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
-    ModelRc::new(VecModel::from(items))
-}
-
-fn shared(items: &[String]) -> ModelRc<SharedString> {
-    list_of(items.iter().map(SharedString::from).collect())
 }
 
 fn row(row: &RowData, picked: &HashSet<String>, dark: bool) -> TaskRow {
@@ -117,9 +110,9 @@ pub fn form_of(values: &Values) -> TaskForm {
         priority: values.priority,
         repeat: values.repeat,
         interval: values.interval.as_str().into(),
-        weekdays: list_of(values.weekdays.to_vec()),
+        weekdays: vec_model(values.weekdays.to_vec()),
         until: values.until.as_str().into(),
-        tags: shared(&values.tags),
+        tags: strings(&values.tags),
         notes: values.notes.as_str().into(),
     }
 }
@@ -138,10 +131,10 @@ fn detail_data(detail: &DetailData, dark: bool) -> TaskDetailData {
         due_long: detail.due_long.as_str().into(),
         priority: detail.priority,
         repeats: detail.repeats.as_str().into(),
-        tags: shared(&detail.tags),
+        tags: strings(&detail.tags),
         completed: detail.completed.as_str().into(),
         notes: detail.notes.as_str().into(),
-        subtasks: list_of(
+        subtasks: vec_model(
             detail
                 .subtasks
                 .iter()
@@ -155,7 +148,7 @@ fn detail_data(detail: &DetailData, dark: bool) -> TaskDetailData {
                 .collect(),
         ),
         subtasks_done: detail.subtasks_done,
-        history: shared(&detail.history),
+        history: strings(&detail.history),
         added: detail.added.as_str().into(),
         changed_at: detail.changed.as_str().into(),
     }
@@ -232,7 +225,7 @@ impl TasksView {
         bridge.set_empty_title(snapshot.empty_title.as_str().into());
         bridge.set_empty_detail(snapshot.empty_detail.as_str().into());
         bridge.set_tag(snapshot.tag.as_str().into());
-        bridge.set_tag_choices(list_of(
+        bridge.set_tag_choices(vec_model(
             snapshot
                 .tags
                 .iter()

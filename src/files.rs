@@ -1,8 +1,10 @@
-//! Reading files the person chose.
+//! Reading files the person chose, and replacing the app's own.
 
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::Path;
+
+use sealbook_vault::store::{create_private_dir, write_private};
 
 /// The whole file, or `None` when it holds more than `limit` bytes. The read
 /// itself stops there, since a file can grow after its size was looked at.
@@ -23,6 +25,18 @@ pub fn read_capped(path: &Path, limit: u64) -> io::Result<Option<Vec<u8>>> {
         .take(limit.saturating_add(1))
         .read_to_end(&mut bytes)?;
     Ok((bytes.len() as u64 <= limit).then_some(bytes))
+}
+
+/// Writes beside the target and renames over it, so a crash never leaves half a
+/// file. The file, and a folder made for it, are closed to other users.
+pub fn write_atomically(target: &Path, contents: &[u8]) -> io::Result<()> {
+    if let Some(folder) = target.parent() {
+        create_private_dir(folder)?;
+    }
+    let mut staged = target.as_os_str().to_owned();
+    staged.push(".tmp");
+    write_private(Path::new(&staged), contents)?;
+    fs::rename(staged, target)
 }
 
 /// Marks a file that came from outside the machine, so macOS asks before it runs
@@ -69,6 +83,25 @@ mod tests {
         #[cfg(unix)]
         assert!(read_capped(Path::new("/dev/zero"), 4).is_err());
         assert!(read_capped(Path::new("/no/such/file"), 4).is_err());
+    }
+
+    #[test]
+    fn a_replaced_file_holds_the_new_bytes_and_leaves_nothing_staged() {
+        let dir = std::env::temp_dir().join(format!("sealbook-write-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let target = dir.join("some.json");
+        write_atomically(&target, b"first").unwrap();
+        write_atomically(&target, b"2").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"2");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(&dir), 0o700);
+            assert_eq!(mode(&target), 0o600);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(target_os = "macos")]

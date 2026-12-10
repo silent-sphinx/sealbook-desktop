@@ -10,7 +10,7 @@ use jiff::{Span, Timestamp, Zoned};
 use sealbook_core::{
     resolve_collection_id, task_agenda, CoreAddressBook, CoreBookmark, CoreBookmarkCollection,
     CoreCalendar, CoreCalendarEvent, CoreChatConversation, CoreContact, CoreContactDateKind,
-    CoreDriveFile, CoreNote, CoreNotebook, CoreTask, CoreTaskAgendaItem, CoreTaskList,
+    CoreDriveFile, CoreNote, CoreNotebook, CoreTask, CoreTaskList,
 };
 use sealbook_vault::calendar::{agenda_days, AgendaDay, AgendaEntry};
 
@@ -18,7 +18,7 @@ use crate::bookmarks::model::host;
 use crate::contacts::model::{avatar, hidden_books, AvatarData, ViewState};
 use crate::display::counted;
 use crate::notes::model::{filed_in, preview};
-use crate::tasks::model::{due_label, due_local};
+use crate::tasks::model::{agenda_items, due_label};
 
 pub const AGENDA_DAYS: usize = 7;
 const DATES_WINDOW: i64 = 30;
@@ -450,18 +450,7 @@ struct DueTasks {
 }
 
 fn due_tasks(tasks: &[&CoreTask], today: Date, now_local: &str) -> DueTasks {
-    let items: Vec<CoreTaskAgendaItem> = tasks
-        .iter()
-        .map(|task| CoreTaskAgendaItem {
-            id: task.id.clone(),
-            title: task.title.clone(),
-            done: task.done,
-            due_local: task.due_date.as_deref().and_then(due_local),
-            completed_local: task.completed_at.as_deref().and_then(due_local),
-            priority: task.priority,
-        })
-        .collect();
-    let agenda = task_agenda(&items, now_local);
+    let agenda = task_agenda(&agenda_items(tasks), now_local);
     let (overdue, due_today) = (agenda.overdue.len(), agenda.today.len());
     let by_id: HashMap<&str, &CoreTask> =
         tasks.iter().map(|task| (task.id.as_str(), *task)).collect();

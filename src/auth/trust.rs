@@ -9,7 +9,8 @@ use std::path::Path;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use rustls_pki_types::CertificateDer;
-use sealbook_vault::store::{create_private_dir, write_private};
+
+use crate::files;
 
 const FILE: &str = "trusted-servers.json";
 
@@ -73,14 +74,10 @@ pub fn accept(
     }
 }
 
-/// Writes a temporary file and renames it, so a crash cannot leave half a file
-/// that would forget every other server.
+/// Replaced whole, since half a file would forget every other server.
 fn write(root: &Path, all: &BTreeMap<String, String>) -> Result<(), String> {
-    create_private_dir(root).map_err(|error| error.to_string())?;
-    let temp = root.join(format!("{FILE}.tmp"));
     let bytes = serde_json::to_vec_pretty(all).map_err(|error| error.to_string())?;
-    write_private(&temp, &bytes).map_err(|error| error.to_string())?;
-    std::fs::rename(&temp, root.join(FILE)).map_err(|error| error.to_string())
+    files::write_atomically(&root.join(FILE), &bytes).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

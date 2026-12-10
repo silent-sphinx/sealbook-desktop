@@ -6,6 +6,7 @@ use super::model::{
     Block, CalendarRow, Chip, DayColumn, DayEntry, MiniMonth, MonthCell, Snapshot, TaskChip,
 };
 use crate::app::keyed_model::KeyedModel;
+use crate::app::models::strings;
 use crate::app::trash_list::TrashRowData;
 use crate::display::{contrast, tone_on_surface, Rgb};
 use crate::{
@@ -169,14 +170,6 @@ pub fn entries(list: &[DayEntry]) -> ModelRc<CalEntry> {
                 time: entry.time.as_str().into(),
                 color: hex_color(&entry.color),
             })
-            .collect::<Vec<_>>(),
-    ))
-}
-
-pub fn strings(list: &[String]) -> ModelRc<SharedString> {
-    ModelRc::new(VecModel::from(
-        list.iter()
-            .map(|s| SharedString::from(s.as_str()))
             .collect::<Vec<_>>(),
     ))
 }

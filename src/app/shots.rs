@@ -8,6 +8,7 @@ use slint::ComponentHandle;
 
 use super::accents::ACCENTS_DARK;
 use super::controller::Shared;
+use super::models::strings;
 use super::theme;
 use crate::AppWindow;
 
@@ -25,6 +26,67 @@ pub(super) fn save(ui: &AppWindow, dir: &Path, name: &str) -> Result<(), String>
         .map_err(|error| format!("save {}: {error}", path.display()))?;
     println!("wrote {}", path.display());
     Ok(())
+}
+
+/// How long most views take to draw after a change.
+const BEAT: Duration = Duration::from_millis(300);
+
+/// Every view in dark, then every view in light.
+fn both_themes<T: Copy>(views: &[T]) -> Vec<(bool, T)> {
+    [true, false]
+        .into_iter()
+        .flat_map(|dark| views.iter().map(move |view| (dark, *view)))
+        .collect()
+}
+
+fn shot_name(dark: bool, view: &str) -> String {
+    format!("{}-{view}", if dark { "dark" } else { "light" })
+}
+
+/// Applies each state in turn and writes what it drew under the name `apply`
+/// answers, then quits. A change gets `settle` extra beats before its shot, for
+/// layout and the timers a new view starts.
+fn shoot_each<S: 'static>(
+    ui: &AppWindow,
+    dir: PathBuf,
+    states: Vec<S>,
+    beat: Duration,
+    settle: u32,
+    apply: impl Fn(&AppWindow, S) -> String + 'static,
+) -> Result<(), slint::PlatformError> {
+    std::fs::create_dir_all(&dir)
+        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
+    let weak = ui.as_weak();
+    let mut states = states.into_iter();
+    let mut pending: Option<String> = None;
+    let mut settled = 0;
+    let timer = slint::Timer::default();
+    timer.start(slint::TimerMode::Repeated, beat, move || {
+        let Some(ui) = weak.upgrade() else { return };
+        if pending.is_some() && settled < settle {
+            slint::platform::update_timers_and_animations();
+            let _ = ui.window().take_snapshot();
+            settled += 1;
+            return;
+        }
+        settled = 0;
+        if let Some(name) = pending.take() {
+            // An off-screen window draws no frames, so its animation clock stands still until moved on by hand.
+            slint::platform::update_timers_and_animations();
+            if let Err(error) = save(&ui, &dir, &name) {
+                eprintln!("{error}");
+            }
+        }
+        let Some(state) = states.next() else {
+            let _ = slint::quit_event_loop();
+            return;
+        };
+        let name = apply(&ui, state);
+        // Conditional elements are built on the first render, which starts their entrance; the next snapshot then shows it finished.
+        let _ = ui.window().take_snapshot();
+        pending = Some(name);
+    });
+    ui.run()
 }
 
 /// The window must be shown for a snapshot, so each step waits a beat for a frame to render.
@@ -73,19 +135,8 @@ pub fn run(ui: &AppWindow, dir: PathBuf, controller: &Shared) -> Result<(), slin
 /// writes it in light and dark, then exits. Nothing reaches a vault or a server.
 pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
     use crate::{AuthBridge, AuthStep};
-    use slint::{ModelRc, SharedString, VecModel};
 
-    std::fs::create_dir_all(&dir)
-        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
     let auth = ui.global::<AuthBridge>();
-    let strings = |items: Vec<String>| {
-        ModelRc::new(VecModel::from(
-            items
-                .into_iter()
-                .map(SharedString::from)
-                .collect::<Vec<_>>(),
-        ))
-    };
     const WORDS: [&str; 24] = [
         "amber", "orbit", "velvet", "canyon", "lantern", "maple", "quartz", "harbor", "pilot",
         "meadow", "ember", "falcon", "tundra", "violet", "cobalt", "summit", "willow", "copper",
@@ -98,17 +149,12 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
         WORDS
             .iter()
             .enumerate()
-            .map(|(index, word)| format!("{}. {word}", index + 1))
-            .collect(),
+            .map(|(index, word)| format!("{}. {word}", index + 1)),
     ));
     auth.set_phrase_intro(
         "Write these 24 words down and keep them somewhere safe. They are the only way back in if you forget your password.".into(),
     );
-    auth.set_check_labels(strings(vec![
-        "Word 3".into(),
-        "Word 11".into(),
-        "Word 20".into(),
-    ]));
+    auth.set_check_labels(strings(["Word 3", "Word 11", "Word 20"]));
     auth.set_join_code("amber orbit velvet canyon".into());
     if let Some(qr) = crate::auth::qr::image("sealbook-join:amber-orbit-velvet-canyon") {
         auth.set_join_qr(qr);
@@ -133,32 +179,16 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
         ("phrase", AuthStep::Phrase, false),
         ("check", AuthStep::Check, false),
     ];
-    let shots: Vec<_> = [true, false]
-        .into_iter()
-        .flat_map(|dark| steps.iter().map(move |step| (dark, *step)))
-        .collect();
-    let weak = ui.as_weak();
-    let mut pending: Option<String> = None;
-    let mut shots = shots.into_iter();
-    let timer = slint::Timer::default();
     // Long enough for each step's entrance animation to finish before the snapshot.
-    timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(1200),
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            if let Some(name) = pending.take() {
-                // An off-screen window draws no frames, so its animation clock stands still until moved on by hand.
-                slint::platform::update_timers_and_animations();
-                if let Err(error) = save(&ui, &dir, &name) {
-                    eprintln!("{error}");
-                }
-            }
-            let Some((dark, (name, step, error))) = shots.next() else {
-                let _ = slint::quit_event_loop();
-                return;
-            };
-            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+    let beat = Duration::from_millis(1200);
+    shoot_each(
+        ui,
+        dir,
+        both_themes(&steps),
+        beat,
+        0,
+        |ui, (dark, (name, step, error))| {
+            theme::apply(ui, dark, super::accents::DEFAULT_ACCENT);
             let auth = ui.global::<AuthBridge>();
             auth.set_error(if error {
                 "Could not reach the server. Check the address and try again.".into()
@@ -167,12 +197,9 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
             });
             auth.set_touch_id_ready(name == "unlock-touch-id");
             auth.set_step(step);
-            // Conditional elements are built on the first render, which starts their entrance; the next snapshot then shows it finished.
-            let _ = ui.window().take_snapshot();
-            pending = Some(format!("{}-{name}", if dark { "dark" } else { "light" }));
+            shot_name(dark, name)
         },
-    );
-    ui.run()
+    )
 }
 
 /// `sealbook-desktop --overview-shots <dir>` writes the Overview on the demo
@@ -250,45 +277,18 @@ pub fn calendar(
 ) -> Result<(), slint::PlatformError> {
     use crate::{CalendarBridge, DialogKind, Route, ShellBridge};
 
-    std::fs::create_dir_all(&dir)
-        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
     const VIEWS: [&str; 9] = [
         "editor", "month", "week", "day", "year", "hover", "dialog", "settings", "data",
     ];
-    let steps: Vec<(bool, &'static str)> = [true, false]
-        .into_iter()
-        .flat_map(|dark| VIEWS.into_iter().map(move |view| (dark, view)))
-        .collect();
-    let weak = ui.as_weak();
     let controller = controller.clone();
-    let mut steps = steps.into_iter();
-    let mut pending: Option<String> = None;
-    let mut settled = false;
-    let timer = slint::Timer::default();
-    timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(300),
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            // One beat between a change and its shot, so timers a new view starts have fired.
-            if pending.is_some() && !settled {
-                slint::platform::update_timers_and_animations();
-                let _ = ui.window().take_snapshot();
-                settled = true;
-                return;
-            }
-            settled = false;
-            if let Some(name) = pending.take() {
-                slint::platform::update_timers_and_animations();
-                if let Err(error) = save(&ui, &dir, &name) {
-                    eprintln!("{error}");
-                }
-            }
-            let Some((dark, view)) = steps.next() else {
-                let _ = slint::quit_event_loop();
-                return;
-            };
-            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+    shoot_each(
+        ui,
+        dir,
+        both_themes(&VIEWS),
+        BEAT,
+        1,
+        move |ui, (dark, view)| {
+            theme::apply(ui, dark, super::accents::DEFAULT_ACCENT);
             controller.borrow_mut().set_dark(dark);
             ui.global::<ShellBridge>().set_route(Route::Calendar);
             let calendar = ui.global::<CalendarBridge>();
@@ -322,12 +322,9 @@ pub fn calendar(
                 }
                 _ => {}
             }
-            // Conditional views are built on the first render.
-            let _ = ui.window().take_snapshot();
-            pending = Some(format!("{}-{view}", if dark { "dark" } else { "light" }));
+            shot_name(dark, view)
         },
-    );
-    ui.run()
+    )
 }
 
 /// `sealbook-desktop --bookmarks-shots <dir>` writes each bookmarks view and
@@ -339,8 +336,6 @@ pub fn bookmarks(
 ) -> Result<(), slint::PlatformError> {
     use crate::{BookmarksBridge, Route, ShellBridge};
 
-    std::fs::create_dir_all(&dir)
-        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
     const VIEWS: [&str; 12] = [
         "all",
         "collection",
@@ -355,40 +350,15 @@ pub fn bookmarks(
         "confirm",
         "trash",
     ];
-    let steps: Vec<(bool, &'static str)> = [true, false]
-        .into_iter()
-        .flat_map(|dark| VIEWS.into_iter().map(move |view| (dark, view)))
-        .collect();
-    let weak = ui.as_weak();
     let controller = controller.clone();
-    let mut steps = steps.into_iter();
-    let mut pending: Option<String> = None;
-    let mut settled = false;
-    let timer = slint::Timer::default();
-    timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(300),
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            // One beat between a change and its shot, so a new view has laid out.
-            if pending.is_some() && !settled {
-                slint::platform::update_timers_and_animations();
-                let _ = ui.window().take_snapshot();
-                settled = true;
-                return;
-            }
-            settled = false;
-            if let Some(name) = pending.take() {
-                slint::platform::update_timers_and_animations();
-                if let Err(error) = save(&ui, &dir, &name) {
-                    eprintln!("{error}");
-                }
-            }
-            let Some((dark, view)) = steps.next() else {
-                let _ = slint::quit_event_loop();
-                return;
-            };
-            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+    shoot_each(
+        ui,
+        dir,
+        both_themes(&VIEWS),
+        BEAT,
+        1,
+        move |ui, (dark, view)| {
+            theme::apply(ui, dark, super::accents::DEFAULT_ACCENT);
             controller.borrow_mut().set_dark(dark);
             ui.global::<ShellBridge>().set_route(Route::Bookmarks);
             let bridge = ui.global::<BookmarksBridge>();
@@ -419,12 +389,9 @@ pub fn bookmarks(
                 "trash" => bridge.invoke_select_view("trash".into()),
                 _ => {}
             }
-            // Conditional views are built on the first render.
-            let _ = ui.window().take_snapshot();
-            pending = Some(format!("{}-{view}", if dark { "dark" } else { "light" }));
+            shot_name(dark, view)
         },
-    );
-    ui.run()
+    )
 }
 
 /// `sealbook-desktop --drive-shots <dir>` writes each Drive view on the demo
@@ -436,8 +403,6 @@ pub fn drive(
 ) -> Result<(), slint::PlatformError> {
     use crate::{DragBridge, DriveBridge, Route, ShellBridge};
 
-    std::fs::create_dir_all(&dir)
-        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
     const VIEWS: [&str; 15] = [
         "top",
         "folder",
@@ -455,40 +420,15 @@ pub fn drive(
         "info-selection",
         "trash",
     ];
-    let steps: Vec<(bool, &'static str)> = [true, false]
-        .into_iter()
-        .flat_map(|dark| VIEWS.into_iter().map(move |view| (dark, view)))
-        .collect();
-    let weak = ui.as_weak();
     let controller = controller.clone();
-    let mut steps = steps.into_iter();
-    let mut pending: Option<String> = None;
-    let mut settled = false;
-    let timer = slint::Timer::default();
-    timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(300),
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            // One beat between a change and its shot, so a new view has laid out.
-            if pending.is_some() && !settled {
-                slint::platform::update_timers_and_animations();
-                let _ = ui.window().take_snapshot();
-                settled = true;
-                return;
-            }
-            settled = false;
-            if let Some(name) = pending.take() {
-                slint::platform::update_timers_and_animations();
-                if let Err(error) = save(&ui, &dir, &name) {
-                    eprintln!("{error}");
-                }
-            }
-            let Some((dark, view)) = steps.next() else {
-                let _ = slint::quit_event_loop();
-                return;
-            };
-            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+    shoot_each(
+        ui,
+        dir,
+        both_themes(&VIEWS),
+        BEAT,
+        1,
+        move |ui, (dark, view)| {
+            theme::apply(ui, dark, super::accents::DEFAULT_ACCENT);
             controller.borrow_mut().set_dark(dark);
             ui.global::<ShellBridge>().set_route(Route::Drive);
             let bridge = ui.global::<DriveBridge>();
@@ -498,7 +438,7 @@ pub fn drive(
             if !drag.get_id().is_empty() {
                 drag.set_id("".into());
                 drag.set_target("".into());
-                release_pointer(&ui);
+                release_pointer(ui);
             }
             bridge.invoke_set_search("".into());
             if bridge.get_info_open() != view.starts_with("info") {
@@ -523,8 +463,8 @@ pub fn drive(
                 }
                 "cursor" => bridge.invoke_move_cursor(1),
                 // Real pointer events, from the last file onto the Travel folder.
-                "drag" => drag_pointer(&ui, (400.0, 276.0), (400.0, 228.0)),
-                "grid-drag" => drag_pointer(&ui, (888.0, 163.0), (729.0, 163.0)),
+                "drag" => drag_pointer(ui, (400.0, 276.0), (400.0, 228.0)),
+                "grid-drag" => drag_pointer(ui, (888.0, 163.0), (729.0, 163.0)),
                 "info-file" => bridge.invoke_press_row("handbook".into(), false, false),
                 "info-folder" => {
                     bridge.invoke_select_view("projects".into());
@@ -537,12 +477,9 @@ pub fn drive(
                 "trash" => bridge.invoke_select_view("trash".into()),
                 _ => {}
             }
-            // Conditional views are built on the first render.
-            let _ = ui.window().take_snapshot();
-            pending = Some(format!("{}-{view}", if dark { "dark" } else { "light" }));
+            shot_name(dark, view)
         },
-    );
-    ui.run()
+    )
 }
 
 fn drag_pointer(ui: &AppWindow, from: (f32, f32), to: (f32, f32)) {
@@ -609,40 +546,16 @@ pub fn chats(
         "import-instagram",
         "trash",
     ];
-    let steps: Vec<(bool, &'static str)> = [true, false]
-        .into_iter()
-        .flat_map(|dark| VIEWS.into_iter().map(move |view| (dark, view)))
-        .collect();
-    let weak = ui.as_weak();
+    let instagram_export = dir.join("instagram");
     let controller = controller.clone();
-    let mut steps = steps.into_iter();
-    let mut pending: Option<String> = None;
-    let mut settled = false;
-    let timer = slint::Timer::default();
-    timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(300),
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            // One beat between a change and its shot, so a new view has laid out.
-            if pending.is_some() && !settled {
-                slint::platform::update_timers_and_animations();
-                let _ = ui.window().take_snapshot();
-                settled = true;
-                return;
-            }
-            settled = false;
-            if let Some(name) = pending.take() {
-                slint::platform::update_timers_and_animations();
-                if let Err(error) = save(&ui, &dir, &name) {
-                    eprintln!("{error}");
-                }
-            }
-            let Some((dark, view)) = steps.next() else {
-                let _ = slint::quit_event_loop();
-                return;
-            };
-            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+    shoot_each(
+        ui,
+        dir,
+        both_themes(&VIEWS),
+        BEAT,
+        1,
+        move |ui, (dark, view)| {
+            theme::apply(ui, dark, super::accents::DEFAULT_ACCENT);
             controller.borrow_mut().set_dark(dark);
             ui.global::<ShellBridge>().set_route(Route::Chats);
             let bridge = ui.global::<ChatsBridge>();
@@ -667,16 +580,13 @@ pub fn chats(
                     bridge.invoke_open_import();
                     controller
                         .borrow_mut()
-                        .read_chat_export(dir.join("instagram"));
+                        .read_chat_export(instagram_export.clone());
                 }
                 _ => {}
             }
-            // Conditional views are built on the first render.
-            let _ = ui.window().take_snapshot();
-            pending = Some(format!("{}-{view}", if dark { "dark" } else { "light" }));
+            shot_name(dark, view)
         },
-    );
-    ui.run()
+    )
 }
 
 /// `sealbook-desktop --tasks-shots <dir>` writes each tasks view, pane and
@@ -688,46 +598,19 @@ pub fn tasks(
 ) -> Result<(), slint::PlatformError> {
     use crate::{Route, ShellBridge, TasksBridge};
 
-    std::fs::create_dir_all(&dir)
-        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
     const VIEWS: [&str; 14] = [
         "upnext", "all", "list", "tree", "search", "tag", "read", "new", "edit", "bulk", "due",
         "colour", "confirm", "archived",
     ];
-    let steps: Vec<(bool, &'static str)> = [true, false]
-        .into_iter()
-        .flat_map(|dark| VIEWS.into_iter().map(move |view| (dark, view)))
-        .collect();
-    let weak = ui.as_weak();
     let controller = controller.clone();
-    let mut steps = steps.into_iter();
-    let mut pending: Option<String> = None;
-    let mut settled = false;
-    let timer = slint::Timer::default();
-    timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(300),
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            // One beat between a change and its shot, so a new view has laid out.
-            if pending.is_some() && !settled {
-                slint::platform::update_timers_and_animations();
-                let _ = ui.window().take_snapshot();
-                settled = true;
-                return;
-            }
-            settled = false;
-            if let Some(name) = pending.take() {
-                slint::platform::update_timers_and_animations();
-                if let Err(error) = save(&ui, &dir, &name) {
-                    eprintln!("{error}");
-                }
-            }
-            let Some((dark, view)) = steps.next() else {
-                let _ = slint::quit_event_loop();
-                return;
-            };
-            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+    shoot_each(
+        ui,
+        dir,
+        both_themes(&VIEWS),
+        BEAT,
+        1,
+        move |ui, (dark, view)| {
+            theme::apply(ui, dark, super::accents::DEFAULT_ACCENT);
             controller.borrow_mut().set_dark(dark);
             ui.global::<ShellBridge>().set_route(Route::Tasks);
             let bridge = ui.global::<TasksBridge>();
@@ -770,12 +653,9 @@ pub fn tasks(
                 "archived" => bridge.invoke_select_view("last-year".into()),
                 _ => {}
             }
-            // Conditional views are built on the first render.
-            let _ = ui.window().take_snapshot();
-            pending = Some(format!("{}-{view}", if dark { "dark" } else { "light" }));
+            shot_name(dark, view)
         },
-    );
-    ui.run()
+    )
 }
 
 /// `sealbook-desktop --notes-shots <dir>` writes each notes view and dialog on
@@ -787,8 +667,6 @@ pub fn notes(
 ) -> Result<(), slint::PlatformError> {
     use crate::{NotesBridge, Route, ShellBridge};
 
-    std::fs::create_dir_all(&dir)
-        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
     const VIEWS: [&str; 10] = [
         "overview",
         "search",
@@ -801,40 +679,15 @@ pub fn notes(
         "trash",
         "settings",
     ];
-    let steps: Vec<(bool, &'static str)> = [true, false]
-        .into_iter()
-        .flat_map(|dark| VIEWS.into_iter().map(move |view| (dark, view)))
-        .collect();
-    let weak = ui.as_weak();
     let controller = controller.clone();
-    let mut steps = steps.into_iter();
-    let mut pending: Option<String> = None;
-    let mut settled = false;
-    let timer = slint::Timer::default();
-    timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(300),
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            // One beat between a change and its shot, so a new view has laid out.
-            if pending.is_some() && !settled {
-                slint::platform::update_timers_and_animations();
-                let _ = ui.window().take_snapshot();
-                settled = true;
-                return;
-            }
-            settled = false;
-            if let Some(name) = pending.take() {
-                slint::platform::update_timers_and_animations();
-                if let Err(error) = save(&ui, &dir, &name) {
-                    eprintln!("{error}");
-                }
-            }
-            let Some((dark, view)) = steps.next() else {
-                let _ = slint::quit_event_loop();
-                return;
-            };
-            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+    shoot_each(
+        ui,
+        dir,
+        both_themes(&VIEWS),
+        BEAT,
+        1,
+        move |ui, (dark, view)| {
+            theme::apply(ui, dark, super::accents::DEFAULT_ACCENT);
             controller.borrow_mut().set_dark(dark);
             ui.global::<ShellBridge>().set_route(Route::Notes);
             let notes = ui.global::<NotesBridge>();
@@ -869,12 +722,9 @@ pub fn notes(
             if view == "grid" {
                 notes.invoke_set_table_view(false);
             }
-            // Conditional views are built on the first render.
-            let _ = ui.window().take_snapshot();
-            pending = Some(format!("{}-{view}", if dark { "dark" } else { "light" }));
+            shot_name(dark, view)
         },
-    );
-    ui.run()
+    )
 }
 
 /// `sealbook-desktop --search-shots <dir>` writes the search palette on the
@@ -886,8 +736,6 @@ pub fn search(
 ) -> Result<(), slint::PlatformError> {
     use crate::SearchBridge;
 
-    std::fs::create_dir_all(&dir)
-        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
     const VIEWS: [&str; 5] = ["empty", "results", "last", "snippet", "none"];
     let mut list = Vec::new();
     for dark in [true, false] {
@@ -897,36 +745,18 @@ pub fn search(
             }
         }
     }
-    let weak = ui.as_weak();
     let controller = controller.clone();
-    let mut steps = list.into_iter();
-    let mut pending: Option<String> = None;
-    let mut settled = 0;
-    let timer = slint::Timer::default();
-    timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(200),
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            // A few beats between a change and its shot, for layout and the scroll to follow.
-            if pending.is_some() && settled < 2 {
-                slint::platform::update_timers_and_animations();
-                let _ = ui.window().take_snapshot();
-                settled += 1;
-                return;
-            }
-            settled = 0;
-            if let Some(name) = pending.take() {
-                if let Err(error) = save(&ui, &dir, &name) {
-                    eprintln!("{error}");
-                }
-            }
-            let Some((dark, size, width, height, view)) = steps.next() else {
-                let _ = slint::quit_event_loop();
-                return;
-            };
+    let beat = Duration::from_millis(200);
+    // A few beats between a change and its shot, for layout and the scroll to follow.
+    shoot_each(
+        ui,
+        dir,
+        list,
+        beat,
+        2,
+        move |ui, (dark, size, width, height, view)| {
             ui.window().set_size(slint::LogicalSize::new(width, height));
-            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+            theme::apply(ui, dark, super::accents::DEFAULT_ACCENT);
             controller.borrow_mut().set_dark(dark);
             let bridge = ui.global::<SearchBridge>();
             bridge.invoke_close();
@@ -939,19 +769,15 @@ pub fn search(
             };
             bridge.set_query(query.into());
             bridge.invoke_edited(query.into());
-            let _ = ui.window().take_snapshot();
             if view == "last" {
                 // The rows have to exist before the highlight moves onto the last.
+                let _ = ui.window().take_snapshot();
                 slint::platform::update_timers_and_animations();
                 bridge.invoke_move_cursor(-1);
             }
-            pending = Some(format!(
-                "{}-{size}-{view}",
-                if dark { "dark" } else { "light" }
-            ));
+            shot_name(dark, &format!("{size}-{view}"))
         },
-    );
-    ui.run()
+    )
 }
 
 /// `sealbook-desktop --add-device-shots <dir>` writes each stage of the Add
@@ -959,8 +785,6 @@ pub fn search(
 pub fn add_device(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
     use crate::{AddDeviceBridge, AddDeviceStage};
 
-    std::fs::create_dir_all(&dir)
-        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
     const CODE: &str = "amber orbit velvet canyon lantern maple quartz harbor";
     let steps: Vec<(&'static str, AddDeviceStage, &'static str, &'static str)> = vec![
         ("code", AddDeviceStage::Code, "", ""),
@@ -976,30 +800,15 @@ pub fn add_device(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformErr
         ("approve", AddDeviceStage::Approve, "Firefox on macOS", ""),
         ("approve-unnamed", AddDeviceStage::Approve, "", ""),
     ];
-    let shots: Vec<_> = [true, false]
-        .into_iter()
-        .flat_map(|dark| steps.iter().map(move |step| (dark, *step)))
-        .collect();
-    let weak = ui.as_weak();
-    let mut pending: Option<String> = None;
-    let mut shots = shots.into_iter();
-    let timer = slint::Timer::default();
-    timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(600),
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            if let Some(name) = pending.take() {
-                slint::platform::update_timers_and_animations();
-                if let Err(error) = save(&ui, &dir, &name) {
-                    eprintln!("{error}");
-                }
-            }
-            let Some((dark, (name, stage, text, error))) = shots.next() else {
-                let _ = slint::quit_event_loop();
-                return;
-            };
-            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+    let beat = Duration::from_millis(600);
+    shoot_each(
+        ui,
+        dir,
+        both_themes(&steps),
+        beat,
+        0,
+        |ui, (dark, (name, stage, text, error))| {
+            theme::apply(ui, dark, super::accents::DEFAULT_ACCENT);
             let bridge = ui.global::<AddDeviceBridge>();
             // `text` is the typed code at the code stage, and the device's description after it.
             let typing = stage == AddDeviceStage::Code;
@@ -1013,11 +822,9 @@ pub fn add_device(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformErr
                 _ => slint::Image::default(),
             });
             bridge.set_open(true);
-            let _ = ui.window().take_snapshot();
-            pending = Some(format!("{}-{name}", if dark { "dark" } else { "light" }));
+            shot_name(dark, name)
         },
-    );
-    ui.run()
+    )
 }
 
 /// `sealbook-desktop --onboarding-shots <dir>` writes each step of the first-run

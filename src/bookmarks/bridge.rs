@@ -3,11 +3,12 @@
 
 use std::collections::HashSet;
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, SharedString};
 
 use super::model::{CollectionData, DetailData, Snapshot, Target, SORTS};
 use crate::app::keyed_model::KeyedModel;
 use crate::app::menu::ticked;
+use crate::app::models::vec_model;
 use crate::display::{tone_on_surface, Rgb};
 use crate::{
     AppWindow, BookmarkCollectionItem, BookmarkForm, BookmarkRow, BookmarksBridge, Choice, TrashRow,
@@ -42,10 +43,6 @@ fn item(collection: &CollectionData, dark: bool) -> BookmarkCollectionItem {
         has_children: collection.has_children,
         expanded: collection.expanded,
     }
-}
-
-pub fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
-    ModelRc::new(VecModel::from(items))
 }
 
 pub fn target_choice(target: &Target, current: Option<&str>, dark: bool) -> Choice {
@@ -172,7 +169,7 @@ impl BookmarksView {
                 title: detail.title.as_str().into(),
                 url: detail.url.as_str().into(),
                 notes: detail.notes.as_str().into(),
-                tags: model(
+                tags: vec_model(
                     detail
                         .tags
                         .iter()
