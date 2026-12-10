@@ -1,7 +1,7 @@
 import { AccentOption } from "shell.slint";
 import { NoteRow, NotebookItem, NoteTrashRow, NoteCrumb, NoteBlock, NoteHeading, NoteKey, NoteCommand, NoteTableAction, MenuItem, Choice } from "../models.slint";
 
-export enum NotesDialog { none, rename-note, notebook, confirm, link }
+export enum NotesDialog { none, rename-note, notebook, link }
 
 // What the Notes screen shows and the actions it can take. The host owns every decision.
 export global NotesBridge {
@@ -94,8 +94,6 @@ export global NotesBridge {
 
     in-out property <NotesDialog> dialog: NotesDialog.none;
     in property <string> dialog-title;
-    in property <string> dialog-body;
-    in property <string> dialog-confirm;
     in property <string> dialog-name;
     in property <string> dialog-error;
     // The notes the link box can link to.
@@ -252,7 +250,6 @@ export global NotesBridge {
     callback save-dialog(string);
     callback toggle-notebook-archive();
     callback delete-notebook();
-    callback confirm-dialog();
     callback close-dialog();
 
     callback restore(string);

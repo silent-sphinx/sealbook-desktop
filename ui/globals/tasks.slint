@@ -1,5 +1,4 @@
 import { TaskRow, TaskListItem, TaskForm, TaskDetailData, TrashRow, MenuItem, Choice } from "../models.slint";
-import { AccentOption } from "shell.slint";
 
 // What the Tasks screen shows and the actions it can take. The host owns every decision.
 export global TasksBridge {
@@ -98,14 +97,6 @@ export global TasksBridge {
     callback ask-purge(string);
     callback ask-empty-trash();
 
-    // Every question asked before something is deleted or thrown away.
-    in property <bool> confirm-open;
-    in property <string> confirm-title;
-    in property <string> confirm-body;
-    in property <string> confirm-text;
-    callback confirm();
-    callback cancel-confirm();
-
     // The list being renamed in the sidebar, and the one a sublist is being named under ("" for none).
     in property <string> renaming-id;
     in property <string> adding-under;
@@ -119,10 +110,4 @@ export global TasksBridge {
     in property <[Choice]> list-move-choices;
     in property <int> list-move-request;
     callback move-list(string);
-
-    in property <bool> colour-open;
-    in property <[[AccentOption]]> palette;
-    in property <string> colour-current;
-    callback pick-colour(string);
-    callback close-colour();
 }

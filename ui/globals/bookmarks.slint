@@ -1,5 +1,4 @@
 import { BookmarkRow, BookmarkCollectionItem, BookmarkTrashRow, BookmarkForm, Choice, MenuItem } from "../models.slint";
-import { AccentOption } from "shell.slint";
 
 // What the Bookmarks screen shows and the actions it can take. The host owns every decision.
 export global BookmarksBridge {
@@ -60,15 +59,6 @@ export global BookmarksBridge {
     in property <string> renaming-id;
     in property <string> adding-under;
 
-    in property <bool> confirm-open;
-    in property <string> confirm-title;
-    in property <string> confirm-body;
-    in property <string> confirm-text;
-
-    in property <bool> colour-open;
-    in property <string> colour-current;
-    in property <[[AccentOption]]> palette;
-
     callback select-view(string);
     // Shows or hides a collection's subcollections in the sidebar.
     callback toggle-expanded(string);
@@ -122,14 +112,10 @@ export global BookmarksBridge {
     callback card-menu(string) -> [MenuItem];
     callback card-menu-chosen(string, int);
     callback restore-collection(string);
-    callback pick-colour(string);
-    callback close-colour();
 
     callback restore(string);
     callback ask-purge(string);
     callback ask-empty-trash();
-    callback confirm();
-    callback cancel-confirm();
 
     // The tag field's rules.
     pure callback add-tags([string], string) -> [string];

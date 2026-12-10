@@ -1,6 +1,7 @@
 //! Notebook menus and the notebook dialog.
 
 use super::*;
+use crate::DialogOwner;
 
 /// What a rewrite of a stored notebook changes. `None` keeps what is stored.
 #[derive(Default)]
@@ -236,9 +237,10 @@ impl Controller {
         self.show_parent_choices();
     }
 
-    pub(super) fn close_note_dialog(&mut self) {
+    pub(in crate::app::controller) fn close_note_dialog(&mut self) {
         let closed = std::mem::take(&mut self.note_state.dialog);
         self.with_notes(|bridge| bridge.set_dialog(NotesDialog::None));
+        self.close_confirm(DialogOwner::Notes);
         // The link box took the keyboard, so the caret goes back where it was.
         if let (Dialog::Link(focus), Some(draft)) = (closed, &mut self.note_state.draft) {
             draft.editor.focus_block(focus.block, Some(focus.caret));

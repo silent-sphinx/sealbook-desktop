@@ -3,6 +3,7 @@
 //!
 //! Message text is only ever held in memory here, and goes with a lock.
 
+use crate::DialogOwner;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -20,7 +21,6 @@ use sealbook_vault::transfers::{TransferInfo, TransferState};
 use sealbook_vault::{trash, VaultModel};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
-use super::bookmarks::colour_palette;
 use super::{report, toast, with_controller, Controller, Shared, Source};
 use crate::app::menu::ticked;
 use crate::app::selection::Selection;
@@ -1019,21 +1019,15 @@ impl Controller {
     }
 
     fn ask_chats(&self, title: &str, body: &str, action: &str, danger: bool) {
-        self.with_chats(|bridge| {
-            bridge.set_confirm_title(title.into());
-            bridge.set_confirm_body(body.into());
-            bridge.set_confirm_text(action.into());
-            bridge.set_confirm_danger(danger);
-            bridge.set_confirm_open(true);
-        });
+        self.ask(DialogOwner::Chats, title, body, action, danger);
     }
 
-    fn close_chats_confirm(&mut self) {
+    pub(super) fn close_chats_confirm(&mut self) {
         self.chats_state.pending = None;
-        self.with_chats(|bridge| bridge.set_confirm_open(false));
+        self.close_confirm(DialogOwner::Chats);
     }
 
-    fn confirm_chats(&mut self) {
+    pub(super) fn confirm_chats(&mut self) {
         let pending = self.chats_state.pending.take();
         self.close_chats_confirm();
         match pending {
@@ -1152,15 +1146,12 @@ impl Controller {
             .and_then(|each| each.color.clone())
             .unwrap_or_default();
         self.chats_state.colouring = Some(id);
-        self.with_chats(|bridge| {
-            bridge.set_colour_current(current.into());
-            bridge.set_colour_open(true);
-        });
+        self.show_colours(DialogOwner::Chats, &current);
     }
 
     /// Colours the top-level collection the dialog was opened for.
-    fn pick_chat_colour(&mut self, colour: String) {
-        self.with_chats(|bridge| bridge.set_colour_open(false));
+    pub(super) fn pick_chat_colour(&mut self, colour: String) {
+        self.close_colours(DialogOwner::Chats);
         let Some(id) = self.chats_state.colouring.take() else {
             return;
         };
@@ -1691,9 +1682,7 @@ impl Controller {
         self.chats_state = ChatsState::default();
         self.show_chat_transfers();
         self.with_chats(|bridge| {
-            bridge.set_confirm_open(false);
             bridge.set_import_open(false);
-            bridge.set_colour_open(false);
             bridge.set_find_query("".into());
             bridge.set_import_people(ModelRc::default());
             bridge.set_import_chats(ModelRc::default());
@@ -2091,7 +2080,6 @@ fn collection_draft(model: &VaultModel, id: &str) -> Option<CoreChatCollectionDr
 
 pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let bridge = ui.global::<ChatsBridge>();
-    bridge.set_palette(colour_palette());
 
     macro_rules! on {
         ($name:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
@@ -2177,8 +2165,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_toggle_self, |c, person| c
         .toggle_chat_self(person.into()));
     on!(on_open_contact, |c, person| c.open_chat_contact(&person));
-    on!(on_pick_colour, |c, colour| c
-        .pick_chat_colour(colour.into()));
     on!(on_select_collection, |c, id| c
         .select_chat_collection(id.into()));
     on!(on_toggle_expanded, |c, id| {
@@ -2234,8 +2220,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_set_platform, |c, key| c.set_chat_platform(key.into()));
     on!(on_rename_person, |c, person, name| c
         .rename_chat_person(person.into(), name.into()));
-    on!(on_close_colour, |c| c
-        .with_chats(|bridge| bridge.set_colour_open(false)));
     on!(on_export, |c, format| c.export_chat(format));
     on!(on_ask_trash, |c| {
         if let Some(id) = c.open_chat_id() {
@@ -2245,8 +2229,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_cancel_transfer, |c, id| c
         .chat_transfer_action(&id, false));
     on!(on_retry_transfer, |c, id| c.chat_transfer_action(&id, true));
-    on!(on_confirm, |c| c.confirm_chats());
-    on!(on_cancel_confirm, |c| c.close_chats_confirm());
     on!(on_open_import, |c| c.open_chat_import());
     on!(on_close_import, |c| c.close_chat_import());
     on!(on_choose_file, |c| c.choose_chat_export(false));

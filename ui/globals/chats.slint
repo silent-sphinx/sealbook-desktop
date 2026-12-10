@@ -1,4 +1,3 @@
-import { AccentOption } from "shell.slint";
 import { ChatCollectionItem, ChatRow, ChatFound, ChatMessageRow, ChatPerson, ChatReviewRow, ChatReviewPerson, ChatCsvField, AvatarData, TrashRow, Choice, MenuItem, DriveTransfer, DriveFact } from "../models.slint";
 
 export enum ChatImportStage { choose, reading, review }
@@ -81,16 +80,6 @@ export global ChatsBridge {
 
     in property <[DriveTransfer]> transfers;
 
-    in property <bool> colour-open;
-    in property <string> colour-current;
-    in property <[[AccentOption]]> palette;
-
-    in property <bool> confirm-open;
-    in property <string> confirm-title;
-    in property <string> confirm-body;
-    in property <string> confirm-text;
-    in property <bool> confirm-danger;
-
     in property <bool> import-open;
     in property <ChatImportStage> import-stage;
     in property <string> import-error;
@@ -143,17 +132,11 @@ export global ChatsBridge {
     callback unlink-person(string);
     callback toggle-self(string);
     callback open-contact(string);
-    // The colour of the top-level collection whose menu asked for it.
-    callback pick-colour(string);
-    callback close-colour();
     callback export(int);
     callback ask-trash();
 
     callback cancel-transfer(string);
     callback retry-transfer(string);
-
-    callback confirm();
-    callback cancel-confirm();
 
     callback open-import();
     callback close-import();

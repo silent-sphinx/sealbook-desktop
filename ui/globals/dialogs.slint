@@ -1,0 +1,21 @@
+import { AccentOption } from "shell.slint";
+
+// Which screen asked, so the answer goes back to it. `none` while nothing is asked.
+export enum DialogOwner { none, bookmarks, calendar, chats, drive, notes, tasks }
+
+// The one confirm dialog and the one colour dialog that the screens share.
+export global DialogBridge {
+    in property <DialogOwner> confirm-owner;
+    in property <string> confirm-title;
+    in property <string> confirm-body;
+    in property <string> confirm-text;
+    in property <bool> confirm-danger;
+    callback confirm();
+    callback cancel-confirm();
+
+    in property <DialogOwner> colour-owner;
+    in property <string> colour-current;
+    in property <[[AccentOption]]> palette;
+    callback pick-colour(string);
+    callback close-colour();
+}

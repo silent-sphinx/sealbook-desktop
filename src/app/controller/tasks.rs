@@ -1,6 +1,7 @@
 //! The Tasks screen's half of the controller: what it shows and the writes its
 //! actions make.
 
+use crate::DialogOwner;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -15,7 +16,6 @@ use sealbook_vault::edits::new_id;
 use sealbook_vault::trash;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use super::bookmarks::colour_palette;
 use super::{report, toast, toast_with_action, with_controller, Controller, Shared, Source};
 use crate::app::menu::actions;
 use crate::app::trash_list;
@@ -467,8 +467,6 @@ impl Controller {
             ui.global::<DragBridge>().set_id("".into());
         }
         self.with_tasks(|bridge| {
-            bridge.set_confirm_open(false);
-            bridge.set_colour_open(false);
             bridge.set_due_open(false);
             bridge.set_form(form_of(&Values::default()));
             bridge.set_detail(Default::default());
@@ -995,12 +993,7 @@ impl Controller {
     }
 
     fn show_task_confirm(&self, title: &str, body: &str, confirm: &str) {
-        self.with_tasks(|bridge| {
-            bridge.set_confirm_title(title.into());
-            bridge.set_confirm_body(body.into());
-            bridge.set_confirm_text(confirm.into());
-            bridge.set_confirm_open(true);
-        });
+        self.ask(DialogOwner::Tasks, title, body, confirm, true);
     }
 
     /// Everything the trash view lists now, so nothing trashed after the
@@ -1016,12 +1009,12 @@ impl Controller {
         self.ask_purge_tasks(ids, true);
     }
 
-    fn cancel_task_confirm(&mut self) {
+    pub(super) fn cancel_task_confirm(&mut self) {
         self.task_state.pending = None;
-        self.with_tasks(|bridge| bridge.set_confirm_open(false));
+        self.close_confirm(DialogOwner::Tasks);
     }
 
-    fn confirm_task_dialog(&mut self) {
+    pub(super) fn confirm_task_dialog(&mut self) {
         let pending = self.task_state.pending.take();
         self.cancel_task_confirm();
         match pending {
@@ -1218,26 +1211,19 @@ impl Controller {
         let current = sealbook_core::task_list_tone(&owned, &id).to_lowercase();
         drop(data);
         self.task_state.colouring = Some(id);
-        self.with_tasks(|bridge| {
-            bridge.set_palette(colour_palette());
-            bridge.set_colour_current(current.into());
-            bridge.set_colour_open(true);
-        });
+        self.show_colours(DialogOwner::Tasks, &current);
     }
 
-    fn close_list_colour(&mut self) {
+    pub(super) fn close_list_colour(&mut self) {
         self.task_state.colouring = None;
-        self.with_tasks(|bridge| bridge.set_colour_open(false));
+        self.close_colours(DialogOwner::Tasks);
     }
 
-    fn pick_list_colour(&mut self, picked: String) {
+    pub(super) fn pick_list_colour(&mut self, picked: String) {
         let Some(id) = self.task_state.colouring.clone() else {
             return;
         };
-        let shown = self
-            .ui
-            .upgrade()
-            .map(|ui| ui.global::<TasksBridge>().get_colour_current().to_string());
+        let shown = self.shown_colour();
         self.close_list_colour();
         // Picking the swatch already shown writes nothing, so a derived tone is not pinned.
         if shown.is_some_and(|shown| shown.eq_ignore_ascii_case(&picked)) {
@@ -1612,8 +1598,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_ask_purge, |c, id| c
         .ask_purge_tasks(vec![id.into()], false));
     on!(on_ask_empty_trash, |c| c.ask_empty_task_trash());
-    on!(on_confirm, |c| c.confirm_task_dialog());
-    on!(on_cancel_confirm, |c| c.cancel_task_confirm());
     on!(on_add_list, |c, name| c.add_top_list(name.into()));
     on!(on_list_menu, |c, id| actions(c.list_menu(&id)));
     on!(on_list_menu_chosen, |c, id, index| c.list_menu_chosen(
@@ -1629,8 +1613,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
             c.move_task_list(id, &key);
         }
     });
-    on!(on_pick_colour, |c, key| c.pick_list_colour(key.into()));
-    on!(on_close_colour, |c| c.close_list_colour());
 
     wire_tags(&bridge, controller.borrow().tasks.known_tags.clone());
 

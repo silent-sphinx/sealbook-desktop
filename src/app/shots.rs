@@ -392,8 +392,9 @@ pub fn bookmarks(
             controller.borrow_mut().set_dark(dark);
             ui.global::<ShellBridge>().set_route(Route::Bookmarks);
             let bridge = ui.global::<BookmarksBridge>();
-            bridge.invoke_cancel_confirm();
-            bridge.invoke_close_colour();
+            let dialogs = ui.global::<crate::DialogBridge>();
+            dialogs.invoke_cancel_confirm();
+            dialogs.invoke_close_colour();
             bridge.invoke_cancel_naming();
             bridge.invoke_close_detail();
             bridge.invoke_go_home();
@@ -491,7 +492,7 @@ pub fn drive(
             controller.borrow_mut().set_dark(dark);
             ui.global::<ShellBridge>().set_route(Route::Drive);
             let bridge = ui.global::<DriveBridge>();
-            bridge.invoke_close_colour();
+            ui.global::<crate::DialogBridge>().invoke_close_colour();
             // Let go of the last view's drag without dropping it.
             let drag = ui.global::<DragBridge>();
             if !drag.get_id().is_empty() {
@@ -730,8 +731,9 @@ pub fn tasks(
             controller.borrow_mut().set_dark(dark);
             ui.global::<ShellBridge>().set_route(Route::Tasks);
             let bridge = ui.global::<TasksBridge>();
-            bridge.invoke_cancel_confirm();
-            bridge.invoke_close_colour();
+            let dialogs = ui.global::<crate::DialogBridge>();
+            dialogs.invoke_cancel_confirm();
+            dialogs.invoke_close_colour();
             bridge.invoke_close_due();
             bridge.invoke_cancel_form();
             bridge.invoke_close_detail();

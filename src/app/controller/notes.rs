@@ -520,7 +520,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_save_dialog, |c, name| c.save_note_dialog(name.into()));
     on!(on_toggle_notebook_archive, |c| c.toggle_notebook_archive());
     on!(on_delete_notebook, |c| c.delete_dialog_notebook());
-    on!(on_confirm_dialog, |c| c.confirm_note_dialog());
     on!(on_close_dialog, |c| c.close_note_dialog());
     on!(on_restore, |c, id| c.restore_note(id.into()));
     on!(on_purge, |c, id| c.ask_purge_note(id.into()));

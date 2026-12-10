@@ -12,7 +12,7 @@ use slint::{ComponentHandle, Model, ModelRc};
 
 use super::*;
 use crate::contacts::edit::Relation;
-use crate::{AuthStep, TasksBridge};
+use crate::{AuthStep, BookmarksBridge, DialogBridge, DialogOwner};
 
 /// A platform with no screen, so the real window can be built in a test.
 struct Headless(Rc<MinimalSoftwareWindow>);
@@ -92,7 +92,7 @@ fn locking_leaves_nothing_open_for_the_next_unlock() {
         false,
     );
     let contacts = ui.global::<ContactsBridge>();
-    let bookmarks = ui.global::<BookmarksBridge>();
+    let dialog = ui.global::<DialogBridge>();
     let calendar = ui.global::<CalendarBridge>();
     let shell = ui.global::<ShellBridge>();
 
@@ -106,13 +106,12 @@ fn locking_leaves_nothing_open_for_the_next_unlock() {
     controller.book_to_trash = Some("book".into());
     controller.pending_trash = Some("card".into());
     controller.pending_nav = Some(Nav::Contact("card".into()));
-    bookmarks.set_confirm_open(true);
-    bookmarks.set_confirm_body("Delete \"Bank\" for good?".into());
-    bookmarks.set_colour_open(true);
+    dialog.set_confirm_owner(DialogOwner::Bookmarks);
+    dialog.set_confirm_body("Delete \"Bank\" for good?".into());
+    dialog.set_colour_owner(DialogOwner::Tasks);
     calendar.set_editor_open(true);
     calendar.set_editor_name("Health".into());
     calendar.set_search_query("dentist".into());
-    ui.global::<TasksBridge>().set_confirm_open(true);
     toast(&ui.as_weak(), "Saved passport.pdf", false);
     ui.global::<crate::SettingsBridge>()
         .set_modal(crate::SettingsModal::ExportBookmarks);
@@ -129,7 +128,7 @@ fn locking_leaves_nothing_open_for_the_next_unlock() {
     assert!(controller.book_to_trash.is_none());
     assert!(controller.pending_trash.is_none());
     assert!(controller.pending_nav.is_none());
-    assert_eq!(bookmarks.get_confirm_body(), "");
+    assert_eq!(dialog.get_confirm_body(), "");
     assert_eq!(calendar.get_editor_name(), "");
     assert_eq!(calendar.get_search_query(), "");
     assert_eq!(shell.get_toast_text(), "");

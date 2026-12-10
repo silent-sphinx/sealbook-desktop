@@ -1,6 +1,7 @@
 //! Calendar settings on this device, and the data dialog: bulk edit, import
 //! and export. As the web's Settings → Calendar.
 
+use crate::DialogOwner;
 use std::rc::Rc;
 
 use jiff::Timestamp;
@@ -496,15 +497,13 @@ impl Controller {
         }
         let count = counted(ids.len(), "event");
         self.calendar.confirm = Some(Confirm::BulkDelete(ids));
-        self.with_calendar(|bridge| {
-            bridge.set_confirm_title(format!("Delete {count}?").into());
-            bridge.set_confirm_body(
-                "They are removed from your vault on every device. This does not go through the trash and cannot be undone."
-                    .into(),
-            );
-            bridge.set_confirm_text(format!("Delete {count}").into());
-            bridge.set_confirm_open(true);
-        });
+        self.ask(
+            DialogOwner::Calendar,
+            &format!("Delete {count}?"),
+            "They are removed from your vault on every device. This does not go through the trash and cannot be undone.",
+            &format!("Delete {count}"),
+            true,
+        );
     }
 
     /// Deletes for good, as the web's bulk delete does.

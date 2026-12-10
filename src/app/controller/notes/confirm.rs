@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::trash_list;
+use crate::DialogOwner;
 
 impl Controller {
     pub(super) fn confirm_notes(
@@ -12,12 +13,8 @@ impl Controller {
         confirm: &str,
     ) {
         self.note_state.dialog = Dialog::Confirm(pending);
-        self.with_notes(|bridge| {
-            bridge.set_dialog_title(title.into());
-            bridge.set_dialog_body(body.into());
-            bridge.set_dialog_confirm(confirm.into());
-            bridge.set_dialog(NotesDialog::Confirm);
-        });
+        self.with_notes(|bridge| bridge.set_dialog(NotesDialog::None));
+        self.ask(DialogOwner::Notes, title, &body, confirm, true);
     }
 
     pub(super) fn ask_trash_notes(&mut self, ids: Vec<String>) {
@@ -70,7 +67,7 @@ impl Controller {
         );
     }
 
-    pub(super) fn confirm_note_dialog(&mut self) {
+    pub(in crate::app::controller) fn confirm_note_dialog(&mut self) {
         let Dialog::Confirm(pending) = self.note_state.dialog.clone() else {
             return;
         };

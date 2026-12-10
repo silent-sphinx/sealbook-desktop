@@ -1,6 +1,7 @@
 //! The Bookmarks screen's half of the controller: what it shows and the writes
 //! its actions make.
 
+use crate::DialogOwner;
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -891,12 +892,7 @@ impl Controller {
 
     fn confirm_bookmarks(&mut self, pending: Pending, title: &str, body: &str, confirm: &str) {
         self.bookmark_state.pending = Some(pending);
-        self.with_bookmarks(|bridge| {
-            bridge.set_confirm_title(title.into());
-            bridge.set_confirm_body(body.into());
-            bridge.set_confirm_text(confirm.into());
-            bridge.set_confirm_open(true);
-        });
+        self.ask(DialogOwner::Bookmarks, title, body, confirm, true);
     }
 
     fn ask_trash_bookmarks(&mut self, ids: Vec<String>) {
@@ -960,12 +956,12 @@ impl Controller {
         );
     }
 
-    fn cancel_bookmark_confirm(&mut self) {
+    pub(super) fn cancel_bookmark_confirm(&mut self) {
         self.bookmark_state.pending = None;
-        self.with_bookmarks(|bridge| bridge.set_confirm_open(false));
+        self.close_confirm(DialogOwner::Bookmarks);
     }
 
-    fn confirm_bookmark_dialog(&mut self) {
+    pub(super) fn confirm_bookmark_dialog(&mut self) {
         let pending = self.bookmark_state.pending.take();
         self.cancel_bookmark_confirm();
         match pending {
@@ -1162,27 +1158,19 @@ impl Controller {
         let current = bookmark_collection_tone(&owned, &id).to_lowercase();
         drop(data);
         self.bookmark_state.colouring = Some(id);
-        self.with_bookmarks(|bridge| {
-            bridge.set_palette(colour_palette());
-            bridge.set_colour_current(current.into());
-            bridge.set_colour_open(true);
-        });
+        self.show_colours(DialogOwner::Bookmarks, &current);
     }
 
-    fn close_collection_colour(&mut self) {
+    pub(super) fn close_collection_colour(&mut self) {
         self.bookmark_state.colouring = None;
-        self.with_bookmarks(|bridge| bridge.set_colour_open(false));
+        self.close_colours(DialogOwner::Bookmarks);
     }
 
-    fn pick_collection_colour(&mut self, picked: String) {
+    pub(super) fn pick_collection_colour(&mut self, picked: String) {
         let Some(id) = self.bookmark_state.colouring.clone() else {
             return;
         };
-        let shown = self.ui.upgrade().map(|ui| {
-            ui.global::<BookmarksBridge>()
-                .get_colour_current()
-                .to_string()
-        });
+        let shown = self.shown_colour();
         self.close_collection_colour();
         // Picking the swatch already shown writes nothing, so a derived tone is not pinned.
         if shown.is_some_and(|shown| shown.eq_ignore_ascii_case(&picked)) {
@@ -1418,14 +1406,9 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     ));
     on!(on_restore_collection, |c, id| c
         .set_collection_archived(id.into(), false));
-    on!(on_pick_colour, |c, key| c
-        .pick_collection_colour(key.into()));
-    on!(on_close_colour, |c| c.close_collection_colour());
     on!(on_restore, |c, id| c.restore_bookmark(id.into()));
     on!(on_ask_purge, |c, id| c.ask_purge_bookmark(id.into()));
     on!(on_ask_empty_trash, |c| c.ask_empty_bookmark_trash());
-    on!(on_confirm, |c| c.confirm_bookmark_dialog());
-    on!(on_cancel_confirm, |c| c.cancel_bookmark_confirm());
 
     // These answer questions while a press is being handled, and only read.
     let shared = Rc::clone(controller);
@@ -1445,6 +1428,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
 mod tests {
     use super::super::lock_tests::headless_window;
     use super::super::*;
+    use crate::{BookmarksBridge, DialogBridge, DialogOwner};
     use slint::Model;
 
     #[test]
@@ -1556,6 +1540,8 @@ mod tests {
             false,
         );
         let bridge = ui.global::<BookmarksBridge>();
+        let dialog = ui.global::<DialogBridge>();
+        let asked = || dialog.get_confirm_owner() == DialogOwner::Bookmarks;
         let type_title = |title: &str| {
             let mut typing = bridge.get_typing();
             typing.title = title.into();
@@ -1564,11 +1550,11 @@ mod tests {
 
         controller.select_bookmark("handbook".into());
         controller.select_bookmark("garden".into());
-        assert!(!bridge.get_confirm_open(), "nothing typed, nothing to ask");
+        assert!(!asked(), "nothing typed, nothing to ask");
 
         type_title("Changed");
         controller.select_bookmark("garden".into());
-        assert!(!bridge.get_confirm_open());
+        assert!(!asked());
         assert_eq!(bridge.get_typing().title, "Changed", "not reloaded");
 
         let leaving: [fn(&mut Controller); 4] = [
@@ -1579,7 +1565,7 @@ mod tests {
         ];
         for leave in leaving {
             leave(&mut controller);
-            assert!(bridge.get_confirm_open());
+            assert!(asked());
             assert_eq!(bridge.get_open_id(), "garden");
             controller.cancel_bookmark_confirm();
             assert_eq!(bridge.get_typing().title, "Changed");
@@ -1589,12 +1575,12 @@ mod tests {
         controller.select_bookmark("handbook".into());
         controller.confirm_bookmark_dialog();
         assert_eq!(bridge.get_open_id(), "handbook");
-        assert!(!bridge.get_confirm_open());
+        assert!(!asked());
 
         type_title("Changed");
         controller.discard_bookmark_pane();
         assert!(!bridge.get_pane_open(), "Cancel does not ask");
-        assert!(!bridge.get_confirm_open());
+        assert!(!asked());
     }
 
     #[test]
@@ -1617,6 +1603,8 @@ mod tests {
             false,
         );
         let bridge = ui.global::<BookmarksBridge>();
+        let dialog = ui.global::<DialogBridge>();
+        let asked = || dialog.get_confirm_owner() == DialogOwner::Bookmarks;
 
         controller.select_bookmark("timetable".into());
         assert_eq!(bridge.get_duplicate_id(), "", "its own address");
@@ -1630,7 +1618,7 @@ mod tests {
         assert_eq!(bridge.get_duplicate_text(), "Already saved in Teaching.");
 
         controller.open_duplicate_address();
-        assert!(!bridge.get_confirm_open());
+        assert!(!asked());
         assert_eq!(bridge.get_open_id(), "timetable");
         assert_eq!(bridge.get_duplicate_id(), "");
 
@@ -1641,7 +1629,7 @@ mod tests {
         bridge.set_typing(typing);
         controller.show_duplicate_address(&saved);
         controller.open_duplicate_address();
-        assert!(bridge.get_confirm_open(), "a typed title is not dropped");
+        assert!(asked(), "a typed title is not dropped");
     }
 
     #[test]

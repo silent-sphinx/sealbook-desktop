@@ -1,6 +1,7 @@
 //! The Drive screen's half of the controller: what it shows and the writes and
 //! transfers its actions start.
 
+use crate::DialogOwner;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
@@ -20,7 +21,6 @@ use sealbook_vault::transfers::{
 use sealbook_vault::{trash, EditContext, VaultEvent};
 use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
-use super::bookmarks::colour_palette;
 use super::{report, toast, with_controller, Controller, Shared, Source};
 use crate::app::cursor::Cursor;
 use crate::app::menu::actions;
@@ -1116,19 +1116,15 @@ impl Controller {
             .unwrap_or_default()
             .to_lowercase();
         self.drive_state.colouring = Some(id);
-        self.with_drive(|bridge| {
-            bridge.set_palette(colour_palette());
-            bridge.set_colour_current(current.into());
-            bridge.set_colour_open(true);
-        });
+        self.show_colours(DialogOwner::Drive, &current);
     }
 
-    fn close_drive_colour(&mut self) {
+    pub(super) fn close_drive_colour(&mut self) {
         self.drive_state.colouring = None;
-        self.with_drive(|bridge| bridge.set_colour_open(false));
+        self.close_colours(DialogOwner::Drive);
     }
 
-    fn pick_drive_colour(&mut self, picked: String) {
+    pub(super) fn pick_drive_colour(&mut self, picked: String) {
         let Some(id) = self.drive_state.colouring.clone() else {
             return;
         };
@@ -1637,21 +1633,12 @@ impl Controller {
     }
 
     fn show_drive_confirm(&self, title: &str, body: &str, confirm: &str) {
-        self.with_drive(|bridge| {
-            bridge.set_confirm_title(title.into());
-            bridge.set_confirm_body(body.into());
-            bridge.set_confirm_text(confirm.into());
-            bridge.set_confirm_open(true);
-        });
+        self.ask(DialogOwner::Drive, title, body, confirm, true);
     }
 
-    fn close_drive_confirm(&mut self) {
+    pub(super) fn close_drive_confirm(&mut self) {
         self.drive_state.pending = None;
-        self.with_drive(|bridge| {
-            bridge.set_confirm_open(false);
-            bridge.set_confirm_title("".into());
-            bridge.set_confirm_body("".into());
-        });
+        self.close_confirm(DialogOwner::Drive);
     }
 
     fn ask_trash_drive(&mut self, ids: Vec<String>) {
@@ -1682,7 +1669,7 @@ impl Controller {
     }
 
     /// Trashing is undoable, so it needs no question.
-    fn confirm_drive_dialog(&mut self) {
+    pub(super) fn confirm_drive_dialog(&mut self) {
         let Some(pending) = self.drive_state.pending.take() else {
             return;
         };
@@ -2132,8 +2119,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_download, |c, id| c.download_drive_items(vec![id.into()]));
     on!(on_toggle_info, |c| c.toggle_drive_info());
     on!(on_show_info_place, |c| c.show_drive_info_place());
-    on!(on_pick_colour, |c, key| c.pick_drive_colour(key.into()));
-    on!(on_close_colour, |c| c.close_drive_colour());
     on!(on_move_to, |c, id, target| c
         .move_drive_items(vec![id.into()], target.into()));
     on!(on_move_chosen, |c, target| {
@@ -2180,8 +2165,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_ask_purge, |c, id| c
         .ask_purge_drive(vec![id.into()], false));
     on!(on_ask_empty_trash, |c| c.ask_empty_drive_trash());
-    on!(on_confirm, |c| c.confirm_drive_dialog());
-    on!(on_cancel_confirm, |c| c.close_drive_confirm());
 
     for in_list in [true, false] {
         let shared = Rc::clone(controller);

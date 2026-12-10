@@ -20,8 +20,9 @@ use slint::{ComponentHandle, Model};
 use super::shots::save;
 use crate::{
     AddDeviceBridge, AddDeviceStage, AppWindow, AuthBridge, AuthStep, BookmarksBridge,
-    CalendarBridge, ContactsBridge, DialogKind, DragBridge, DragSource, NotesBridge,
-    OnboardingBridge, Route, SettingsBridge, SettingsPage, ShellBridge, TasksBridge, Theme,
+    CalendarBridge, ContactsBridge, DialogBridge, DialogKind, DialogOwner, DragBridge, DragSource,
+    NotesBridge, OnboardingBridge, Route, SettingsBridge, SettingsPage, ShellBridge, TasksBridge,
+    Theme,
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1044,17 +1045,20 @@ fn trash_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         5 => drive_new_task(&tasks, "Write report"),
         6 => {
             drive_list_menu(&tasks, "Work", "Delete list");
-            println!("drive: asks {:?}", tasks.get_confirm_title());
-            tasks.invoke_confirm();
+            println!(
+                "drive: asks {:?}",
+                ui.global::<DialogBridge>().get_confirm_title()
+            );
+            ui.global::<DialogBridge>().invoke_confirm();
             tasks.invoke_select_view("all".into());
         }
         7 => {
             tasks.invoke_trash_task(drive_task_row(&tasks, "Buy milk"));
-            tasks.invoke_confirm();
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         8 => {
             tasks.invoke_trash_task(drive_task_row(&tasks, "Call Sam"));
-            tasks.invoke_confirm();
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         9 => tasks.invoke_select_view("trash".into()),
         10 => {
@@ -1067,24 +1071,27 @@ fn trash_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             tasks.invoke_ask_purge(in_trash(tasks.get_trash(), "Work"));
             println!(
                 "drive: asks {} {:?}",
-                tasks.get_confirm_open(),
-                tasks.get_confirm_title()
+                ui.global::<DialogBridge>().get_confirm_owner() != DialogOwner::None,
+                ui.global::<DialogBridge>().get_confirm_title()
             );
         }
         13 => {
             let _ = save(ui, dir, "x2-tasks-confirm");
-            tasks.invoke_cancel_confirm();
+            ui.global::<DialogBridge>().invoke_cancel_confirm();
         }
         15 => {
             report("cancelled");
             tasks.invoke_ask_purge(in_trash(tasks.get_trash(), "Work"));
-            tasks.invoke_confirm();
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         17 => {
             report("list purged");
             tasks.invoke_ask_empty_trash();
-            println!("drive: asks {:?}", tasks.get_confirm_title());
-            tasks.invoke_confirm();
+            println!(
+                "drive: asks {:?}",
+                ui.global::<DialogBridge>().get_confirm_title()
+            );
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         19 => {
             report("emptied");
@@ -1113,7 +1120,7 @@ fn trash_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 .map(|item| item.id)
                 .unwrap_or_default();
             calendar.invoke_delete_calendar(side);
-            calendar.invoke_confirm_action();
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         30 => calendar.invoke_toggle_trash(),
         31 => {
@@ -1126,13 +1133,13 @@ fn trash_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             calendar.invoke_ask_purge(in_trash(calendar.get_trash(), "Side"));
             println!(
                 "drive: asks {} {:?}",
-                calendar.get_confirm_open(),
-                calendar.get_confirm_title()
+                ui.global::<DialogBridge>().get_confirm_owner() != DialogOwner::None,
+                ui.global::<DialogBridge>().get_confirm_title()
             );
         }
         34 => {
             let _ = save(ui, dir, "x4-calendar-confirm");
-            calendar.invoke_confirm_action();
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         36 => {
             report_calendar("calendar purged");
@@ -1151,8 +1158,11 @@ fn trash_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             calendar.invoke_toggle_trash();
             report_calendar("deleted again");
             calendar.invoke_ask_empty_trash();
-            println!("drive: asks {:?}", calendar.get_confirm_title());
-            calendar.invoke_confirm_action();
+            println!(
+                "drive: asks {:?}",
+                ui.global::<DialogBridge>().get_confirm_title()
+            );
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         41 => {
             report_calendar("emptied");
@@ -1163,7 +1173,7 @@ fn trash_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         }
         43 => {
             tasks.invoke_trash_task(drive_task_row(&tasks, "Last one"));
-            tasks.invoke_confirm();
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         45 => {
             tasks.invoke_select_view("trash".into());
@@ -1173,7 +1183,7 @@ fn trash_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         47 => {
             println!(
                 "drive: after lock: confirm open {} trash rows {}",
-                tasks.get_confirm_open(),
+                ui.global::<DialogBridge>().get_confirm_owner() != DialogOwner::None,
                 tasks.get_trash().row_count()
             );
             return true;
@@ -1301,10 +1311,10 @@ fn tasks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             tasks.invoke_select_view("completed".into());
             println!(
                 "drive: leaving a changed form asks {} {:?}",
-                tasks.get_confirm_open(),
-                tasks.get_confirm_title()
+                ui.global::<DialogBridge>().get_confirm_owner() != DialogOwner::None,
+                ui.global::<DialogBridge>().get_confirm_title()
             );
-            tasks.invoke_cancel_confirm();
+            ui.global::<DialogBridge>().invoke_cancel_confirm();
             println!("drive: kept: pane {}", tasks.get_pane());
             tasks.invoke_cancel_form();
             tasks.invoke_add_subtask(tasks.get_selected_id());
@@ -1386,10 +1396,11 @@ fn tasks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             drive_list_menu(&tasks, "Errands", "Change colour");
             println!(
                 "drive: colour dialog {} current {:?}",
-                tasks.get_colour_open(),
-                tasks.get_colour_current()
+                ui.global::<DialogBridge>().get_colour_owner() != DialogOwner::None,
+                ui.global::<DialogBridge>().get_colour_current()
             );
-            tasks.invoke_pick_colour("#f7768e".into());
+            ui.global::<DialogBridge>()
+                .invoke_pick_colour("#f7768e".into());
             let drag = ui.global::<DragBridge>();
             drag.set_container(true);
             drag.set_id(list("Errands"));
@@ -1422,8 +1433,11 @@ fn tasks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         35 => {
             report("task nested");
             tasks.invoke_row_menu_chosen(row("Loose end"), 3);
-            println!("drive: row delete asks {:?}", tasks.get_confirm_title());
-            tasks.invoke_confirm();
+            println!(
+                "drive: row delete asks {:?}",
+                ui.global::<DialogBridge>().get_confirm_title()
+            );
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         37 => {
             report("deleted");
@@ -2194,7 +2208,7 @@ fn notes_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             bridge.invoke_select_all();
             println!("drive: selected {}", bridge.get_selected_count());
             bridge.invoke_delete_selected();
-            bridge.invoke_confirm_dialog();
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         13 => {
             report("all deleted");
@@ -2204,7 +2218,7 @@ fn notes_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             report("trash");
             bridge.invoke_restore(trash_id("Second"));
             bridge.invoke_purge(trash_id("Typed title again"));
-            bridge.invoke_confirm_dialog();
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         15 => {
             report("restored and purged");
@@ -2221,7 +2235,7 @@ fn notes_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             report("unarchived");
             bridge.invoke_edit_notebook(book_id("Work"));
             bridge.invoke_delete_notebook();
-            bridge.invoke_confirm_dialog();
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         18 => {
             report("notebook trashed");
@@ -2975,7 +2989,7 @@ fn chats_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             ui.global::<ShellBridge>().set_route(Route::Chats);
             chats.invoke_set_search("".into());
             chats.invoke_ask_trash();
-            chats.invoke_confirm();
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         76 => {
             report("trashed");
@@ -2999,7 +3013,7 @@ fn chats_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                     .collect();
                 println!("chats: default collection {:?} menu {menu:?}", row.name);
                 chats.invoke_collection_menu_chosen(row.id, 3);
-                chats.invoke_confirm();
+                ui.global::<DialogBridge>().invoke_confirm();
             }
             chats.invoke_start_add("top".into());
             chats.invoke_commit_add("Outdoors".into());
@@ -3026,7 +3040,7 @@ fn chats_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             shot("c4-collection");
             if let Some(row) = outdoors() {
                 chats.invoke_collection_menu_chosen(row.id, 3);
-                chats.invoke_confirm();
+                ui.global::<DialogBridge>().invoke_confirm();
             }
         }
         112 => {
@@ -3041,12 +3055,12 @@ fn chats_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 chats.invoke_select(id);
             }
             chats.invoke_ask_trash();
-            chats.invoke_confirm();
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         126 => {
             if let Some(row) = chats.get_trash().row_data(0) {
                 chats.invoke_ask_purge(row.id);
-                chats.invoke_confirm();
+                ui.global::<DialogBridge>().invoke_confirm();
             }
         }
         136 => {
@@ -3196,7 +3210,8 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         }
         7 => {
             choose_folder(folder_id("Holiday"), "Change colour");
-            bridge.invoke_pick_colour("#ff9e64".into());
+            ui.global::<DialogBridge>()
+                .invoke_pick_colour("#ff9e64".into());
         }
         8 => {
             report("grid");
@@ -3222,7 +3237,7 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             choose(row_id("sunset"), "Move to trash");
         }
         13 => {
-            bridge.invoke_confirm();
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         14 => {
             report("trashed");
@@ -3532,7 +3547,8 @@ fn bookmarks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         18 => {
             report("moved to a new collection");
             choose("Reading", "Change colour");
-            bridge.invoke_pick_colour("#f7768e".into());
+            ui.global::<DialogBridge>()
+                .invoke_pick_colour("#f7768e".into());
         }
         20 => {
             let tone = bridge
@@ -3590,8 +3606,11 @@ fn bookmarks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             report("restored");
             bridge.invoke_select_view("all".into());
             bridge.invoke_trash_bookmark(row_id("serde"));
-            println!("drive: asks {:?}", bridge.get_confirm_title());
-            bridge.invoke_confirm();
+            println!(
+                "drive: asks {:?}",
+                ui.global::<DialogBridge>().get_confirm_title()
+            );
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         34 => {
             report("serde trashed");
@@ -3608,14 +3627,17 @@ fn bookmarks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             report("restored from the trash");
             bridge.invoke_select_view("all".into());
             choose("Papers", "Delete collection");
-            println!("drive: asks {:?}", bridge.get_confirm_title());
-            bridge.invoke_confirm();
+            println!(
+                "drive: asks {:?}",
+                ui.global::<DialogBridge>().get_confirm_title()
+            );
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         39 => {
             report("collection trashed");
             bridge.invoke_select_view("trash".into());
             bridge.invoke_ask_empty_trash();
-            bridge.invoke_confirm();
+            ui.global::<DialogBridge>().invoke_confirm();
         }
         41 => {
             report("trash emptied");

@@ -2,6 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { DragBridge, DragSource } from "../globals/drag.slint";
 import { Theme } from "../theme.slint";
 import { DriveBridge } from "../globals/drive.slint";
+import { DialogBridge, DialogOwner } from "../globals/dialogs.slint";
 import { DriveSidebar } from "../components/drive-sidebar.slint";
 import { DriveListRow, DriveTile, TransferRow } from "../components/drive-items.slint";
 import { TrashPane } from "../components/trash-pane.slint";
@@ -546,7 +547,7 @@ export component DriveScreen inherits Rectangle {
         }
     }
     // A dialog takes the keyboard with it when it goes.
-    property <bool> dialog-open: DriveBridge.colour-open || DriveBridge.confirm-open || DriveBridge.viewer-open;
+    property <bool> dialog-open: DialogBridge.colour-owner == DialogOwner.drive || DialogBridge.confirm-owner == DialogOwner.drive || DriveBridge.viewer-open;
     changed dialog-open => {
         if !self.dialog-open {
             keys.focus();

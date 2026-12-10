@@ -34,6 +34,7 @@ import { Banner } from "components/banner.slint";
 import { Toast } from "components/toast.slint";
 import { IdleNotice } from "components/idle-notice.slint";
 import { DialogHost } from "components/dialog-host.slint";
+import { DialogBridge, DialogOwner } from "globals/dialogs.slint";
 import { LinkPicker } from "components/link-picker.slint";
 import { BookEditor } from "components/book-editor.slint";
 import { AuthScreen } from "screens/auth-screen.slint";
@@ -71,6 +72,7 @@ export { ChatsBridge, ChatImportStage } from "globals/chats.slint";
 export { MediaBridge } from "globals/media.slint";
 export { ChoiceFilter } from "components/choice-menu.slint";
 export { NotesBridge, NotesDialog } from "globals/notes.slint";
+export { DialogBridge, DialogOwner } from "globals/dialogs.slint";
 export { CalendarBridge } from "globals/calendar.slint";
 export { OverviewBridge } from "globals/overview.slint";
 export { SearchBridge } from "globals/search.slint";
@@ -100,9 +102,9 @@ export component AppWindow inherits Window {
     default-font-family: Theme.font-family;
 
     // A dialog is up, which search must not open over. Names every overlay below.
-    out property <bool> dialog-showing: ChatsBridge.confirm-open || ChatsBridge.import-open || ChatsBridge.colour-open || SettingsBridge.modal != SettingsModal.none || BookmarksBridge.colour-open
-        || TasksBridge.colour-open || TasksBridge.due-open || BookmarksBridge.confirm-open || DriveBridge.colour-open || DriveBridge.confirm-open || DriveBridge.viewer-open || TasksBridge.confirm-open
-        || CalendarBridge.dialog-open || CalendarBridge.editor-open || CalendarBridge.data-open || CalendarBridge.confirm-open
+    out property <bool> dialog-showing: DialogBridge.confirm-owner != DialogOwner.none || DialogBridge.colour-owner != DialogOwner.none
+        || ChatsBridge.import-open || SettingsBridge.modal != SettingsModal.none || TasksBridge.due-open || DriveBridge.viewer-open
+        || CalendarBridge.dialog-open || CalendarBridge.editor-open || CalendarBridge.data-open
         || NotesBridge.dialog != NotesDialog.none || ContactsBridge.picker-open || ContactsBridge.book-editor-open
         || ContactsBridge.viewer-open || AddDeviceBridge.open || OnboardingBridge.open || ShellBridge.dialog != DialogKind.none;
 
@@ -393,126 +395,15 @@ export component AppWindow inherits Window {
         height: root.height;
     }
 
-    if AuthBridge.step == AuthStep.main && BookmarksBridge.colour-open: ColourDialog {
-        width: root.width;
-        height: root.height;
-        palette: BookmarksBridge.palette;
-        current: BookmarksBridge.colour-current;
-        picked(key) => {
-            BookmarksBridge.pick-colour(key);
-        }
-        dismiss => {
-            BookmarksBridge.close-colour();
-        }
-    }
-
-    if AuthBridge.step == AuthStep.main && DriveBridge.colour-open: ColourDialog {
-        width: root.width;
-        height: root.height;
-        palette: DriveBridge.palette;
-        current: DriveBridge.colour-current;
-        picked(key) => {
-            DriveBridge.pick-colour(key);
-        }
-        dismiss => {
-            DriveBridge.close-colour();
-        }
-    }
-
-    if AuthBridge.step == AuthStep.main && TasksBridge.colour-open: ColourDialog {
-        width: root.width;
-        height: root.height;
-        palette: TasksBridge.palette;
-        current: TasksBridge.colour-current;
-        picked(key) => {
-            TasksBridge.pick-colour(key);
-        }
-        dismiss => {
-            TasksBridge.close-colour();
-        }
-    }
-
     if AuthBridge.step == AuthStep.main && TasksBridge.due-open: TaskDueDialog {
         width: root.width;
         height: root.height;
-    }
-
-    if AuthBridge.step == AuthStep.main && BookmarksBridge.confirm-open: ConfirmDialog {
-        width: root.width;
-        height: root.height;
-        title: BookmarksBridge.confirm-title;
-        body: BookmarksBridge.confirm-body;
-        confirm-text: BookmarksBridge.confirm-text;
-        danger: true;
-        confirm => {
-            BookmarksBridge.confirm();
-        }
-        dismiss => {
-            BookmarksBridge.cancel-confirm();
-        }
-    }
-
-    if AuthBridge.step == AuthStep.main && DriveBridge.confirm-open: ConfirmDialog {
-        width: root.width;
-        height: root.height;
-        title: DriveBridge.confirm-title;
-        body: DriveBridge.confirm-body;
-        confirm-text: DriveBridge.confirm-text;
-        danger: true;
-        confirm => {
-            DriveBridge.confirm();
-        }
-        dismiss => {
-            DriveBridge.cancel-confirm();
-        }
     }
 
     if AuthBridge.step == AuthStep.main && ChatsBridge.import-open: ChatImportDialog {
         width: root.width;
         height: root.height;
     }
-    if AuthBridge.step == AuthStep.main && ChatsBridge.colour-open: ColourDialog {
-        width: root.width;
-        height: root.height;
-        palette: ChatsBridge.palette;
-        current: ChatsBridge.colour-current;
-        picked(key) => {
-            ChatsBridge.pick-colour(key);
-        }
-        dismiss => {
-            ChatsBridge.close-colour();
-        }
-    }
-    if AuthBridge.step == AuthStep.main && ChatsBridge.confirm-open: ConfirmDialog {
-        width: root.width;
-        height: root.height;
-        title: ChatsBridge.confirm-title;
-        body: ChatsBridge.confirm-body;
-        confirm-text: ChatsBridge.confirm-text;
-        danger: ChatsBridge.confirm-danger;
-        confirm => {
-            ChatsBridge.confirm();
-        }
-        dismiss => {
-            ChatsBridge.cancel-confirm();
-        }
-    }
-
-    if AuthBridge.step == AuthStep.main && TasksBridge.confirm-open: ConfirmDialog {
-        width: root.width;
-        height: root.height;
-        title: TasksBridge.confirm-title;
-        body: TasksBridge.confirm-body;
-        confirm-text: TasksBridge.confirm-text;
-        danger: true;
-        confirm => {
-            TasksBridge.confirm();
-        }
-        dismiss => {
-            TasksBridge.cancel-confirm();
-        }
-    }
-
     if AuthBridge.step == AuthStep.main && CalendarBridge.dialog-open: CalendarEventDialog {
         width: root.width;
         height: root.height;
@@ -528,39 +419,38 @@ export component AppWindow inherits Window {
         height: root.height;
     }
 
-    if AuthBridge.step == AuthStep.main && CalendarBridge.confirm-open: ConfirmDialog {
-        width: root.width;
-        height: root.height;
-        title: CalendarBridge.confirm-title;
-        body: CalendarBridge.confirm-body;
-        confirm-text: CalendarBridge.confirm-text;
-        danger: true;
-        confirm => {
-            CalendarBridge.confirm-action();
-        }
-        dismiss => {
-            CalendarBridge.cancel-confirm();
-        }
-    }
-
     if AuthBridge.step == AuthStep.main && (NotesBridge.dialog == NotesDialog.rename-note || NotesBridge.dialog == NotesDialog.notebook
         || NotesBridge.dialog == NotesDialog.link): NoteDialog {
         width: root.width;
         height: root.height;
     }
 
-    if AuthBridge.step == AuthStep.main && NotesBridge.dialog == NotesDialog.confirm: ConfirmDialog {
+    // After the dialogs a question can be asked from, so it covers them.
+    if AuthBridge.step == AuthStep.main && DialogBridge.colour-owner != DialogOwner.none: ColourDialog {
         width: root.width;
         height: root.height;
-        title: NotesBridge.dialog-title;
-        body: NotesBridge.dialog-body;
-        confirm-text: NotesBridge.dialog-confirm;
-        danger: true;
-        confirm => {
-            NotesBridge.confirm-dialog();
+        palette: DialogBridge.palette;
+        current: DialogBridge.colour-current;
+        picked(key) => {
+            DialogBridge.pick-colour(key);
         }
         dismiss => {
-            NotesBridge.close-dialog();
+            DialogBridge.close-colour();
+        }
+    }
+
+    if AuthBridge.step == AuthStep.main && DialogBridge.confirm-owner != DialogOwner.none: ConfirmDialog {
+        width: root.width;
+        height: root.height;
+        title: DialogBridge.confirm-title;
+        body: DialogBridge.confirm-body;
+        confirm-text: DialogBridge.confirm-text;
+        danger: DialogBridge.confirm-danger;
+        confirm => {
+            DialogBridge.confirm();
+        }
+        dismiss => {
+            DialogBridge.cancel-confirm();
         }
     }
 

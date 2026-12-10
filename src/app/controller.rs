@@ -27,6 +27,7 @@ mod calendar;
 mod calendar_data;
 mod certificate;
 mod chats;
+mod dialogs;
 mod drafts;
 mod drag;
 mod drive;
@@ -76,8 +77,8 @@ use crate::notes::bridge::NotesViewModels;
 use crate::overview::bridge::OverviewView;
 use crate::tasks::bridge::TasksView;
 use crate::{
-    AccentOption, AppWindow, AuthBridge, BookmarksBridge, CalendarBridge, ContactsBridge,
-    DialogKind, MenuItem, Route, SettingsBridge, ShellBridge,
+    AccentOption, AppWindow, AuthBridge, CalendarBridge, ContactsBridge, DialogKind, MenuItem,
+    Route, SettingsBridge, ShellBridge,
 };
 
 /// Somewhere to go that would drop an open draft, held while the person is
@@ -642,7 +643,6 @@ impl Controller {
                     let calendar = ui.global::<CalendarBridge>();
                     calendar.set_dialog_open(false);
                     calendar.set_data_open(false);
-                    calendar.set_confirm_open(false);
                     // The next unlock starts where a new session does.
                     ui.global::<ShellBridge>().set_route(Route::Overview);
                 }
@@ -821,11 +821,7 @@ impl Controller {
         });
         let Some(ui) = self.ui.upgrade() else { return };
         ui.set_search_text("".into());
-        let bookmarks = ui.global::<BookmarksBridge>();
-        bookmarks.set_confirm_open(false);
-        bookmarks.set_confirm_title("".into());
-        bookmarks.set_confirm_body("".into());
-        bookmarks.set_colour_open(false);
+        self.close_dialogs();
         let calendar = ui.global::<CalendarBridge>();
         calendar.set_editor_open(false);
         calendar.set_editor_name("".into());
@@ -2346,6 +2342,7 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
 /// Connects the Contacts screen's callbacks to the controller.
 pub fn wire(ui: &AppWindow, controller: &Shared) {
     onboarding::wire(ui, controller);
+    dialogs::wire(ui, controller);
     wire_shell(ui, controller);
     crate::app::choices::wire(ui);
     tasks::wire(ui, controller);

@@ -62,12 +62,6 @@ export global CalendarBridge {
     in property <string> editor-error;
     in property <[[AccentOption]]> palette;
 
-    // A confirmation the screen is asking for (move all events to the trash, delete a calendar).
-    in property <bool> confirm-open;
-    in property <string> confirm-title;
-    in property <string> confirm-body;
-    in property <string> confirm-text;
-
     // The deleted events and calendars, shown in place of the grid while open.
     in property <bool> trash-open;
     in property <[TrashRow]> trash;
@@ -78,8 +72,6 @@ export global CalendarBridge {
     callback ask-purge(string);
     callback ask-empty-trash();
     callback opened();
-    callback confirm-action();
-    callback cancel-confirm();
     callback select-mode(int);
     callback step(int);
     callback go-today();

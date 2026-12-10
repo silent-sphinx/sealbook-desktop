@@ -1,6 +1,7 @@
 //! The Calendar screen's half of the controller: what it shows, the event
 //! dialog, and the writes its actions make.
 
+use crate::DialogOwner;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
@@ -358,12 +359,7 @@ impl Controller {
         }
         self.calendar.confirm = Some(Confirm::Forever(ids));
         let (title, body, action) = trash_list::forever_prompt(everything);
-        self.with_calendar(|bridge| {
-            bridge.set_confirm_title(title.into());
-            bridge.set_confirm_body(body.into());
-            bridge.set_confirm_text(action.into());
-            bridge.set_confirm_open(true);
-        });
+        self.ask(DialogOwner::Calendar, title, body, action, true);
     }
 
     fn ask_empty_calendar_trash(&mut self) {
@@ -1305,24 +1301,19 @@ impl Controller {
             Confirm::BulkDelete(_) | Confirm::Forever(_) => return,
         };
         self.calendar.confirm = Some(confirm);
-        self.with_calendar(|bridge| {
-            bridge.set_confirm_title(title.into());
-            bridge.set_confirm_body(body.into());
-            bridge.set_confirm_text(action.into());
-            bridge.set_confirm_open(true);
-        });
+        self.ask(DialogOwner::Calendar, &title, &body, action, true);
     }
 
-    fn cancel_calendar_confirm(&mut self) {
+    pub(super) fn cancel_calendar_confirm(&mut self) {
         self.calendar.confirm = None;
-        self.with_calendar(|bridge| bridge.set_confirm_open(false));
+        self.close_confirm(DialogOwner::Calendar);
     }
 
-    fn confirm_calendar_action(&mut self) {
+    pub(super) fn confirm_calendar_action(&mut self) {
         let Some(confirm) = self.calendar.confirm.take() else {
             return;
         };
-        self.with_calendar(|bridge| bridge.set_confirm_open(false));
+        self.close_confirm(DialogOwner::Calendar);
         match confirm {
             Confirm::BulkDelete(ids) => self.bulk_delete_confirmed(ids),
             Confirm::Forever(ids) => self.write(
@@ -1472,10 +1463,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         ));
     let shared = Rc::clone(controller);
     bridge.on_calendar_menu(move |id| actions(shared.borrow().calendar_menu(&id)));
-    on!(on_confirm_action, || |c: &mut Controller| c
-        .confirm_calendar_action());
-    on!(on_cancel_confirm, || |c: &mut Controller| c
-        .cancel_calendar_confirm());
     on!(on_edit_field, |field, value| |c: &mut Controller| c
         .edit_event_field(&field, value.into()));
     on!(on_set_all_day, |all_day| |c: &mut Controller| c
