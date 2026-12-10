@@ -1,6 +1,33 @@
 import { Theme } from "../theme.slint";
 import { MenuItem } from "../models.slint";
 
+// One entry of a popup menu.
+export component MenuRow inherits Rectangle {
+    in property <string> label;
+    in property <color> tone: Theme.text;
+    in property <color> highlight: Theme.hover;
+    callback clicked();
+
+    height: 30px;
+    border-radius: Theme.radius-md;
+    background: touch.has-hover ? root.highlight : transparent;
+    Text {
+        x: 10px;
+        width: parent.width - 20px;
+        text: root.label;
+        color: root.tone;
+        font-size: Theme.text-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 // A small popup list opened by `open()` just below this element, which a click outside closes.
 // Put it where the menu should hang from, and call `open()` from the button that owns it.
 export component Menu inherits Rectangle {
@@ -28,24 +55,11 @@ export component Menu inherits Rectangle {
             VerticalLayout {
                 padding: 4px;
                 spacing: 2px;
-                for item[index] in root.items: Rectangle {
-                    height: 30px;
-                    border-radius: Theme.radius-md;
-                    background: touch.has-hover ? Theme.hover : transparent;
-                    Text {
-                        x: 10px;
-                        width: parent.width - 20px;
-                        text: item.label;
-                        color: item.danger ? Theme.danger : Theme.text;
-                        font-size: Theme.text-sm;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    touch := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            root.chosen(index);
-                        }
+                for item[index] in root.items: MenuRow {
+                    label: item.label;
+                    tone: item.danger ? Theme.danger : Theme.text;
+                    clicked => {
+                        root.chosen(index);
                     }
                 }
             }

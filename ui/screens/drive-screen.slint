@@ -22,44 +22,7 @@ import { DropProbe } from "../components/list-drag.slint";
 import { DriveDragScroll } from "../components/drive-drag-scroll.slint";
 import { DragGhost } from "../components/drag-ghost.slint";
 import { DriveInfoPane } from "../components/drive-info.slint";
-
-component Strip inherits Rectangle {
-    in property <string> text;
-    in property <string> action;
-    callback acted();
-
-    height: 40px;
-    background: Theme.accent-faint;
-    HorizontalLayout {
-        padding-left: Theme.gutter;
-        padding-right: Theme.gutter;
-        spacing: 12px;
-        Text {
-            text: root.text;
-            horizontal-stretch: 1;
-            color: Theme.text;
-            font-size: Theme.text-sm;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        Text {
-            text: root.action;
-            color: action-touch.has-hover ? Theme.text : Theme.accent;
-            font-size: Theme.text-sm;
-            font-weight: Theme.weight-medium;
-            vertical-alignment: center;
-            action-touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    root.acted();
-                }
-            }
-        }
-    }
-    HDivider {
-        y: parent.height - 1px;
-    }
-}
+import { Strip } from "../components/strip.slint";
 
 component UploadControls inherits Rectangle {
     height: 40px;

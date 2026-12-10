@@ -21,44 +21,7 @@ import { SectionLabel } from "../components/section-label.slint";
 import { HDivider } from "../components/divider.slint";
 import { Centred } from "../components/centred.slint";
 import { EmptyTrashButton } from "../components/trash-pane.slint";
-
-component Strip inherits Rectangle {
-    in property <string> text;
-    in property <string> action;
-    callback acted();
-
-    height: 40px;
-    background: Theme.accent-faint;
-    HorizontalLayout {
-        padding-left: Theme.gutter;
-        padding-right: Theme.gutter;
-        spacing: 12px;
-        Text {
-            text: root.text;
-            horizontal-stretch: 1;
-            color: Theme.text;
-            font-size: Theme.text-sm;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        Text {
-            text: root.action;
-            color: action-touch.has-hover ? Theme.text : Theme.accent;
-            font-size: Theme.text-sm;
-            font-weight: Theme.weight-medium;
-            vertical-alignment: center;
-            action-touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    root.acted();
-                }
-            }
-        }
-    }
-    HDivider {
-        y: parent.height - 1px;
-    }
-}
+import { Strip } from "../components/strip.slint";
 
 component CardGrid inherits Rectangle {
     property <int> columns: max(2, min(4, floor(self.width / 220px)));

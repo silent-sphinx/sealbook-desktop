@@ -1,0 +1,41 @@
+import { Theme } from "../theme.slint";
+import { HDivider } from "divider.slint";
+
+// A tinted bar over a list: what is being shown, and one link that acts on it.
+export component Strip inherits Rectangle {
+    in property <string> text;
+    in property <string> action;
+    callback acted();
+
+    height: 40px;
+    background: Theme.accent-faint;
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
+        spacing: 12px;
+        Text {
+            text: root.text;
+            horizontal-stretch: 1;
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.action;
+            color: action-touch.has-hover ? Theme.text : Theme.accent;
+            font-size: Theme.text-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            action-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    root.acted();
+                }
+            }
+        }
+    }
+    HDivider {
+        y: parent.height - 1px;
+    }
+}

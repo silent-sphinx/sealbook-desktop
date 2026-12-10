@@ -19,46 +19,8 @@ import { IconButton } from "../components/icon-button.slint";
 import { SearchField } from "../components/search-field.slint";
 import { EmptyTrashButton, TrashPane } from "../components/trash-pane.slint";
 import { Splitter } from "../components/splitter.slint";
-import { HDivider } from "../components/divider.slint";
 import { Centred } from "../components/centred.slint";
-
-component Strip inherits Rectangle {
-    in property <string> text;
-    in property <string> action;
-    callback acted();
-
-    height: 40px;
-    background: Theme.accent-faint;
-    HorizontalLayout {
-        padding-left: Theme.gutter;
-        padding-right: Theme.gutter;
-        spacing: 12px;
-        Text {
-            text: root.text;
-            horizontal-stretch: 1;
-            color: Theme.text;
-            font-size: Theme.text-sm;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        Text {
-            text: root.action;
-            color: action-touch.has-hover ? Theme.text : Theme.accent;
-            font-size: Theme.text-sm;
-            font-weight: Theme.weight-medium;
-            vertical-alignment: center;
-            action-touch := TouchArea {
-                mouse-cursor: pointer;
-                clicked => {
-                    root.acted();
-                }
-            }
-        }
-    }
-    HDivider {
-        y: parent.height - 1px;
-    }
-}
+import { Strip } from "../components/strip.slint";
 
 export component TasksScreen inherits Rectangle {
     in property <bool> sidebar-open: true;

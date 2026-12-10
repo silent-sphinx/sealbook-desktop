@@ -15,6 +15,43 @@ component FieldLabel inherits Text {
     font-weight: Theme.weight-medium;
 }
 
+// The names found in a file that is about to be imported.
+component ImportTitles inherits VerticalLayout {
+    in property <[string]> titles;
+
+    spacing: 4px;
+    for title in root.titles: Text {
+        text: title;
+        color: Theme.mute;
+        font-size: Theme.text-sm;
+        overflow: elide;
+    }
+}
+
+component ImportConfirm inherits ActionRow {
+    // False while a name the import needs is still empty.
+    in property <bool> ready;
+    callback cancel();
+    callback run();
+
+    SettingsButton {
+        text: "Cancel";
+        kind: ButtonKind.secondary;
+        enabled: !SettingsBridge.busy;
+        clicked => {
+            root.cancel();
+        }
+    }
+    SettingsButton {
+        text: "Import";
+        kind: ButtonKind.primary;
+        enabled: !SettingsBridge.busy && root.ready;
+        clicked => {
+            root.run();
+        }
+    }
+}
+
 export component ContactsPage inherits VerticalLayout {
     spacing: 28px;
 
@@ -77,31 +114,16 @@ export component ContactsPage inherits VerticalLayout {
             Prose {
                 text: SettingsBridge.contact-import-summary;
             }
-            VerticalLayout {
-                spacing: 4px;
-                for title in SettingsBridge.contact-import-preview: Text {
-                    text: title;
-                    color: Theme.mute;
-                    font-size: Theme.text-sm;
-                    overflow: elide;
-                }
+            ImportTitles {
+                titles: SettingsBridge.contact-import-preview;
             }
-            ActionRow {
-                SettingsButton {
-                    text: "Cancel";
-                    kind: ButtonKind.secondary;
-                    enabled: !SettingsBridge.busy;
-                    clicked => {
-                        SettingsBridge.cancel-contact-import();
-                    }
+            ImportConfirm {
+                ready: !SettingsBridge.import-book-new || book-name.text != "";
+                cancel => {
+                    SettingsBridge.cancel-contact-import();
                 }
-                SettingsButton {
-                    text: "Import";
-                    kind: ButtonKind.primary;
-                    enabled: !SettingsBridge.busy && (!SettingsBridge.import-book-new || book-name.text != "");
-                    clicked => {
-                        SettingsBridge.run-contact-import(SettingsBridge.import-book-new ? book-name.text : "");
-                    }
+                run => {
+                    SettingsBridge.run-contact-import(SettingsBridge.import-book-new ? book-name.text : "");
                 }
             }
         }
@@ -270,14 +292,8 @@ export component NotesPage inherits VerticalLayout {
             Prose {
                 text: SettingsBridge.notes-import-summary;
             }
-            VerticalLayout {
-                spacing: 4px;
-                for title in SettingsBridge.notes-import-preview: Text {
-                    text: title;
-                    color: Theme.mute;
-                    font-size: Theme.text-sm;
-                    overflow: elide;
-                }
+            ImportTitles {
+                titles: SettingsBridge.notes-import-preview;
             }
             FieldLabel {
                 text: "Import into";
@@ -295,22 +311,13 @@ export component NotesPage inherits VerticalLayout {
                 label: "Name of the new notebook";
                 placeholder: "Notebook name";
             }
-            ActionRow {
-                SettingsButton {
-                    text: "Cancel";
-                    kind: ButtonKind.secondary;
-                    enabled: !SettingsBridge.busy;
-                    clicked => {
-                        SettingsBridge.cancel-notes-import();
-                    }
+            ImportConfirm {
+                ready: !SettingsBridge.notes-import-new || notebook-name.text != "";
+                cancel => {
+                    SettingsBridge.cancel-notes-import();
                 }
-                SettingsButton {
-                    text: "Import";
-                    kind: ButtonKind.primary;
-                    enabled: !SettingsBridge.busy && (!SettingsBridge.notes-import-new || notebook-name.text != "");
-                    clicked => {
-                        SettingsBridge.run-notes-import(SettingsBridge.notes-import-new ? notebook-name.text : "");
-                    }
+                run => {
+                    SettingsBridge.run-notes-import(SettingsBridge.notes-import-new ? notebook-name.text : "");
                 }
             }
         }
@@ -465,22 +472,13 @@ export component BookmarksPage inherits VerticalLayout {
                     }
                 }
             }
-            ActionRow {
-                SettingsButton {
-                    text: "Cancel";
-                    kind: ButtonKind.secondary;
-                    enabled: !SettingsBridge.busy;
-                    clicked => {
-                        SettingsBridge.cancel-bookmark-import();
-                    }
+            ImportConfirm {
+                ready: !SettingsBridge.bookmark-import-new || bookmark-name.text != "";
+                cancel => {
+                    SettingsBridge.cancel-bookmark-import();
                 }
-                SettingsButton {
-                    text: "Import";
-                    kind: ButtonKind.primary;
-                    enabled: !SettingsBridge.busy && (!SettingsBridge.bookmark-import-new || bookmark-name.text != "");
-                    clicked => {
-                        SettingsBridge.run-bookmark-import(SettingsBridge.bookmark-import-new ? bookmark-name.text : "");
-                    }
+                run => {
+                    SettingsBridge.run-bookmark-import(SettingsBridge.bookmark-import-new ? bookmark-name.text : "");
                 }
             }
         }
@@ -536,14 +534,8 @@ export component TasksPage inherits VerticalLayout {
             Prose {
                 text: SettingsBridge.task-import-summary;
             }
-            VerticalLayout {
-                spacing: 4px;
-                for title in SettingsBridge.task-import-preview: Text {
-                    text: title;
-                    color: Theme.mute;
-                    font-size: Theme.text-sm;
-                    overflow: elide;
-                }
+            ImportTitles {
+                titles: SettingsBridge.task-import-preview;
             }
             FieldLabel {
                 text: "Import into";
@@ -561,22 +553,13 @@ export component TasksPage inherits VerticalLayout {
                 label: "Name of the new list";
                 placeholder: "List name";
             }
-            ActionRow {
-                SettingsButton {
-                    text: "Cancel";
-                    kind: ButtonKind.secondary;
-                    enabled: !SettingsBridge.busy;
-                    clicked => {
-                        SettingsBridge.cancel-task-import();
-                    }
+            ImportConfirm {
+                ready: !SettingsBridge.task-import-new || new-name.text != "";
+                cancel => {
+                    SettingsBridge.cancel-task-import();
                 }
-                SettingsButton {
-                    text: "Import";
-                    kind: ButtonKind.primary;
-                    enabled: !SettingsBridge.busy && (!SettingsBridge.task-import-new || new-name.text != "");
-                    clicked => {
-                        SettingsBridge.run-task-import(new-name.text);
-                    }
+                run => {
+                    SettingsBridge.run-task-import(new-name.text);
                 }
             }
         }

@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { MenuItem } from "../models.slint";
+import { MenuRow } from "menu.slint";
 
 // A popup list opened where the pointer is, which a click outside closes.
 export component ContextMenu {
@@ -59,26 +60,12 @@ export component ContextMenu {
                             background: Theme.divider-strong;
                         }
                     }
-                    Rectangle {
-                        property <color> tone: item.danger ? Theme.danger : item.caution ? Theme.warning : Theme.text;
-
-                        height: 30px;
-                        border-radius: Theme.radius-md;
-                        background: !touch.has-hover ? transparent : item.danger || item.caution ? self.tone.with-alpha(0.1) : Theme.hover;
-                        Text {
-                            x: 10px;
-                            width: parent.width - 20px;
-                            text: item.label;
-                            color: parent.tone;
-                            font-size: Theme.text-sm;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        touch := TouchArea {
-                            mouse-cursor: pointer;
-                            clicked => {
-                                root.picked = index;
-                            }
+                    MenuRow {
+                        label: item.label;
+                        tone: item.danger ? Theme.danger : item.caution ? Theme.warning : Theme.text;
+                        highlight: item.danger || item.caution ? self.tone.with-alpha(0.1) : Theme.hover;
+                        clicked => {
+                            root.picked = index;
                         }
                     }
                 }

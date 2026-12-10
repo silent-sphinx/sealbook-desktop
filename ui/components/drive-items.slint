@@ -73,6 +73,40 @@ component KindIcon inherits Rectangle {
     }
 }
 
+// What a row and a tile do under the pointer: select, open, drag and show the right-click menu.
+component EntryTouch inherits DragTouch {
+    in property <DriveRow> entry;
+
+    public function open-menu(x: length, y: length) {
+        menu.items = DriveBridge.row-menu(root.entry.id);
+        menu.open-at(x, y);
+    }
+
+    source: DragSource.drive;
+    key: root.entry.id;
+    container: true;
+    draggable: DriveBridge.renaming-row != root.entry.id;
+    double-clicked => {
+        if !root.entry.is-folder && DriveBridge.selected-count == 0 {
+            DriveBridge.open-row(root.entry.id);
+        }
+    }
+    menu-requested(x, y) => {
+        root.open-menu(x, y);
+    }
+    tapped(command, shift) => {
+        DriveBridge.press-row(root.entry.id, command, shift);
+    }
+
+    menu := ContextMenu {
+        x: 0;
+        y: 0;
+        chosen(index) => {
+            DriveBridge.row-menu-chosen(root.entry.id, index);
+        }
+    }
+}
+
 // One folder or file in the list.
 export component DriveListRow inherits Rectangle {
     in property <DriveRow> entry;
@@ -101,33 +135,10 @@ export component DriveListRow inherits Rectangle {
         DriveBridge.open-row(root.entry.id);
     }
 
-    touch := DragTouch {
-        source: DragSource.drive;
-        key: root.entry.id;
-        container: true;
-        draggable: DriveBridge.renaming-row != root.entry.id;
-        double-clicked => {
-            if !root.entry.is-folder && DriveBridge.selected-count == 0 {
-                DriveBridge.open-row(root.entry.id);
-            }
-        }
+    touch := EntryTouch {
+        entry: root.entry;
         went-down => {
             root.pressed();
-        }
-        menu-requested(x, y) => {
-            menu.items = DriveBridge.row-menu(root.entry.id);
-            menu.open-at(x, y);
-        }
-        tapped(command, shift) => {
-            DriveBridge.press-row(root.entry.id, command, shift);
-        }
-    }
-
-    menu := ContextMenu {
-        x: 0;
-        y: 0;
-        chosen(index) => {
-            DriveBridge.row-menu-chosen(root.entry.id, index);
         }
     }
 
@@ -237,8 +248,7 @@ export component DriveListRow inherits Rectangle {
                 more-touch := TouchArea {
                     mouse-cursor: pointer;
                     clicked => {
-                        menu.items = DriveBridge.row-menu(root.entry.id);
-                        menu.open-at(root.width - 60px, root.height - 4px);
+                        touch.open-menu(root.width - 60px, root.height - 4px);
                     }
                 }
             }
@@ -286,33 +296,10 @@ export component DriveTile inherits Rectangle {
         DriveBridge.open-row(root.entry.id);
     }
 
-    touch := DragTouch {
-        source: DragSource.drive;
-        key: root.entry.id;
-        container: true;
-        draggable: DriveBridge.renaming-row != root.entry.id;
-        double-clicked => {
-            if !root.entry.is-folder && DriveBridge.selected-count == 0 {
-                DriveBridge.open-row(root.entry.id);
-            }
-        }
+    touch := EntryTouch {
+        entry: root.entry;
         went-down => {
             root.pressed();
-        }
-        menu-requested(x, y) => {
-            menu.items = DriveBridge.row-menu(root.entry.id);
-            menu.open-at(x, y);
-        }
-        tapped(command, shift) => {
-            DriveBridge.press-row(root.entry.id, command, shift);
-        }
-    }
-
-    menu := ContextMenu {
-        x: 0;
-        y: 0;
-        chosen(index) => {
-            DriveBridge.row-menu-chosen(root.entry.id, index);
         }
     }
 
