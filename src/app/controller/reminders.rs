@@ -163,7 +163,76 @@ fn raise(ui: &crate::AppWindow) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use sealbook_core::{CorePayloadKind, LocalObject, LocalVault, Outbox};
+    use sealbook_vault::{Change, ChangeKind, ChangeSet, VaultEvent, VaultModel};
+
     use super::*;
+    use crate::app::controller::lock_tests::headless_window;
+    use crate::contacts::model::ViewState;
+
+    fn with_an_event_in_an_hour() -> VaultModel {
+        let start = Timestamp::now() + jiff::SignedDuration::from_hours(1);
+        let event = LocalObject {
+            id: "e".into(),
+            content_type: "application/json".into(),
+            revision: 1,
+            tombstone: false,
+            payload: serde_json::json!({"@type": "CalendarEvent", "title": "Dentist",
+                "start": start.to_string(), "alerts": [{"minutesBefore": 0}]})
+            .to_string(),
+        };
+        let vault = LocalVault {
+            version: 1,
+            latest_revision: 1,
+            key_epoch: 1,
+            objects: vec![event],
+        };
+        VaultModel::rebuild(&vault, &Outbox::default())
+    }
+
+    fn snapshot(model: VaultModel, changed: Option<CorePayloadKind>) -> VaultEvent {
+        VaultEvent::Snapshot {
+            model: Arc::new(model),
+            changes: ChangeSet {
+                everything: changed.is_none(),
+                changes: changed
+                    .into_iter()
+                    .map(|kind| Change {
+                        id: "e".into(),
+                        kind,
+                        change: ChangeKind::Removed,
+                    })
+                    .collect(),
+            },
+            pending: 0,
+            failed: 0,
+        }
+    }
+
+    #[test]
+    fn the_queue_is_refilled_only_when_events_or_calendars_change() {
+        let (_screen, ui) = headless_window();
+        let mut controller = Controller::new(
+            &ui,
+            Source::Live(Default::default()),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        controller.on_vault_event(snapshot(with_an_event_in_an_hour(), None));
+        assert_eq!(controller.reminders.scheduler.queued(), 1);
+
+        let note = Some(CorePayloadKind::Note);
+        controller.on_vault_event(snapshot(VaultModel::default(), note));
+        assert_eq!(controller.reminders.scheduler.queued(), 1);
+
+        let event = Some(CorePayloadKind::CalendarEvent);
+        controller.on_vault_event(snapshot(VaultModel::default(), event));
+        assert_eq!(controller.reminders.scheduler.queued(), 0);
+    }
 
     #[test]
     fn a_lock_drops_the_titles_from_the_queue() {

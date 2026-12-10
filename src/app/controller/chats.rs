@@ -272,23 +272,25 @@ impl Controller {
     }
 
     pub(super) fn show_contact_chats(&mut self) {
-        let Some(contact) = &self.state.selected else {
+        let contact = self
+            .state
+            .selected
+            .as_ref()
+            .filter(|_| self.account_settings().is_enabled("chats"));
+        let Some(contact) = contact else {
             self.chats.show_for_contact(&[], self.dark);
             return;
         };
-        let linked: Vec<&CoreChatConversation> = if self.account_settings().is_enabled("chats") {
-            self.source
-                .chat_conversations()
-                .into_iter()
-                .filter(|chat| {
-                    chat.participants
-                        .iter()
-                        .any(|person| person.contact_id.as_ref() == Some(contact))
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let linked: Vec<&CoreChatConversation> = self
+            .source
+            .chat_conversations()
+            .into_iter()
+            .filter(|chat| {
+                chat.participants
+                    .iter()
+                    .any(|person| person.contact_id.as_ref() == Some(contact))
+            })
+            .collect();
         let tones = model::tones(&self.source.chat_collections());
         let rows = model::list(&linked, &tones, "", SORTS[0].0, jiff::Zoned::now().date());
         self.chats.show_for_contact(&rows, self.dark);

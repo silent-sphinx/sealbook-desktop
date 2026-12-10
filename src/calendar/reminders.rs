@@ -159,6 +159,11 @@ impl Scheduler {
         self.queue = due_alerts(events, calendars, self.checked, to, timezone);
     }
 
+    #[cfg(test)]
+    pub fn queued(&self) -> usize {
+        self.queue.len()
+    }
+
     /// The alerts that have fallen due since the last poll.
     pub fn poll(&mut self, now: Timestamp) -> Vec<Alert> {
         let mut due = Vec::new();

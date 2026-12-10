@@ -547,7 +547,11 @@ impl Controller {
                 self.source = Source::Live(live::Live::new(model));
                 self.recover_drafts();
                 self.reminders.unlocked();
-                self.refill_reminders();
+                if changes.touches(CorePayloadKind::Calendar)
+                    || changes.touches(CorePayloadKind::CalendarEvent)
+                {
+                    self.refill_reminders();
+                }
                 if let Some(accent) = accent {
                     self.accent = accent;
                     self.restyle();
@@ -606,8 +610,9 @@ impl Controller {
                 {
                     self.show_settings_task_lists();
                 }
-                // Nearly every kind of record is on it, and an unchanged summary is not redrawn.
-                self.refresh_overview();
+                if overview::reaches_overview(&changes) {
+                    self.refresh_overview();
+                }
                 self.refresh_search();
                 self.open_pending_reminder();
             }

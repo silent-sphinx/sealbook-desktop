@@ -4,7 +4,8 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use sealbook_core::is_web_url;
+use sealbook_core::{is_web_url, CorePayloadKind};
+use sealbook_vault::ChangeSet;
 use slint::ComponentHandle;
 
 use super::{Controller, Shared, Source};
@@ -16,6 +17,18 @@ use crate::{AppWindow, OverviewBridge, Route, ShellBridge};
 /// How often the clock is looked at, so the greeting, the overdue line and the
 /// day itself keep up while the screen is left open.
 const CLOCK: Duration = Duration::from_secs(60);
+
+/// Whether any of these changes can show on the Overview. Nearly every kind can,
+/// containers included, since trashing one hides what is in it.
+pub(super) fn reaches_overview(changes: &ChangeSet) -> bool {
+    changes.everything
+        || changes.changes.iter().any(|change| {
+            !matches!(
+                change.kind,
+                CorePayloadKind::ChatPart | CorePayloadKind::DeviceLabel
+            )
+        })
+}
 
 fn route_of(feature: &str) -> Option<Route> {
     match feature {
@@ -208,4 +221,35 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         }
     });
     controller.borrow_mut().overview_clock = Some(clock);
+}
+
+#[cfg(test)]
+mod tests {
+    use sealbook_vault::{Change, ChangeKind};
+
+    use super::*;
+
+    #[test]
+    fn only_message_history_and_device_names_leave_the_overview_alone() {
+        let of = |kinds: &[CorePayloadKind]| ChangeSet {
+            changes: kinds
+                .iter()
+                .map(|&kind| Change {
+                    id: "x".into(),
+                    kind,
+                    change: ChangeKind::Updated,
+                })
+                .collect(),
+            everything: false,
+        };
+        use CorePayloadKind::{ChatCollection, ChatPart, DeviceLabel, DriveFolder, Note};
+        assert!(!reaches_overview(&of(&[ChatPart, DeviceLabel])));
+        for shown in [Note, DriveFolder, ChatCollection] {
+            assert!(reaches_overview(&of(&[ChatPart, shown])));
+        }
+        assert!(reaches_overview(&ChangeSet {
+            changes: Vec::new(),
+            everything: true,
+        }));
+    }
 }
