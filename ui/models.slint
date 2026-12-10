@@ -320,13 +320,6 @@ export struct BookmarkCollectionItem {
     expanded: bool,
 }
 
-export struct BookmarkTrashRow {
-    id: string,
-    title: string,
-    detail: string,
-    is-collection: bool,
-}
-
 // The bookmark pane's editable fields, copied from the bridge when it opens and sent back on Save. An empty `id` is a bookmark not made yet.
 export struct BookmarkForm {
     id: string,
@@ -503,13 +496,8 @@ export struct TrashRow {
     id: string,
     title: string,
     detail: string,
-}
-
-export struct NoteTrashRow {
-    id: string,
-    title: string,
-    detail: string,
-    is-notebook: bool,
+    // A collection, notebook or folder, which holds other things.
+    is-container: bool,
 }
 
 export struct NoteCrumb {

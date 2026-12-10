@@ -1,4 +1,4 @@
-import { BookmarkRow, BookmarkCollectionItem, BookmarkTrashRow, BookmarkForm, Choice, MenuItem } from "../models.slint";
+import { BookmarkRow, BookmarkCollectionItem, TrashRow, BookmarkForm, Choice, MenuItem } from "../models.slint";
 
 // What the Bookmarks screen shows and the actions it can take. The host owns every decision.
 export global BookmarksBridge {
@@ -6,7 +6,7 @@ export global BookmarksBridge {
     in property <[BookmarkCollectionItem]> collections;
     in property <[BookmarkCollectionItem]> archived-collections;
     in property <[BookmarkCollectionItem]> cards;
-    in property <[BookmarkTrashRow]> trash;
+    in property <[TrashRow]> trash;
     in property <string> title;
     // "all", "trash" or a collection's id.
     in property <string> view-key: "all";

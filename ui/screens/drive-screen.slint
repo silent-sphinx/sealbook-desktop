@@ -5,14 +5,13 @@ import { DriveBridge } from "../globals/drive.slint";
 import { DialogBridge, DialogOwner } from "../globals/dialogs.slint";
 import { DriveSidebar } from "../components/drive-sidebar.slint";
 import { DriveListRow, DriveTile, TransferRow } from "../components/drive-items.slint";
-import { TrashPane } from "../components/trash-pane.slint";
+import { EmptyTrashButton, TrashPane } from "../components/trash-pane.slint";
 import { ChoiceMenu } from "../components/choice-menu.slint";
 import { Menu } from "../components/menu.slint";
 import { EmptyState } from "../components/empty-state.slint";
 import { PaneHeader } from "../components/pane-header.slint";
 import { ToolButton } from "../components/tool-button.slint";
 import { PrimaryButton } from "../components/primary-button.slint";
-import { FormButton } from "../components/form-button.slint";
 import { SearchField } from "../components/search-field.slint";
 import { Segmented } from "../components/segmented.slint";
 import { SectionLabel } from "../components/section-label.slint";
@@ -439,15 +438,9 @@ export component DriveScreen inherits Rectangle {
                             }
                         }
                     }
-                    if root.in-trash && DriveBridge.trash.length > 0: Centred {
-                        FormButton {
-                            width: 120px;
-                            height: 28px;
-                            text: "Empty trash";
-                            secondary: true;
-                            clicked => {
-                                DriveBridge.ask-empty-trash();
-                            }
+                    if root.in-trash && DriveBridge.trash.length > 0: EmptyTrashButton {
+                        clicked => {
+                            DriveBridge.ask-empty-trash();
                         }
                     }
                 }

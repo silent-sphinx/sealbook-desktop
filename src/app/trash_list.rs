@@ -18,6 +18,7 @@ impl From<&TrashRowData> for crate::TrashRow {
             id: row.id.as_str().into(),
             title: row.title.as_str().into(),
             detail: row.detail.as_str().into(),
+            is_container: false,
         }
     }
 }

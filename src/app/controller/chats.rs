@@ -365,6 +365,7 @@ impl Controller {
                     };
                     Some(TrashRow {
                         id: root.id.as_str().into(),
+                        is_container: root.kind == CorePayloadKind::ChatCollection,
                         title: title.into(),
                         detail: match root.days_left {
                             Some(days) => format!("{days} days left").into(),

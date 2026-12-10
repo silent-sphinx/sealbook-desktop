@@ -132,6 +132,7 @@ impl DriveView {
                         row.title.as_str().into()
                     },
                     detail: row.detail.as_str().into(),
+                    is_container: row.is_folder,
                 })
                 .collect(),
         );

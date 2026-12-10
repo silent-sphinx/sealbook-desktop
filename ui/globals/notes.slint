@@ -1,5 +1,5 @@
 import { AccentOption } from "shell.slint";
-import { NoteRow, NotebookItem, NoteTrashRow, NoteCrumb, NoteBlock, NoteHeading, NoteKey, NoteCommand, NoteTableAction, MenuItem, Choice } from "../models.slint";
+import { NoteRow, NotebookItem, TrashRow, NoteCrumb, NoteBlock, NoteHeading, NoteKey, NoteCommand, NoteTableAction, MenuItem, Choice } from "../models.slint";
 
 export enum NotesDialog { none, rename-note, notebook, link }
 
@@ -10,7 +10,7 @@ export global NotesBridge {
     in property <[NotebookItem]> archived-notebooks;
     // The overview's top-level notebooks, or the viewed notebook's children.
     in property <[NotebookItem]> covers;
-    in property <[NoteTrashRow]> trash;
+    in property <[TrashRow]> trash;
     in property <[NoteCrumb]> crumbs;
 
     // "overview", "trash" or a notebook's id.

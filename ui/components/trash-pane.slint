@@ -6,6 +6,21 @@ import { FormButton } from "form-button.slint";
 import { HDivider } from "divider.slint";
 import { Centred } from "centred.slint";
 
+// "Empty trash", for the header of a screen showing its trash.
+export component EmptyTrashButton inherits Centred {
+    callback clicked();
+
+    FormButton {
+        width: 120px;
+        height: 28px;
+        text: "Empty trash";
+        secondary: true;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 // The deleted items of one screen, each with restore and delete forever.
 export component TrashPane inherits Rectangle {
     in property <[TrashRow]> rows;

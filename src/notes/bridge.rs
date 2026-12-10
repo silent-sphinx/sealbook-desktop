@@ -16,7 +16,7 @@ use crate::app::keyed_model::{sync_rows, KeyedModel};
 use crate::display::Rgb;
 use crate::{
     AppWindow, NoteBlock, NoteBlockKind, NoteCell, NoteCommand, NoteCrumb, NoteHeading, NoteRow,
-    NoteTrashRow, NotebookItem, NotesBridge,
+    NotebookItem, NotesBridge, TrashRow,
 };
 
 /// A note photo as far as it has loaded.
@@ -34,7 +34,7 @@ pub struct NotesViewModels {
     notebooks: KeyedModel<NotebookItem, SharedString>,
     archived: KeyedModel<NotebookItem, SharedString>,
     covers: KeyedModel<NotebookItem, SharedString>,
-    trash: KeyedModel<NoteTrashRow, SharedString>,
+    trash: KeyedModel<TrashRow, SharedString>,
     blocks: KeyedModel<NoteBlock, (i32, i32, i32)>,
     /// Highlighted code, for the blocks that have to be drawn again.
     painted: RefCell<HashMap<(String, String, bool), String>>,
@@ -303,11 +303,11 @@ impl NotesViewModels {
             snapshot
                 .trash
                 .iter()
-                .map(|item| NoteTrashRow {
+                .map(|item| TrashRow {
                     id: item.id.as_str().into(),
                     title: item.title.as_str().into(),
                     detail: item.detail.as_str().into(),
-                    is_notebook: item.is_notebook,
+                    is_container: item.is_notebook,
                 })
                 .collect(),
         );

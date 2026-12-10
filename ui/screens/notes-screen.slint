@@ -296,7 +296,7 @@ component TrashPane inherits Rectangle {
                     alignment: center;
                     spacing: 3px;
                     Text {
-                        text: item.title + (item.is-notebook ? "  (notebook)" : "");
+                        text: item.title + (item.is-container ? "  (notebook)" : "");
                         color: Theme.text;
                         font-size: Theme.text-sm;
                         overflow: elide;

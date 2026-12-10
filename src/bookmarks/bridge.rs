@@ -10,8 +10,7 @@ use crate::app::keyed_model::KeyedModel;
 use crate::app::menu::ticked;
 use crate::display::{tone_on_surface, Rgb};
 use crate::{
-    AppWindow, BookmarkCollectionItem, BookmarkForm, BookmarkRow, BookmarkTrashRow,
-    BookmarksBridge, Choice,
+    AppWindow, BookmarkCollectionItem, BookmarkForm, BookmarkRow, BookmarksBridge, Choice, TrashRow,
 };
 
 pub struct BookmarksView {
@@ -19,7 +18,7 @@ pub struct BookmarksView {
     collections: KeyedModel<BookmarkCollectionItem, SharedString>,
     archived: KeyedModel<BookmarkCollectionItem, SharedString>,
     cards: KeyedModel<BookmarkCollectionItem, SharedString>,
-    trash: KeyedModel<BookmarkTrashRow, SharedString>,
+    trash: KeyedModel<TrashRow, SharedString>,
 }
 
 /// A collection's tone as it reads on this theme's background.
@@ -126,11 +125,11 @@ impl BookmarksView {
             snapshot
                 .trash
                 .iter()
-                .map(|row| BookmarkTrashRow {
+                .map(|row| TrashRow {
                     id: row.id.as_str().into(),
                     title: row.title.as_str().into(),
                     detail: row.detail.as_str().into(),
-                    is_collection: row.is_collection,
+                    is_container: row.is_collection,
                 })
                 .collect(),
         );

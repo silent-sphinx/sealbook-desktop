@@ -15,10 +15,9 @@ import { EmptyState } from "../components/empty-state.slint";
 import { PaneHeader } from "../components/pane-header.slint";
 import { ToolButton } from "../components/tool-button.slint";
 import { PrimaryButton } from "../components/primary-button.slint";
-import { FormButton } from "../components/form-button.slint";
 import { IconButton } from "../components/icon-button.slint";
 import { SearchField } from "../components/search-field.slint";
-import { TrashPane } from "../components/trash-pane.slint";
+import { EmptyTrashButton, TrashPane } from "../components/trash-pane.slint";
 import { Splitter } from "../components/splitter.slint";
 import { HDivider } from "../components/divider.slint";
 import { Centred } from "../components/centred.slint";
@@ -189,15 +188,9 @@ export component TasksScreen inherits Rectangle {
                             }
                         }
                     }
-                    if root.in-trash && TasksBridge.trash.length > 0: Centred {
-                        FormButton {
-                            width: 120px;
-                            height: 28px;
-                            text: "Empty trash";
-                            secondary: true;
-                            clicked => {
-                                TasksBridge.ask-empty-trash();
-                            }
+                    if root.in-trash && TasksBridge.trash.length > 0: EmptyTrashButton {
+                        clicked => {
+                            TasksBridge.ask-empty-trash();
                         }
                     }
                 }

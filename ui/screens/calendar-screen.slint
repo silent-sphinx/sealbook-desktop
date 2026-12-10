@@ -12,7 +12,7 @@ import { PrimaryButton } from "../components/primary-button.slint";
 import { SearchField } from "../components/search-field.slint";
 import { HDivider } from "../components/divider.slint";
 import { PaneHeader } from "../components/pane-header.slint";
-import { TrashPane } from "../components/trash-pane.slint";
+import { EmptyTrashButton, TrashPane } from "../components/trash-pane.slint";
 import { Centred } from "../components/centred.slint";
 
 export component CalendarScreen inherits Rectangle {
@@ -67,15 +67,9 @@ export component CalendarScreen inherits Rectangle {
                         }
                     }
                 }
-                if CalendarBridge.trash.length > 0: Centred {
-                    FormButton {
-                        width: 120px;
-                        height: 28px;
-                        text: "Empty trash";
-                        secondary: true;
-                        clicked => {
-                            CalendarBridge.ask-empty-trash();
-                        }
+                if CalendarBridge.trash.length > 0: EmptyTrashButton {
+                    clicked => {
+                        CalendarBridge.ask-empty-trash();
                     }
                 }
             }

@@ -20,6 +20,7 @@ import { SearchField } from "../components/search-field.slint";
 import { SectionLabel } from "../components/section-label.slint";
 import { HDivider } from "../components/divider.slint";
 import { Centred } from "../components/centred.slint";
+import { EmptyTrashButton } from "../components/trash-pane.slint";
 
 component Strip inherits Rectangle {
     in property <string> text;
@@ -161,7 +162,7 @@ component TrashPane inherits Rectangle {
                         alignment: center;
                         spacing: 3px;
                         Text {
-                            text: item.title + (item.is-collection ? "  (collection)" : "");
+                            text: item.title + (item.is-container ? "  (collection)" : "");
                             color: Theme.text;
                             font-size: Theme.text-sm;
                             overflow: elide;
@@ -356,15 +357,9 @@ export component BookmarksScreen inherits Rectangle {
                             }
                         }
                     }
-                    if root.in-trash && BookmarksBridge.trash.length > 0: Centred {
-                        FormButton {
-                            width: 120px;
-                            height: 28px;
-                            text: "Empty trash";
-                            secondary: true;
-                            clicked => {
-                                BookmarksBridge.ask-empty-trash();
-                            }
+                    if root.in-trash && BookmarksBridge.trash.length > 0: EmptyTrashButton {
+                        clicked => {
+                            BookmarksBridge.ask-empty-trash();
                         }
                     }
                 }
