@@ -1,6 +1,7 @@
 //! What the Tasks view shows, worked out from the vault's tasks and lists with
 //! no Slint in sight, so it can be tested on its own.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use std::sync::RwLock;
@@ -491,12 +492,8 @@ pub fn list_rows(
             hidden: false,
         });
     }
-    visible.sort_by(|a, b| {
-        (a.id != default_id)
-            .cmp(&(b.id != default_id))
-            .then_with(|| name_key(&a.name).cmp(&name_key(&b.name)))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    visible
+        .sort_by_cached_key(|list| (list.id != default_id, name_key(&list.name), list.id.clone()));
     let by_id: HashMap<&str, &Stored> = visible
         .iter()
         .map(|list| (list.id.as_str(), list))
@@ -550,11 +547,7 @@ fn archived_rows(
             tone: task_list_tone(&owned, &list.id),
         })
         .collect();
-    rows.sort_by(|a, b| {
-        name_key(&a.name)
-            .cmp(&name_key(&b.name))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    rows.sort_by_cached_key(|list| (name_key(&list.name), list.id.clone()));
     rows
 }
 
@@ -600,7 +593,7 @@ pub fn tag_counts<'a>(tasks: impl IntoIterator<Item = &'a CoreTask>) -> Vec<(Str
         }
     }
     let mut tags: Vec<(String, usize)> = found.into_values().collect();
-    tags.sort_by(|a, b| name_key(&a.0).cmp(&name_key(&b.0)).then(a.0.cmp(&b.0)));
+    tags.sort_by_cached_key(|(tag, _)| (name_key(tag), tag.clone()));
     tags
 }
 
@@ -629,19 +622,29 @@ struct RowContext<'a> {
     now_local: &'a str,
     list_by_id: HashMap<&'a str, &'a CoreTaskList>,
     lists: Vec<CoreTaskList>,
+    /// Colours worked out so far, since core reads every list to find one.
+    tones: RefCell<HashMap<String, String>>,
     /// Direct subtasks of each task, as (done, all).
     progress: HashMap<&'a str, (usize, usize)>,
     label_lists: bool,
 }
 
 impl RowContext<'_> {
+    fn list_tone(&self, id: &str) -> String {
+        self.tones
+            .borrow_mut()
+            .entry(id.to_string())
+            .or_insert_with(|| task_list_tone(&self.lists, id))
+            .clone()
+    }
+
     fn row(&self, task: &CoreTask, depth: i32) -> RowData {
         let due = task.due_date.as_deref().unwrap_or_default();
         let today = self.now_local.get(..10).unwrap_or(self.now_local);
         let (list_name, list_tone) = if self.label_lists {
             (
                 list_name(&self.list_by_id, &task.task_list_id),
-                task_list_tone(&self.lists, &task.task_list_id),
+                self.list_tone(&task.task_list_id),
             )
         } else {
             Default::default()
@@ -895,6 +898,7 @@ pub fn build(
     let context = RowContext {
         now_local,
         lists: lists.iter().map(|list| (*list).clone()).collect(),
+        tones: RefCell::default(),
         progress,
         label_lists: !matches!(view, TaskView::List(_)) && sidebar.len() > 1,
         list_by_id: list_by_id.clone(),

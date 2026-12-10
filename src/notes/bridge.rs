@@ -334,6 +334,14 @@ impl NotesViewModels {
         }
     }
 
+    /// Moves the ticks, leaving everything else as it is.
+    pub fn show_picked(&self, ui: &AppWindow, picked: &HashSet<String>) {
+        self.rows
+            .amend(|row| row.picked = picked.contains(row.id.as_str()));
+        ui.global::<NotesBridge>()
+            .set_selected_count(picked.len() as i32);
+    }
+
     fn painted(&self, block: &DisplayBlock, dark: bool) -> Option<String> {
         if block.kind != Kind::Code {
             return None;

@@ -140,6 +140,16 @@ impl BookmarksView {
         bridge.set_selected_count(picked.len() as i32);
     }
 
+    /// Moves the ticks and the keyboard's row, leaving everything else as it is.
+    pub fn show_picked(&self, ui: &AppWindow, picked: &HashSet<String>, cursor: Option<&str>) {
+        self.rows.amend(|row| {
+            row.picked = picked.contains(row.id.as_str());
+            row.current = cursor == Some(row.id.as_str());
+        });
+        ui.global::<BookmarksBridge>()
+            .set_selected_count(picked.len() as i32);
+    }
+
     /// The sort menu, with the current order ticked.
     pub fn show_sorts(&self, ui: &AppWindow, current: sealbook_core::CoreBookmarkSort) {
         ui.global::<BookmarksBridge>().set_sort_items(ticked(

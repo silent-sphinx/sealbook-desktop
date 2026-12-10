@@ -1,6 +1,7 @@
 //! What the Bookmarks view shows, worked out from the vault's bookmarks and
 //! collections with no Slint in sight, so it can be tested on its own.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use crate::app::menu::{Section, Tone};
@@ -443,20 +444,27 @@ fn tag_counts<'a>(bookmarks: impl Iterator<Item = &'a CoreBookmark>) -> Vec<(Str
         }
     }
     let mut tags: Vec<(String, i32)> = counts.into_values().collect();
-    tags.sort_by(|a, b| {
-        b.1.cmp(&a.1)
-            .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
-    });
+    tags.sort_by_cached_key(|(name, count)| (Reverse(*count), name.to_lowercase()));
     tags
 }
 
 fn trash_rows(inputs: &Inputs) -> Vec<TrashData> {
+    let bookmarks: HashMap<&str, &CoreBookmark> = inputs
+        .bookmarks
+        .iter()
+        .map(|entry| (entry.id.as_str(), *entry))
+        .collect();
+    let collections: HashMap<&str, &CoreBookmarkCollection> = inputs
+        .collections
+        .iter()
+        .map(|entry| (entry.id.as_str(), *entry))
+        .collect();
     inputs
         .trash
         .iter()
         .filter_map(|item| {
             let detail = trash_list::detail(item.days_left, item.contained);
-            if let Some(bookmark) = inputs.bookmarks.iter().find(|entry| entry.id == item.id) {
+            if let Some(bookmark) = bookmarks.get(item.id.as_str()) {
                 return Some(TrashData {
                     id: item.id.clone(),
                     title: bookmark.title.clone(),
@@ -464,10 +472,7 @@ fn trash_rows(inputs: &Inputs) -> Vec<TrashData> {
                     is_collection: false,
                 });
             }
-            let collection = inputs
-                .collections
-                .iter()
-                .find(|entry| entry.id == item.id)?;
+            let collection = collections.get(item.id.as_str())?;
             Some(TrashData {
                 id: item.id.clone(),
                 title: collection.name.clone(),

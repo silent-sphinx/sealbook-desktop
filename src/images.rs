@@ -2,6 +2,8 @@
 //! dimensions, so they are checked before any pixels are decoded.
 
 use std::io::Cursor;
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
 use slint::{Rgba8Pixel, SharedPixelBuffer};
@@ -74,14 +76,43 @@ pub fn to_pixels(picture: DynamicImage) -> SharedPixelBuffer<Rgba8Pixel> {
     )
 }
 
-/// Runs `work` on a thread of its own and waits for it without holding up the
+/// How many jobs run at once. More would only have a folder of pictures decoding
+/// all together, each holding its pixels.
+const WORKERS: usize = 4;
+
+type Job = Box<dyn FnOnce() + Send>;
+
+/// The queue the worker threads take from. They start with the first job and
+/// last as long as the app.
+fn queue() -> &'static mpsc::Sender<Job> {
+    static QUEUE: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+    QUEUE.get_or_init(|| {
+        let (sender, receiver) = mpsc::channel::<Job>();
+        let receiver = Arc::new(Mutex::new(receiver));
+        for _ in 0..WORKERS {
+            let receiver = Arc::clone(&receiver);
+            std::thread::spawn(move || loop {
+                // Unlocked again before the job runs, so the others can take the next.
+                let job = receiver.lock().map(|jobs| jobs.recv());
+                let Ok(Ok(job)) = job else { return };
+                // The panic is already reported, and its caller sees no answer.
+                // The worker has to live on for the next job.
+                let _ = panic::catch_unwind(AssertUnwindSafe(job));
+            });
+        }
+        sender
+    })
+}
+
+/// Runs `work` on a worker thread and waits for it without holding up the
 /// window, for decoding and file reads that can take seconds on a large picture.
-/// `None` if the thread died.
+/// `None` if the work panicked.
 pub async fn off_thread<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
     let (sender, receiver) = tokio::sync::oneshot::channel();
-    std::thread::spawn(move || {
+    let job = Box::new(move || {
         let _ = sender.send(work());
     });
+    queue().send(job).ok()?;
     receiver.await.ok()
 }
 
@@ -138,15 +169,53 @@ pub(crate) mod tests {
 
 #[cfg(test)]
 mod off_thread_tests {
-    use super::off_thread;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+
+    use super::{off_thread, WORKERS};
+
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+    }
 
     #[test]
     fn work_runs_on_another_thread_and_its_result_comes_back() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .unwrap();
         let here = std::thread::current().id();
-        let result = runtime.block_on(off_thread(move || std::thread::current().id()));
+        let result = runtime().block_on(off_thread(move || std::thread::current().id()));
         assert!(result.is_some_and(|there| there != here));
+    }
+
+    #[test]
+    fn only_so_many_jobs_run_at_once_and_all_of_them_finish() {
+        static RUNNING: AtomicUsize = AtomicUsize::new(0);
+        static MOST: AtomicUsize = AtomicUsize::new(0);
+        runtime().block_on(async {
+            let jobs: Vec<_> = (0..WORKERS * 3)
+                .map(|_| {
+                    tokio::spawn(off_thread(|| {
+                        let running = RUNNING.fetch_add(1, Ordering::SeqCst) + 1;
+                        MOST.fetch_max(running, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(10));
+                        RUNNING.fetch_sub(1, Ordering::SeqCst);
+                    }))
+                })
+                .collect();
+            for job in jobs {
+                assert!(job.await.unwrap().is_some());
+            }
+        });
+        assert!(MOST.load(Ordering::SeqCst) <= WORKERS);
+    }
+
+    #[test]
+    fn work_that_panics_answers_nothing_and_costs_no_worker() {
+        let runtime = runtime();
+        for _ in 0..=WORKERS {
+            let result: Option<()> = runtime.block_on(off_thread(|| panic!("expected")));
+            assert!(result.is_none());
+        }
+        assert_eq!(runtime.block_on(off_thread(|| 1)), Some(1));
     }
 }

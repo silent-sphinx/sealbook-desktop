@@ -131,18 +131,24 @@ impl Controller {
         state
             .selection
             .press(&state.listed, state.open.as_deref(), &id, shift);
-        self.refresh_notes();
+        self.show_note_selection();
     }
 
     pub(super) fn select_all_notes(&mut self) {
         let state = &mut self.note_state;
         state.selection.toggle_all(&state.listed);
-        self.refresh_notes();
+        self.show_note_selection();
     }
 
     pub(super) fn clear_note_selection(&mut self) {
         self.note_state.selection.clear();
-        self.refresh_notes();
+        self.show_note_selection();
+    }
+
+    fn show_note_selection(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        self.notes
+            .show_picked(&ui, &self.note_state.selection.picked);
     }
 
     /// The picked ids in the order they are listed.

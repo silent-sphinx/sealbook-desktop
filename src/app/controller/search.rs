@@ -2,14 +2,19 @@
 //! palette is open, and what picking a result opens.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use sealbook_core::{CoreSearchHit, CoreSearchKind, VaultIndex};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::calendar::short_date;
-use super::{Controller, Nav, Shared, Source};
+use super::{with_controller, Controller, Nav, Shared, Source};
 use crate::search::model::{self, Inputs, RowData, PER_KIND};
 use crate::{AppWindow, AuthBridge, AuthStep, Route, SearchBridge, SearchKind, SearchRow};
+
+/// How long changes are gathered before the index is built again, so a sync
+/// arriving in pieces builds it once.
+const REBUILD_AFTER: Duration = Duration::from_millis(300);
 
 #[derive(Default)]
 pub struct SearchState {
@@ -18,6 +23,8 @@ pub struct SearchState {
     query: String,
     hits: Vec<CoreSearchHit>,
     cursor: usize,
+    /// Running while a change waits to be indexed.
+    rebuild: slint::Timer,
 }
 
 fn row(data: RowData) -> SearchRow {
@@ -141,8 +148,20 @@ impl Controller {
         bridge.set_empty_detail("".into());
     }
 
+    /// Has an open palette search the vault again shortly.
+    pub(super) fn refresh_search_soon(&mut self) {
+        if self.search.index.is_none() || self.search.rebuild.running() {
+            return;
+        }
+        self.search
+            .rebuild
+            .start(slint::TimerMode::SingleShot, REBUILD_AFTER, || {
+                with_controller(Controller::refresh_search);
+            });
+    }
+
     /// Searches the vault as it now stands, keeping the highlight on its result.
-    pub(super) fn refresh_search(&mut self) {
+    fn refresh_search(&mut self) {
         if self.search.index.is_none() {
             return;
         }
@@ -289,4 +308,82 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_point, |c, index| c.set_search_cursor(at(index)));
     on!(on_pick, |c, index| c.pick_search_hit(at(index)));
     on!(on_close, |c| c.close_search());
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::sync::Arc;
+
+    use sealbook_core::{CorePayloadKind, LocalObject, LocalVault, Outbox};
+    use sealbook_vault::{Change, ChangeKind, ChangeSet, VaultEvent, VaultModel};
+
+    use super::*;
+    use crate::app::controller::install;
+    use crate::app::controller::lock_tests::{advance_time, headless_window};
+    use crate::contacts::model::ViewState;
+
+    fn a_note_arrives(title: &str) -> VaultEvent {
+        let note = LocalObject {
+            id: "n".into(),
+            content_type: "application/json".into(),
+            revision: 1,
+            tombstone: false,
+            payload: serde_json::json!({"@type": "Note", "title": title, "body": ""}).to_string(),
+        };
+        let vault = LocalVault {
+            version: 1,
+            latest_revision: 1,
+            key_epoch: 1,
+            objects: vec![note],
+        };
+        VaultEvent::Snapshot {
+            model: Arc::new(VaultModel::rebuild(&vault, &Outbox::default())),
+            changes: ChangeSet {
+                changes: vec![Change {
+                    id: "n".into(),
+                    kind: CorePayloadKind::Note,
+                    change: ChangeKind::Added,
+                }],
+                everything: false,
+            },
+            pending: 0,
+            failed: 0,
+        }
+    }
+
+    #[test]
+    fn an_open_search_picks_up_a_change_a_moment_later() {
+        let (_screen, ui) = headless_window();
+        ui.global::<AuthBridge>().set_step(AuthStep::Main);
+        let controller = Rc::new(RefCell::new(Controller::new(
+            &ui,
+            Source::Demo(Box::new(crate::demo::data())),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        )));
+        install(&controller);
+        let found = || controller.borrow().search.hits.len();
+        controller.borrow_mut().open_search();
+        controller
+            .borrow_mut()
+            .set_search_query("quokka".to_string());
+        assert_eq!(found(), 0);
+
+        controller
+            .borrow_mut()
+            .on_vault_event(a_note_arrives("Quokka sightings"));
+        assert_eq!(found(), 0, "not indexed straight away");
+        advance_time(REBUILD_AFTER);
+        assert_eq!(found(), 1);
+
+        // The next change is waited for afresh.
+        controller
+            .borrow_mut()
+            .on_vault_event(a_note_arrives("Wombat sightings"));
+        advance_time(REBUILD_AFTER);
+        assert_eq!(found(), 0);
+    }
 }

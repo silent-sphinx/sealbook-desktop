@@ -124,6 +124,21 @@ impl<T: Clone + PartialEq + 'static, K: Eq + Hash> KeyedModel<T, K> {
         ModelRc::from(Rc::clone(&self.rows))
     }
 
+    /// Changes rows where they are, for what can be redrawn without building
+    /// the list again, such as a tick.
+    pub fn amend(&self, change: impl Fn(&mut T)) {
+        for index in 0..self.rows.row_count() {
+            let Some(current) = self.rows.row_data(index) else {
+                continue;
+            };
+            let mut row = current.clone();
+            change(&mut row);
+            if row != current {
+                self.rows.set_row_data(index, row);
+            }
+        }
+    }
+
     /// Makes the rows equal `next`, touching only those that differ.
     pub fn apply(&self, next: Vec<T>) {
         let current: Vec<T> = self.rows.iter().collect();

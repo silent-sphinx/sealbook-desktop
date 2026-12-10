@@ -1,7 +1,9 @@
 //! The New task and Edit form: what its fields hold, and the task they save as.
 
+use std::collections::HashSet;
+
 use sealbook_core::{
-    default_task_list_id, normalize_due_date, normalize_tags, resolve_task_list_id, task_can_move,
+    default_task_list_id, normalize_due_date, normalize_tags, resolve_task_list_id, subtree_ids,
     task_write, CoreRecurrence, CoreRecurrenceFrequency, CoreTask, CoreTaskDraft,
 };
 
@@ -308,25 +310,27 @@ impl Editing {
 /// are not the task itself or below it, by title. The present parent stays in
 /// even when it is done.
 pub fn parent_candidates<'a>(editing: &Editing, tasks: &[&'a CoreTask]) -> Vec<&'a CoreTask> {
-    let owned: Vec<CoreTask> = tasks.iter().map(|task| (*task).clone()).collect();
-    let id = editing.task_id.as_deref();
+    let links: Vec<(String, Option<String>)> = tasks
+        .iter()
+        .map(|task| (task.id.clone(), task.parent_id.clone()))
+        .collect();
+    // The task and everything below it: moving under any of those would loop.
+    let own_branch: HashSet<String> = editing
+        .task_id
+        .as_deref()
+        .map(|id| subtree_ids(&links, id).into_iter().collect())
+        .unwrap_or_default();
     let mut found: Vec<&CoreTask> = tasks
         .iter()
         .copied()
         .filter(|entry| {
             let present = entry.id == editing.values.parent_id;
-            Some(entry.id.as_str()) != id
+            !own_branch.contains(&entry.id)
                 && entry.task_list_id == editing.values.list_id
                 && (!entry.done || present)
-                && id.is_none_or(|id| task_can_move(&owned, id, Some(entry.id.clone())))
         })
         .collect();
-    found.sort_by(|a, b| {
-        a.title
-            .to_lowercase()
-            .cmp(&b.title.to_lowercase())
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    found.sort_by_cached_key(|task| (task.title.to_lowercase(), task.id.clone()));
     found
 }
 

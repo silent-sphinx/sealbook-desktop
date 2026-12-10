@@ -271,6 +271,22 @@ pub fn collection_name(collections: &[&CoreChatCollection], id: &str) -> String 
     }
 }
 
+/// How many conversations are filed directly in each collection.
+fn filed<'a>(chats: &[&'a CoreChatConversation]) -> HashMap<&'a str, usize> {
+    let mut counts = HashMap::new();
+    for chat in chats {
+        *counts.entry(chat.collection_id.as_str()).or_default() += 1;
+    }
+    counts
+}
+
+fn filed_in_any(counts: &HashMap<&str, usize>, collections: &HashSet<String>) -> usize {
+    collections
+        .iter()
+        .filter_map(|id| counts.get(id.as_str()))
+        .sum()
+}
+
 /// The collections as a tree, the default one first and then by name, leaving
 /// out what is under a folded one.
 pub fn collection_rows(
@@ -293,7 +309,7 @@ pub fn collection_rows(
         .copied()
         .filter(|each| !away.contains(&each.id))
         .collect();
-    shown.sort_by_key(|each| {
+    shown.sort_by_cached_key(|each| {
         (
             each.id != default,
             each.name.to_lowercase(),
@@ -306,6 +322,7 @@ pub fn collection_rows(
         let parent = parents.get(&each.id).and_then(Option::as_deref);
         (each.id.as_str(), parent)
     }));
+    let counts = filed(chats);
     let mut rows = Vec::new();
     forest.walk(|id, depth| {
         let each = by_id[id];
@@ -315,10 +332,7 @@ pub fn collection_rows(
             id: each.id.clone(),
             name: visible(&each.name),
             depth,
-            count: chats
-                .iter()
-                .filter(|chat| inside.contains(&chat.collection_id))
-                .count(),
+            count: filed_in_any(&counts, &inside),
             color: shades.get(id).cloned(),
             has_children: forest.has_children(id),
             expanded: open,
@@ -344,7 +358,8 @@ pub fn archived_rows(
             |each| !matches!(parents.get(&each.id), Some(Some(parent)) if away.contains(parent)),
         )
         .collect();
-    tops.sort_by_key(|each| (each.name.to_lowercase(), each.id.clone()));
+    tops.sort_by_cached_key(|each| (each.name.to_lowercase(), each.id.clone()));
+    let counts = filed(chats);
     tops.into_iter()
         .map(|each| {
             let inside = within(collections, &each.id);
@@ -352,10 +367,7 @@ pub fn archived_rows(
                 id: each.id.clone(),
                 name: visible(&each.name),
                 depth: 0,
-                count: chats
-                    .iter()
-                    .filter(|chat| inside.contains(&chat.collection_id))
-                    .count(),
+                count: filed_in_any(&counts, &inside),
                 color: shades.get(&each.id).cloned(),
                 has_children: false,
                 expanded: false,

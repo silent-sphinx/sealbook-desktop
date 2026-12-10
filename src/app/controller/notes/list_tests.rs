@@ -342,3 +342,27 @@ fn the_default_notebook_does_not_drag() {
     });
     assert_eq!(list.ui.global::<crate::DragBridge>().get_id(), "");
 }
+
+#[test]
+fn ticking_shows_what_a_full_refresh_would() {
+    let list = List::open();
+    let listed = list.listed();
+    let bridge = list.ui.global::<crate::NotesBridge>();
+    let shown = || {
+        let rows: Vec<_> = slint::Model::iter(&bridge.get_rows()).collect();
+        (rows, bridge.get_selected_count())
+    };
+    let mut controller = list.controller.borrow_mut();
+
+    controller.pick_note(listed[1].clone(), false);
+    controller.pick_note(listed[3].clone(), true);
+    let ticked = shown();
+    assert_eq!(ticked.0.iter().filter(|row| row.picked).count(), 3);
+    assert_eq!(ticked.1, 3);
+    controller.refresh_notes();
+    assert_eq!(shown(), ticked);
+
+    controller.clear_note_selection();
+    assert!(shown().0.iter().all(|row| !row.picked));
+    assert_eq!(shown().1, 0);
+}

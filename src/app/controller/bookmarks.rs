@@ -171,6 +171,15 @@ impl Source {
     }
 }
 
+/// What "Remove tag" offers: the tags on the ticked bookmarks.
+fn removable_tags(bookmarks: &[&CoreBookmark], picked: &HashSet<String>) -> ModelRc<Choice> {
+    let ticked = bookmarks
+        .iter()
+        .copied()
+        .filter(|entry| picked.contains(&entry.id));
+    vec_model(tag_choices(&model::tags_on(ticked), None))
+}
+
 /// Like `report`, and a failure also puts `ids` back in the selection, which
 /// the edit cleared when it started.
 fn report_keeping(
@@ -350,12 +359,7 @@ impl Controller {
                 ..Default::default()
             })
             .collect();
-        let on_picked = model::tags_on(
-            data.bookmarks
-                .iter()
-                .copied()
-                .filter(|entry| state.selection.picked.contains(&entry.id)),
-        );
+        let remove_tags = removable_tags(&data.bookmarks, &state.selection.picked);
 
         self.bookmarks.show(
             &ui,
@@ -371,7 +375,7 @@ impl Controller {
         bridge.set_tag(state.tag.as_deref().unwrap_or_default().into());
         bridge.set_tag_choices(vec_model(tag_choices(&snapshot.tags, state.tag.as_deref())));
         bridge.set_add_tag_choices(vec_model(add_tags));
-        bridge.set_remove_tag_choices(vec_model(tag_choices(&on_picked, None)));
+        bridge.set_remove_tag_choices(remove_tags);
         bridge.set_query(state.query.as_str().into());
         bridge.set_search_everywhere(state.scope == SearchScope::All);
         bridge.set_notice(state.notice.as_str().into());
@@ -651,13 +655,13 @@ impl Controller {
     fn move_bookmark_cursor(&mut self, delta: i32) {
         let state = &mut self.bookmark_state;
         state.cursor.step(&state.listed, delta);
-        self.refresh_bookmarks();
+        self.show_bookmark_selection();
     }
 
     fn enter_bookmark_list(&mut self) {
         let state = &mut self.bookmark_state;
         state.cursor.jump_to_first(&state.listed);
-        self.refresh_bookmarks();
+        self.show_bookmark_selection();
     }
 
     fn open_cursor_bookmark(&self) {
@@ -681,18 +685,33 @@ impl Controller {
             _ => None,
         };
         state.selection.press(&state.listed, open, &id, shift);
-        self.refresh_bookmarks();
+        self.show_bookmark_selection();
     }
 
     fn select_all_bookmarks(&mut self) {
         let state = &mut self.bookmark_state;
         state.selection.toggle_all(&state.listed);
-        self.refresh_bookmarks();
+        self.show_bookmark_selection();
     }
 
     fn clear_bookmark_selection(&mut self) {
         self.bookmark_state.selection.clear();
-        self.refresh_bookmarks();
+        self.show_bookmark_selection();
+    }
+
+    /// Redraws the ticks, the keyboard's row and what the bulk bar offers for
+    /// the ticked bookmarks.
+    fn show_bookmark_selection(&self) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let state = &self.bookmark_state;
+        self.bookmarks
+            .show_picked(&ui, &state.selection.picked, state.cursor.id());
+        let bookmarks: Vec<&CoreBookmark> = match &self.source {
+            Source::Demo(data) => data.bookmarks.iter().collect(),
+            Source::Live(vault) => vault.bookmarks().collect(),
+        };
+        ui.global::<BookmarksBridge>()
+            .set_remove_tag_choices(removable_tags(&bookmarks, &state.selection.picked));
     }
 
     /// The picked ids in the order they are listed.
@@ -1527,6 +1546,39 @@ mod tests {
         controller.select_bookmark_view("trash");
         controller.select_bookmark_view("teaching");
         assert!(current().is_empty(), "a row no longer listed is let go");
+    }
+
+    #[test]
+    fn ticking_shows_what_a_full_refresh_would() {
+        let (_screen, ui) = headless_window();
+        let mut controller = Controller::new(
+            &ui,
+            Source::Demo(Box::new(crate::demo::data())),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        controller.refresh_bookmarks();
+        let bridge = ui.global::<BookmarksBridge>();
+        let shown = || {
+            let rows: Vec<_> = bridge.get_rows().iter().collect();
+            let tags: Vec<_> = bridge.get_remove_tag_choices().iter().collect();
+            (rows, tags, bridge.get_selected_count())
+        };
+
+        controller.select_all_bookmarks();
+        let ticked = shown();
+        assert!(ticked.0.iter().all(|row| row.picked));
+        assert!(!ticked.1.is_empty());
+        assert_eq!(ticked.2 as usize, ticked.0.len());
+        controller.refresh_bookmarks();
+        assert_eq!(shown(), ticked);
+
+        controller.clear_bookmark_selection();
+        assert!(shown().0.iter().all(|row| !row.picked));
+        assert!(shown().1.is_empty());
+        assert_eq!(shown().2, 0);
     }
 
     #[test]

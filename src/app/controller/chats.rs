@@ -18,7 +18,7 @@ use sealbook_core::{
 use sealbook_vault::chats::{self, ChatHit, ExportFormat, ExportRead, ReadOptions};
 use sealbook_vault::edits::new_id;
 use sealbook_vault::transfers::{TransferInfo, TransferState};
-use sealbook_vault::{trash, VaultModel};
+use sealbook_vault::{trash, Item, VaultModel};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::{report, toast, with_controller, Controller, Shared, Source};
@@ -152,6 +152,16 @@ impl Source {
         }
     }
 
+    /// One of those, by id. Looked up directly, since a search asks once per hit.
+    fn chat_conversation(&self, id: &str) -> Option<&CoreChatConversation> {
+        match self {
+            Source::Demo(data) => data.chats.iter().find(|chat| chat.id == id),
+            Source::Live(vault) => {
+                conversation_in(vault, id).filter(|_| !vault.hidden().contains(id))
+            }
+        }
+    }
+
     fn chat_collections(&self) -> Vec<&CoreChatCollection> {
         match self {
             Source::Demo(data) => data.chat_collections.iter().collect(),
@@ -187,6 +197,14 @@ impl Source {
                     .collect()
             }
         }
+    }
+}
+
+/// The conversation stored under `id`, in the trash or not.
+fn conversation_in<'a>(vault: &'a VaultModel, id: &str) -> Option<&'a CoreChatConversation> {
+    match &vault.get(id)?.item {
+        Item::ChatConversation(chat) => Some(chat),
+        _ => None,
     }
 }
 
@@ -229,10 +247,7 @@ impl Controller {
     }
 
     fn chat(&self, id: &str) -> Option<&CoreChatConversation> {
-        self.source
-            .chat_conversations()
-            .into_iter()
-            .find(|chat| chat.id == id)
+        self.source.chat_conversation(id)
     }
 
     fn open_chat_id(&self) -> Option<String> {
@@ -355,12 +370,12 @@ impl Controller {
                 .filter_map(|root| {
                     let title = match root.kind {
                         CorePayloadKind::ChatConversation => {
-                            let chat =
-                                vault.chat_conversations().find(|chat| chat.id == root.id)?;
-                            model::visible(&chat.title)
+                            model::visible(&conversation_in(vault, &root.id)?.title)
                         }
                         CorePayloadKind::ChatCollection => {
-                            let each = vault.chat_collections().find(|each| each.id == root.id)?;
+                            let Item::ChatCollection(each) = &vault.get(&root.id)?.item else {
+                                return None;
+                            };
                             format!("Collection: {}", model::visible(&each.name))
                         }
                         _ => return None,
@@ -1213,7 +1228,7 @@ impl Controller {
                 // The new collection is not in the model yet, so it is set directly.
                 for chat in conversations
                     .iter()
-                    .filter_map(|chat| ctx.model.chat_conversations().find(|each| each.id == *chat))
+                    .filter_map(|chat| conversation_in(ctx.model, chat))
                 {
                     let mut draft = chat.draft();
                     draft.collection_id = id.clone();
@@ -1388,18 +1403,24 @@ impl Controller {
         let state = &mut self.chats_state;
         let open = state.thread.as_ref().map(|thread| thread.id.as_str());
         state.selection.press(&state.listed, open, &id, shift);
-        self.show_chat_list();
+        self.show_chat_selection();
     }
 
     fn select_all_chats(&mut self) {
         let state = &mut self.chats_state;
         state.selection.toggle_all(&state.listed);
-        self.show_chat_list();
+        self.show_chat_selection();
     }
 
     fn clear_chat_selection(&mut self) {
         self.chats_state.selection.clear();
-        self.show_chat_list();
+        self.show_chat_selection();
+    }
+
+    fn show_chat_selection(&self) {
+        let picked = &self.chats_state.selection.picked;
+        self.chats.show_picked(picked);
+        self.with_chats(|bridge| bridge.set_selected_count(picked.len() as i32));
     }
 
     /// The picked ids in the order they are listed.
@@ -2388,6 +2409,61 @@ mod tests {
         assert_eq!(controller.picked_chats(), listed);
         controller.select_all_chats();
         assert!(controller.chats_state.selection.picked.is_empty());
+    }
+
+    #[test]
+    fn ticking_shows_what_a_full_refresh_would() {
+        let (_screen, ui) = headless_window();
+        let mut controller = controller_listing_chats(&ui);
+        let bridge = ui.global::<crate::ChatsBridge>();
+        let shown = || {
+            let rows: Vec<_> = slint::Model::iter(&bridge.get_rows()).collect();
+            (rows, bridge.get_selected_count())
+        };
+
+        controller.pick_chat("demo-chat".into(), false);
+        let ticked = shown();
+        assert_eq!(ticked.0.iter().filter(|row| row.picked).count(), 1);
+        assert_eq!(ticked.1, 1);
+        controller.show_chat_list();
+        assert_eq!(shown(), ticked);
+    }
+
+    #[test]
+    fn a_conversation_is_found_by_id_unless_it_is_in_the_trash() {
+        use sealbook_core::{LocalObject, LocalVault, Outbox};
+        use sealbook_vault::VaultModel;
+        let object = |id: &str, payload: serde_json::Value| LocalObject {
+            id: id.into(),
+            content_type: "application/json".into(),
+            revision: 1,
+            tombstone: false,
+            payload: payload.to_string(),
+        };
+        let vault = LocalVault {
+            version: 1,
+            latest_revision: 1,
+            key_epoch: 1,
+            objects: vec![
+                object(
+                    "kept",
+                    serde_json::json!({"@type": "ChatConversation", "title": "A"}),
+                ),
+                object(
+                    "binned",
+                    serde_json::json!({"@type": "ChatConversation", "title": "B",
+                        "trashedAt": "2026-01-01T00:00:00Z"}),
+                ),
+                object("note", serde_json::json!({"@type": "Note", "title": "C"})),
+            ],
+        };
+        let model = VaultModel::rebuild(&vault, &Outbox::default());
+        let source = Source::Live(live::Live::new(std::sync::Arc::new(model)));
+
+        assert_eq!(source.chat_conversation("kept").unwrap().title, "A");
+        for id in ["binned", "note", "missing"] {
+            assert!(source.chat_conversation(id).is_none(), "{id}");
+        }
     }
 
     #[test]

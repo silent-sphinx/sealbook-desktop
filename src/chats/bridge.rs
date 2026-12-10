@@ -125,6 +125,12 @@ impl ChatsView {
         self.rows.apply(list_rows(rows, open, picked, dark));
     }
 
+    /// Moves the ticks, leaving everything else as it is.
+    pub fn show_picked(&self, picked: &HashSet<String>) {
+        self.rows
+            .amend(|row| row.picked = picked.contains(row.id.as_str()));
+    }
+
     pub fn show_for_contact(&mut self, rows: &[ListRow], dark: bool) {
         self.for_contact
             .apply(list_rows(rows, None, &HashSet::new(), dark));

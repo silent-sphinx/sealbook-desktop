@@ -610,10 +610,11 @@ impl Controller {
                 {
                     self.show_settings_task_lists();
                 }
+                // Search reads the same records the Overview does.
                 if overview::reaches_overview(&changes) {
                     self.refresh_overview();
+                    self.refresh_search_soon();
                 }
-                self.refresh_search();
                 self.open_pending_reminder();
             }
             VaultEvent::Locked => {

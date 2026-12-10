@@ -531,12 +531,22 @@ pub fn outermost(notes: &[&CoreNote], picked: &[String]) -> Vec<String> {
 }
 
 fn trash_rows(inputs: &Inputs) -> Vec<TrashData> {
+    let notes: HashMap<&str, &CoreNote> = inputs
+        .notes
+        .iter()
+        .map(|note| (note.id.as_str(), *note))
+        .collect();
+    let books: HashMap<&str, &CoreNotebook> = inputs
+        .notebooks
+        .iter()
+        .map(|book| (book.id.as_str(), *book))
+        .collect();
     inputs
         .trash
         .iter()
         .filter_map(|item| {
             let detail = trash_list::detail(item.days_left, item.contained);
-            if let Some(note) = inputs.notes.iter().find(|note| note.id == item.id) {
+            if let Some(note) = notes.get(item.id.as_str()) {
                 return Some(TrashData {
                     id: item.id.clone(),
                     title: note.title.clone(),
@@ -544,7 +554,7 @@ fn trash_rows(inputs: &Inputs) -> Vec<TrashData> {
                     is_notebook: false,
                 });
             }
-            let book = inputs.notebooks.iter().find(|book| book.id == item.id)?;
+            let book = books.get(item.id.as_str())?;
             Some(TrashData {
                 id: item.id.clone(),
                 title: book.name.clone(),
