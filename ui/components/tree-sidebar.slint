@@ -1,0 +1,152 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
+import { IconButton } from "icon-button.slint";
+import { SidebarHeading, SidebarTitleBar } from "sidebar-parts.slint";
+import { SidebarRow } from "sidebar-row.slint";
+import { HDivider, VDivider } from "divider.slint";
+import { Centred } from "centred.slint";
+import { DropProbe } from "list-drag.slint";
+import { EdgeScroll } from "edge-scroll.slint";
+import { DriveDragScroll } from "drive-drag-scroll.slint";
+
+// The heading over a tree, with the button that adds to it.
+export component TreeHeading inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> description;
+    callback add();
+
+    height: 28px;
+    padding-left: 8px;
+    padding-right: 4px;
+    spacing: 4px;
+
+    SidebarHeading {
+        text: root.text;
+        horizontal-stretch: 1;
+    }
+    Centred {
+        IconButton {
+            bordered: false;
+            icon: @image-url("../../assets/icons/plus.svg");
+            label: root.description;
+            size: 24px;
+            clicked => {
+                root.add();
+            }
+        }
+    }
+}
+
+// The strip that appears while something nested is dragged.
+export component TopLevelZone inherits Rectangle {
+    in property <DragSource> source;
+    // As on `DropProbe`.
+    in property <string> place;
+
+    height: 34px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.divider-strong;
+
+    Text {
+        text: "Move to top level";
+        color: Theme.mute;
+        font-size: Theme.text-xs;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    DropProbe {
+        source: root.source;
+        key: "top";
+        place: root.place;
+    }
+}
+
+// A sidebar around a tree: the title bar, the scrolling rows given to it, and the trash below.
+export component TreeSidebar inherits Rectangle {
+    in property <string> title;
+    in property <DragSource> source;
+    in property <length> top-padding: 12px;
+    // A line above the trash, such as how much space is used.
+    in property <string> footnote;
+    // Negative shows none.
+    in property <int> trash-count;
+    in property <bool> trash-active;
+    callback go-home();
+    callback toggle-sidebar();
+    callback open-trash();
+
+    width: Theme.sidebar-width;
+
+    VerticalLayout {
+        SidebarTitleBar {
+            title: root.title;
+            go-home => {
+                root.go-home();
+            }
+            toggle-sidebar => {
+                root.toggle-sidebar();
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+
+            list := ScrollView {
+                mouse-drag-pan-enabled: false;
+
+                VerticalLayout {
+                    padding: 8px;
+                    padding-top: root.top-padding;
+                    spacing: 2px;
+                    alignment: start;
+
+                    @children
+                }
+            }
+            // The Drive also drops onto its main pane, so its panes have to say where they are.
+            if root.source == DragSource.drive: DriveDragScroll {
+                place: "sidebar";
+                content-y <=> list.content-y;
+                limit: min(0px, list.visible-height - list.content-height);
+            }
+            if root.source != DragSource.drive: EdgeScroll {
+                dragging: DragBridge.id != "" && DragBridge.source == root.source;
+                pointer-x: DragBridge.x;
+                pointer-y: DragBridge.y;
+                content-y <=> list.content-y;
+                limit: min(0px, list.visible-height - list.content-height);
+            }
+        }
+
+        VerticalLayout {
+            if root.footnote != "": Text {
+                text: root.footnote;
+                color: Theme.faint;
+                font-size: Theme.text-xs;
+                horizontal-alignment: center;
+                height: 28px;
+                vertical-alignment: center;
+            }
+            HDivider { }
+            VerticalLayout {
+                padding: 8px;
+                SidebarRow {
+                    icon: @image-url("../../assets/icons/trash.svg");
+                    label: "Trash";
+                    count: root.trash-count;
+                    active: root.trash-active;
+                    clicked => {
+                        root.open-trash();
+                    }
+                }
+            }
+        }
+    }
+
+    VDivider {
+        x: parent.width - 1px;
+        height: parent.height;
+    }
+}

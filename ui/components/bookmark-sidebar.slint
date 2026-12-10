@@ -1,324 +1,138 @@
-import { ScrollView } from "std-widgets.slint";
 import { DragBridge, DragSource } from "../globals/drag.slint";
-import { Theme } from "../theme.slint";
 import { BookmarksBridge } from "../globals/bookmarks.slint";
 import { BookmarkCollectionItem } from "../models.slint";
-import { Icon } from "icon.slint";
-import { ArchivedHeading, NameInput, SidebarHeading, SidebarTitleBar } from "sidebar-parts.slint";
+import { ArchivedHeading, NameInput } from "sidebar-parts.slint";
 import { SidebarRow } from "sidebar-row.slint";
-import { IconButton } from "icon-button.slint";
-import { HDivider, VDivider } from "divider.slint";
-import { Centred } from "centred.slint";
-import { ContextMenu } from "context-menu.slint";
-import { DragTouch, DropProbe } from "list-drag.slint";
-import { EdgeScroll } from "edge-scroll.slint";
+import { TreeRow } from "tree-row.slint";
+import { TopLevelZone, TreeHeading, TreeSidebar } from "tree-sidebar.slint";
 
-component CollectionRow inherits VerticalLayout {
+component CollectionRow inherits TreeRow {
     in property <BookmarkCollectionItem> collection;
     in property <bool> archived;
 
-    property <bool> active: BookmarksBridge.view-key == root.collection.id;
-    property <bool> renaming: BookmarksBridge.renaming-id == root.collection.id;
-    property <length> indent: root.collection.depth * 16px;
+    key: root.collection.id;
+    name: root.collection.name;
+    description: root.collection.name + (root.collection.hidden ? ", hidden from the overview" : "");
+    icon: @image-url("../../assets/icons/bookmark.svg");
+    tone: root.collection.tone;
+    count: root.collection.count;
+    indent: root.collection.depth * 16px;
+    active: BookmarksBridge.view-key == root.collection.id;
+    hidden: root.collection.hidden;
+    resting-strength: root.collection.dimmed ? 0.6 : 1;
+    has-children: root.collection.has-children;
+    expanded: root.collection.expanded;
+    children-name: "subcollections";
+    editable: !root.archived;
+    edit-label: "Rename collection";
+    source: DragSource.bookmarks;
+    draggable: !root.archived;
+    droppable: !root.archived;
+    renaming: BookmarksBridge.renaming-id == root.collection.id;
+    rename-placeholder: "Collection name";
+    adding: BookmarksBridge.adding-under == root.collection.id;
+    add-placeholder: "Subcollection name";
 
-    spacing: 2px;
-
-    if root.renaming: HorizontalLayout {
-        padding-left: root.indent;
-        NameInput {
-            initial: root.collection.name;
-            placeholder: "Collection name";
-            commit(name) => {
-                BookmarksBridge.commit-rename(root.collection.id, name);
-            }
-            cancel => {
-                BookmarksBridge.cancel-naming();
-            }
+    selected => {
+        BookmarksBridge.select-view(root.collection.id);
+    }
+    double-clicked => {
+        if !root.archived {
+            BookmarksBridge.start-rename(root.collection.id);
         }
     }
-
-    if !root.renaming: holder := Rectangle {
-        property <bool> hovered: touch.has-hover || edit-button.hovered || expander.has-hover;
-        // A collection hidden from the overview is dimmed until it is looked at.
-        property <float> strength: root.collection.dimmed && !root.active && !self.hovered ? 0.6 : 1;
-
-        height: 32px;
-
-        Rectangle {
-            x: root.indent;
-            width: parent.width - self.x;
-            border-radius: Theme.radius-lg;
-            background: root.active ? Theme.accent-soft : holder.hovered ? Theme.hover : transparent;
-            accessible-role: button;
-            accessible-label: root.collection.name + (root.collection.hidden ? ", hidden from the overview" : "");
-            accessible-action-default => {
-                BookmarksBridge.select-view(root.collection.id);
-            }
-
-            HorizontalLayout {
-                padding-left: 8px;
-                padding-right: 8px;
-                spacing: 10px;
-
-                Icon {
-                    source: @image-url("../../assets/icons/bookmark.svg");
-                    tint: root.collection.tone;
-                    opacity: holder.strength;
-                }
-                Text {
-                    text: root.collection.name;
-                    horizontal-stretch: 1;
-                    color: root.active || holder.hovered ? Theme.text : Theme.mute;
-                    opacity: holder.strength;
-                    font-size: Theme.text-sm;
-                    font-weight: Theme.weight-medium;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                if root.collection.hidden: Icon {
-                    source: @image-url("../../assets/icons/eye-off.svg");
-                    size: 14px;
-                    tint: Theme.faint;
-                }
-                if root.collection.has-children: Icon {
-                    source: @image-url("../../assets/icons/chevron.svg");
-                    size: 12px;
-                    rotation: root.collection.expanded ? 90deg : 0deg;
-                    tint: expander.has-hover ? Theme.text : Theme.faint;
-                }
-                // As wide as the pencil that takes the count's place on hover.
-                Text {
-                    min-width: 20px;
-                    text: root.collection.count;
-                    opacity: !root.archived && holder.hovered ? 0 : 1;
-                    color: Theme.faint;
-                    font-size: Theme.text-2xs;
-                    horizontal-alignment: right;
-                    vertical-alignment: center;
-                }
-            }
-
-            touch := DragTouch {
-                source: DragSource.bookmarks;
-                key: root.collection.id;
-                container: true;
-                draggable: !root.archived;
-                tapped => {
-                    BookmarksBridge.select-view(root.collection.id);
-                }
-                double-clicked => {
-                    if !root.archived {
-                        BookmarksBridge.start-rename(root.collection.id);
-                    }
-                }
-                menu-requested(x, y) => {
-                    menu.items = BookmarksBridge.collection-menu(root.collection.id);
-                    menu.open-at(x, y);
-                }
-            }
-
-            menu := ContextMenu {
-                x: 0;
-                y: 0;
-                chosen(index) => {
-                    BookmarksBridge.collection-menu-chosen(root.collection.id, index);
-                }
-            }
-
-            // Over the row's own touch area, so a click on the arrow does not select the collection.
-            // It covers the arrow, which sits left of the count's 20px and the row's 8px padding.
-            expander := TouchArea {
-                x: parent.width - 62px;
-                width: root.collection.has-children ? 26px : 0px;
-                mouse-cursor: pointer;
-                accessible-role: button;
-                accessible-label: root.collection.expanded ? "Hide subcollections" : "Show subcollections";
-                accessible-action-default => {
-                    BookmarksBridge.toggle-expanded(root.collection.id);
-                }
-                clicked => {
-                    BookmarksBridge.toggle-expanded(root.collection.id);
-                }
-            }
-
-            edit-button := IconButton {
-                bordered: false;
-                visible: !root.archived;
-                opacity: holder.hovered ? 1 : 0;
-                x: parent.width - self.width - 4px;
-                y: (parent.height - self.height) / 2;
-                icon: @image-url("../../assets/icons/pencil.svg");
-                label: "Rename collection";
-                size: 24px;
-                clicked => {
-                    BookmarksBridge.start-rename(root.collection.id);
-                }
-            }
-
-            if !root.archived: DropProbe {
-                source: DragSource.bookmarks;
-                key: root.collection.id;
-            }
-        }
+    edit => {
+        BookmarksBridge.start-rename(root.collection.id);
     }
-
-    if BookmarksBridge.adding-under == root.collection.id: HorizontalLayout {
-        padding-left: root.indent + 16px;
-        NameInput {
-            placeholder: "Subcollection name";
-            commit(name) => {
-                BookmarksBridge.commit-add(name);
-            }
-            cancel => {
-                BookmarksBridge.cancel-naming();
-            }
-        }
+    toggle-expanded => {
+        BookmarksBridge.toggle-expanded(root.collection.id);
+    }
+    rename(name) => {
+        BookmarksBridge.commit-rename(root.collection.id, name);
+    }
+    add(name) => {
+        BookmarksBridge.commit-add(name);
+    }
+    cancel-naming => {
+        BookmarksBridge.cancel-naming();
+    }
+    menu-items => {
+        return BookmarksBridge.collection-menu(root.collection.id);
+    }
+    menu-chosen(index) => {
+        BookmarksBridge.collection-menu-chosen(root.collection.id, index);
     }
 }
 
-export component BookmarkSidebar inherits Rectangle {
+export component BookmarkSidebar inherits TreeSidebar {
     in property <bool> archived-expanded;
     callback toggle-archived();
-    callback toggle-sidebar();
 
-    width: Theme.sidebar-width;
+    title: "Bookmarks";
+    source: DragSource.bookmarks;
+    trash-count: BookmarksBridge.trash-count;
+    trash-active: BookmarksBridge.view-key == "trash";
+    go-home => {
+        BookmarksBridge.go-home();
+    }
+    open-trash => {
+        BookmarksBridge.select-view("trash");
+    }
 
-    VerticalLayout {
-        SidebarTitleBar {
-            title: "Bookmarks";
-            go-home => {
-                BookmarksBridge.go-home();
-            }
-            toggle-sidebar => {
-                root.toggle-sidebar();
-            }
-        }
-
-        Rectangle {
-            vertical-stretch: 1;
-            list := ScrollView {
-                mouse-drag-pan-enabled: false;
-
-                VerticalLayout {
-                    padding: 8px;
-                    padding-top: 12px;
-                    spacing: 2px;
-                    alignment: start;
-
-                    HorizontalLayout {
-                        height: 28px;
-                        padding-left: 8px;
-                        padding-right: 4px;
-                        spacing: 4px;
-                        SidebarHeading {
-                            text: "Collections";
-                            horizontal-stretch: 1;
-                        }
-                        Centred {
-                            IconButton {
-                                bordered: false;
-                                icon: @image-url("../../assets/icons/plus.svg");
-                                label: "New bookmark";
-                                size: 24px;
-                                clicked => {
-                                    BookmarksBridge.start-add("top");
-                                }
-                            }
-                        }
-                    }
-
-                    SidebarRow {
-                        icon: @image-url("../../assets/icons/bookmark.svg");
-                        label: "All bookmarks";
-                        count: BookmarksBridge.all-count;
-                        active: BookmarksBridge.view-key == "all";
-                        clicked => {
-                            BookmarksBridge.select-view("all");
-                        }
-                    }
-
-                    for collection in BookmarksBridge.collections: CollectionRow {
-                        collection: collection;
-                    }
-
-                    if BookmarksBridge.adding-under == "top": NameInput {
-                        placeholder: "Collection name";
-                        commit(name) => {
-                            BookmarksBridge.commit-add(name);
-                        }
-                        cancel => {
-                            BookmarksBridge.cancel-naming();
-                        }
-                    }
-
-                    if DragBridge.id != "" && DragBridge.source == DragSource.bookmarks && DragBridge.container: Rectangle {
-                        height: 34px;
-                        border-radius: Theme.radius-lg;
-                        border-width: 1px;
-                        border-color: Theme.divider-strong;
-                        Text {
-                            text: "Move to top level";
-                            color: Theme.mute;
-                            font-size: Theme.text-xs;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
-                        }
-                        DropProbe {
-                            source: DragSource.bookmarks;
-                            key: "top";
-                        }
-                    }
-
-                    if BookmarksBridge.archived-collections.length > 0: VerticalLayout {
-                        padding-top: 10px;
-                        spacing: 2px;
-
-                        ArchivedHeading {
-                            description: "Archived collections";
-                            count: BookmarksBridge.archived-collections.length;
-                            expanded: root.archived-expanded || BookmarksBridge.collection-archived;
-                            toggle => {
-                                root.toggle-archived();
-                            }
-                        }
-                        if root.archived-expanded || BookmarksBridge.collection-archived: VerticalLayout {
-                            spacing: 2px;
-                            for collection in BookmarksBridge.archived-collections: CollectionRow {
-                                collection: collection;
-                                archived: true;
-                            }
-                        }
-                    }
-                }
-            }
-            EdgeScroll {
-                dragging: DragBridge.id != "" && DragBridge.source == DragSource.bookmarks;
-                pointer-x: DragBridge.x;
-                pointer-y: DragBridge.y;
-                content-y <=> list.content-y;
-                limit: min(0px, list.visible-height - list.content-height);
-            }
-        }
-
-        VerticalLayout {
-            HDivider { }
-            VerticalLayout {
-                padding: 8px;
-                SidebarRow {
-                    icon: @image-url("../../assets/icons/trash.svg");
-                    label: "Trash";
-                    count: BookmarksBridge.trash-count;
-                    active: BookmarksBridge.view-key == "trash";
-                    clicked => {
-                        BookmarksBridge.select-view("trash");
-                    }
-                }
-            }
+    TreeHeading {
+        text: "Collections";
+        description: "New bookmark";
+        add => {
+            BookmarksBridge.start-add("top");
         }
     }
 
-    VDivider {
-        x: parent.width - 1px;
-        height: parent.height;
+    SidebarRow {
+        icon: @image-url("../../assets/icons/bookmark.svg");
+        label: "All bookmarks";
+        count: BookmarksBridge.all-count;
+        active: BookmarksBridge.view-key == "all";
+        clicked => {
+            BookmarksBridge.select-view("all");
+        }
+    }
+
+    for collection in BookmarksBridge.collections: CollectionRow {
+        collection: collection;
+    }
+
+    if BookmarksBridge.adding-under == "top": NameInput {
+        placeholder: "Collection name";
+        commit(name) => {
+            BookmarksBridge.commit-add(name);
+        }
+        cancel => {
+            BookmarksBridge.cancel-naming();
+        }
+    }
+
+    if DragBridge.id != "" && DragBridge.source == DragSource.bookmarks && DragBridge.container: TopLevelZone {
+        source: DragSource.bookmarks;
+    }
+
+    if BookmarksBridge.archived-collections.length > 0: VerticalLayout {
+        padding-top: 10px;
+        spacing: 2px;
+
+        ArchivedHeading {
+            description: "Archived collections";
+            count: BookmarksBridge.archived-collections.length;
+            expanded: root.archived-expanded || BookmarksBridge.collection-archived;
+            toggle => {
+                root.toggle-archived();
+            }
+        }
+        if root.archived-expanded || BookmarksBridge.collection-archived: VerticalLayout {
+            spacing: 2px;
+            for collection in BookmarksBridge.archived-collections: CollectionRow {
+                collection: collection;
+                archived: true;
+            }
+        }
     }
 }
