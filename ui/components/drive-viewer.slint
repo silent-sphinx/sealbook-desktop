@@ -1,140 +1,51 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { DriveBridge } from "../globals/drive.slint";
-import { IconButton } from "icon-button.slint";
-import { Icon } from "icon.slint";
-import { MediaBridge } from "../globals/media.slint";
-import { VideoPlayer, AudioPlayer } from "media-player.slint";
+import { MediaViewer } from "media-viewer.slint";
 
-// The full-window viewer over a Drive picture or text file, with save, open elsewhere and close.
-export component DriveViewer inherits Rectangle {
-    background: #000000f2;
+// The viewer over a Drive file: a picture, something to play, or text.
+export component DriveViewer inherits MediaViewer {
+    name: DriveBridge.viewer-name;
+    loading: DriveBridge.viewer-loading;
+    failed: DriveBridge.viewer-failed;
+    failed-text: "This file could not be shown here. Open it with another app instead.";
+    has-image: DriveBridge.viewer-has-image;
+    picture: DriveBridge.viewer-image;
+    media: DriveBridge.viewer-media;
+    media-id: DriveBridge.viewer-media-id;
+    download-label: "Save a copy";
+    can-open-external: true;
 
-    keys := FocusScope {
-        init => {
-            self.focus();
-        }
-        key-pressed(event) => {
-            if event.text == Key.Escape {
-                DriveBridge.close-viewer();
-                return accept;
-            }
-            if event.text == " " && DriveBridge.viewer-media != "" {
-                MediaBridge.play(DriveBridge.viewer-media-id);
-                return accept;
-            }
-            reject
-        }
+    close => {
+        DriveBridge.close-viewer();
+    }
+    download => {
+        DriveBridge.download-viewer();
+    }
+    open-external => {
+        DriveBridge.open-viewer-external();
     }
 
-    // Swallows clicks so nothing under the viewer reacts; a click on the backdrop closes it.
-    TouchArea {
-        clicked => {
-            DriveBridge.close-viewer();
+    if root.plain: VerticalLayout {
+        x: 16px;
+        width: root.width - 32px;
+        spacing: 8px;
+        if DriveBridge.viewer-note != "": Text {
+            text: DriveBridge.viewer-note;
+            color: #ffffff80;
+            font-size: Theme.text-xs;
         }
-    }
-
-    VerticalLayout {
-        HorizontalLayout {
-            padding: 12px;
-            padding-left: 16px;
-            spacing: 6px;
-            Text {
-                text: DriveBridge.viewer-name;
-                color: #ffffffcc;
-                font-size: Theme.text-sm;
-                font-weight: Theme.weight-medium;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 1;
-            }
-            IconButton {
-                icon: @image-url("../../assets/icons/external-link.svg");
-                label: "Open with another app";
-                tint: #ffffffb0;
-                hover-tint: #ffffff;
-                clicked => {
-                    DriveBridge.open-viewer-external();
-                }
-            }
-            IconButton {
-                icon: @image-url("../../assets/icons/download.svg");
-                label: "Save a copy";
-                tint: #ffffffb0;
-                hover-tint: #ffffff;
-                clicked => {
-                    DriveBridge.download-viewer();
-                }
-            }
-            IconButton {
-                icon: @image-url("../../assets/icons/close.svg");
-                label: "Close";
-                tint: #ffffffb0;
-                hover-tint: #ffffff;
-                clicked => {
-                    DriveBridge.close-viewer();
-                }
-            }
-        }
-
-        Rectangle {
+        ScrollView {
             vertical-stretch: 1;
-
-            if DriveBridge.viewer-loading: Text {
-                text: "Loading";
-                color: #ffffff80;
+            content-height: body.preferred-height;
+            body := Text {
+                y: 0px;
+                width: parent.width;
+                text: DriveBridge.viewer-text;
+                color: #ffffffd9;
                 font-size: Theme.text-sm;
-            }
-            if !DriveBridge.viewer-loading && DriveBridge.viewer-failed: Text {
-                text: "This file could not be shown here. Open it with another app instead.";
-                color: #ffffff80;
-                font-size: Theme.text-sm;
-            }
-            if !DriveBridge.viewer-loading && DriveBridge.viewer-has-image: Image {
-                x: 16px;
-                y: 16px;
-                width: parent.width - 32px;
-                height: parent.height - 32px;
-                source: DriveBridge.viewer-image;
-                image-fit: contain;
-            }
-            if DriveBridge.viewer-media == "video": VideoPlayer {
-                x: 16px;
-                y: 16px;
-                width: parent.width - 32px;
-                height: parent.height - 32px;
-                media-id: DriveBridge.viewer-media-id;
-            }
-            if DriveBridge.viewer-media == "audio": AudioPlayer {
-                x: (parent.width - self.width) / 2;
-                y: (parent.height - self.height) / 2;
-                width: min(520px, parent.width - 32px);
-                media-id: DriveBridge.viewer-media-id;
-                ink: #ffffffcc;
-            }
-            if !DriveBridge.viewer-loading && !DriveBridge.viewer-failed && !DriveBridge.viewer-has-image && DriveBridge.viewer-media == "": VerticalLayout {
-                x: 16px;
-                width: parent.width - 32px;
-                height: parent.height;
-                spacing: 8px;
-                if DriveBridge.viewer-note != "": Text {
-                    text: DriveBridge.viewer-note;
-                    color: #ffffff80;
-                    font-size: Theme.text-xs;
-                }
-                ScrollView {
-                    vertical-stretch: 1;
-                    content-height: body.preferred-height;
-                    body := Text {
-                        y: 0px;
-                        width: parent.width;
-                        text: DriveBridge.viewer-text;
-                        color: #ffffffd9;
-                        font-size: Theme.text-sm;
-                        vertical-alignment: top;
-                        wrap: word-wrap;
-                    }
-                }
+                vertical-alignment: top;
+                wrap: word-wrap;
             }
         }
     }

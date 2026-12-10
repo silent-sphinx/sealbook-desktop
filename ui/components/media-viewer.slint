@@ -1,0 +1,214 @@
+import { Theme } from "../theme.slint";
+import { IconButton } from "icon-button.slint";
+import { Icon } from "icon.slint";
+import { MediaBridge } from "../globals/media.slint";
+import { VideoPlayer, AudioPlayer } from "media-player.slint";
+
+component StepButton inherits Rectangle {
+    in property <angle> turn;
+    callback clicked();
+
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: touch.has-hover ? #00000099 : #00000066;
+    Icon {
+        source: @image-url("../../assets/icons/chevron.svg");
+        rotation: root.turn;
+        size: 20px;
+        tint: #ffffffcc;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// The full-window viewer over one file: a title bar, then its picture or player.
+// For any other kind of file, the caller adds its own view as a child, `if root.plain`.
+export component MediaViewer inherits Rectangle {
+    in property <string> name;
+    in property <bool> loading;
+    in property <bool> failed;
+    in property <string> failed-text;
+    in property <bool> has-image;
+    in property <image> picture;
+    // "video", "audio" or ""
+    in property <string> media;
+    in property <string> media-id;
+    in property <string> download-label;
+    in property <bool> can-open-external;
+    in property <bool> can-delete;
+    // How many files the arrows and dots step through, or 0 where there is no stepping.
+    in property <int> count;
+    in property <int> index;
+    out property <bool> plain: !root.loading && !root.failed && !root.has-image && root.media == "";
+
+    callback close();
+    callback download();
+    callback open-external();
+    callback delete-file();
+    callback step(int);
+    callback pick(int);
+
+    background: #000000f2;
+
+    keys := FocusScope {
+        init => {
+            self.focus();
+        }
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.close();
+                return accept;
+            }
+            if event.text == " " && root.media != "" {
+                MediaBridge.play(root.media-id);
+                return accept;
+            }
+            if event.text == Key.LeftArrow && root.count > 0 {
+                root.step(-1);
+                return accept;
+            }
+            if event.text == Key.RightArrow && root.count > 0 {
+                root.step(1);
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // Swallows clicks so nothing under the viewer reacts; a click on the backdrop closes it.
+    TouchArea {
+        clicked => {
+            root.close();
+        }
+    }
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding: 12px;
+            padding-left: 16px;
+            spacing: 6px;
+            Text {
+                text: root.name;
+                color: #ffffffcc;
+                font-size: Theme.text-sm;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+            if root.can-open-external: IconButton {
+                icon: @image-url("../../assets/icons/external-link.svg");
+                label: "Open with another app";
+                tint: #ffffffb0;
+                hover-tint: #ffffff;
+                clicked => {
+                    root.open-external();
+                }
+            }
+            IconButton {
+                icon: @image-url("../../assets/icons/download.svg");
+                label: root.download-label;
+                tint: #ffffffb0;
+                hover-tint: #ffffff;
+                clicked => {
+                    root.download();
+                }
+            }
+            if root.can-delete: IconButton {
+                icon: @image-url("../../assets/icons/trash.svg");
+                label: "Delete file";
+                tint: Theme.danger;
+                hover-tint: Theme.danger.brighter(0.2);
+                clicked => {
+                    root.delete-file();
+                }
+            }
+            IconButton {
+                icon: @image-url("../../assets/icons/close.svg");
+                label: "Close";
+                tint: #ffffffb0;
+                hover-tint: #ffffff;
+                clicked => {
+                    root.close();
+                }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+
+            if root.loading: Text {
+                text: "Loading";
+                color: #ffffff80;
+                font-size: Theme.text-sm;
+            }
+            if !root.loading && root.failed: Text {
+                text: root.failed-text;
+                color: #ffffff80;
+                font-size: Theme.text-sm;
+            }
+            if !root.loading && root.has-image: Image {
+                x: 16px;
+                y: 16px;
+                width: parent.width - 32px;
+                height: parent.height - 32px;
+                source: root.picture;
+                image-fit: contain;
+            }
+            if root.media == "video": VideoPlayer {
+                x: 16px;
+                y: 16px;
+                width: parent.width - 32px;
+                height: parent.height - 32px;
+                media-id: root.media-id;
+            }
+            if root.media == "audio": AudioPlayer {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                width: min(520px, parent.width - 32px);
+                media-id: root.media-id;
+                ink: #ffffffcc;
+            }
+
+            @children
+
+            if root.count > 1: StepButton {
+                x: 8px;
+                turn: 180deg;
+                clicked => {
+                    root.step(-1);
+                }
+            }
+            if root.count > 1: StepButton {
+                x: parent.width - 48px;
+                clicked => {
+                    root.step(1);
+                }
+            }
+        }
+
+        if root.count > 1: HorizontalLayout {
+            padding: 12px;
+            spacing: 6px;
+            alignment: center;
+            for dot in root.count: Rectangle {
+                y: 0;
+                width: dot == root.index ? 16px : 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: dot == root.index ? #ffffff : #ffffff66;
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.pick(dot);
+                    }
+                }
+            }
+        }
+    }
+}
