@@ -42,13 +42,13 @@ impl Shortcuts {
                 if let Key::Character(key) = &event.logical_key {
                     if command("f", key, self.held) {
                         if !event.repeat {
-                            soon(controller, Controller::find_in_note);
+                            soon_with(controller, Controller::find_in_note);
                         }
                         return EventResult::PreventDefault;
                     }
                     if command("k", key, self.held) {
                         if !event.repeat {
-                            soon(controller, Controller::open_search);
+                            soon_with(controller, Controller::open_search);
                         }
                         return EventResult::PreventDefault;
                     }
@@ -66,17 +66,6 @@ impl Shortcuts {
 }
 
 /// Deferred, so the window's event hook never reaches into a busy controller.
-fn soon(controller: &Shared, act: fn(&mut Controller)) {
-    let controller = Rc::downgrade(controller);
-    slint::Timer::single_shot(Duration::ZERO, move || {
-        if let Some(controller) = controller.upgrade() {
-            if let Ok(mut controller) = controller.try_borrow_mut() {
-                act(&mut controller);
-            }
-        }
-    });
-}
-
 fn soon_with(controller: &Shared, act: impl FnOnce(&mut Controller) + 'static) {
     let controller = Rc::downgrade(controller);
     slint::Timer::single_shot(Duration::ZERO, move || {

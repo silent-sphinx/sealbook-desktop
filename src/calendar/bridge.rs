@@ -154,9 +154,7 @@ fn item(row: &CalendarRow) -> CalendarItem {
         color: hex_color(&row.color),
         shown: row.shown,
         count: row.count as i32,
-        favorite: row.favorite,
         archived: row.archived,
-        is_default: row.is_default,
     }
 }
 

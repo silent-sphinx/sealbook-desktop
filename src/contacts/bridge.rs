@@ -250,7 +250,6 @@ fn detail(photos: &mut PhotoCache, data: &DetailData, dark: bool) -> ContactDeta
         id: data.id.as_str().into(),
         name: data.name.as_str().into(),
         avatar: avatar(photos, &data.avatar, dark),
-        book_id: data.book_id.as_str().into(),
         book_name: data.book_name.as_str().into(),
         book_tone: tone(&data.book_tone, dark),
         full_name: data.full_name.as_str().into(),
