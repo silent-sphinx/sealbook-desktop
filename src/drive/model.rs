@@ -7,7 +7,7 @@ use sealbook_core::{
     ancestor_ids, default_drive_folder_id, resolved_parents, CoreDriveFile, CoreDriveFolder,
 };
 
-use crate::app::tree::{inherited_colours, Forest};
+use crate::app::tree::{self, inherited_colours, Forest};
 use crate::contacts::books::PALETTE;
 use crate::display::{counted, format_timestamp};
 use crate::media::{self, MediaKind};
@@ -566,25 +566,14 @@ pub fn outermost(
     hidden: &HashSet<String>,
     ids: &[String],
 ) -> Vec<String> {
-    let items = pairs(folders, hidden);
     let known = live(folders, hidden);
-    let picked: HashSet<&str> = ids.iter().map(String::as_str).collect();
-    ids.iter()
-        .filter(|id| {
-            let mut above = match files.iter().find(|file| file.id == **id) {
-                Some(file) => {
-                    let place = container_of(file, &known);
-                    let mut chain = ancestor_ids(&items, &place);
-                    chain.push(place);
-                    chain
-                }
-                None => ancestor_ids(&items, id),
-            };
-            above.retain(|folder| picked.contains(folder.as_str()));
-            above.is_empty()
-        })
-        .cloned()
-        .collect()
+    let mut items = pairs(folders, hidden);
+    items.extend(
+        files
+            .iter()
+            .map(|file| (file.id.clone(), Some(container_of(file, &known)))),
+    );
+    tree::outermost(&items, ids)
 }
 
 /// A folder as a "Move to" choice.

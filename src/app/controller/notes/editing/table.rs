@@ -90,7 +90,7 @@ impl crate::app::menu::MenuAction for MenuAction {
 
 /// What a cell's or a grip's menu offers for the selected cells. Only what can
 /// be done is listed.
-pub(super) fn table_menu(state: TableState) -> Vec<(&'static str, MenuAction)> {
+pub(super) fn table_menu(state: TableState) -> Vec<(MenuAction, &'static str)> {
     use MenuAction::{Act, SelectColumns, SelectRows};
     let several_rows = state.area.bottom - state.area.top > 1;
     let several_columns = state.area.right - state.area.left > 1;
@@ -169,7 +169,7 @@ pub(super) fn table_menu(state: TableState) -> Vec<(&'static str, MenuAction)> {
         (true, "Delete table", Act(TableAction::Delete)),
     ]
     .into_iter()
-    .filter_map(|(offered, label, action)| offered.then_some((label, action)))
+    .filter_map(|(offered, label, action)| offered.then_some((action, label)))
     .collect()
 }
 

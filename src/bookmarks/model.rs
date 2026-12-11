@@ -599,6 +599,8 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             .collect::<Vec<_>>(),
         inputs.sort,
     );
+    // Core reads every collection to find a colour, so each is asked for once.
+    let mut tones: HashMap<String, String> = HashMap::new();
     let rows: Vec<RowData> = order
         .iter()
         .filter_map(|position| position.parse::<usize>().ok())
@@ -625,7 +627,10 @@ pub fn build(inputs: &Inputs) -> Snapshot {
                 id: bookmark.id.clone(),
                 title: bookmark.title.clone(),
                 detail,
-                tone: bookmark_collection_tone(&collections, &filed),
+                tone: tones
+                    .entry(filed.clone())
+                    .or_insert_with(|| bookmark_collection_tone(&collections, &filed))
+                    .clone(),
                 collection_id: filed,
                 openable: is_web_url(&bookmark.url),
                 snippet: if searching {

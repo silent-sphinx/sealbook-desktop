@@ -10,6 +10,7 @@ use sealbook_core::{
 };
 use uuid::Uuid;
 
+use crate::app::tree::Forest;
 use crate::display::counted;
 
 pub const MIN_USERNAME_CHARS: usize = 3;
@@ -342,7 +343,7 @@ pub fn bookmark_destinations(
     }
 
     let mut counts: HashMap<&str, usize> = HashMap::new();
-    let mut children: HashMap<Option<&str>, Vec<&str>> = HashMap::new();
+    let mut entries: Vec<(&str, Option<&str>)> = Vec::new();
     let mut seen = HashSet::new();
     for draft in &plan.bookmarks {
         let id = draft.collection_id.as_str();
@@ -351,20 +352,13 @@ pub fn bookmark_destinations(
         let mut next = Some(id);
         while let Some(at) = next.filter(|at| seen.insert(*at)) {
             next = known.get(at).and_then(|(_, parent, _)| *parent);
-            chain.push((next, at));
+            chain.push((at, next));
         }
-        for (parent, child) in chain.into_iter().rev() {
-            children.entry(parent).or_default().push(child);
-        }
+        entries.extend(chain.into_iter().rev());
     }
 
-    let level = |parent: Option<&str>, depth: usize| {
-        let ids = children.get(&parent).into_iter().flatten();
-        ids.rev().map(|id| (*id, depth)).collect::<Vec<_>>()
-    };
     let mut rows = Vec::new();
-    let mut stack = level(None, 0);
-    while let Some((id, depth)) = stack.pop() {
+    Forest::new(entries).walk(|id, depth| {
         // Only the default collection can be a destination without being stored.
         let (name, new) = known.get(id).map_or(
             (DEFAULT_BOOKMARK_COLLECTION_NAME, false),
@@ -372,12 +366,12 @@ pub fn bookmark_destinations(
         );
         rows.push(Destination {
             name: name.to_string(),
-            depth,
+            depth: depth as usize,
             count: counts.get(id).copied().unwrap_or(0),
             new,
         });
-        stack.extend(level(Some(id), depth + 1));
-    }
+        true
+    });
     rows
 }
 

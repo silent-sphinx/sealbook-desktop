@@ -250,7 +250,7 @@ fn the_exact_height_box_takes_whole_pixels_or_nothing() {
 fn menu_labels(editor: &NoteEditor) -> Vec<&'static str> {
     table_menu(editor.table_state().unwrap())
         .into_iter()
-        .map(|(label, _)| label)
+        .map(|(_, label)| label)
         .collect()
 }
 

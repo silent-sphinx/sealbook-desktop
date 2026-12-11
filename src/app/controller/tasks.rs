@@ -19,7 +19,7 @@ use slint::{ComponentHandle, Model};
 use super::{
     report, slint_index, toast, toast_with_action, with_controller, Controller, Shared, Source,
 };
-use crate::app::menu::actions;
+use crate::app::menu::{self, actions};
 use crate::app::models::{read_strings, strings, vec_model};
 use crate::app::trash_list;
 use crate::bookmarks::model as tags;
@@ -28,7 +28,7 @@ use crate::tasks::bridge::{form_of, form_values, list_choice, row_height};
 use crate::tasks::bulk::{self, BulkEdit, RowAction, Selection};
 use crate::tasks::form::{parent_candidates, Editing, Values, WEEKLY};
 use crate::tasks::model::{self, ListAction, RowData, RowKind, Showing, TaskView};
-use crate::{AppWindow, Choice, DragBridge, MenuItem, ShellBridge, TasksBridge};
+use crate::{AppWindow, Choice, DragBridge, ShellBridge, TasksBridge};
 
 /// The sidebar field naming a list: the one renamed, or the parent of a new one.
 #[derive(Default)]
@@ -240,14 +240,10 @@ impl Controller {
             .iter()
             .filter_map(|id| data.task(id))
             .collect();
-        bridge.set_bulk_more(vec_model(
+        bridge.set_bulk_more(menu::plain(
             bulk::more_actions(&picked)
                 .into_iter()
-                .map(|(_, label)| MenuItem {
-                    label: label.into(),
-                    ..Default::default()
-                })
-                .collect(),
+                .map(|(_, label)| label),
         ));
         bridge.set_move_choices(vec_model(
             snapshot

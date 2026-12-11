@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use super::editor::doc;
 use crate::app::menu::{Section, Tone};
 use crate::app::trash_list;
-use crate::app::tree::{pairs, top_levels, Forest};
+use crate::app::tree::{self, pairs, top_levels, Forest};
 use sealbook_core::markdown::{self, NOTE_LINK_PREFIX};
 use sealbook_core::{
     ancestor_ids, default_notebook_id, may_reparent, name_key, notebook_tone, order_by_recency,
@@ -518,16 +518,7 @@ pub fn with_subtrees(notes: &[&CoreNote], picked: &[String]) -> Vec<String> {
 /// The picked notes that sit inside no other picked note. Trashing these hides
 /// the rest with them, and one restore brings them all back.
 pub fn outermost(notes: &[&CoreNote], picked: &[String]) -> Vec<String> {
-    let items = note_pairs(notes);
-    picked
-        .iter()
-        .filter(|id| {
-            !ancestor_ids(&items, id)
-                .iter()
-                .any(|above| picked.contains(above))
-        })
-        .cloned()
-        .collect()
+    tree::outermost(&note_pairs(notes), picked)
 }
 
 fn trash_rows(inputs: &Inputs) -> Vec<TrashData> {

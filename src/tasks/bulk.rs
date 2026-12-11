@@ -9,6 +9,7 @@ use sealbook_core::{resolve_task_list_id, task_relist_plan, task_reopen, CoreTas
 use super::model::complete_writes;
 use crate::app::menu::{Section, Tone};
 pub use crate::app::selection::Selection;
+use crate::app::tree;
 use crate::display::counted;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -33,35 +34,20 @@ pub fn skipped_note(skipped: usize) -> String {
     )
 }
 
-fn has_picked_ancestor(
-    task: &CoreTask,
-    by_id: &HashMap<&str, &CoreTask>,
-    picked: &HashSet<&str>,
-) -> bool {
-    let mut seen = HashSet::new();
-    let mut next = task.parent_id.as_deref();
-    while let Some(id) = next.filter(|id| seen.insert(*id)) {
-        if picked.contains(id) {
-            return true;
-        }
-        next = by_id.get(id).and_then(|parent| parent.parent_id.as_deref());
-    }
-    false
-}
-
 /// The picked tasks that are not below another picked one, which is what a move
 /// or a delete acts on: the rest go with them.
 pub fn outermost(all: &[CoreTask], ids: &[String]) -> Vec<String> {
-    let by_id: HashMap<&str, &CoreTask> = all.iter().map(|task| (task.id.as_str(), task)).collect();
-    let picked: HashSet<&str> = ids.iter().map(String::as_str).collect();
-    ids.iter()
-        .filter(|id| {
-            by_id
-                .get(id.as_str())
-                .is_some_and(|task| !has_picked_ancestor(task, &by_id, &picked))
-        })
+    let pairs: Vec<(String, Option<String>)> = all
+        .iter()
+        .map(|task| (task.id.clone(), task.parent_id.clone()))
+        .collect();
+    let known: HashSet<&str> = all.iter().map(|task| task.id.as_str()).collect();
+    let picked: Vec<String> = ids
+        .iter()
+        .filter(|id| known.contains(id.as_str()))
         .cloned()
-        .collect()
+        .collect();
+    tree::outermost(&pairs, &picked)
 }
 
 pub fn plan(

@@ -21,7 +21,7 @@ use sealbook_vault::{trash, Item, VaultModel};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::{report, toast, with_controller, Controller, Shared, Source};
-use crate::app::menu::ticked;
+use crate::app::menu::{self, ticked};
 use crate::app::selection::Selection;
 use crate::app::trash_list::{forever_prompt, purge_writes, restore_writes};
 use crate::chats::model::{self, ReviewChat, SORTS};
@@ -1817,7 +1817,7 @@ impl Controller {
         let mut ambiguous = false;
         let mut needs_zone = false;
         let mut columns = Vec::new();
-        let mut column_items = Vec::new();
+        let mut column_items = ModelRc::default();
         if let Some(read) = &import.read {
             let format = read
                 .import
@@ -1868,13 +1868,9 @@ impl Controller {
                         value: name(column).into(),
                     })
                     .collect();
-                column_items = std::iter::once("None")
-                    .chain(mapping.headers.iter().map(String::as_str))
-                    .map(|label| MenuItem {
-                        label: label.into(),
-                        ..Default::default()
-                    })
-                    .collect();
+                column_items = menu::plain(
+                    std::iter::once("None").chain(mapping.headers.iter().map(String::as_str)),
+                );
             }
         }
         let chats: Vec<ChatReviewRow> = import
@@ -1946,7 +1942,7 @@ impl Controller {
                 bridge.set_import_zone(zone.into());
             }
             bridge.set_import_columns(ModelRc::new(VecModel::from(columns)));
-            bridge.set_import_column_items(ModelRc::new(VecModel::from(column_items)));
+            bridge.set_import_column_items(column_items);
             bridge.set_import_chats(ModelRc::new(VecModel::from(chats)));
             bridge.set_import_people(ModelRc::new(VecModel::from(people)));
             bridge.set_import_ready(ready);

@@ -1,7 +1,7 @@
 //! Clicks, drops and the menus they open.
 
 use super::*;
-use crate::app::menu::MenuAction as _;
+use crate::app::menu::actions;
 
 /// Clicks the window at a point.
 pub(super) fn click_window(ui: &AppWindow, x: f32, y: f32) {
@@ -62,13 +62,7 @@ impl Controller {
             .draft
             .as_ref()
             .and_then(|draft| draft.editor.table_state());
-        sectioned(
-            state
-                .map(table_menu)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|(label, action)| (label, action.tone(), action.section())),
-        )
+        actions(state.map(table_menu).unwrap_or_default())
     }
 
     /// A right click keeps a selection it lands in, and otherwise moves to the cell.
@@ -98,9 +92,9 @@ impl Controller {
                 return;
             };
             match table_menu(state).get(index) {
-                Some((_, MenuAction::Act(action))) => editor.table_action(*action),
-                Some((_, MenuAction::SelectRows)) => editor.select_lines(true),
-                Some((_, MenuAction::SelectColumns)) => editor.select_lines(false),
+                Some((MenuAction::Act(action), _)) => editor.table_action(*action),
+                Some((MenuAction::SelectRows, _)) => editor.select_lines(true),
+                Some((MenuAction::SelectColumns, _)) => editor.select_lines(false),
                 None => {}
             }
         });

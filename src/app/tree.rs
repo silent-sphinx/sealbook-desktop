@@ -62,6 +62,23 @@ pub fn flagged<T: TreeItem>(items: &[&T], flag: impl Fn(&T) -> bool) -> HashSet<
     flagged_with_descendants(&flags)
 }
 
+/// The `picked` ids that sit inside no other picked one, which are all that a
+/// move or a delete has to act on: the rest go with them.
+pub fn outermost(pairs: &[(String, Option<String>)], picked: &[String]) -> Vec<String> {
+    let parents = resolved_parents(pairs);
+    let chosen: HashSet<&str> = picked.iter().map(String::as_str).collect();
+    picked
+        .iter()
+        .filter(|id| {
+            // resolved_parents breaks cycles, so this walk ends.
+            !std::iter::successors(Some(id.as_str()), |at| parents.get(*at)?.as_deref())
+                .skip(1)
+                .any(|above| chosen.contains(above))
+        })
+        .cloned()
+        .collect()
+}
+
 /// The top-level item each item sits under, itself when it is one. One under a
 /// missing parent counts as top level.
 pub fn top_levels<T: TreeItem>(items: &[&T]) -> HashMap<String, String> {
@@ -183,6 +200,24 @@ mod tests {
         let entries = [("a", None), ("a1", Some("a"))];
         assert_eq!(walked(&entries, &[]).len(), 1);
         assert!(Forest::new(entries.iter().copied()).has_children("a"));
+    }
+
+    #[test]
+    fn only_what_is_inside_nothing_else_picked_is_outermost() {
+        let pairs: Vec<(String, Option<String>)> = [
+            ("a", None),
+            ("b", Some("a")),
+            ("c", Some("b")),
+            ("p", Some("q")),
+            ("q", Some("p")),
+        ]
+        .map(|(id, parent)| (id.to_string(), parent.map(str::to_string)))
+        .to_vec();
+        let picked = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        assert_eq!(outermost(&pairs, &picked(&["c", "a"])), picked(&["a"]));
+        assert_eq!(outermost(&pairs, &picked(&["c"])), picked(&["c"]));
+        // In a loop neither is inside the other, so neither is dropped.
+        assert_eq!(outermost(&pairs, &picked(&["p", "q"])), picked(&["p", "q"]));
     }
 
     #[test]
