@@ -1,14 +1,13 @@
 //! The search palette: an index over the whole vault, kept only while the
 //! palette is open, and what picking a result opens.
 
-use std::rc::Rc;
 use std::time::Duration;
 
 use sealbook_core::{CoreSearchHit, CoreSearchKind, VaultIndex};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::calendar::short_date;
-use super::{with_controller, Controller, Nav, Shared};
+use super::{slint_index, with_controller, Controller, Nav, Shared};
 use crate::search::model::{self, RowData, PER_KIND};
 use crate::{AppWindow, AuthBridge, AuthStep, Route, SearchBridge, SearchKind, SearchRow};
 
@@ -238,27 +237,19 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         }
         .into(),
     );
-    macro_rules! on {
-        ($register:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
-            let shared = Rc::clone(controller);
-            bridge.$register(move |$($arg),*| {
-                let mut $c = shared.borrow_mut();
-                $body
-            });
-        }};
-    }
-    let at = |value: i32| usize::try_from(value).unwrap_or(usize::MAX);
+    define_on!(bridge, controller);
     on!(on_show, |c| c.open_search());
     on!(on_edited, |c, query| c.set_search_query(query.into()));
     on!(on_move_cursor, |c, delta| c.move_search_cursor(delta));
-    on!(on_point, |c, index| c.set_search_cursor(at(index)));
-    on!(on_pick, |c, index| c.pick_search_hit(at(index)));
+    on!(on_point, |c, index| c.set_search_cursor(slint_index(index)));
+    on!(on_pick, |c, index| c.pick_search_hit(slint_index(index)));
     on!(on_close, |c| c.close_search());
 }
 
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::rc::Rc;
     use std::sync::Arc;
 
     use sealbook_core::{CorePayloadKind, LocalObject, LocalVault, Outbox};

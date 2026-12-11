@@ -2,7 +2,6 @@
 //! then ask before giving it the key. The pairing and its secrets stay in the
 //! vault; this tracks where the attempt has got to.
 
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -451,15 +450,7 @@ fn poll_later(attempt: u64) {
 
 pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let bridge = ui.global::<AddDeviceBridge>();
-    macro_rules! on {
-        ($register:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
-            let shared = Rc::clone(controller);
-            bridge.$register(move |$($arg),*| {
-                let mut $c = shared.borrow_mut();
-                $body
-            });
-        }};
-    }
+    define_on!(bridge, controller);
     on!(on_show, |c| c.open_add_device());
     on!(on_submit, |c, code| c.connect_device(code.into()));
     bridge.set_camera_supported(camera::SUPPORTED);

@@ -2,7 +2,6 @@
 //! and export. As the web's Settings → Calendar.
 
 use crate::DialogOwner;
-use std::rc::Rc;
 
 use jiff::Timestamp;
 use sealbook_core::{
@@ -778,67 +777,35 @@ impl Controller {
 
 pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let bridge = ui.global::<CalendarBridge>();
-    macro_rules! on {
-        ($setter:ident, || $body:expr) => {{
-            let shared = Rc::clone(controller);
-            bridge.$setter(move || {
-                #[allow(unused_mut)]
-                let mut c = shared.borrow_mut();
-                ($body)(&mut *c)
-            });
-        }};
-        ($setter:ident, |$($arg:ident),*| $body:expr) => {{
-            let shared = Rc::clone(controller);
-            bridge.$setter(move |$($arg),*| {
-                #[allow(unused_mut)]
-                let mut c = shared.borrow_mut();
-                ($body)(&mut *c)
-            });
-        }};
-    }
-    on!(on_set_week_start, |index| |c: &mut Controller| c
-        .set_week_start(index));
-    on!(on_search_zone, |query| |c: &mut Controller| c
-        .search_zone(&query));
-    on!(on_pick_zone, |index| |c: &mut Controller| c
-        .pick_zone(index));
-    on!(on_use_system_zone, || |c: &mut Controller| c
-        .use_system_zone());
-    on!(on_set_notifications, |on| |c: &mut Controller| c
-        .set_notifications(on));
-    on!(on_open_data, || |c: &mut Controller| c.open_calendar_data());
-    on!(on_close_data, || |c: &mut Controller| c
-        .close_calendar_data());
-    on!(on_select_data_tab, |tab| |c: &mut Controller| c
-        .select_data_tab(tab));
-    on!(on_bulk_text, |field, value| |c: &mut Controller| c
+    define_on!(bridge, controller);
+    on!(on_set_week_start, |c, index| c.set_week_start(index));
+    on!(on_search_zone, |c, query| c.search_zone(&query));
+    on!(on_pick_zone, |c, index| c.pick_zone(index));
+    on!(on_use_system_zone, |c| c.use_system_zone());
+    on!(on_set_notifications, |c, on| c.set_notifications(on));
+    on!(on_open_data, |c| c.open_calendar_data());
+    on!(on_close_data, |c| c.close_calendar_data());
+    on!(on_select_data_tab, |c, tab| c.select_data_tab(tab));
+    on!(on_bulk_text, |c, field, value| c
         .bulk_text(&field, value.into()));
-    on!(on_bulk_choose, |what, index| |c: &mut Controller| c
-        .bulk_choose(&what, index));
-    on!(on_bulk_toggle_case, || |c: &mut Controller| c.change_data(
-        |d| {
-            d.bulk.case_sensitive = !d.bulk.case_sensitive;
-            d.bulk.excluded.clear();
-        }
-    ));
-    on!(on_bulk_toggle, |id| |c: &mut Controller| c
-        .bulk_toggle(id.into()));
-    on!(on_bulk_toggle_all, || |c: &mut Controller| c
-        .bulk_toggle_all());
-    on!(on_bulk_apply, || |c: &mut Controller| c.bulk_apply());
-    on!(on_bulk_delete, || |c: &mut Controller| c.ask_bulk_delete());
-    on!(on_pick_import, || |c: &mut Controller| c
-        .pick_calendar_import());
-    on!(on_cancel_import, || |c: &mut Controller| c
-        .cancel_calendar_import());
-    on!(on_choose_import_target, |index| |c: &mut Controller| c
+    on!(on_bulk_choose, |c, what, index| c.bulk_choose(&what, index));
+    on!(on_bulk_toggle_case, |c| c.change_data(|d| {
+        d.bulk.case_sensitive = !d.bulk.case_sensitive;
+        d.bulk.excluded.clear();
+    }));
+    on!(on_bulk_toggle, |c, id| c.bulk_toggle(id.into()));
+    on!(on_bulk_toggle_all, |c| c.bulk_toggle_all());
+    on!(on_bulk_apply, |c| c.bulk_apply());
+    on!(on_bulk_delete, |c| c.ask_bulk_delete());
+    on!(on_pick_import, |c| c.pick_calendar_import());
+    on!(on_cancel_import, |c| c.cancel_calendar_import());
+    on!(on_choose_import_target, |c, index| c
         .choose_import_target(index));
-    on!(on_name_import_calendar, |name| |c: &mut Controller| c
+    on!(on_name_import_calendar, |c, name| c
         .change_data(|d| d.import_name = name.into()));
-    on!(on_run_import, || |c: &mut Controller| c
-        .run_calendar_import());
-    on!(on_choose_export, |what, index| |c: &mut Controller| c
+    on!(on_run_import, |c| c.run_calendar_import());
+    on!(on_choose_export, |c, what, index| c
         .choose_export(&what, index));
-    on!(on_run_export, |password| |c: &mut Controller| c
+    on!(on_run_export, |c, password| c
         .run_calendar_export(secret(&password)));
 }

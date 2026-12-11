@@ -21,7 +21,7 @@ use sealbook_vault::transfers::{
 use sealbook_vault::{trash, EditContext, VaultEvent};
 use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
-use super::{report, toast, with_controller, Controller, Shared, Source};
+use super::{report, slint_index, toast, with_controller, Controller, Shared, Source};
 use crate::app::cursor::Cursor;
 use crate::app::menu::actions;
 use crate::app::selection::Selection;
@@ -2072,23 +2072,13 @@ pub(crate) fn list_tree(root: &Path) -> Tree {
 
 pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let bridge = ui.global::<DriveBridge>();
-    macro_rules! on {
-        ($setter:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
-            let shared = Rc::clone(controller);
-            bridge.$setter(move |$($arg),*| {
-                #[allow(unused_mut)]
-                let mut $c = shared.borrow_mut();
-                $body
-            });
-        }};
-    }
-    let index = |value: i32| usize::try_from(value).unwrap_or(usize::MAX);
+    define_on!(bridge, controller);
 
     on!(on_select_view, |c, key| c.select_drive_view(&key));
     on!(on_toggle_expanded, |c, id| c.toggle_drive_expanded(&id));
     on!(on_go_home, |c| c.drive_home());
     on!(on_set_search, |c, query| c.set_drive_search(query.into()));
-    on!(on_pick_sort, |c, row| c.pick_drive_sort(index(row)));
+    on!(on_pick_sort, |c, row| c.pick_drive_sort(slint_index(row)));
     on!(on_set_search_scope, |c, everywhere| c
         .set_drive_search_scope(everywhere));
     on!(on_set_grid, |c, grid| c.set_drive_grid(grid));
@@ -2108,12 +2098,12 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_open_row, |c, id| c.open_drive_row(id.into()));
     on!(on_row_menu_chosen, |c, id, row| c.drive_action_chosen(
         id.into(),
-        index(row),
+        slint_index(row),
         true
     ));
     on!(on_folder_menu_chosen, |c, id, row| c.drive_action_chosen(
         id.into(),
-        index(row),
+        slint_index(row),
         false
     ));
     on!(on_download, |c, id| c.download_drive_items(vec![id.into()]));

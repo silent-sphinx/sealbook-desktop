@@ -348,16 +348,7 @@ pub fn drive_note_markdown() -> Option<String> {
 
 pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let bridge = ui.global::<NotesBridge>();
-    macro_rules! on {
-        ($register:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
-            let shared = std::rc::Rc::clone(controller);
-            bridge.$register(move |$($arg),*| {
-                #[allow(unused_mut)]
-                let mut $c = shared.borrow_mut();
-                $body
-            });
-        }};
-    }
+    define_on!(bridge, controller);
     // These can fire while the controller is busy, as an input is made or loses
     // focus, and are safe to miss then.
     macro_rules! when_free {

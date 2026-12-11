@@ -16,7 +16,9 @@ use sealbook_vault::edits::new_id;
 use sealbook_vault::trash;
 use slint::{ComponentHandle, Model};
 
-use super::{report, toast, toast_with_action, with_controller, Controller, Shared, Source};
+use super::{
+    report, slint_index, toast, toast_with_action, with_controller, Controller, Shared, Source,
+};
 use crate::app::menu::actions;
 use crate::app::models::{read_strings, strings, vec_model};
 use crate::app::trash_list;
@@ -1522,23 +1524,7 @@ pub(super) fn read_import(name: &str, bytes: &[u8]) -> Result<CoreTaskImport, St
 pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let bridge = ui.global::<TasksBridge>();
 
-    macro_rules! on {
-        ($setter:ident, || $body:expr) => {{
-            let shared = Rc::clone(controller);
-            bridge.$setter(move || {
-                let run: fn(&mut Controller) = $body;
-                run(&mut shared.borrow_mut())
-            });
-        }};
-        ($setter:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
-            let shared = Rc::clone(controller);
-            bridge.$setter(move |$($arg),*| {
-                #[allow(unused_mut)]
-                let mut $c = shared.borrow_mut();
-                $body
-            });
-        }};
-    }
+    define_on!(bridge, controller);
 
     on!(on_go_home, |c| c.leave_for(Leave::Home));
     on!(on_select_view, |c, key| c
@@ -1563,10 +1549,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_add_subtask, |c, id| c.add_subtask(id.into()));
     on!(on_trash_task, |c, id| c.ask_trash_task(id.into()));
     on!(on_row_menu, |c, id| actions(c.task_row_menu(&id)));
-    on!(on_row_menu_chosen, |c, id, index| c.task_row_menu_chosen(
-        id.into(),
-        usize::try_from(index).unwrap_or(usize::MAX)
-    ));
+    on!(on_row_menu_chosen, |c, id, index| c
+        .task_row_menu_chosen(id.into(), slint_index(index)));
     on!(on_edit_task, |c| c.edit_open_task());
     on!(on_close_detail, |c| c.leave_for(Leave::Close));
     on!(on_form_changed, |c| {
@@ -1575,9 +1559,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_form_pick_list, |c, key| c.pick_form_list(key.into()));
     on!(on_form_new_list, |c, name| c.new_form_list(name.into()));
     on!(on_form_pick_parent, |c, key| c.pick_form_parent(key.into()));
-    on!(on_form_toggle_weekday, |c, day| c.toggle_form_weekday(
-        usize::try_from(day).unwrap_or(usize::MAX)
-    ));
+    on!(on_form_toggle_weekday, |c, day| c
+        .toggle_form_weekday(slint_index(day)));
     on!(on_save_form, |c| c.save_form());
     on!(on_cancel_form, |c| c.cancel_form());
     on!(on_select_all, |c| c.select_all_tasks());
@@ -1585,9 +1568,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_bulk_move, |c, key| c
         .bulk_edit(BulkEdit::MoveTo(key.into()), None));
     on!(on_bulk_move_new, |c, name| c.bulk_move_to_new(name.into()));
-    on!(on_bulk_more_chosen, |c, index| c.bulk_more_chosen(
-        usize::try_from(index).unwrap_or(usize::MAX)
-    ));
+    on!(on_bulk_more_chosen, |c, index| c
+        .bulk_more_chosen(slint_index(index)));
     on!(on_bulk_trash, |c| c.ask_trash_picked());
     on!(on_ask_due, |c| c.with_tasks(|b| b.set_due_open(true)));
     on!(on_apply_due, |c, day| c.apply_bulk_due(&day));
@@ -1598,10 +1580,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_ask_empty_trash, |c| c.ask_empty_task_trash());
     on!(on_add_list, |c, name| c.add_top_list(name.into()));
     on!(on_list_menu, |c, id| actions(c.list_menu(&id)));
-    on!(on_list_menu_chosen, |c, id, index| c.list_menu_chosen(
-        id.into(),
-        usize::try_from(index).unwrap_or(usize::MAX)
-    ));
+    on!(on_list_menu_chosen, |c, id, index| c
+        .list_menu_chosen(id.into(), slint_index(index)));
     on!(on_commit_list_name, |c, id, name| c
         .commit_list_name(id.into(), name.into()));
     on!(on_commit_sublist, |c, name| c.commit_sublist(name.into()));

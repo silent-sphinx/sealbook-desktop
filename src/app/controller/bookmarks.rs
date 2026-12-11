@@ -16,7 +16,7 @@ use sealbook_vault::edits::new_id;
 use sealbook_vault::{trash, EditContext};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
-use super::{report, toast, with_controller, Controller, Shared, Source};
+use super::{report, slint_index, toast, with_controller, Controller, Shared, Source};
 use crate::app::cursor::Cursor;
 use crate::app::drafts::BookmarkDraft;
 use crate::app::menu::actions;
@@ -1341,17 +1341,7 @@ fn wire_helpers(ui: &AppWindow, history: Rc<RefCell<Vec<String>>>) {
 pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     wire_helpers(ui, Rc::clone(&controller.borrow().bookmark_state.history));
     let bridge = ui.global::<BookmarksBridge>();
-    macro_rules! on {
-        ($setter:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
-            let shared = Rc::clone(controller);
-            bridge.$setter(move |$($arg),*| {
-                #[allow(unused_mut)]
-                let mut $c = shared.borrow_mut();
-                $body
-            });
-        }};
-    }
-    let index = |value: i32| usize::try_from(value).unwrap_or(usize::MAX);
+    define_on!(bridge, controller);
 
     on!(on_select_view, |c, key| c.select_bookmark_view(&key));
     on!(on_toggle_expanded, |c, id| c
@@ -1365,7 +1355,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         .set_bookmark_search(query.into()));
     on!(on_set_search_scope, |c, everywhere| c
         .set_bookmark_search_scope(everywhere));
-    on!(on_pick_sort, |c, row| c.pick_bookmark_sort(index(row)));
+    on!(on_pick_sort, |c, row| c
+        .pick_bookmark_sort(slint_index(row)));
     on!(on_pick_tag, |c, tag| c.pick_bookmark_tag(tag.into()));
     on!(on_new_bookmark, |c| c.new_bookmark());
     on!(on_press_row, |c, id, command, shift| c.press_bookmark(
@@ -1395,7 +1386,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_move_bookmark_new, |c, id, name| c
         .move_to_new_collection(vec![id.into()], name.into()));
     on!(on_row_menu_chosen, |c, id, row| c
-        .bookmark_row_menu_chosen(id.into(), index(row)));
+        .bookmark_row_menu_chosen(id.into(), slint_index(row)));
     on!(on_bulk_move, |c, target| c.move_picked(target.into()));
     on!(on_bulk_move_new, |c, name| c
         .move_picked_to_new(name.into()));
@@ -1416,10 +1407,10 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         .commit_collection_name(id.into(), name.into()));
     on!(on_cancel_naming, |c| c.cancel_collection_naming());
     on!(on_collection_menu_chosen, |c, id, row| c
-        .collection_menu_chosen(id.into(), index(row), false));
+        .collection_menu_chosen(id.into(), slint_index(row), false));
     on!(on_card_menu_chosen, |c, id, row| c.collection_menu_chosen(
         id.into(),
-        index(row),
+        slint_index(row),
         true
     ));
     on!(on_restore_collection, |c, id| c

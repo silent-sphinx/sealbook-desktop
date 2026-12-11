@@ -21,6 +21,27 @@ use slint::ComponentHandle;
 use slint::{ModelRc, SharedString, VecModel};
 use zeroize::Zeroizing;
 
+/// Defines `on!(on_name, |controller, args..| body)`, which registers a callback of
+/// `$bridge` that runs with the controller borrowed.
+macro_rules! define_on {
+    ($bridge:ident, $controller:ident) => {
+        // The `$` is passed in so that the macro defined below can use it.
+        define_on!($bridge, $controller, $);
+    };
+    ($bridge:ident, $controller:ident, $d:tt) => {
+        macro_rules! on {
+            ($d register:ident, |$d c:ident $d(, $d arg:ident)*| $d body:expr) => {{
+                let shared = std::rc::Rc::clone($controller);
+                $bridge.$d register(move |$d($d arg),*| {
+                    #[allow(unused_mut)]
+                    let mut $d c = shared.borrow_mut();
+                    $d body
+                });
+            }};
+        }
+    };
+}
+
 mod add_device;
 mod bookmarks;
 mod calendar;
@@ -212,6 +233,11 @@ pub struct Controller {
 }
 
 pub type Shared = Rc<RefCell<Controller>>;
+
+/// A row number from Slint. A negative one means no row, so it matches none.
+fn slint_index(value: i32) -> usize {
+    usize::try_from(value).unwrap_or(usize::MAX)
+}
 
 impl Controller {
     pub fn new(
@@ -2428,7 +2454,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     bridge.on_book_menu_chosen(move |id, index| {
         shared
             .borrow_mut()
-            .book_menu_chosen(id.into(), usize::try_from(index).unwrap_or(usize::MAX));
+            .book_menu_chosen(id.into(), slint_index(index));
     });
     let shared = Rc::clone(controller);
     bridge.on_confirm_trash_book(move || shared.borrow_mut().confirm_trash_book());

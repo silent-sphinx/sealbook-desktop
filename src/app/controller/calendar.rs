@@ -20,7 +20,7 @@ use sealbook_vault::trash;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::calendar_data::DataState;
-use super::{report, toast, Controller, Shared, Source};
+use super::{report, slint_index, toast, Controller, Shared, Source};
 use crate::app::menu::{actions, plain};
 use crate::app::models::strings;
 use crate::app::trash_list::{self, TrashRowData};
@@ -1388,102 +1388,56 @@ impl Controller {
 pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let bridge = ui.global::<CalendarBridge>();
     bridge.set_palette(Controller::calendar_palette());
-    macro_rules! on {
-        ($setter:ident, || $body:expr) => {{
-            let shared = Rc::clone(controller);
-            bridge.$setter(move || {
-                #[allow(unused_mut)]
-                let mut c = shared.borrow_mut();
-                ($body)(&mut *c)
-            });
-        }};
-        ($setter:ident, |$($arg:ident),*| $body:expr) => {{
-            let shared = Rc::clone(controller);
-            bridge.$setter(move |$($arg),*| {
-                #[allow(unused_mut)]
-                let mut c = shared.borrow_mut();
-                ($body)(&mut *c)
-            });
-        }};
-    }
-    on!(on_toggle_trash, || |c: &mut Controller| c
-        .toggle_calendar_trash());
-    on!(on_restore, |id| |c: &mut Controller| c
-        .restore_from_calendar_trash(id.into()));
-    on!(on_ask_purge, |id| |c: &mut Controller| c
+    define_on!(bridge, controller);
+    on!(on_toggle_trash, |c| c.toggle_calendar_trash());
+    on!(on_restore, |c, id| c.restore_from_calendar_trash(id.into()));
+    on!(on_ask_purge, |c, id| c
         .ask_calendar_purge(vec![id.into()], false));
-    on!(on_ask_empty_trash, || |c: &mut Controller| c
-        .ask_empty_calendar_trash());
-    on!(on_opened, || |c: &mut Controller| c.calendar_opened());
-    on!(on_select_mode, |index| |c: &mut Controller| c
-        .select_calendar_mode(index));
-    on!(on_step, |direction| |c: &mut Controller| c
-        .step_calendar(direction));
-    on!(on_go_today, || |c: &mut Controller| c.calendar_today());
-    on!(on_go_home, || |c: &mut Controller| c.calendar_home());
-    on!(on_select_day, |key| |c: &mut Controller| c
-        .select_calendar_day(&key));
-    on!(on_open_day, |key| |c: &mut Controller| c
-        .open_calendar_day(&key));
-    on!(on_new_event, |key, hour| |c: &mut Controller| c
+    on!(on_ask_empty_trash, |c| c.ask_empty_calendar_trash());
+    on!(on_opened, |c| c.calendar_opened());
+    on!(on_select_mode, |c, index| c.select_calendar_mode(index));
+    on!(on_step, |c, direction| c.step_calendar(direction));
+    on!(on_go_today, |c| c.calendar_today());
+    on!(on_go_home, |c| c.calendar_home());
+    on!(on_select_day, |c, key| c.select_calendar_day(&key));
+    on!(on_open_day, |c, key| c.open_calendar_day(&key));
+    on!(on_new_event, |c, key, hour| c
         .new_calendar_event(&key, hour));
-    on!(on_open_event, |id| |c: &mut Controller| c
-        .open_calendar_event(&id));
-    on!(on_open_task, |id| |c: &mut Controller| c
-        .open_calendar_task(&id));
-    on!(on_hover_day, |key| |c: &mut Controller| c
-        .hover_calendar_day(&key));
-    on!(on_search, |query| |c: &mut Controller| c
-        .search_calendar(query.into()));
-    on!(on_pick_result, |id| |c: &mut Controller| c
-        .pick_calendar_result(&id));
-    on!(on_toggle_calendar, |id| |c: &mut Controller| c
-        .toggle_calendar(&id));
-    on!(on_show_all, || |c: &mut Controller| c.show_all_calendars());
-    on!(on_toggle_task_overlay, || |c: &mut Controller| c
-        .toggle_task_overlay());
-    on!(on_new_calendar, || |c: &mut Controller| c
-        .open_calendar_editor(""));
-    on!(on_edit_calendar, |id| |c: &mut Controller| c
-        .open_calendar_editor(&id));
-    on!(on_save_calendar, |id, name, colour, favourite| {
-        |c: &mut Controller| c.save_calendar(&id, name.into(), colour.into(), favourite)
+    on!(on_open_event, |c, id| c.open_calendar_event(&id));
+    on!(on_open_task, |c, id| c.open_calendar_task(&id));
+    on!(on_hover_day, |c, key| c.hover_calendar_day(&key));
+    on!(on_search, |c, query| c.search_calendar(query.into()));
+    on!(on_pick_result, |c, id| c.pick_calendar_result(&id));
+    on!(on_toggle_calendar, |c, id| c.toggle_calendar(&id));
+    on!(on_show_all, |c| c.show_all_calendars());
+    on!(on_toggle_task_overlay, |c| c.toggle_task_overlay());
+    on!(on_new_calendar, |c| c.open_calendar_editor(""));
+    on!(on_edit_calendar, |c, id| c.open_calendar_editor(&id));
+    on!(on_save_calendar, |c, id, name, colour, favourite| {
+        c.save_calendar(&id, name.into(), colour.into(), favourite)
     });
-    on!(on_toggle_calendar_archive, |id| |c: &mut Controller| c
+    on!(on_toggle_calendar_archive, |c, id| c
         .toggle_calendar_archive(&id));
-    on!(on_purge_calendar, |id| |c: &mut Controller| c
-        .purge_calendar(&id));
-    on!(on_delete_calendar, |id| |c: &mut Controller| c
-        .delete_calendar(&id));
-    on!(on_close_editor, || |c: &mut Controller| c
-        .close_calendar_editor());
-    on!(on_calendar_menu_chosen, |id, index| |c: &mut Controller| c
-        .calendar_menu_chosen(
-            &id,
-            usize::try_from(index).unwrap_or(usize::MAX)
-        ));
+    on!(on_purge_calendar, |c, id| c.purge_calendar(&id));
+    on!(on_delete_calendar, |c, id| c.delete_calendar(&id));
+    on!(on_close_editor, |c| c.close_calendar_editor());
+    on!(on_calendar_menu_chosen, |c, id, index| c
+        .calendar_menu_chosen(&id, slint_index(index)));
     let shared = Rc::clone(controller);
     bridge.on_calendar_menu(move |id| actions(shared.borrow().calendar_menu(&id)));
-    on!(on_edit_field, |field, value| |c: &mut Controller| c
+    on!(on_edit_field, |c, field, value| c
         .edit_event_field(&field, value.into()));
-    on!(on_set_all_day, |all_day| |c: &mut Controller| c
-        .set_event_all_day(all_day));
-    on!(on_choose, |what, index| |c: &mut Controller| c
+    on!(on_set_all_day, |c, all_day| c.set_event_all_day(all_day));
+    on!(on_choose, |c, what, index| c
         .choose_event_option(&what, index));
-    on!(on_add_alert, |index| |c: &mut Controller| c
-        .add_event_alert(index));
-    on!(on_remove_alert, |index| |c: &mut Controller| c
-        .remove_event_alert(index));
-    on!(on_add_participant, |name| |c: &mut Controller| c
+    on!(on_add_alert, |c, index| c.add_event_alert(index));
+    on!(on_remove_alert, |c, index| c.remove_event_alert(index));
+    on!(on_add_participant, |c, name| c
         .add_event_participant(name.into()));
-    on!(on_remove_participant, |index| |c: &mut Controller| c
+    on!(on_remove_participant, |c, index| c
         .remove_event_participant(index));
-    on!(on_suggest, |text| |c: &mut Controller| c
-        .suggest_participants(text.into()));
-    on!(on_save_event, || |c: &mut Controller| c
-        .save_calendar_event());
-    on!(on_delete_event, || |c: &mut Controller| c
-        .delete_calendar_event());
-    on!(on_close_dialog, || |c: &mut Controller| c
-        .close_event_dialog());
+    on!(on_suggest, |c, text| c.suggest_participants(text.into()));
+    on!(on_save_event, |c| c.save_calendar_event());
+    on!(on_delete_event, |c| c.delete_calendar_event());
+    on!(on_close_dialog, |c| c.close_event_dialog());
 }

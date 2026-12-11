@@ -1,7 +1,5 @@
 //! Drives the first-run setup dialog and writes what was chosen in it.
 
-use std::rc::Rc;
-
 use sealbook_client::DEFAULT_CALENDAR_COLOR;
 use sealbook_core::{
     CoreAddressBookDraft, CoreBookmarkCollectionDraft, CoreCalendarDraft, CoreError,
@@ -351,15 +349,7 @@ fn writes(ctx: &EditContext<'_>, draft: &Draft) -> Result<Vec<PendingWrite>, Cor
 
 pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let bridge = ui.global::<OnboardingBridge>();
-    macro_rules! on {
-        ($setter:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
-            let shared = Rc::clone(controller);
-            bridge.$setter(move |$($arg),*| {
-                let mut $c = shared.borrow_mut();
-                $body
-            });
-        }};
-    }
+    define_on!(bridge, controller);
     on!(on_next, |c| c.move_onboarding(true));
     on!(on_back, |c| c.move_onboarding(false));
     on!(on_skip, |c| c.skip_onboarding());

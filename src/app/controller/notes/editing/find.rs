@@ -170,15 +170,7 @@ impl Controller {
 
 pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let bridge = ui.global::<NotesBridge>();
-    macro_rules! on {
-        ($register:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
-            let shared = std::rc::Rc::clone(controller);
-            bridge.$register(move |$($arg),*| {
-                let mut $c = shared.borrow_mut();
-                $body
-            });
-        }};
-    }
+    define_on!(bridge, controller);
     on!(on_open_find, |c| c.open_find());
     on!(on_find_query, |c, query| c.find_query(query.into()));
     on!(on_find_step, |c, forward| c.find_step(forward));

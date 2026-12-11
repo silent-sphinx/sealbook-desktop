@@ -7,7 +7,6 @@ use crate::DialogOwner;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use sealbook_core::{
@@ -2105,16 +2104,7 @@ fn collection_draft(model: &VaultModel, id: &str) -> Option<CoreChatCollectionDr
 pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let bridge = ui.global::<ChatsBridge>();
 
-    macro_rules! on {
-        ($name:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
-            let shared = Rc::clone(controller);
-            bridge.$name(move |$($arg),*| {
-                #[allow(unused_mut)]
-                let mut $c = shared.borrow_mut();
-                $body
-            });
-        }};
-    }
+    define_on!(bridge, controller);
 
     on!(on_select, |c, id| c.open_chat(&id));
     on!(on_press_row, |c, id, command, shift| c.press_chat(

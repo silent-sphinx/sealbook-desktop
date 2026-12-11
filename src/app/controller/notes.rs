@@ -9,7 +9,6 @@ mod notebooks;
 mod writes;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 
 use sealbook_core::markdown::{note_link_id, safe_href};
 use sealbook_core::{
@@ -27,7 +26,7 @@ use editing::Draft;
 pub use editing::{drive_attach_photo, drive_note_markdown};
 use writes::{move_writes, note_write, trash_writes};
 
-use super::{report, toast, with_controller, Controller, Shared, Source};
+use super::{report, slint_index, toast, with_controller, Controller, Shared, Source};
 use crate::app::menu::{actions, plain, ticked};
 use crate::app::selection::Selection;
 use crate::contacts::attachments;
@@ -465,20 +464,10 @@ pub fn drive_photo_note() {
 
 pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let bridge = ui.global::<NotesBridge>();
-    macro_rules! on {
-        ($register:ident, |$c:ident $(, $arg:ident)*| $body:expr) => {{
-            let shared = Rc::clone(controller);
-            bridge.$register(move |$($arg),*| {
-                #[allow(unused_mut)]
-                let mut $c = shared.borrow_mut();
-                $body
-            });
-        }};
-    }
-    let index = |value: i32| usize::try_from(value).unwrap_or(usize::MAX);
+    define_on!(bridge, controller);
     on!(on_select_view, |c, key| c.select_notes_view(&key));
     on!(on_set_search, |c, query| c.set_note_search(query.into()));
-    on!(on_pick_sort, |c, at| c.pick_note_sort(index(at)));
+    on!(on_pick_sort, |c, at| c.pick_note_sort(slint_index(at)));
     on!(on_set_table_view, |c, table| c.set_note_table_view(table));
     on!(on_toggle_outline, |c| c.toggle_note_outline());
     on!(on_new_note, |c| c.new_note());
@@ -490,7 +479,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_pick_note, |c, id, shift| c.pick_note(id.into(), shift));
     on!(on_select_all, |c| c.select_all_notes());
     on!(on_clear_selection, |c| c.clear_note_selection());
-    on!(on_move_selected, |c, at| c.move_selected(index(at)));
+    on!(on_move_selected, |c, at| c.move_selected(slint_index(at)));
     on!(on_move_selected_new, |c, name| c
         .move_selected_to_new(name.into()));
     on!(on_delete_selected, |c| {
@@ -499,12 +488,12 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     });
     on!(on_note_menu, |c, id| c.note_menu(&id));
     on!(on_note_menu_chosen, |c, id, at| c
-        .note_menu_chosen(id.into(), index(at)));
+        .note_menu_chosen(id.into(), slint_index(at)));
     on!(on_notebook_menu, |c, id| c.notebook_menu(&id));
     on!(on_notebook_menu_chosen, |c, id, at| c
-        .notebook_menu_chosen(id.into(), index(at)));
+        .notebook_menu_chosen(id.into(), slint_index(at)));
     on!(on_close_note, |c| c.close_note());
-    on!(on_move_open_note, |c, at| c.move_open_note(index(at)));
+    on!(on_move_open_note, |c, at| c.move_open_note(slint_index(at)));
     on!(on_delete_open_note, |c| {
         if let Some(id) = c.note_state.open.clone() {
             c.ask_trash_notes(vec![id]);
@@ -516,7 +505,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_new_notebook, |c| c.open_notebook_editor(None));
     on!(on_edit_notebook, |c, id| c
         .open_notebook_editor(Some(id.into())));
-    on!(on_pick_parent, |c, at| c.pick_parent_notebook(index(at)));
+    on!(on_pick_parent, |c, at| c
+        .pick_parent_notebook(slint_index(at)));
     on!(on_save_dialog, |c, name| c.save_note_dialog(name.into()));
     on!(on_toggle_notebook_archive, |c| c.toggle_notebook_archive());
     on!(on_delete_notebook, |c| c.delete_dialog_notebook());
