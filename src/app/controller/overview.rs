@@ -11,7 +11,7 @@ use slint::ComponentHandle;
 use super::{Controller, Shared, Source};
 use crate::bookmarks::model::BookmarkView;
 use crate::notes::model::NotesView;
-use crate::overview::model::{self, Features, Inputs};
+use crate::overview::model::{self, Features};
 use crate::{AppWindow, OverviewBridge, Route, ShellBridge};
 
 /// How often the clock is looked at, so the greeting, the overdue line and the
@@ -44,56 +44,6 @@ fn route_of(feature: &str) -> Option<Route> {
 }
 
 impl Controller {
-    fn overview_inputs(&self) -> Inputs<'_> {
-        match &self.source {
-            Source::Demo(data) => Inputs {
-                contacts: data
-                    .contacts
-                    .iter()
-                    .filter(|contact| contact.trashed_at.is_none())
-                    .collect(),
-                books: data.books.iter().collect(),
-                calendars: data.calendars.iter().collect(),
-                events: data.events.iter().collect(),
-                tasks: data.tasks.iter().collect(),
-                task_lists: data.task_lists.iter().collect(),
-                notes: data.notes.iter().collect(),
-                notebooks: data.notebooks.iter().collect(),
-                bookmarks: data.bookmarks.iter().collect(),
-                collections: data.bookmark_collections.iter().collect(),
-                files: Vec::new(),
-                chats: data.chats.iter().collect(),
-            },
-            Source::Live(vault) => {
-                let hidden = vault.hidden();
-                let shown = |id: &String| !hidden.contains(id);
-                Inputs {
-                    contacts: vault.contacts().filter(|item| shown(&item.id)).collect(),
-                    books: vault
-                        .address_books()
-                        .filter(|item| shown(&item.id))
-                        .collect(),
-                    calendars: vault.calendars().filter(|item| shown(&item.id)).collect(),
-                    events: vault.events().filter(|item| shown(&item.id)).collect(),
-                    tasks: vault.tasks().filter(|item| shown(&item.id)).collect(),
-                    task_lists: vault.task_lists().filter(|item| shown(&item.id)).collect(),
-                    notes: vault.notes().filter(|item| shown(&item.id)).collect(),
-                    notebooks: vault.notebooks().filter(|item| shown(&item.id)).collect(),
-                    bookmarks: vault.bookmarks().filter(|item| shown(&item.id)).collect(),
-                    collections: vault
-                        .bookmark_collections()
-                        .filter(|item| shown(&item.id))
-                        .collect(),
-                    files: vault.drive_files().filter(|item| shown(&item.id)).collect(),
-                    chats: vault
-                        .chat_conversations()
-                        .filter(|item| shown(&item.id))
-                        .collect(),
-                }
-            }
-        }
-    }
-
     /// Does nothing while another screen is up: arriving on the Overview asks again.
     pub(super) fn refresh_overview(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
@@ -111,7 +61,7 @@ impl Controller {
             chats: settings.is_enabled("chats"),
         };
         let mut overview = model::build(
-            &self.overview_inputs(),
+            &self.source.live_view(),
             features,
             &crate::tasks::model::now(),
             &self.calendar.prefs.zone(),

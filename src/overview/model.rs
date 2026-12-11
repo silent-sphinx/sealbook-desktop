@@ -8,12 +8,12 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, Zoned};
 use sealbook_core::{
-    resolve_collection_id, task_agenda, CoreAddressBook, CoreBookmark, CoreBookmarkCollection,
-    CoreCalendar, CoreCalendarEvent, CoreChatConversation, CoreContact, CoreContactDateKind,
-    CoreDriveFile, CoreNote, CoreNotebook, CoreTask, CoreTaskList,
+    resolve_collection_id, task_agenda, CoreBookmark, CoreContact, CoreContactDateKind,
+    CoreDriveFile, CoreNote, CoreTask,
 };
 use sealbook_vault::calendar::{agenda_days, AgendaDay, AgendaEntry};
 
+use crate::app::live_view::LiveView;
 use crate::bookmarks::model::host;
 use crate::contacts::model::{avatar, hidden_books, AvatarData, ViewState};
 use crate::display::counted;
@@ -51,28 +51,10 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// The records to summarise, with everything in the trash already left out.
-/// The containers say which records sit somewhere archived or hidden.
-#[derive(Default)]
-pub struct Inputs<'a> {
-    pub contacts: Vec<&'a CoreContact>,
-    pub books: Vec<&'a CoreAddressBook>,
-    pub calendars: Vec<&'a CoreCalendar>,
-    pub events: Vec<&'a CoreCalendarEvent>,
-    pub tasks: Vec<&'a CoreTask>,
-    pub task_lists: Vec<&'a CoreTaskList>,
-    pub notes: Vec<&'a CoreNote>,
-    pub notebooks: Vec<&'a CoreNotebook>,
-    pub bookmarks: Vec<&'a CoreBookmark>,
-    pub collections: Vec<&'a CoreBookmarkCollection>,
-    pub files: Vec<&'a CoreDriveFile>,
-    pub chats: Vec<&'a CoreChatConversation>,
-}
-
 /// Leaves out records filed in an archived container or one hidden from the
 /// overviews, nested ones included, as each feature's own overview does.
 /// Calendars are left to `agenda_days`, which drops their events itself.
-fn in_overview<'a>(inputs: &Inputs<'a>) -> Inputs<'a> {
+fn in_overview<'a>(inputs: &LiveView<'a>) -> LiveView<'a> {
     let away_books = hidden_books(&inputs.books, &ViewState::default());
     let away_lists = crate::tasks::model::flagged(&inputs.task_lists, |list| {
         list.archived || list.hide_from_all
@@ -83,7 +65,7 @@ fn in_overview<'a>(inputs: &Inputs<'a>) -> Inputs<'a> {
     let away_collections = crate::bookmarks::model::flagged(&inputs.collections, |entry| {
         entry.archived || entry.hide_from_all
     });
-    Inputs {
+    LiveView {
         contacts: inputs
             .contacts
             .iter()
@@ -118,7 +100,8 @@ fn in_overview<'a>(inputs: &Inputs<'a>) -> Inputs<'a> {
             })
             .collect(),
         collections: inputs.collections.clone(),
-        files: inputs.files.clone(),
+        drive_files: inputs.drive_files.clone(),
+        drive_folders: inputs.drive_folders.clone(),
     }
 }
 
@@ -511,7 +494,7 @@ fn short_date(value: Option<&str>, zone: &TimeZone) -> String {
 /// in `calendar_zone`, as the calendar screen places them. The card of a feature
 /// that is off is left empty.
 pub fn build(
-    inputs: &Inputs<'_>,
+    inputs: &LiveView<'_>,
     features: Features,
     now: &Zoned,
     calendar_zone: &str,
@@ -685,18 +668,18 @@ pub fn build(
             .checked_sub(Span::new().hours(7 * 24))
             .unwrap_or(Timestamp::MIN);
         let this_week = inputs
-            .files
+            .drive_files
             .iter()
             .filter(|file| instant(file.created_at.as_deref()).is_some_and(|at| at >= week_ago))
             .count();
         overview.stats.push(StatData {
             key: "drive",
             label: "Files",
-            value: inputs.files.len(),
+            value: inputs.drive_files.len(),
             detail: format!("{this_week} added this week"),
             warn: false,
         });
-        overview.files = recent_files(&inputs.files, RECENT_LIMIT)
+        overview.files = recent_files(&inputs.drive_files, RECENT_LIMIT)
             .into_iter()
             .map(|file| RecentRowData {
                 id: file.id.clone(),

@@ -5,34 +5,15 @@ use std::collections::HashSet;
 
 use sealbook_core::{
     resolve_address_book_id, resolve_collection_id, resolve_notebook_id, resolve_task_list_id,
-    CoreAccountSettings, CoreAddressBook, CoreBookName, CoreBookmark, CoreBookmarkCollection,
-    CoreCalendar, CoreCalendarEvent, CoreChatConversation, CoreContact, CoreContactSource,
-    CoreDriveFile, CoreDriveFolder, CoreNote, CoreNotebook, CoreSearchContainer, CoreSearchHit,
-    CoreSearchKind, CoreSearchSource, CoreTask, CoreTaskList, VaultIndex,
+    CoreAccountSettings, CoreBookName, CoreContactSource, CoreSearchContainer, CoreSearchHit,
+    CoreSearchKind, CoreSearchSource, VaultIndex,
 };
 
+use crate::app::live_view::LiveView;
 use crate::{bookmarks, notes, tasks};
 
 /// Results listed per kind.
 pub const PER_KIND: u32 = 5;
-
-/// The vault's records, with whatever is in the trash already left out.
-#[derive(Default)]
-pub struct Inputs<'a> {
-    pub contacts: Vec<&'a CoreContact>,
-    pub books: Vec<&'a CoreAddressBook>,
-    pub calendars: Vec<&'a CoreCalendar>,
-    pub events: Vec<&'a CoreCalendarEvent>,
-    pub notes: Vec<&'a CoreNote>,
-    pub notebooks: Vec<&'a CoreNotebook>,
-    pub bookmarks: Vec<&'a CoreBookmark>,
-    pub collections: Vec<&'a CoreBookmarkCollection>,
-    pub tasks: Vec<&'a CoreTask>,
-    pub task_lists: Vec<&'a CoreTaskList>,
-    pub drive_files: Vec<&'a CoreDriveFile>,
-    pub drive_folders: Vec<&'a CoreDriveFolder>,
-    pub chats: Vec<&'a CoreChatConversation>,
-}
 
 #[derive(Default)]
 struct Indexed {
@@ -64,7 +45,7 @@ impl Indexed {
 /// records, anything in an archived container, finished tasks and disabled
 /// features are left out. Hiding a container from the overviews leaves nothing
 /// out.
-fn indexed(inputs: &Inputs, settings: &CoreAccountSettings) -> Indexed {
+fn indexed(inputs: &LiveView, settings: &CoreAccountSettings) -> Indexed {
     let mut out = Indexed::default();
 
     if settings.is_enabled("contacts") {
@@ -188,7 +169,7 @@ fn indexed(inputs: &Inputs, settings: &CoreAccountSettings) -> Indexed {
     out
 }
 
-pub fn build_index(inputs: &Inputs, settings: &CoreAccountSettings) -> VaultIndex {
+pub fn build_index(inputs: &LiveView, settings: &CoreAccountSettings) -> VaultIndex {
     let indexed = indexed(inputs, settings);
     VaultIndex::new(
         &indexed.contacts,

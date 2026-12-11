@@ -1204,8 +1204,7 @@ impl Controller {
 
     fn open_list_colour(&mut self, id: String) {
         let data = self.source.task_data();
-        let owned: Vec<CoreTaskList> = data.lists.iter().map(|list| (*list).clone()).collect();
-        let current = sealbook_core::task_list_tone(&owned, &id).to_lowercase();
+        let current = sealbook_core::task_list_tone(&data.lists, &id).to_lowercase();
         drop(data);
         self.task_state.colouring = Some(id);
         self.show_colours(DialogOwner::Tasks, &current);

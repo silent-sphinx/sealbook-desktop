@@ -1,7 +1,7 @@
 use sealbook_core::{
     address_book_parse, bookmark_collection_parse, bookmark_parse, calendar_parse, contact_parse,
     event_parse, note_parse, notebook_parse, settings_parse, settings_with_feature,
-    task_list_parse, task_parse,
+    task_list_parse, task_parse, CoreContact,
 };
 use serde_json::{json, Value};
 
@@ -11,7 +11,7 @@ fn made<T>(parse: fn(&str, &str) -> T, id: &str, payload: Value) -> T {
     parse(id, &payload.to_string())
 }
 
-fn found(inputs: &Inputs, settings: &CoreAccountSettings, query: &str) -> Vec<String> {
+fn found(inputs: &LiveView, settings: &CoreAccountSettings, query: &str) -> Vec<String> {
     build_index(inputs, settings)
         .search(query, 10)
         .into_iter()
@@ -122,7 +122,7 @@ fn finished_tasks_and_archived_calendars_are_left_out_but_hidden_collections_are
         "nested",
         json!({"url": "https://a.example", "title": "Lunch spots", "collectionId": "child"}),
     );
-    let inputs = Inputs {
+    let inputs = LiveView {
         tasks: vec![&open, &done],
         calendars: vec![&old],
         events: vec![&kept, &gone],
@@ -188,7 +188,7 @@ fn whatever_sits_in_or_under_an_archived_container_is_left_out() {
         "b-old",
         json!({"url": "https://a.example", "title": "Lunch spots", "collectionId": "c-old"}),
     );
-    let inputs = Inputs {
+    let inputs = LiveView {
         notebooks: books.iter().collect(),
         notes: notes.iter().collect(),
         task_lists: lists.iter().collect(),
@@ -224,7 +224,7 @@ fn archived_contacts_and_contacts_in_archived_books_are_left_out() {
             contact.address_book_id = "shelf".into()
         }),
     ];
-    let inputs = Inputs {
+    let inputs = LiveView {
         books: vec![&shelf],
         contacts: cards.iter().collect(),
         ..Default::default()
@@ -237,7 +237,7 @@ fn archived_contacts_and_contacts_in_archived_books_are_left_out() {
 fn a_disabled_feature_is_not_searched() {
     let note = made(note_parse, "n", json!({"title": "Lunch"}));
     let task = made(task_parse, "t", json!({"title": "Lunch"}));
-    let inputs = Inputs {
+    let inputs = LiveView {
         notes: vec![&note],
         tasks: vec![&task],
         ..Default::default()

@@ -10,6 +10,7 @@ pub mod idle;
 pub mod input_drag;
 pub mod keyed_model;
 pub mod lifecycle;
+pub mod live_view;
 pub mod menu;
 pub mod models;
 pub mod prefs;

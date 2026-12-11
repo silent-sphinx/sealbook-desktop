@@ -8,8 +8,8 @@ use sealbook_core::{CoreSearchHit, CoreSearchKind, VaultIndex};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::calendar::short_date;
-use super::{with_controller, Controller, Nav, Shared, Source};
-use crate::search::model::{self, Inputs, RowData, PER_KIND};
+use super::{with_controller, Controller, Nav, Shared};
+use crate::search::model::{self, RowData, PER_KIND};
 use crate::{AppWindow, AuthBridge, AuthStep, Route, SearchBridge, SearchKind, SearchRow};
 
 /// How long changes are gathered before the index is built again, so a sync
@@ -47,62 +47,8 @@ fn row(data: RowData) -> SearchRow {
 }
 
 impl Controller {
-    fn search_inputs(&self) -> Inputs<'_> {
-        match &self.source {
-            Source::Demo(data) => Inputs {
-                contacts: data
-                    .contacts
-                    .iter()
-                    .filter(|contact| contact.trashed_at.is_none())
-                    .collect(),
-                books: data.books.iter().collect(),
-                calendars: data.calendars.iter().collect(),
-                events: data.events.iter().collect(),
-                notes: data.notes.iter().collect(),
-                notebooks: data.notebooks.iter().collect(),
-                bookmarks: data.bookmarks.iter().collect(),
-                collections: data.bookmark_collections.iter().collect(),
-                tasks: data.tasks.iter().collect(),
-                task_lists: data.task_lists.iter().collect(),
-                chats: data.chats.iter().collect(),
-                ..Inputs::default()
-            },
-            Source::Live(vault) => {
-                let hidden = vault.hidden();
-                let shown = |id: &String| !hidden.contains(id);
-                Inputs {
-                    contacts: vault.contacts().filter(|item| shown(&item.id)).collect(),
-                    books: vault
-                        .address_books()
-                        .filter(|item| shown(&item.id))
-                        .collect(),
-                    calendars: vault.calendars().filter(|item| shown(&item.id)).collect(),
-                    events: vault.events().filter(|item| shown(&item.id)).collect(),
-                    notes: vault.notes().filter(|item| shown(&item.id)).collect(),
-                    notebooks: vault.notebooks().filter(|item| shown(&item.id)).collect(),
-                    bookmarks: vault.bookmarks().filter(|item| shown(&item.id)).collect(),
-                    collections: vault
-                        .bookmark_collections()
-                        .filter(|item| shown(&item.id))
-                        .collect(),
-                    tasks: vault.tasks().filter(|item| shown(&item.id)).collect(),
-                    task_lists: vault.task_lists().filter(|item| shown(&item.id)).collect(),
-                    drive_files: vault.drive_files().filter(|item| shown(&item.id)).collect(),
-                    drive_folders: vault
-                        .drive_folders()
-                        .filter(|item| shown(&item.id))
-                        .collect(),
-                    chats: vault
-                        .chat_conversations()
-                        .filter(|item| shown(&item.id))
-                        .collect(),
-                }
-            }
-        }
-    }
-
     fn build_search_index(&self) -> VaultIndex {
-        model::build_index(&self.search_inputs(), &self.account_settings())
+        model::build_index(&self.source.live_view(), &self.account_settings())
     }
 
     /// Does nothing before sign-in, over a dialog, or when already open.
@@ -319,8 +265,8 @@ mod tests {
     use sealbook_vault::{Change, ChangeKind, ChangeSet, VaultEvent, VaultModel};
 
     use super::*;
-    use crate::app::controller::install;
     use crate::app::controller::lock_tests::{advance_time, headless_window};
+    use crate::app::controller::{install, Source};
     use crate::contacts::model::ViewState;
 
     fn a_note_arrives(title: &str) -> VaultEvent {

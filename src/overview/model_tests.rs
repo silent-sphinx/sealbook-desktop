@@ -5,7 +5,7 @@ use jiff::civil::date;
 use sealbook_core::{
     address_book_parse, bookmark_collection_parse, bookmark_parse, contact_parse,
     default_drive_folder_id, drive_file_parse, drive_file_write, event_parse, note_parse,
-    notebook_parse, task_list_parse, task_parse, CoreContactDate, CoreDriveFile,
+    notebook_parse, task_list_parse, task_parse, CoreCalendarEvent, CoreContactDate, CoreDriveFile,
     CoreDriveFileDraft, CoreNoteAttachment,
 };
 
@@ -208,9 +208,9 @@ fn event(id: &str, start: &str) -> CoreCalendarEvent {
 #[test]
 fn today_is_listed_even_when_empty_and_later_days_only_when_busy() {
     let events = [event("Away", "2026-11-23")];
-    let inputs = Inputs {
+    let inputs = LiveView {
         events: events.iter().collect(),
-        ..Inputs::default()
+        ..LiveView::default()
     };
     let overview = build(&inputs, everything(), &now(), ZONE);
     let headings: Vec<(&str, usize)> = overview
@@ -233,9 +233,9 @@ fn the_agenda_stops_at_its_limit_and_counts_the_rest() {
         })
         .chain([event("later", "2026-11-24")])
         .collect();
-    let inputs = Inputs {
+    let inputs = LiveView {
         events: events.iter().collect(),
-        ..Inputs::default()
+        ..LiveView::default()
     };
     let overview = build(&inputs, everything(), &now(), ZONE);
     let shown: Vec<usize> = overview.days.iter().map(|day| day.rows.len()).collect();
@@ -263,9 +263,9 @@ fn due_tasks_are_grouped_limited_and_counted() {
         task("someday", None, false),
     ];
     tasks.extend((0..9).map(|index| task(&format!("soon{index}"), Some("2026-11-23"), false)));
-    let inputs = Inputs {
+    let inputs = LiveView {
         tasks: tasks.iter().collect(),
-        ..Inputs::default()
+        ..LiveView::default()
     };
     let overview = build(&inputs, everything(), &now(), ZONE);
     let groups: Vec<(&str, bool, usize)> = overview
@@ -298,11 +298,11 @@ fn the_stats_count_what_changed_lately_and_dates_are_worded() {
         bookmark("new", "2026-11-18T00:00:00Z"),
         bookmark("old", "2026-10-01T00:00:00Z"),
     ];
-    let inputs = Inputs {
+    let inputs = LiveView {
         contacts: contacts.iter().collect(),
         notes: vec![&note],
         bookmarks: bookmarks.iter().collect(),
-        ..Inputs::default()
+        ..LiveView::default()
     };
     let overview = build(&inputs, everything(), &now(), ZONE);
     let details: Vec<&str> = overview
@@ -342,9 +342,9 @@ fn the_stats_count_what_changed_lately_and_dates_are_worded() {
 #[test]
 fn a_feature_that_is_off_has_no_tile_and_an_empty_card() {
     let tasks = [task("now", Some("2026-11-21"), false)];
-    let inputs = Inputs {
+    let inputs = LiveView {
         tasks: tasks.iter().collect(),
-        ..Inputs::default()
+        ..LiveView::default()
     };
     let features = Features {
         tasks: false,
@@ -437,7 +437,7 @@ fn records_in_archived_or_hidden_containers_are_left_out() {
             })
         })
         .collect();
-    let inputs = Inputs {
+    let inputs = LiveView {
         contacts: contacts.iter().collect(),
         books: books.iter().collect(),
         tasks: tasks.iter().collect(),
@@ -446,7 +446,7 @@ fn records_in_archived_or_hidden_containers_are_left_out() {
         notebooks: notebooks.iter().collect(),
         bookmarks: bookmarks.iter().collect(),
         collections: collections.iter().collect(),
-        ..Inputs::default()
+        ..LiveView::default()
     };
     let overview = build(&inputs, everything(), &now(), ZONE);
     let values: Vec<(&str, usize)> = overview
@@ -519,9 +519,9 @@ fn recent_files_are_the_latest_changed_with_their_size() {
         drive_file("old", "old.txt", "2026-01-01T00:00:00Z", 10),
         drive_file("new", "new.bin", "2026-11-20T00:00:00Z", 2_048),
     ];
-    let inputs = Inputs {
-        files: files.iter().collect(),
-        ..Inputs::default()
+    let inputs = LiveView {
+        drive_files: files.iter().collect(),
+        ..LiveView::default()
     };
     let overview = build(&inputs, everything(), &now(), ZONE);
     let rows: Vec<(&str, &str)> = overview

@@ -1173,9 +1173,7 @@ impl Controller {
 
     fn open_collection_colour(&mut self, id: String) {
         let data = self.source.bookmark_data();
-        let owned: Vec<CoreBookmarkCollection> =
-            data.live_collections().into_iter().cloned().collect();
-        let current = bookmark_collection_tone(&owned, &id).to_lowercase();
+        let current = bookmark_collection_tone(&data.live_collections(), &id).to_lowercase();
         drop(data);
         self.bookmark_state.colouring = Some(id);
         self.show_colours(DialogOwner::Bookmarks, &current);

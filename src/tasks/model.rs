@@ -471,7 +471,6 @@ pub fn list_rows(
     open: &HashMap<&str, i32>,
 ) -> Vec<ListData> {
     let default_id = default_task_list_id();
-    let owned: Vec<CoreTaskList> = lists.iter().map(|list| (*list).clone()).collect();
     let away = flagged(lists, |list| list.archived);
     let left_out = flagged(lists, |list| list.hide_from_all);
     let mut visible: Vec<Stored> = lists
@@ -512,7 +511,7 @@ pub fn list_rows(
             open_count: open.get(id).copied().unwrap_or(0),
             depth,
             hidden_from_all: list.hidden,
-            tone: task_list_tone(&owned, id),
+            tone: task_list_tone(lists, id),
         });
         true
     });
@@ -526,7 +525,6 @@ fn archived_rows(
     hidden: &HashSet<String>,
     open: &HashMap<&str, i32>,
 ) -> Vec<ListData> {
-    let owned: Vec<CoreTaskList> = lists.iter().map(|list| (*list).clone()).collect();
     let away = flagged(lists, |list| list.archived);
     let mut rows: Vec<ListData> = lists
         .iter()
@@ -544,7 +542,7 @@ fn archived_rows(
             open_count: open.get(list.id.as_str()).copied().unwrap_or(0),
             depth: 0,
             hidden_from_all: list.hide_from_all,
-            tone: task_list_tone(&owned, &list.id),
+            tone: task_list_tone(lists, &list.id),
         })
         .collect();
     rows.sort_by_cached_key(|list| (name_key(&list.name), list.id.clone()));
@@ -554,7 +552,6 @@ fn archived_rows(
 /// The lists `id` may be moved under, in sidebar order. Its present parent is
 /// left out, since choosing it would change nothing.
 pub fn list_move_targets(lists: &[&CoreTaskList], rows: &[ListData], id: &str) -> Vec<ListData> {
-    let owned: Vec<CoreTaskList> = lists.iter().map(|list| (*list).clone()).collect();
     let current = lists
         .iter()
         .find(|list| list.id == id)
@@ -563,7 +560,7 @@ pub fn list_move_targets(lists: &[&CoreTaskList], rows: &[ListData], id: &str) -
         .filter(|row| {
             Some(row.id.as_str()) != current
                 && row.id != id
-                && task_list_can_move(&owned, id, Some(row.id.clone()))
+                && task_list_can_move(lists, id, Some(row.id.clone()))
         })
         .cloned()
         .collect()
@@ -621,7 +618,7 @@ fn ordered(tasks: &[&CoreTask]) -> Vec<String> {
 struct RowContext<'a> {
     now_local: &'a str,
     list_by_id: HashMap<&'a str, &'a CoreTaskList>,
-    lists: Vec<CoreTaskList>,
+    lists: &'a [&'a CoreTaskList],
     /// Colours worked out so far, since core reads every list to find one.
     tones: RefCell<HashMap<String, String>>,
     /// Direct subtasks of each task, as (done, all).
@@ -634,7 +631,7 @@ impl RowContext<'_> {
         self.tones
             .borrow_mut()
             .entry(id.to_string())
-            .or_insert_with(|| task_list_tone(&self.lists, id))
+            .or_insert_with(|| task_list_tone(self.lists, id))
             .clone()
     }
 
@@ -897,7 +894,7 @@ pub fn build(
     let sidebar = list_rows(lists, hidden, &open_counts);
     let context = RowContext {
         now_local,
-        lists: lists.iter().map(|list| (*list).clone()).collect(),
+        lists,
         tones: RefCell::default(),
         progress,
         label_lists: !matches!(view, TaskView::List(_)) && sidebar.len() > 1,
@@ -1121,7 +1118,6 @@ pub fn detail(
     now_local: &str,
 ) -> DetailData {
     let today = now_local.get(..10).unwrap_or(now_local);
-    let owned: Vec<CoreTaskList> = lists.iter().map(|list| (*list).clone()).collect();
     let by_list: HashMap<&str, &CoreTaskList> =
         lists.iter().map(|list| (list.id.as_str(), *list)).collect();
     let due = task.due_date.as_deref().unwrap_or_default();
@@ -1162,7 +1158,7 @@ pub fn detail(
         title: task.title.clone(),
         done: task.done,
         list_name: list_name(&by_list, &task.task_list_id),
-        list_tone: task_list_tone(&owned, &task.task_list_id),
+        list_tone: task_list_tone(lists, &task.task_list_id),
         due_label: if due.is_empty() {
             String::new()
         } else {

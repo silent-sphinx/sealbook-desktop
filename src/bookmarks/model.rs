@@ -367,14 +367,13 @@ pub fn targets(collections: &[&CoreBookmarkCollection], hidden: &HashSet<String>
         .copied()
         .filter(|entry| !hidden.contains(&entry.id))
         .collect();
-    let owned = owned(&live);
     let away = flagged(&live, |entry| entry.archived);
     let mut out: Vec<Target> = tree_order(&live)
         .into_iter()
         .filter(|(id, _)| !away.contains(id))
         .map(|(id, depth)| Target {
             name: name_in(&live, &id),
-            tone: bookmark_collection_tone(&owned, &id),
+            tone: bookmark_collection_tone(&live, &id),
             id,
             depth,
         })
@@ -385,17 +384,13 @@ pub fn targets(collections: &[&CoreBookmarkCollection], hidden: &HashSet<String>
             0,
             Target {
                 name: DEFAULT_BOOKMARK_COLLECTION_NAME.to_string(),
-                tone: bookmark_collection_tone(&owned, &default),
+                tone: bookmark_collection_tone(&live, &default),
                 id: default,
                 depth: 0,
             },
         );
     }
     out
-}
-
-fn owned(collections: &[&CoreBookmarkCollection]) -> Vec<CoreBookmarkCollection> {
-    collections.iter().map(|entry| (*entry).clone()).collect()
 }
 
 /// Whether a collection may be moved under another, `None` being the top level.
@@ -497,7 +492,6 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         .copied()
         .filter(|entry| !inputs.hidden.contains(&entry.id))
         .collect();
-    let owned = owned(&collections);
     let away = flagged(&collections, |entry| entry.archived);
     let left_out = flagged(&collections, |entry| entry.hide_from_all);
     let home =
@@ -524,7 +518,7 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             name: name_in(&collections, id),
             count: counts.get(id).copied().unwrap_or(0),
             depth,
-            tone: bookmark_collection_tone(&owned, id),
+            tone: bookmark_collection_tone(&collections, id),
             hidden,
             dimmed: left_out.contains(id),
             has_children: with_children.contains(id),
@@ -631,7 +625,7 @@ pub fn build(inputs: &Inputs) -> Snapshot {
                 id: bookmark.id.clone(),
                 title: bookmark.title.clone(),
                 detail,
-                tone: bookmark_collection_tone(&owned, &filed),
+                tone: bookmark_collection_tone(&collections, &filed),
                 collection_id: filed,
                 openable: is_web_url(&bookmark.url),
                 snippet: if searching {
