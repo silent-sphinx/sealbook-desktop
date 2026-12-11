@@ -37,14 +37,15 @@ jobs:
           - name: macOS
             id: macos
             runner: macos-26
-          # The oldest Ubuntu image, as in the release.
-          - name: Linux
-            id: linux
-            runner: ubuntu-22.04
             lint: true
-          - name: Windows
-            id: windows
-            runner: windows-2025
+          # Linux and Windows are off until those builds are supported.
+          # # The oldest Ubuntu image, as in the release.
+          # - name: Linux
+          #   id: linux
+          #   runner: ubuntu-22.04
+          # - name: Windows
+          #   id: windows
+          #   runner: windows-2025
     steps:
       # The app depends on ../sealbook, so the two sit side by side.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

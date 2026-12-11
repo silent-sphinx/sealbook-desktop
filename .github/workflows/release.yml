@@ -88,19 +88,20 @@ jobs:
             runner: macos-26-intel
             package: ./scripts/package-macos.sh
             files: sealbook-desktop/target/package/*.dmg
-          # The oldest Ubuntu image, so the binary also runs on older distributions.
-          - name: Linux x64
-            id: linux-x64
-            runner: ubuntu-22.04
-            package: ./scripts/package-linux.sh
-            files: |
-              sealbook-desktop/target/package/*.deb
-              sealbook-desktop/target/package/*.tar.gz
-          - name: Windows x64
-            id: windows-x64
-            runner: windows-2025
-            package: ./scripts/package-windows.ps1
-            files: sealbook-desktop/target/package/*.zip
+          # Linux and Windows are off until those builds are supported.
+          # # The oldest Ubuntu image, so the binary also runs on older distributions.
+          # - name: Linux x64
+          #   id: linux-x64
+          #   runner: ubuntu-22.04
+          #   package: ./scripts/package-linux.sh
+          #   files: |
+          #     sealbook-desktop/target/package/*.deb
+          #     sealbook-desktop/target/package/*.tar.gz
+          # - name: Windows x64
+          #   id: windows-x64
+          #   runner: windows-2025
+          #   package: ./scripts/package-windows.ps1
+          #   files: sealbook-desktop/target/package/*.zip
     steps:
       # The app depends on ../sealbook, so the two sit side by side.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

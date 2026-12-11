@@ -128,8 +128,7 @@ fn main() -> Result<(), slint::PlatformError> {
             VaultConfig {
                 data_root: root.clone(),
                 pinned_certificate: trust.clone(),
-                // The core has no desktop device kind yet.
-                device_kind: CoreDeviceKind::Unknown,
+                device_kind: CoreDeviceKind::Desktop,
                 device_platform: platform_name().into(),
                 timing: Timing::default(),
             },
