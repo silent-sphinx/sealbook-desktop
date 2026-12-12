@@ -84,7 +84,11 @@ STAGE="$OUT/dmg"
 mkdir "$STAGE"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "$APP_NAME" -srcfolder "$STAGE" -format UDZO "$DMG"
+# hdiutil's own estimate can be too small for the app, which fails with "No space
+# left on device". Unused space compresses to almost nothing.
+STAGE_KB=$(du -sk "$STAGE" | cut -f1)
+hdiutil create -volname "$APP_NAME" -srcfolder "$STAGE" -size "$((STAGE_KB * 2 + 20480))k" \
+  -format UDZO "$DMG"
 rm -rf "$STAGE"
 hdiutil verify "$DMG"
 
