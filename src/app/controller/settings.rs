@@ -659,7 +659,7 @@ impl Controller {
         };
         let reply = vault.key_change(KeyChange::ChangeUsername {
             new: name.clone(),
-            password: hand_over(password),
+            password,
         });
         self.set_settings_busy(true);
         when_replied(reply, move |c, result| {
@@ -694,10 +694,7 @@ impl Controller {
         let Some(vault) = &self.vault else {
             return self.settings_notice(page, NoticeTone::Error, DEMO);
         };
-        let reply = vault.key_change(KeyChange::ChangePassword {
-            current: hand_over(current),
-            new: hand_over(new),
-        });
+        let reply = vault.key_change(KeyChange::ChangePassword { current, new });
         self.set_settings_busy(true);
         when_replied(reply, move |c, result| {
             let result = result
