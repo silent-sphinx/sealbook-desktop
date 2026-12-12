@@ -27,6 +27,8 @@ env:
   AWS_LC_SYS_PREBUILT_NASM: "1"
   # Matches package-windows.ps1, so testing and packaging share compiled crates.
   CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+  # The same for package-macos.sh: a different value recompiles nearly everything.
+  MACOSX_DEPLOYMENT_TARGET: "11.0"
 
 jobs:
   prepare:
@@ -74,6 +76,9 @@ jobs:
     name: Build (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    env:
+      # Compiled into the app, so every step needs it for packaging to reuse the build.
+      SEALBOOK_VERSION: ${{ needs.prepare.outputs.version }}
     strategy:
       fail-fast: false
       matrix:
@@ -135,6 +140,7 @@ jobs:
           workspaces: sealbook-desktop
           key: ${{ matrix.id }}
           cache-on-failure: true
+          env-vars: MACOSX_DEPLOYMENT_TARGET
 
       # FFmpeg's x86 assembly needs it, and the runner may not have it.
       - name: Install NASM
@@ -163,8 +169,6 @@ jobs:
 
       - name: Package
         working-directory: sealbook-desktop
-        env:
-          SEALBOOK_VERSION: ${{ needs.prepare.outputs.version }}
         run: ${{ matrix.package }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
