@@ -73,7 +73,7 @@ jobs:
     needs: prepare
     name: Build (${{ matrix.name }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -150,7 +150,13 @@ jobs:
           scripts/build-ffmpeg.sh "$dir"
           echo "FFMPEG_DIR=$dir" >> "$GITHUB_ENV"
 
-      # The release profile, so that packaging reuses what this compiles.
+      # Built before the tests, as in ci.yml: compiling both at once needs more
+      # memory than a runner has. The release profile, so that packaging reuses
+      # what this compiles.
+      - name: Build
+        working-directory: sealbook-desktop
+        run: cargo build --release --locked --features ffmpeg-static
+
       - name: Test
         working-directory: sealbook-desktop
         run: cargo test --release --locked --features ffmpeg-static
