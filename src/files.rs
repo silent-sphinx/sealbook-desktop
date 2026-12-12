@@ -39,8 +39,8 @@ pub fn write_atomically(target: &Path, contents: &[u8]) -> io::Result<()> {
     fs::rename(staged, target)
 }
 
-/// Marks a file that came from outside the machine, so macOS asks before it runs
-/// a program or opens a document from one. Best effort: a volume without
+/// Marks a file that came from outside the machine, or a folder and everything in
+/// it, so macOS asks before it runs a program or opens a document from one. Best effort: a volume without
 /// extended attributes just goes without.
 #[cfg(target_os = "macos")]
 pub fn quarantine(path: &Path) {
@@ -49,7 +49,7 @@ pub fn quarantine(path: &Path) {
         .map_or(0, |since| since.as_secs());
     let value = format!("0081;{stamp:x};Sealbook;");
     let _ = std::process::Command::new("/usr/bin/xattr")
-        .args(["-w", "com.apple.quarantine", &value])
+        .args(["-r", "-w", "com.apple.quarantine", &value])
         .arg(path)
         .output();
 }
@@ -116,5 +116,27 @@ mod tests {
             .unwrap();
         assert!(String::from_utf8_lossy(&out.stdout).contains("Sealbook"));
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_quarantined_folder_marks_every_file_in_it() {
+        let dir = std::env::temp_dir().join(format!("sealbook-marked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("media")).unwrap();
+        let files = [dir.join("messages.txt"), dir.join("media/run me.command")];
+        for file in &files {
+            std::fs::write(file, b"x").unwrap();
+        }
+        quarantine(&dir);
+        for file in &files {
+            let out = std::process::Command::new("/usr/bin/xattr")
+                .args(["-p", "com.apple.quarantine"])
+                .arg(file)
+                .output()
+                .unwrap();
+            assert!(String::from_utf8_lossy(&out.stdout).contains("Sealbook"));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

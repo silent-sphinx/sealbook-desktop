@@ -1654,6 +1654,8 @@ impl Controller {
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned())
                         .unwrap_or_default();
+                    // A conversation can hold thousands of files, all from other people.
+                    images::off_thread(move || crate::files::quarantine(&folder)).await;
                     toast(&ui, &format!("Exported to {name}"), false);
                 }
                 Ok(Err(error)) => toast(&ui, &format!("Could not export: {error}"), true),
