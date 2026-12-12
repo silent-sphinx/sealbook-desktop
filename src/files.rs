@@ -54,7 +54,26 @@ pub fn quarantine(path: &Path) {
         .output();
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Marks a file from outside the machine, or every file in a folder, as from the
+/// internet, so Windows asks before it runs a program. Best effort: the mark is
+/// a second stream of the file, which only NTFS keeps.
+#[cfg(windows)]
+pub fn quarantine(path: &Path) {
+    if path.is_dir() {
+        for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+            // A link could lead out of the folder.
+            if entry.file_type().is_ok_and(|kind| !kind.is_symlink()) {
+                quarantine(&entry.path());
+            }
+        }
+        return;
+    }
+    let mut mark = path.as_os_str().to_owned();
+    mark.push(":Zone.Identifier");
+    let _ = fs::write(mark, "[ZoneTransfer]\r\nZoneId=3\r\n");
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn quarantine(_path: &Path) {}
 
 #[cfg(test)]
@@ -137,6 +156,22 @@ mod tests {
                 .unwrap();
             assert!(String::from_utf8_lossy(&out.stdout).contains("Sealbook"));
         }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_folder_from_outside_is_marked_as_from_the_internet() {
+        let dir = std::env::temp_dir().join(format!("sealbook-marked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("media")).unwrap();
+        let file = dir.join("media").join("run me.cmd");
+        std::fs::write(&file, b"x").unwrap();
+        quarantine(&dir);
+        let mut mark = file.clone().into_os_string();
+        mark.push(":Zone.Identifier");
+        assert!(std::fs::read_to_string(mark).unwrap().contains("ZoneId=3"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"x");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
