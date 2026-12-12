@@ -136,10 +136,24 @@ jobs:
           key: ${{ matrix.id }}
           cache-on-failure: true
 
+      # FFmpeg's x86 assembly needs it, and the runner may not have it.
+      - name: Install NASM
+        if: matrix.id == 'macos-x86_64'
+        run: command -v nasm || brew install nasm
+
+      # The pinned copy that packaging links, which then reuses this build.
+      - name: Build FFmpeg
+        working-directory: sealbook-desktop
+        shell: bash
+        run: |
+          dir="$PWD/target/ffmpeg/$(uname -m)"
+          scripts/build-ffmpeg.sh "$dir"
+          echo "FFMPEG_DIR=$dir" >> "$GITHUB_ENV"
+
       # The release profile, so that packaging reuses what this compiles.
       - name: Test
         working-directory: sealbook-desktop
-        run: cargo test --release --locked
+        run: cargo test --release --locked --features ffmpeg-static
 
       - name: Package
         working-directory: sealbook-desktop

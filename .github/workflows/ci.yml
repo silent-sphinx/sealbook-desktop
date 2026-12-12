@@ -89,17 +89,26 @@ jobs:
         working-directory: sealbook-desktop
         run: cargo fmt --check
 
+      # The pinned copy that packaging links, rather than one installed here.
+      - name: Build FFmpeg
+        working-directory: sealbook-desktop
+        shell: bash
+        run: |
+          dir="$PWD/target/ffmpeg/$(uname -m)"
+          scripts/build-ffmpeg.sh "$dir"
+          echo "FFMPEG_DIR=$dir" >> "$GITHUB_ENV"
+
       - name: Clippy
         if: matrix.lint
         working-directory: sealbook-desktop
-        run: cargo clippy --all-targets --locked -- -D warnings
+        run: cargo clippy --all-targets --locked --features ffmpeg-static -- -D warnings
 
       # Built first, so the app and its tests are not compiled at once: together
       # they need more memory than a runner has.
       - name: Build
         working-directory: sealbook-desktop
-        run: cargo build --locked
+        run: cargo build --locked --features ffmpeg-static
 
       - name: Test
         working-directory: sealbook-desktop
-        run: cargo test --locked
+        run: cargo test --locked --features ffmpeg-static
