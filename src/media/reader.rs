@@ -1,6 +1,7 @@
 //! Decodes one file with FFmpeg into interleaved samples and RGBA frames.
 
 use std::collections::VecDeque;
+use std::ffi::CString;
 use std::path::Path;
 
 use ffmpeg::format::sample::{Sample, Type};
@@ -13,6 +14,11 @@ use slint::{Rgba8Pixel, SharedPixelBuffer};
 /// The containers voice notes and videos come in. Files here are from other
 /// people, and FFmpeg's playlist formats can name other files and addresses.
 const FORMATS: &str = "mov,matroska,ogg,mp3,wav,flac,aac,amr,avi,caf";
+/// The decoders `scripts/build-ffmpeg.sh` builds. An installed FFmpeg has many
+/// more, some old and little tested, which a file could otherwise ask for.
+const CODECS: &str = "aac,aac_latm,alac,amrnb,amrwb,flac,mp3,mp3float,opus,vorbis,\
+pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,pcm_alaw,pcm_mulaw,adpcm_ima_qt,\
+h264,hevc,vp8,vp9,mpeg4,h263,mjpeg";
 /// The longer side of a frame as shown.
 const MAX_SIDE: u32 = 1280;
 const MAX_PIXELS: i64 = 40_000_000;
@@ -66,8 +72,15 @@ fn seconds(timestamp: i64, base: Rational) -> f64 {
 
 fn context_for(stream: &ffmpeg::format::stream::Stream) -> Result<codec::Context, ffmpeg::Error> {
     let mut context = codec::Context::from_parameters(stream.parameters())?;
-    // SAFETY: the context is ours and not yet opened.
+    let codecs = CString::new(CODECS).map_err(|_| ffmpeg::Error::InvalidData)?;
+    // SAFETY: the context is ours and not yet opened. It frees its own copy of
+    // the list.
     unsafe {
+        let codecs = ffi::av_strdup(codecs.as_ptr());
+        if codecs.is_null() {
+            return Err(ffmpeg::Error::Unknown);
+        }
+        (*context.as_mut_ptr()).codec_whitelist = codecs;
         (*context.as_mut_ptr()).max_pixels = MAX_PIXELS;
         (*context.as_mut_ptr()).pkt_timebase = stream.time_base().into();
         (*context.as_mut_ptr()).thread_count = 0;
@@ -105,6 +118,8 @@ impl Reader {
         let mut options = Dictionary::new();
         options.set("protocol_whitelist", "file");
         options.set("format_whitelist", FORMATS);
+        // Opening decodes a little to learn what the streams are.
+        options.set("codec_whitelist", CODECS);
         let input = ffmpeg::format::input_with_dictionary(path, options)?;
 
         let audio = input.streams().best(media::Type::Audio).and_then(|stream| {
@@ -454,6 +469,50 @@ mod tests {
         assert_eq!((frames[0].1, frames[0].2), (32, 64));
         let [red, _, blue] = corner.expect("a frame");
         assert!(blue > 150 && red < 100, "{red} {blue}");
+    }
+
+    #[test]
+    fn the_lists_match_what_the_packaged_build_holds() {
+        let script = include_str!("../../scripts/build-ffmpeg.sh").replace("\\\n", "");
+        for (name, list) in [("DEMUXERS", FORMATS), ("DECODERS", CODECS)] {
+            assert!(
+                script.contains(&format!("\n{name}=\"{list}\"\n")),
+                "{name} differs from build-ffmpeg.sh"
+            );
+        }
+    }
+
+    /// A WAV file of silence in the given format.
+    fn wav(tag: u16, bytes_a_sample: u16) -> Vec<u8> {
+        let data = vec![0; 4_800 * usize::from(bytes_a_sample)];
+        let mut file = b"RIFF".to_vec();
+        file.extend((36 + data.len() as u32).to_le_bytes());
+        file.extend(b"WAVEfmt ");
+        file.extend(16u32.to_le_bytes());
+        file.extend(tag.to_le_bytes());
+        file.extend(1u16.to_le_bytes());
+        file.extend(48_000u32.to_le_bytes());
+        file.extend((48_000 * u32::from(bytes_a_sample)).to_le_bytes());
+        file.extend(bytes_a_sample.to_le_bytes());
+        file.extend((bytes_a_sample * 8).to_le_bytes());
+        file.extend(b"data");
+        file.extend((data.len() as u32).to_le_bytes());
+        file.extend(data);
+        file
+    }
+
+    #[test]
+    fn a_decoder_off_the_list_is_refused() {
+        let dir = std::env::temp_dir().join(format!("sealbook-codecs-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let path = dir.join("voice.wav");
+        // 32-bit floats are on the list, and 64-bit ones are not.
+        std::fs::write(&path, wav(3, 4)).expect("written");
+        let listed = Reader::open(&path, 48_000, 1).is_ok();
+        std::fs::write(&path, wav(3, 8)).expect("written");
+        let unlisted = Reader::open(&path, 48_000, 1).is_ok();
+        std::fs::remove_dir_all(&dir).expect("removed");
+        assert_eq!((listed, unlisted), (true, false));
     }
 
     #[test]
