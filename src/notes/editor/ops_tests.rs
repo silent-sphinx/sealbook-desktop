@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use super::blocks::DropPlace;
 use super::*;
 
 /// An editor on `body`, with the caret where `|` is in the block that has it.
@@ -234,17 +235,34 @@ fn blocks_move_with_their_children() {
 fn a_dragged_block_lands_where_it_was_dropped() {
     let mut editor = editing("one\n\ntwo\n\nthree");
     let ids: Vec<u64> = editor.blocks.iter().map(|block| block.id).collect();
-    editor.drag_to(ids[0], ids[2]);
+    editor.drag_to(ids[0], DropPlace::End);
     assert_eq!(editor.markdown(), "two\n\nthree\n\none");
-    editor.drag_to(ids[0], ids[1]);
+    editor.drag_to(ids[0], DropPlace::Before(ids[1]));
     assert_eq!(editor.markdown(), "one\n\ntwo\n\nthree");
+}
+
+#[test]
+fn a_drag_lands_on_the_side_of_a_block_the_pointer_is_on() {
+    let editor = editing("- a\n  - a1\n- b\n- c|");
+    let ids: Vec<u64> = editor.blocks.iter().map(|block| block.id).collect();
+    let place = |target: usize, after| editor.drop_place(ids[0], ids[target], after);
+    for (target, after) in [(0, false), (0, true), (1, false), (1, true), (2, false)] {
+        assert_eq!(place(target, after), None, "it is already there");
+    }
+    assert_eq!(place(2, true), Some(DropPlace::Before(ids[3])));
+    assert_eq!(place(3, false), Some(DropPlace::Before(ids[3])));
+    assert_eq!(place(3, true), Some(DropPlace::End));
+    assert_eq!(
+        editor.drop_place(ids[3], ids[0], false),
+        Some(DropPlace::Before(ids[0]))
+    );
 }
 
 #[test]
 fn a_block_moved_out_of_a_quote_stops_being_quoted() {
     let mut editor = editing("> a\n\nb\n\nc");
     let ids: Vec<u64> = editor.blocks.iter().map(|block| block.id).collect();
-    editor.drag_to(ids[0], ids[2]);
+    editor.drag_to(ids[0], DropPlace::End);
     assert_eq!(editor.markdown(), "b\n\nc\n\na");
 }
 
@@ -571,6 +589,10 @@ fn selected_area(editor: &NoteEditor) -> (usize, usize, usize, usize) {
     (area.top, area.left, area.bottom, area.right)
 }
 
+fn block_selected(editor: &NoteEditor, id: u64) -> bool {
+    editor.selected_parts().iter().any(|(each, _)| *each == id)
+}
+
 /// As the input sends it, with the caret where it is.
 fn extend(editor: &mut NoteEditor, side: Side) -> bool {
     press(editor, Press::Extend(side))
@@ -687,7 +709,7 @@ fn a_second_select_all_takes_every_block() {
     assert!(editor
         .blocks
         .iter()
-        .all(|block| editor.block_selected(block.id)));
+        .all(|block| block_selected(&editor, block.id)));
     assert_eq!(
         editor.selected_markdown().unwrap().trim_end(),
         editor.markdown().trim_end()
@@ -703,7 +725,7 @@ fn shift_up_and_down_at_a_block_edge_grow_a_selection_of_blocks() {
 
     assert!(editor.press(Press::Extend(Side::Up), 0, 0));
     assert_eq!(editor.selected_markdown().unwrap().trim(), "one\n\ntwo");
-    assert!(editor.block_selected(two));
+    assert!(block_selected(&editor, two));
 
     // One end stays where it began, the other follows.
     assert!(editor.press(Press::Extend(Side::Down), 0, 0));
@@ -897,22 +919,183 @@ fn spreadsheet_text_pasted_into_a_cell_fills_the_cells_from_there() {
     assert_eq!(cell_of(&editor), (1, 1));
 }
 
+/// Selects from one place to another, each a block's number and how far into its
+/// shown text.
+fn select(editor: &mut NoteEditor, from: (usize, usize), to: (usize, usize)) {
+    let point = |(block, at): (usize, usize)| selection::Point {
+        block: editor.blocks[block].id,
+        at,
+    };
+    let (anchor, head) = (point(from), point(to));
+    editor.select_text(anchor, head);
+}
+
 #[test]
-fn dragging_across_blocks_selects_them_from_where_it_began() {
-    let mut editor = NoteEditor::load("one\n\ntwo\n\nthree");
-    let ids: Vec<u64> = editor.blocks().iter().map(|block| block.id).collect();
-
-    editor.select_block_range(ids[0], ids[0]);
+fn a_selection_takes_only_the_text_between_its_ends() {
+    let mut editor = NoteEditor::load("one **two**\n\nthree\n\nfour");
+    select(&mut editor, (0, 2), (0, 2));
     assert!(!editor.blocks_selected(), "staying put selects nothing");
+    select(&mut editor, (0, 5), (0, 7));
+    assert_eq!(editor.selected_markdown().unwrap(), "**wo**");
+    select(&mut editor, (0, 5), (2, 2));
+    assert_eq!(editor.selected_markdown().unwrap(), "**wo**\n\nthree\n\nfo");
+    // The same dragged backwards.
+    select(&mut editor, (2, 2), (0, 5));
+    assert_eq!(editor.selected_markdown().unwrap(), "**wo**\n\nthree\n\nfo");
+}
 
-    editor.select_block_range(ids[0], ids[2]);
+#[test]
+fn deleting_across_blocks_joins_what_is_left_and_is_one_step() {
+    let body = "# one **two**\n\nthree\n\n- four *five*";
+    let mut editor = NoteEditor::load(body);
+    select(&mut editor, (0, 5), (2, 6));
+    assert!(editor.press(Press::Delete, 0, 0));
+    assert_eq!(editor.markdown(), "# one **t***ive*");
+    let focus = editor.focus.unwrap();
+    assert_eq!((focus.block, focus.caret), (editor.blocks[0].id, 7));
+    assert!(editor.press(Press::Undo, 0, 0));
+    assert_eq!(editor.markdown(), body);
+    assert!(editor.blocks_selected(), "undo brings the selection back");
+}
+
+#[test]
+fn deleting_part_of_a_line_keeps_its_formatting_whole() {
+    let mut editor = NoteEditor::load("a **bold word** z");
+    select(&mut editor, (0, 4), (0, 13));
+    assert!(editor.press(Press::Backspace, 0, 0));
+    assert_eq!(editor.markdown(), "a **bo**");
+}
+
+#[test]
+fn code_beside_prose_keeps_its_own_block() {
+    let mut editor = NoteEditor::load("before\n\n```\nlet x;\nlet y;\n```\n\nafter");
+    select(&mut editor, (0, 3), (1, 7));
+    assert!(editor.press(Press::Delete, 0, 0));
+    assert_eq!(editor.markdown(), "bef\n\n```\nlet y;\n```\n\nafter");
+    select(&mut editor, (1, 4), (1, 5));
+    editor.type_over_blocks("z");
+    assert_eq!(editor.markdown(), "bef\n\n```\nlet z;\n```\n\nafter");
+}
+
+#[test]
+fn a_divider_inside_a_selection_goes_with_it() {
+    let mut editor = NoteEditor::load("one\n\n---\n\ntwo");
+    select(&mut editor, (0, 1), (2, 1));
+    assert_eq!(editor.selected_parts().len(), 3);
+    editor.type_over_blocks("-");
+    assert_eq!(editor.markdown(), "o-wo");
+    assert!(editor.press(Press::Undo, 0, 0));
+    assert_eq!(editor.markdown(), "one\n\n---\n\ntwo");
+}
+
+#[test]
+fn a_mark_covers_every_selected_block_and_comes_off_again() {
+    let body = "one two\n\n```\ncode\n```\n\n**three** four";
+    let mut editor = NoteEditor::load(body);
+    select(&mut editor, (0, 4), (2, 10));
+    assert!(editor.takes_marks() && !editor.has_mark(Mark::Bold));
+    assert!(editor.press(Press::Mark(Mark::Bold), 0, 0));
     assert_eq!(
-        editor.selected_markdown().unwrap().trim(),
-        "one\n\ntwo\n\nthree"
+        editor.markdown(),
+        "one **two**\n\n```\ncode\n```\n\n**three four**"
     );
+    assert!(editor.has_mark(Mark::Bold) && editor.blocks_selected());
+    assert!(editor.press(Press::Mark(Mark::Bold), 0, 0));
+    assert_eq!(editor.markdown(), "one two\n\n```\ncode\n```\n\nthree four");
+}
 
-    editor.select_block_range(ids[0], ids[1]);
-    assert_eq!(editor.selected_markdown().unwrap().trim(), "one\n\ntwo");
+#[test]
+fn marking_text_that_is_partly_marked_marks_all_of_it() {
+    let mut editor = editing("|one **two** three");
+    let length = editor.blocks[0].text.len();
+    assert!(editor.press(Press::Mark(Mark::Bold), length, 0));
+    assert_eq!(editor.blocks[0].text, "**one two three**");
+    let focus = editor.focus.unwrap();
+    assert_eq!(focus.range(), (2, 15));
+}
+
+#[test]
+fn pasting_replaces_the_selection_as_one_step() {
+    let mut editor = NoteEditor::load("one two\n\nthree four");
+    select(&mut editor, (0, 4), (1, 6));
+    editor.paste_over("**x** ", false, Instant::now());
+    assert_eq!(editor.markdown(), "one **x** four");
+    assert!(editor.press(Press::Undo, 0, 0));
+    assert_eq!(editor.markdown(), "one two\n\nthree four");
+
+    select(&mut editor, (0, 4), (1, 6));
+    editor.paste_over("**x** ", true, Instant::now());
+    assert_eq!(editor.markdown(), "one \\*\\*x\\*\\* four");
+    assert!(editor.press(Press::Undo, 0, 0));
+    assert_eq!(editor.markdown(), "one two\n\nthree four");
+}
+
+#[test]
+fn several_blocks_pasted_over_whole_ones_take_their_place() {
+    let mut editor = editing("one\n\n|two\n\nthree");
+    assert!(editor.press(Press::Extend(Side::Down), 3, 3));
+    editor.paste_over("# a\n\n- b", false, Instant::now());
+    assert_eq!(editor.markdown(), "one\n\n# a\n\n- b");
+    assert!(editor.press(Press::Undo, 0, 0));
+    assert_eq!(editor.markdown(), "one\n\ntwo\n\nthree");
+}
+
+#[test]
+fn shift_and_the_side_arrows_move_the_end_of_a_selection() {
+    let mut editor = NoteEditor::load("one two\n\né four");
+    select(&mut editor, (0, 4), (0, 6));
+    let extend = |editor: &mut NoteEditor, press| {
+        assert!(editor.press(press, 0, 0));
+        editor.selected_markdown().unwrap_or_default()
+    };
+    assert_eq!(extend(&mut editor, Press::Extend(Side::Right)), "two");
+    // Over the end of the block, and then past its first character.
+    extend(&mut editor, Press::Extend(Side::Right));
+    let over = extend(&mut editor, Press::Extend(Side::Right));
+    assert_eq!(over, "two\n\né");
+    let word = extend(&mut editor, Press::ExtendWord { forward: true });
+    assert_eq!(word, "two\n\né four");
+    let back = extend(&mut editor, Press::ExtendWord { forward: false });
+    assert_eq!(back, "two\n\né");
+}
+
+#[test]
+fn the_arrows_leave_the_caret_at_either_end_of_a_selection() {
+    for (press, block, caret) in [(Press::Left, 0, 4), (Press::Right, 1, 2)] {
+        let mut editor = NoteEditor::load("**one** two\n\nthree");
+        select(&mut editor, (0, 2), (1, 2));
+        assert!(editor.press(press, 0, 0));
+        let focus = editor.focus.unwrap();
+        assert_eq!((focus.block, focus.caret), (editor.blocks[block].id, caret));
+    }
+}
+
+#[test]
+fn enter_over_a_selection_splits_there_as_one_step() {
+    let mut editor = NoteEditor::load("one two three");
+    select(&mut editor, (0, 3), (0, 8));
+    let enter = Press::Enter {
+        shift: false,
+        command: false,
+    };
+    assert!(editor.press(enter, 0, 0));
+    assert_eq!(editor.markdown(), "one\n\nthree");
+    assert!(editor.press(Press::Undo, 0, 0));
+    assert_eq!(editor.markdown(), "one two three");
+}
+
+#[test]
+fn a_link_goes_on_text_selected_within_one_block_only() {
+    let mut editor = NoteEditor::load("see **the docs**\n\nnow");
+    select(&mut editor, (0, 8), (0, 12));
+    let focus = editor.link_focus().unwrap();
+    editor.set_link(focus, "https://e.com/");
+    assert_eq!(
+        editor.markdown(),
+        "see **the** [**docs**](https://e.com/)\n\nnow"
+    );
+    select(&mut editor, (0, 8), (1, 1));
+    assert!(editor.link_focus().is_none());
 }
 
 #[test]
@@ -1124,9 +1307,9 @@ fn indented_lines_are_not_taken_for_a_spreadsheet() {
 #[test]
 fn a_plain_paste_keeps_markers_as_text() {
     let mut editor = editing("|");
-    editor.plain_paste(true);
+    editor.plain = true;
     paste_over(&mut editor, 0, 0, "# a\n1. b\n- **c**\n> d");
-    editor.plain_paste(false);
+    editor.plain = false;
     let reloaded = NoteEditor::load(&editor.markdown());
     let shown: Vec<_> = reloaded
         .blocks

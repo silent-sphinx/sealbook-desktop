@@ -2,6 +2,10 @@
 
 use super::*;
 use crate::app::menu::actions;
+use crate::notes::editor::ops::blocks::DropPlace;
+
+/// The bridge's `drop-before` for the end of the note.
+const DROP_AT_END: i32 = -1;
 
 /// Clicks the window at a point.
 pub(super) fn click_window(ui: &AppWindow, x: f32, y: f32) {
@@ -48,21 +52,25 @@ pub(super) fn unless_link(
 }
 
 impl Controller {
-    /// A click on a block's drawn text.
-    pub(super) fn click_block(&mut self, id: i32, x: f32, y: f32) {
-        self.release_find_focus();
-        self.change_note(|editor| editor.focus_block(id as u64, None));
-        self.click_again(x, y);
-    }
-
     /// The menu for the selected cells, which a right click or a grip has just set.
     pub(super) fn selection_menu(&self) -> ModelRc<MenuItem> {
-        let state = self
-            .note_state
-            .draft
-            .as_ref()
-            .and_then(|draft| draft.editor.table_state());
-        actions(state.map(table_menu).unwrap_or_default())
+        actions(self.cell_actions())
+    }
+
+    fn cell_actions(&self) -> Vec<(MenuAction, &'static str)> {
+        let Some(editor) = self.body_editor() else {
+            return Vec::new();
+        };
+        let Some(state) = editor.table_state() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if editor.cell_range_text().is_some() || !editor.picked().is_empty() {
+            out.extend([(MenuAction::Cut, "Cut"), (MenuAction::Copy, "Copy")]);
+        }
+        out.push((MenuAction::Paste, "Paste"));
+        out.extend(table_menu(state));
+        out
     }
 
     /// A right click keeps a selection it lands in, and otherwise moves to the cell.
@@ -87,17 +95,18 @@ impl Controller {
     }
 
     pub(super) fn selection_menu_chosen(&mut self, index: usize) {
-        self.change_note(|editor| {
-            let Some(state) = editor.table_state() else {
-                return;
-            };
-            match table_menu(state).get(index) {
-                Some((MenuAction::Act(action), _)) => editor.table_action(*action),
-                Some((MenuAction::SelectRows, _)) => editor.select_lines(true),
-                Some((MenuAction::SelectColumns, _)) => editor.select_lines(false),
-                None => {}
+        let Some((action, _)) = self.cell_actions().get(index).copied() else {
+            return;
+        };
+        match action {
+            MenuAction::Act(action) => self.change_note(|editor| editor.table_action(action)),
+            MenuAction::SelectRows => self.change_note(|editor| editor.select_lines(true)),
+            MenuAction::SelectColumns => self.change_note(|editor| editor.select_lines(false)),
+            MenuAction::Cut | MenuAction::Copy => {
+                self.copy_text(matches!(action, MenuAction::Cut));
             }
-        });
+            MenuAction::Paste => self.ask_to_paste(false),
+        }
     }
 
     pub(super) fn click_cell(
@@ -166,14 +175,31 @@ impl Controller {
         });
     }
 
+    /// Shows where the dragged block would land, with the pointer over this one.
+    pub(super) fn drag_over(&self, id: i32, after: bool) {
+        self.with_notes(|bridge| {
+            let place = self.body_editor().and_then(|editor| {
+                editor.drop_place(bridge.get_dragging() as u64, id as u64, after)
+            });
+            bridge.set_drop_before(match place {
+                None => 0,
+                Some(DropPlace::End) => DROP_AT_END,
+                Some(DropPlace::Before(id)) => id as i32,
+            });
+        });
+    }
+
     pub(super) fn drop_block(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let bridge = ui.global::<NotesBridge>();
-        let (dragged, target) = (bridge.get_dragging(), bridge.get_drag_target());
+        let (dragged, before) = (bridge.get_dragging(), bridge.get_drop_before());
         bridge.set_dragging(0);
-        bridge.set_drag_target(0);
-        if dragged > 0 && target > 0 && dragged != target {
-            self.change_note(|editor| editor.drag_to(dragged as u64, target as u64));
-        }
+        bridge.set_drop_before(0);
+        let place = match before {
+            0 => return,
+            DROP_AT_END => DropPlace::End,
+            id => DropPlace::Before(id as u64),
+        };
+        self.change_note(|editor| editor.drag_to(dragged as u64, place));
     }
 }

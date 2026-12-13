@@ -673,25 +673,16 @@ fn input_middle(page: &Page) -> (f32, f32) {
 }
 
 #[test]
-fn dragging_out_of_the_block_being_typed_in_selects_blocks() {
+fn dragging_out_of_the_block_being_typed_in_goes_on_selecting() {
     let page = Page::open("first\n\nsecond\n\nthird\n\nfourth");
     page.type_in(1);
     let from = input_middle(&page);
     drag_from_input(&page, from, (from.0, from.1 + 70.0));
-    let controller = page.controller.borrow();
-    let selected = controller
-        .note_state
-        .draft
-        .as_ref()
-        .unwrap()
-        .editor
-        .selected_markdown()
-        .expect("blocks selected");
+    let selected = page.selected().expect("text selected");
     assert!(
-        selected.contains("second") && selected.contains("third"),
-        "{selected}"
+        selected.starts_with("cond\n\nthird"),
+        "from where the drag began: {selected}"
     );
-    assert!(!selected.contains("first"));
     assert_eq!(page.ui.global::<NotesBridge>().get_block_drag(), 0);
 }
 
@@ -913,30 +904,13 @@ fn the_link_box_offers_other_notes_and_links_the_one_picked() {
 }
 
 impl Page {
+    /// Frames are drawn while the button is down, as they are for a real click.
     fn click(&self, x: f32, y: f32) {
-        use slint::platform::{PointerEventButton, WindowEvent};
-
-        let position = slint::LogicalPosition::new(x, y);
-        let window = self.ui.window();
-        let button = PointerEventButton::Left;
-        window.dispatch_event(WindowEvent::PointerMoved { position });
-        window.dispatch_event(WindowEvent::PointerPressed { position, button });
-        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+        self.point_event(Some((x, y)), true);
+        self.draw();
+        self.point_event(Some((x, y)), false);
         self.settle();
         self.settle();
-    }
-
-    /// Where the text column starts and the middle of the first line, found by
-    /// clicking down the page until a block takes the caret.
-    fn first_line(&self) -> f32 {
-        (100..400)
-            .step_by(4)
-            .map(|y| y as f32)
-            .find(|&y| {
-                self.click(900.0, y);
-                self.typing_in() == Some(0)
-            })
-            .expect("a block under the pointer")
     }
 
     fn leave(&self) {
@@ -951,18 +925,17 @@ fn clicking_a_link_in_the_editor_follows_it_and_other_text_takes_the_caret() {
     let page = Page::open(&format!(
         "[A link to follow](sealbook:note/{target}) and plain text after it"
     ));
-    // The line's height, found by clicking past the end of its text.
-    let y = page.first_line() + 6.0;
-    page.leave();
+    page.draw();
+    let on_link = page.spot_of(0, 3);
+    let after = page.spot_of(0, 25);
     let open = page.ui.global::<NotesBridge>().get_open_id();
 
-    // Plain text, to the right of the link.
-    page.click(600.0, y);
+    page.click(after.0, after.1);
     assert_eq!(page.ui.global::<NotesBridge>().get_open_id(), open);
     assert_eq!(page.typing_in(), Some(0));
     page.leave();
 
-    page.click(410.0, y);
+    page.click(on_link.0, on_link.1);
     assert_eq!(
         page.ui.global::<NotesBridge>().get_open_id(),
         target.as_str()
@@ -1111,4 +1084,487 @@ fn shift_command_v_pastes_the_clipboard_as_text() {
     let draft = controller.note_state.draft.as_ref().unwrap();
     // The markers are escaped, and what is typed afterwards follows them.
     assert_eq!(draft.editor.markdown(), "\\*\\*x\\*\\* !start");
+}
+
+/// Holds what was copied, or refuses to.
+struct FakeClipboard(std::rc::Rc<std::cell::RefCell<(String, String)>>, bool);
+
+impl clipboard::Board for FakeClipboard {
+    fn put(&mut self, html: &str, plain: &str) -> Result<(), String> {
+        if self.1 {
+            return Err("refused".into());
+        }
+        *self.0.borrow_mut() = (html.into(), plain.into());
+        Ok(())
+    }
+}
+
+impl Page {
+    /// Where a character of a block's drawn text is in the window, found with
+    /// the pointer as a person would.
+    fn spot_of(&self, block: usize, at: usize) -> (f32, f32) {
+        let ids: Vec<u64> = {
+            let controller = self.controller.borrow();
+            let editor = controller.body_editor().unwrap();
+            editor.blocks().iter().map(|block| block.id).collect()
+        };
+        let bridge = self.ui.global::<NotesBridge>();
+        let seen: std::rc::Rc<std::cell::RefCell<Option<crate::NoteSpot>>> = Default::default();
+        let put = std::rc::Rc::clone(&seen);
+        bridge.on_text_pressed(move |spot, _| {
+            put.replace(Some(spot));
+        });
+        let found = (90..700).step_by(6).find_map(|y| {
+            let y = y as f32;
+            self.point_event(Some((700.0, y)), true);
+            self.point_event(Some((700.0, y)), false);
+            let spot = seen.take()?;
+            (spot.id as u64 == ids[block]).then_some((spot, y))
+        });
+        text::wire(&self.ui, &self.controller);
+        let (spot, y) = found.expect("the block under the pointer");
+        let place = {
+            let controller = self.controller.borrow();
+            controller.drawn_place(&spot, at)
+        };
+        (
+            700.0 - spot.x + place.x + 1.0,
+            y - spot.y + place.y + place.height / 2.0,
+        )
+    }
+
+    fn point_event(&self, at: Option<(f32, f32)>, down: bool) {
+        self.button(at, down, slint::platform::PointerEventButton::Left);
+    }
+
+    fn button(
+        &self,
+        at: Option<(f32, f32)>,
+        down: bool,
+        button: slint::platform::PointerEventButton,
+    ) {
+        let (x, y) = at.unwrap_or_default();
+        let position = LogicalPosition::new(x, y);
+        let window = self.ui.window();
+        window.dispatch_event(WindowEvent::PointerMoved { position });
+        // The app's window hook sees each press and release before Slint does.
+        if button == slint::platform::PointerEventButton::Left {
+            if down {
+                crate::app::input_drag::pressed(&self.ui, x, y);
+            } else {
+                crate::app::input_drag::released(&self.ui);
+            }
+        }
+        window.dispatch_event(if down {
+            WindowEvent::PointerPressed { position, button }
+        } else {
+            WindowEvent::PointerReleased { position, button }
+        });
+    }
+
+    fn drag(&self, from: (f32, f32), to: (f32, f32)) {
+        self.point_event(Some(from), true);
+        for step in 1..=6 {
+            let part = step as f32 / 6.0;
+            self.ui.window().dispatch_event(WindowEvent::PointerMoved {
+                position: LogicalPosition::new(
+                    from.0 + (to.0 - from.0) * part,
+                    from.1 + (to.1 - from.1) * part,
+                ),
+            });
+            self.draw();
+        }
+        self.point_event(Some(to), false);
+        self.draw();
+    }
+
+    fn right_click(&self, at: (f32, f32)) -> Vec<String> {
+        let button = PointerEventButton::Right;
+        self.button(Some(at), true, button);
+        self.button(Some(at), false, button);
+        self.settle();
+        use slint::Model;
+        let bridge = self.ui.global::<NotesBridge>();
+        let items = bridge.get_text_menu_items();
+        items.iter().map(|item| item.label.to_string()).collect()
+    }
+
+    fn selected(&self) -> Option<String> {
+        let controller = self.controller.borrow();
+        controller.body_editor()?.selected_markdown()
+    }
+
+    /// Command and a letter, with Shift for a capital.
+    fn command(&self, letter: &str) {
+        use slint::platform::Key;
+        let shift = letter.chars().all(char::is_uppercase);
+        let send = |text: slint::SharedString, down: bool| {
+            self.ui.window().dispatch_event(if down {
+                WindowEvent::KeyPressed { text }
+            } else {
+                WindowEvent::KeyReleased { text }
+            });
+        };
+        send(Key::Control.into(), true);
+        if shift {
+            send(Key::Shift.into(), true);
+        }
+        send(letter.into(), true);
+        send(letter.into(), false);
+        if shift {
+            send(Key::Shift.into(), false);
+        }
+        send(Key::Control.into(), false);
+        self.settle();
+    }
+
+    fn clipboard(&self, refuses: bool) -> std::rc::Rc<std::cell::RefCell<(String, String)>> {
+        let held = std::rc::Rc::default();
+        self.controller.borrow_mut().text_clipboard =
+            RichClipboard::with_board(Box::new(FakeClipboard(std::rc::Rc::clone(&held), refuses)));
+        held
+    }
+}
+
+/// What the next paste finds on the system clipboard.
+fn on_clipboard(text: &str) {
+    crate::app::controller::lock_tests::CLIPBOARD.set(Some(text.into()));
+}
+
+#[test]
+fn a_drag_inside_a_block_selects_the_text_it_covers() {
+    let page = Page::open("one **two three** four\n\nnext");
+    page.draw();
+    page.drag(page.spot_of(0, 4), page.spot_of(0, 7));
+    assert_eq!(page.selected().as_deref(), Some("**two**"));
+    // And backwards.
+    page.drag(page.spot_of(0, 13), page.spot_of(0, 8));
+    assert_eq!(page.selected().as_deref(), Some("**three**"));
+    assert_eq!(page.typing_in(), None);
+}
+
+#[test]
+fn a_drag_across_blocks_selects_from_character_to_character() {
+    let page = Page::open("first line\n\n- middle\n\n```\nsome code\n```\n\nlast line");
+    page.draw();
+    page.drag(page.spot_of(0, 6), page.spot_of(3, 4));
+    assert_eq!(
+        page.selected().unwrap(),
+        "line\n\n- middle\n\n```\nsome code\n```\n\nlast"
+    );
+    page.command("b");
+    assert_eq!(
+        page.markdown(),
+        "first **line**\n\n- **middle**\n\n```\nsome code\n```\n\n**last** line"
+    );
+    page.command("z");
+    page.command("Z");
+    assert!(page.markdown().starts_with("first **line**"), "redone");
+}
+
+#[test]
+fn dragging_past_the_end_of_the_note_takes_the_rest_of_it() {
+    let page = Page::open("first line\n\nlast line");
+    page.draw();
+    let from = page.spot_of(0, 6);
+    page.drag(from, (from.0 + 300.0, from.1 + 200.0));
+    assert_eq!(page.selected().unwrap(), "line\n\nlast line");
+}
+
+#[test]
+fn a_click_puts_the_caret_where_it_lands() {
+    let page = Page::open("one **two** three");
+    page.draw();
+    let (x, y) = page.spot_of(0, 8);
+    page.click(x, y);
+    let controller = page.controller.borrow();
+    let focus = controller.body_editor().unwrap().focus().unwrap();
+    assert_eq!((focus.caret, focus.anchor), (12, 12));
+}
+
+#[test]
+fn a_shift_click_selects_up_to_it() {
+    use slint::platform::Key;
+    let page = Page::open("one two\n\nthree four");
+    page.draw();
+    let to = page.spot_of(1, 5);
+    let (x, y) = page.spot_of(0, 4);
+    page.click(x, y);
+    let shift = slint::SharedString::from(Key::Shift);
+    let window = page.ui.window();
+    window.dispatch_event(WindowEvent::KeyPressed {
+        text: shift.clone(),
+    });
+    page.click(to.0, to.1);
+    window.dispatch_event(WindowEvent::KeyReleased { text: shift });
+    assert_eq!(page.selected().unwrap(), "two\n\nthree");
+}
+
+#[test]
+fn copying_keeps_formatting_for_other_apps_and_for_pasting_back() {
+    let page = Page::open("one **two**\n\nthree");
+    page.draw();
+    let held = page.clipboard(false);
+    page.drag(page.spot_of(0, 4), page.spot_of(0, 7));
+    page.command("c");
+    assert_eq!(
+        *held.borrow(),
+        ("<strong>two</strong>".to_string(), "two".to_string())
+    );
+
+    on_clipboard("two");
+    page.drag(page.spot_of(1, 0), page.spot_of(1, 3));
+    page.command("v");
+    assert_eq!(page.markdown(), "one **two**\n\n**two**ee");
+    page.command("z");
+    assert_eq!(page.markdown(), "one **two**\n\nthree");
+
+    // Something copied elsewhere since is pasted as itself.
+    on_clipboard("other");
+    page.command("v");
+    assert_eq!(page.markdown(), "one **two**\n\notheree");
+}
+
+#[test]
+fn a_copy_without_formatting_still_reaches_the_clipboard() {
+    let page = Page::open("one **two**");
+    page.draw();
+    page.clipboard(true);
+    page.drag(page.spot_of(0, 0), page.spot_of(0, 6));
+    page.command("x");
+    let bridge = page.ui.global::<NotesBridge>();
+    assert_eq!(bridge.get_copy_text(), "one tw");
+    assert_eq!(page.markdown(), "**o**");
+}
+
+#[test]
+fn what_was_copied_is_forgotten_at_a_lock() {
+    let page = Page::open("one **two**");
+    page.draw();
+    page.clipboard(false);
+    page.drag(page.spot_of(0, 0), page.spot_of(0, 6));
+    page.command("c");
+    let mut controller = page.controller.borrow_mut();
+    assert!(controller.note_state.text.copied.is_some());
+    controller.lock_notes();
+    assert!(controller.note_state.text.copied.is_none());
+}
+
+#[test]
+fn the_toolbar_floats_over_selected_text_and_formats_it() {
+    let page = Page::open("# Title\n\none two three");
+    page.draw();
+    let bridge = page.ui.global::<NotesBridge>();
+    assert!(!bridge.get_format_shown());
+    let (from, to) = (page.spot_of(1, 4), page.spot_of(1, 7));
+    page.drag(from, to);
+    assert!(bridge.get_format_shown() && bridge.get_format_can_link());
+    assert!((bridge.get_format_x() - (from.0 + to.0) / 2.0).abs() < 4.0);
+    assert!(bridge.get_format_top() < from.1 && bridge.get_format_bottom() > from.1);
+
+    // The first button, over the middle of the selection and to its left.
+    let y = bridge.get_format_top() - 24.0;
+    page.click(bridge.get_format_x() - 60.0, y);
+    assert_eq!(page.markdown(), "# Title\n\none **two** three");
+    assert!(bridge.get_format_bold());
+    assert_eq!(
+        page.selected().as_deref(),
+        Some("**two**"),
+        "still selected"
+    );
+
+    page.command("c");
+    assert_eq!(bridge.get_copy_text(), "two", "the page still has the keys");
+    page.key(slint::platform::Key::Escape, false);
+    assert!(!bridge.get_format_shown());
+}
+
+#[test]
+fn the_toolbar_follows_a_selection_made_while_typing() {
+    let page = Page::open("one two three");
+    page.type_in(0);
+    let bridge = page.ui.global::<NotesBridge>();
+    assert!(!bridge.get_format_shown());
+    page.command("a");
+    assert!(bridge.get_format_shown());
+    page.key(slint::platform::Key::Escape, false);
+    assert!(!bridge.get_format_shown());
+    assert_eq!(page.typing_in(), Some(0), "only the toolbar goes");
+}
+
+#[test]
+fn every_toolbar_button_formats_text_selected_while_typing() {
+    let page = Page::open("one two three");
+    page.type_in(0);
+    page.command("a");
+    page.draw();
+    let bridge = page.ui.global::<NotesBridge>();
+    for (button, formatted) in [
+        (0.0, "**one two three**"),
+        (1.0, "*one two three*"),
+        (2.0, "~~one two three~~"),
+        (3.0, "`one two three`"),
+    ] {
+        // A second click takes the formatting off again.
+        for expected in [formatted, "one two three"] {
+            assert!(bridge.get_format_shown());
+            let y = bridge.get_format_top() - 24.0;
+            page.click(bridge.get_format_x() - 60.0 + button * 30.0, y);
+            assert_eq!(page.markdown(), expected);
+            assert_eq!(page.typing_in(), Some(0), "still typing there");
+        }
+    }
+}
+
+#[test]
+fn a_right_click_offers_what_can_be_done_where_it_lands() {
+    let page = Page::open("one two three\n\n[docs](https://e.com/)");
+    page.draw();
+    let on = page.spot_of(0, 5);
+    page.drag(page.spot_of(0, 4), page.spot_of(0, 7));
+    let labels = page.right_click(on);
+    for label in ["Cut", "Copy", "Paste", "Bold", "Link...", "Select all"] {
+        assert!(
+            labels.iter().any(|each| each == label),
+            "{label}: {labels:?}"
+        );
+    }
+    assert_eq!(page.selected().as_deref(), Some("two"));
+    page.controller.borrow_mut().text_menu_chosen(0);
+    page.settle();
+    assert_eq!(page.markdown(), "one  three\n\n[docs](https://e.com/)");
+}
+
+#[test]
+fn a_right_click_away_from_the_selection_moves_the_caret_there() {
+    let page = Page::open("one two three\n\n[docs](https://e.com/)");
+    page.draw();
+    let labels = page.right_click(page.spot_of(1, 1));
+    assert_eq!(
+        labels,
+        [
+            "Open link",
+            "Copy link",
+            "Paste",
+            "Paste as plain text",
+            "Select all"
+        ]
+    );
+    assert_eq!(page.typing_in(), Some(1));
+}
+
+#[test]
+fn pasting_from_the_menu_goes_where_the_click_was() {
+    let page = Page::open("one two");
+    page.draw();
+    on_clipboard("**x** ");
+    page.right_click(page.spot_of(0, 4));
+    let index = 1;
+    page.controller.borrow_mut().text_menu_chosen(index);
+    page.settle();
+    assert_eq!(page.markdown(), "one \\*\\*x\\*\\* two");
+}
+
+#[test]
+fn a_note_that_can_only_be_read_can_be_copied_from() {
+    let page = Page::open("one **two**\n\nthree");
+    {
+        let mut controller = page.controller.borrow_mut();
+        controller.note_state.draft = None;
+        let ui = controller.ui.upgrade().unwrap();
+        ui.global::<NotesBridge>().set_note_read_only(true);
+        controller.show_open_note();
+    }
+    page.draw();
+    let held = page.clipboard(false);
+    page.drag(page.spot_of(0, 4), page.spot_of(1, 5));
+    page.command("c");
+    assert_eq!(held.borrow().1, "two\n\nthree");
+    page.key(slint::platform::Key::Backspace, false);
+    page.text("x");
+    page.command("b");
+    page.command("x");
+    page.command("a");
+    page.command("c");
+    assert_eq!(held.borrow().1, "one two\n\nthree", "nothing changed it");
+    let labels = page.right_click(page.spot_of(0, 1));
+    assert_eq!(labels, ["Copy", "Copy as Markdown", "Select all"]);
+}
+
+#[test]
+fn a_photo_or_divider_is_selected_by_a_right_click() {
+    let page = Page::open("one\n\n---\n\ntwo");
+    page.draw();
+    let (x, above) = page.spot_of(0, 0);
+    let (_, below) = page.spot_of(2, 0);
+    let labels = page.right_click((x + 100.0, (above + below) / 2.0));
+    assert!(labels.iter().any(|label| label == "Cut"), "{labels:?}");
+    assert!(!labels.iter().any(|label| label == "Bold"));
+    assert_eq!(page.selected().as_deref(), Some("---"));
+}
+
+#[test]
+fn a_table_cell_offers_the_clipboard_first() {
+    let page = Page::open("| a | b |\n| --- | --- |\n| one | 2 |");
+    {
+        let mut controller = page.controller.borrow_mut();
+        let editor = &mut controller.note_state.draft.as_mut().unwrap().editor;
+        let id = editor.blocks()[0].id;
+        editor.focus_cell(id, (1, 0), false);
+        editor.selected(3, 0);
+        controller.show_open_note();
+    }
+    page.draw();
+    on_clipboard("new");
+    page.controller.borrow_mut().selection_menu_chosen(0);
+    let bridge = page.ui.global::<NotesBridge>();
+    assert_eq!(bridge.get_copy_text(), "one");
+    // With nothing left to copy, Paste comes first.
+    page.controller.borrow_mut().selection_menu_chosen(0);
+    page.settle();
+    assert!(
+        page.markdown().contains("| new | 2 |"),
+        "{}",
+        page.markdown()
+    );
+}
+
+#[test]
+fn opening_an_untitled_note_leaves_its_title_alone() {
+    let draft = Draft::new(&note(sealbook_core::UNTITLED_NOTE_TITLE, "a", "r1"));
+    assert_eq!(draft.title, "", "the field shows its placeholder");
+    assert!(!draft.dirty());
+}
+
+#[test]
+fn a_dragged_block_lands_on_the_line_shown_for_it() {
+    use slint::Model;
+
+    let page = Page::open("one\n\ntwo\n\nthree");
+    page.draw();
+    let bridge = page.ui.global::<NotesBridge>();
+    let ids: Vec<i32> = bridge.get_note_blocks().iter().map(|row| row.id).collect();
+    let middles: Vec<f32> = (0..3).map(|row| page.spot_of(row, 1).1).collect();
+    let handle = page.spot_of(0, 0).0 - 15.0;
+
+    page.point_event(Some((handle, middles[0])), true);
+    for (y, before) in [
+        (middles[1] - 4.0, 0),
+        (middles[1] + 6.0, ids[2]),
+        (middles[2] - 6.0, ids[2]),
+        (middles[2] + 6.0, -1),
+        (middles[2] + 150.0, -1),
+        (middles[0] + 8.0, 0),
+        (middles[1] + 6.0, ids[2]),
+    ] {
+        page.ui.window().dispatch_event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(handle, y),
+        });
+        page.draw();
+        assert_eq!(bridge.get_drop_before(), before, "at {y}: {middles:?}");
+    }
+    page.point_event(Some((handle, middles[1] + 6.0)), false);
+    page.draw();
+    assert_eq!(page.markdown(), "two\n\none\n\nthree");
+    assert_eq!(bridge.get_dragging(), 0);
 }

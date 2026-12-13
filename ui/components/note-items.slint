@@ -58,7 +58,8 @@ export component NoteListRow inherits Rectangle {
 
     HorizontalLayout {
         padding-left: 14px;
-        padding-right: 14px;
+        // The table's columns match its headings, clear of the scrollbar.
+        padding-right: root.table ? 30px : 14px;
         spacing: 12px;
 
         Centred {
@@ -107,7 +108,7 @@ export component NoteListRow inherits Rectangle {
             color: Theme.faint;
             font-size: Theme.text-xs;
             vertical-alignment: center;
-            horizontal-alignment: right;
+            horizontal-alignment: root.table ? left : right;
         }
     }
 

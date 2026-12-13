@@ -3,9 +3,11 @@
 //! from the note's own text, so the note follows our rules and not Slint's.
 //! The escaping rules are in `docs/spikes.md`.
 
-use sealbook_core::markdown::{self, safe_href, Align, Block, Inline, ListItem, TableFill};
+use sealbook_core::markdown::{safe_href, Align, Inline, TableFill};
 
 use super::editor::doc::{self, BlockKind};
+use super::editor::runs::Runs;
+use super::editor::shown::Shown;
 use super::editor::table::Grid;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,6 +48,10 @@ pub struct DisplayBlock {
     pub task: bool,
     pub checked: bool,
     pub markup: String,
+    /// Where this piece's text starts in the block's, and its length. Only a
+    /// paragraph with photos has more than one.
+    pub start: usize,
+    pub length: usize,
     /// A code block's text, drawn as it is.
     pub code: String,
     pub language: String,
@@ -65,70 +71,12 @@ struct Place {
     quote: u8,
 }
 
-pub fn blocks(body: &str) -> Vec<DisplayBlock> {
-    let mut out = Vec::new();
-    walk(&markdown::parse(body), Place::default(), &mut out);
-    out
-}
-
 fn placed(kind: Kind, place: Place) -> DisplayBlock {
     DisplayBlock {
         kind,
         indent: place.indent,
         quote: place.quote,
         ..Default::default()
-    }
-}
-
-fn walk(blocks: &[Block], place: Place, out: &mut Vec<DisplayBlock>) {
-    for block in blocks {
-        match block {
-            Block::Paragraph { children } => prose(children, &placed(Kind::Text, place), out),
-            Block::Heading { level, children } => {
-                let mut shape = placed(Kind::Heading, place);
-                shape.level = *level;
-                prose(&bolded(children), &shape, out);
-            }
-            Block::List {
-                ordered,
-                start,
-                items,
-            } => list(*ordered, *start, items, place, out),
-            Block::Quote { blocks } => {
-                let inner = Place {
-                    quote: place.quote + 1,
-                    ..place
-                };
-                walk(blocks, inner, out);
-            }
-            Block::Code { language, text } => {
-                let mut shape = placed(Kind::Code, place);
-                shape.code = text.clone();
-                shape.language = language.clone().unwrap_or_default();
-                out.push(shape);
-            }
-            Block::Rule => out.push(placed(Kind::Rule, place)),
-            Block::Table(table) => out.push(table_block(&Grid::from_table(table), place)),
-        }
-    }
-}
-
-fn list(ordered: bool, start: u32, items: &[ListItem], place: Place, out: &mut Vec<DisplayBlock>) {
-    for (index, item) in items.iter().enumerate() {
-        let mut shape = placed(Kind::Item, place);
-        shape.task = item.task;
-        shape.checked = item.checked;
-        shape.marker = if ordered {
-            format!("{}.", u64::from(start) + index as u64)
-        } else {
-            "\u{2022}".to_string()
-        };
-        prose(&item.children, &shape, out);
-        let inner = Place {
-            indent: place.indent + 1,
-            ..place
-        };
-        walk(&item.blocks, inner, out);
     }
 }
 
@@ -226,9 +174,13 @@ fn prose(children: &[Inline], shape: &DisplayBlock, out: &mut Vec<DisplayBlock>)
         out.push(shape.clone());
         first = false;
     }
+    let mut start = 0;
     for part in parts {
         match part {
             Part::Text(nodes) => {
+                let length = Runs::new(&nodes).len();
+                let from = start;
+                start += length;
                 let text = markup(&nodes);
                 if !first && text.trim().is_empty() {
                     continue;
@@ -239,6 +191,8 @@ fn prose(children: &[Inline], shape: &DisplayBlock, out: &mut Vec<DisplayBlock>)
                     block.indent += 1;
                 }
                 block.markup = text;
+                block.start = from;
+                block.length = length;
                 out.push(block);
                 first = false;
             }
@@ -250,6 +204,7 @@ fn prose(children: &[Inline], shape: &DisplayBlock, out: &mut Vec<DisplayBlock>)
                         quote: shape.quote,
                     },
                 );
+                block.start = start;
                 block.photo_id = id;
                 block.alt = alt;
                 out.push(block);
@@ -320,6 +275,7 @@ pub fn editor_pieces(block: &doc::Block, marker: &str) -> Vec<DisplayBlock> {
         }
         BlockKind::Code { language } => {
             let mut shape = placed(Kind::Code, place);
+            shape.length = Shown::code(&block.text).text.len();
             shape.code = block.text.clone();
             shape.language = language.clone().unwrap_or_default();
             out.push(shape);
@@ -494,6 +450,16 @@ mod tests {
     use super::*;
     use slint::StyledText;
 
+    /// A note's blocks as they are drawn while none is being typed in.
+    fn blocks(body: &str) -> Vec<DisplayBlock> {
+        let loaded = doc::load(body, &mut doc::Ids::default());
+        loaded
+            .iter()
+            .zip(markers(&loaded))
+            .flat_map(|(block, marker)| editor_pieces(block, &marker))
+            .collect()
+    }
+
     fn kinds(body: &str) -> Vec<Kind> {
         blocks(body).iter().map(|block| block.kind).collect()
     }
@@ -599,15 +565,16 @@ mod tests {
     }
 
     #[test]
-    fn the_editor_draws_a_note_as_the_reader_does() {
-        let body = "# T\n\n3. a\n   - [x] b\n4. c\n\n> q\n>\n> 1. one\n> 2. two\n\n```js\nx\n```\n\n---\n\nsee ![p](attachment:1) here\n\n| a |\n| --- |\n| 1 |";
-        let blocks_ = doc::load(body, &mut doc::Ids::default());
-        let drawn: Vec<DisplayBlock> = blocks_
+    fn each_piece_of_a_paragraph_with_photos_knows_where_its_text_starts() {
+        let drawn = blocks("see **me** ![p](attachment:1) here");
+        let places: Vec<_> = drawn
             .iter()
-            .zip(markers(&blocks_))
-            .flat_map(|(block, marker)| editor_pieces(block, &marker))
+            .map(|piece| (piece.kind, piece.start, piece.length))
             .collect();
-        assert_eq!(drawn, blocks(body));
+        assert_eq!(
+            places,
+            [(Kind::Text, 0, 7), (Kind::Photo, 7, 0), (Kind::Text, 7, 5)]
+        );
     }
 
     #[test]

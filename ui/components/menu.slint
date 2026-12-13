@@ -4,6 +4,8 @@ import { MenuItem } from "../models.slint";
 // One entry of a popup menu.
 export component MenuRow inherits Rectangle {
     in property <string> label;
+    // The shortcut for the same thing.
+    in property <string> hint;
     in property <color> tone: Theme.text;
     in property <color> highlight: Theme.hover;
     callback clicked();
@@ -13,12 +15,20 @@ export component MenuRow inherits Rectangle {
     background: touch.has-hover ? root.highlight : transparent;
     Text {
         x: 10px;
-        width: parent.width - 20px;
+        width: parent.width - 20px - (root.hint == "" ? 0px : shortcut.width + 8px);
         text: root.label;
         color: root.tone;
         font-size: Theme.text-sm;
         vertical-alignment: center;
         overflow: elide;
+    }
+    shortcut := Text {
+        x: parent.width - self.width - 10px;
+        text: root.hint;
+        color: Theme.faint;
+        font-size: Theme.text-xs;
+        vertical-alignment: center;
+        height: parent.height;
     }
     touch := TouchArea {
         mouse-cursor: pointer;

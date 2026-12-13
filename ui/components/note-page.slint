@@ -1,13 +1,15 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { NotesBridge } from "../globals/notes.slint";
-import { NoteBlockView } from "note-body.slint";
+import { NoteBlockView, Paster } from "note-body.slint";
 import { EdgeScroll } from "edge-scroll.slint";
 import { NoteBlockKind, NoteKey } from "../models.slint";
 import { NoteCommandMenu } from "note-command-menu.slint";
 import { NoteFindBar } from "note-find.slint";
 import { NoteOutline } from "note-outline.slint";
 import { TableToolbar } from "table-toolbar.slint";
+import { FormatToolbar } from "format-toolbar.slint";
+import { ContextMenu } from "context-menu.slint";
 import { IconButton } from "icon-button.slint";
 import { Picker } from "picker.slint";
 import { HDivider } from "divider.slint";
@@ -55,13 +57,8 @@ export component NotePage inherits Rectangle {
                         }
                     }
                 }
-                Text {
+                Rectangle {
                     horizontal-stretch: 1;
-                    text: NotesBridge.note-meta;
-                    color: Theme.mute;
-                    font-size: Theme.text-xs;
-                    vertical-alignment: center;
-                    overflow: elide;
                 }
                 Centred {
                     Picker {
@@ -90,15 +87,6 @@ export component NotePage inherits Rectangle {
                         tint: NotesBridge.outline-open ? Theme.accent : Theme.mute;
                         clicked => {
                             NotesBridge.toggle-outline();
-                        }
-                    }
-                }
-                if !NotesBridge.note-read-only: Centred {
-                    IconButton {
-                        icon: @image-url("../../assets/icons/image.svg");
-                        label: "Insert photo";
-                        clicked => {
-                            NotesBridge.insert-photo();
                         }
                     }
                 }
@@ -154,14 +142,24 @@ export component NotePage inherits Rectangle {
                 visible: false;
                 read-only: true;
             }
-            // Takes the keys while whole blocks are selected, as no block has the caret.
+            paster := Paster { }
+            property <int> paste-request: NotesBridge.paste-request;
+            changed paste-request => {
+                paster.paste(NotesBridge.paste-plain);
+            }
+            // Takes the keys while the selection is not in an input, as then no
+            // block has the caret.
             keys := FocusScope {
                 width: 0px;
                 height: 0px;
+                function send(key: NoteKey, shift: bool, command: bool) -> EventResult {
+                    return NotesBridge.selection-key(key, shift, command) ? accept : reject;
+                }
                 key-pressed(event) => {
-                    if !NotesBridge.blocks-selected {
+                    if !NotesBridge.blocks-selected && !NotesBridge.note-read-only {
                         return reject;
                     }
+                    let shift = event.modifiers.shift;
                     if Platform.os == OperatingSystemType.macos {
                         if event.text == Key.Home || event.text == Key.End {
                             NotesBridge.jump(event.text == Key.End);
@@ -169,42 +167,68 @@ export component NotePage inherits Rectangle {
                         }
                         if event.modifiers.control && (event.text == Key.UpArrow || event.text == Key.DownArrow) {
                             NotesBridge.jump(event.text == Key.DownArrow);
-                            return NotesBridge.selection-key(event.text == Key.DownArrow ? NoteKey.doc-end : NoteKey.doc-start,
-                                event.modifiers.shift, true) ? accept : reject;
+                            return self.send(event.text == Key.DownArrow ? NoteKey.doc-end : NoteKey.doc-start, shift, true);
                         }
                     }
                     if event.modifiers.control {
+                        if event.text == "v" || event.text == "V" {
+                            if NotesBridge.note-read-only {
+                                return reject;
+                            }
+                            paster.paste(shift);
+                            return accept;
+                        }
                         if event.text == "a" {
-                            return NotesBridge.selection-key(NoteKey.select-all, false, true) ? accept : reject;
+                            return self.send(NoteKey.select-all, false, true);
                         }
                         if event.text == "c" {
-                            return NotesBridge.selection-key(NoteKey.copy, false, true) ? accept : reject;
+                            return self.send(NoteKey.copy, false, true);
                         }
-                        if event.text == "x" {
-                            return NotesBridge.selection-key(NoteKey.cut, false, true) ? accept : reject;
+                        if event.text == "x" || event.text == "X" {
+                            return self.send(shift ? NoteKey.strike : NoteKey.cut, false, true);
                         }
                         if event.text == "z" || event.text == "Z" {
-                            return NotesBridge.selection-key(NoteKey.undo, false, true) ? accept : reject;
+                            return self.send(shift ? NoteKey.redo : NoteKey.undo, false, true);
+                        }
+                        if event.text == "y" {
+                            return self.send(NoteKey.redo, false, true);
+                        }
+                        if event.text == "b" {
+                            return self.send(NoteKey.bold, false, true);
+                        }
+                        if event.text == "i" {
+                            return self.send(NoteKey.italic, false, true);
+                        }
+                        if event.text == "e" {
+                            return self.send(NoteKey.code, false, true);
                         }
                         return reject;
                     }
+                    if event.text == Key.LeftArrow {
+                        return self.send(!shift ? NoteKey.left
+                            : event.modifiers.alt ? NoteKey.select-word-left : NoteKey.select-left, shift, false);
+                    }
+                    if event.text == Key.RightArrow {
+                        return self.send(!shift ? NoteKey.right
+                            : event.modifiers.alt ? NoteKey.select-word-right : NoteKey.select-right, shift, false);
+                    }
                     if event.text == Key.UpArrow {
-                        return NotesBridge.selection-key(event.modifiers.shift ? NoteKey.select-up : NoteKey.up, event.modifiers.shift, false) ? accept : reject;
+                        return self.send(shift ? NoteKey.select-up : NoteKey.up, shift, false);
                     }
                     if event.text == Key.DownArrow {
-                        return NotesBridge.selection-key(event.modifiers.shift ? NoteKey.select-down : NoteKey.down, event.modifiers.shift, false) ? accept : reject;
+                        return self.send(shift ? NoteKey.select-down : NoteKey.down, shift, false);
                     }
                     if event.text == Key.Backspace {
-                        return NotesBridge.selection-key(NoteKey.backspace, false, false) ? accept : reject;
+                        return self.send(NoteKey.backspace, false, false);
                     }
                     if event.text == Key.Delete {
-                        return NotesBridge.selection-key(NoteKey.delete, false, false) ? accept : reject;
+                        return self.send(NoteKey.delete, false, false);
                     }
                     if event.text == Key.Escape {
-                        return NotesBridge.selection-key(NoteKey.escape, false, false) ? accept : reject;
+                        return self.send(NoteKey.escape, false, false);
                     }
                     if event.text == Key.Return {
-                        return NotesBridge.selection-key(NoteKey.enter, false, false) ? accept : reject;
+                        return self.send(NoteKey.enter, false, false);
                     }
                     if !event.modifiers.meta && event.text != "" {
                         return NotesBridge.selection-typed(event.text) ? accept : reject;
@@ -217,6 +241,10 @@ export component NotePage inherits Rectangle {
                 if self.selected {
                     keys.focus();
                 }
+            }
+            property <int> keys-request: NotesBridge.keys-request;
+            changed keys-request => {
+                keys.focus();
             }
             property <int> jump-request: NotesBridge.jump-request;
             changed jump-request => {
@@ -241,7 +269,7 @@ export component NotePage inherits Rectangle {
             // The room beside the text that block handles sit in.
             property <length> gutter: NotesBridge.note-read-only ? 0px : 24px;
             // A reading column, centred in whatever the pane has.
-            property <length> column: max(200px, min(760px, self.width - 48px - self.gutter));
+            property <length> column: max(200px, min(700px, self.width - 48px - self.gutter));
 
             page := ScrollView {
                 // A drag selects text or moves a block; it must not pan the page.
@@ -258,34 +286,75 @@ export component NotePage inherits Rectangle {
                         HorizontalLayout {
                             padding-left: body.gutter;
                             padding-bottom: 16px;
-                            title := TextInput {
-                                height: 34px;
-                                color: Theme.text;
-                                font-size: Theme.text-2xl;
-                                font-weight: Theme.weight-semibold;
-                                single-line: true;
-                                read-only: NotesBridge.note-read-only;
-                                selection-background-color: Theme.accent-soft;
-                                selection-foreground-color: Theme.text;
-                                edited => {
-                                    NotesBridge.title-edited(root.loaded-id, self.text);
-                                }
-                                // Enter or Down carries on into the body.
-                                accepted => {
-                                    NotesBridge.title-accepted();
-                                }
-                                key-pressed(event) => {
-                                    if event.text == Key.DownArrow && !NotesBridge.note-read-only {
-                                        NotesBridge.title-accepted();
-                                        return accept;
+                            Rectangle {
+                                height: 40px;
+                                // Behind the field, which leaves it the right button.
+                                title-touch := TouchArea {
+                                    mouse-cursor: text;
+                                    pointer-event(event) => {
+                                        if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                                            title-menu.open-at(self.mouse-x, self.mouse-y);
+                                        }
                                     }
-                                    return reject;
                                 }
-                                changed has-focus => {
-                                    if self.has-focus {
-                                        NotesBridge.title-focused();
-                                    } else {
-                                        NotesBridge.commit-title();
+                                if title.text == "": Text {
+                                    x: 0;
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "Untitled note";
+                                    color: Theme.faint;
+                                    font-size: title.font-size;
+                                    font-weight: title.font-weight;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                title := TextInput {
+                                    width: 100%;
+                                    height: 100%;
+                                    vertical-alignment: center;
+                                    color: Theme.text;
+                                    font-size: Theme.text-title;
+                                    font-weight: 700;
+                                    single-line: true;
+                                    read-only: NotesBridge.note-read-only;
+                                    selection-background-color: Theme.selection;
+                                    selection-foreground-color: Theme.text;
+                                    edited => {
+                                        NotesBridge.title-edited(root.loaded-id, self.text);
+                                    }
+                                    // Enter or Down carries on into the body.
+                                    accepted => {
+                                        NotesBridge.title-accepted();
+                                    }
+                                    key-pressed(event) => {
+                                        if event.text == Key.DownArrow && !NotesBridge.note-read-only {
+                                            NotesBridge.title-accepted();
+                                            return accept;
+                                        }
+                                        return reject;
+                                    }
+                                    changed has-focus => {
+                                        if self.has-focus {
+                                            NotesBridge.title-focused();
+                                        } else {
+                                            NotesBridge.commit-title();
+                                        }
+                                    }
+                                }
+                                title-menu := ContextMenu {
+                                    x: 0;
+                                    y: 0;
+                                    items: NotesBridge.note-read-only ? [{ label: "Copy" }]
+                                        : [{ label: "Copy" }, { label: "Cut" }, { label: "Paste" }];
+                                    chosen(index) => {
+                                        title.focus();
+                                        if index == 0 {
+                                            title.copy();
+                                        } else if index == 1 {
+                                            title.cut();
+                                        } else {
+                                            title.paste();
+                                        }
                                     }
                                 }
                             }
@@ -293,6 +362,7 @@ export component NotePage inherits Rectangle {
                         for block[index] in NotesBridge.note-blocks: NoteBlockView {
                             block: block;
                             first: index == 0;
+                            last: index == NotesBridge.note-blocks.length - 1;
                             previous: index > 0 ? NotesBridge.note-blocks[index - 1].kind : NoteBlockKind.text;
                             body-width: body.column;
                         }
@@ -367,6 +437,30 @@ export component NotePage inherits Rectangle {
                 y: self.under ? max(4px, min(body.height - self.height - 4px, self.below)) : self.above;
             }
 
+            if NotesBridge.format-shown && NotesBridge.block-drag == 0
+                    && NotesBridge.format-bottom > body.absolute-position.y
+                    && NotesBridge.format-top < body.absolute-position.y + body.height: FormatToolbar {
+                property <length> above: NotesBridge.format-top - body.absolute-position.y - self.height - 6px;
+                property <length> below: NotesBridge.format-bottom - body.absolute-position.y + 6px;
+                x: max(8px, min(body.width - self.width - 16px,
+                    NotesBridge.format-x - body.absolute-position.x - self.width / 2));
+                y: self.above >= 4px ? self.above : max(4px, min(body.height - self.height - 4px, self.below));
+            }
+
+            text-menu := ContextMenu {
+                x: 0;
+                y: 0;
+                items: NotesBridge.text-menu-items;
+                chosen(index) => {
+                    NotesBridge.text-menu-chosen(index);
+                }
+            }
+            property <int> text-menu-request: NotesBridge.text-menu-request;
+            changed text-menu-request => {
+                text-menu.open-at(NotesBridge.text-menu-x - self.absolute-position.x,
+                    NotesBridge.text-menu-y - self.absolute-position.y);
+            }
+
             if NotesBridge.commands.length > 0: NoteCommandMenu {
                 property <length> below: NotesBridge.input-bottom - body.absolute-position.y + 6px;
                 property <length> above: NotesBridge.input-top - body.absolute-position.y - self.height - 6px;
@@ -376,6 +470,25 @@ export component NotePage inherits Rectangle {
             }
         }
         if NotesBridge.outline-open && !NotesBridge.note-read-only && root.wide: NoteOutline { }
+        }
+
+        // As tall as the sidebar's trash bar, so that their dividers meet.
+        Rectangle {
+            height: Theme.bar-height + 1px;
+            Text {
+                x: 16px;
+                y: 1px;
+                width: parent.width - 32px;
+                height: parent.height - 1px;
+                text: NotesBridge.note-meta;
+                color: Theme.mute;
+                font-size: Theme.text-xs;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            HDivider {
+                y: 0;
+            }
         }
     }
 }

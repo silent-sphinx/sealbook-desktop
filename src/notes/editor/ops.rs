@@ -1,6 +1,6 @@
 //! What each keystroke and command does to the note being edited.
 
-mod blocks;
+pub mod blocks;
 mod cells;
 mod inline;
 mod keys;
@@ -19,7 +19,7 @@ use super::table::{Area, Grid, Spot};
 use slash::takes_caret;
 
 pub mod find;
-mod selection;
+pub mod selection;
 
 /// The block being typed in. Offsets are UTF-8 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +72,13 @@ pub enum Press {
     Escape,
     /// Grows or shrinks a selection of cells.
     Extend(Side),
+    /// Moves the end of a selection one word.
+    ExtendWord {
+        forward: bool,
+    },
+    /// The plain arrows, which end a selection across blocks.
+    Left,
+    Right,
     /// To the note's first block, or with `shift` selects the blocks up to it.
     DocStart {
         shift: bool,
@@ -144,6 +151,7 @@ fn shared<T: PartialEq>(mut values: impl Iterator<Item = T>) -> Option<T> {
 struct Snapshot {
     blocks: Vec<Block>,
     focus: Option<Focus>,
+    span: Option<selection::Span>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -171,8 +179,8 @@ pub struct NoteEditor {
     generation: u32,
     history: History<Snapshot>,
     slash: Option<Slash>,
-    /// The first and last block of a selection of whole blocks, by id.
-    span: Option<(u64, u64)>,
+    /// A selection across blocks.
+    span: Option<selection::Span>,
 }
 
 fn shared_quotes(a: &[u64], b: &[u64]) -> Vec<u64> {
@@ -232,6 +240,7 @@ impl NoteEditor {
         Snapshot {
             blocks: self.blocks.clone(),
             focus: self.focus,
+            span: self.span,
         }
     }
 
@@ -245,7 +254,7 @@ impl NoteEditor {
         self.focus = snapshot.focus;
         self.reach = None;
         self.slash = None;
-        self.span = None;
+        self.span = snapshot.span;
         self.generation += 1;
     }
 
@@ -373,6 +382,9 @@ impl NoteEditor {
             Press::DocStart { .. }
             | Press::DocEnd { .. }
             | Press::Extend(_)
+            | Press::ExtendWord { .. }
+            | Press::Left
+            | Press::Right
             | Press::SelectAll
             | Press::Backspace
             | Press::Delete

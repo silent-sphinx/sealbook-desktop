@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// The gap between blocks that a dragged one is let go in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropPlace {
+    Before(u64),
+    End,
+}
+
 impl NoteEditor {
     /// Puts quotes and list depths back in order after blocks have moved.
     pub(super) fn normalise(&mut self) {
@@ -97,13 +104,29 @@ impl NoteEditor {
         self.shift_block(id, true);
     }
 
-    /// For a drag: moves block `id` to where block `target` is, on the far side
-    /// of it from where it started.
-    pub fn drag_to(&mut self, id: u64, target: u64) {
-        let (Some(from), Some(to)) = (self.index(id), self.index(target)) else {
+    /// Where a drag of block `id` would leave it, with the pointer on the upper
+    /// or lower (`after`) half of `target`. None if it would not move.
+    pub fn drop_place(&self, id: u64, target: u64, after: bool) -> Option<DropPlace> {
+        let from = self.index(id)?;
+        let to = self.index(target)? + usize::from(after);
+        if (from..=self.group_end(from)).contains(&to) {
+            return None;
+        }
+        Some(
+            self.blocks
+                .get(to)
+                .map_or(DropPlace::End, |block| DropPlace::Before(block.id)),
+        )
+    }
+
+    pub fn drag_to(&mut self, id: u64, place: DropPlace) {
+        let to = match place {
+            DropPlace::Before(next) => self.index(next),
+            DropPlace::End => Some(self.blocks.len()),
+        };
+        let (Some(from), Some(to)) = (self.index(id), to) else {
             return;
         };
-        let to = if to > from { to + 1 } else { to };
         let before = self.snapshot();
         if self.move_group(from, to) {
             self.history.record(before);

@@ -53,6 +53,7 @@ pub(crate) fn headless_window() -> (Rc<MinimalSoftwareWindow>, AppWindow) {
     // Slint keeps the platform per thread, and each test has its own.
     slint::platform::set_platform(Box::new(Headless(screen.clone()))).unwrap();
     let ui = AppWindow::new().unwrap();
+    crate::notes::layout::use_bundled_mono();
     (screen, ui)
 }
 

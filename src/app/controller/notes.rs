@@ -22,6 +22,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 mod editing;
 
 use editing::Draft;
+pub(super) use editing::RichClipboard;
 #[cfg(debug_assertions)]
 pub use editing::{drive_attach_photo, drive_note_markdown};
 use writes::{move_writes, note_write, trash_writes};
@@ -83,6 +84,9 @@ pub struct NoteState {
     shown: Option<String>,
     /// The open note's editor. None while there is none, or it can only be read.
     draft: Option<Draft>,
+    /// The open note when it can only be read, for its text to be selected.
+    viewer: Option<editing::Viewer>,
+    text: editing::TextState,
     /// Drafts of notes no longer open whose last write may not have landed.
     parked: Vec<Draft>,
     timer: slint::Timer,
@@ -307,6 +311,7 @@ impl Controller {
             bridge.set_open_id("".into());
             // The note may have gone to the trash elsewhere with text unwritten.
             self.close_draft();
+            self.note_state.viewer = None;
             self.note_state.shown = None;
             self.notes.clear_body();
             self.end_find();

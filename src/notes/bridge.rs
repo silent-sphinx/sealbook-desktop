@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use sealbook_core::markdown::{Align, TableFill, TABLE_FILLS};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, StyledText, VecModel};
@@ -73,6 +74,10 @@ struct Piece {
     text: StyledText,
     cells: Vec<NoteCell>,
 }
+
+/// `NoteBlock::edge`: the selection starts in this row, ends in it, or both.
+pub const STARTS: i32 = 1;
+pub const ENDS: i32 = 2;
 
 const PLACEHOLDER: &str = "Write something. Press / for blocks, or type markdown.";
 
@@ -465,41 +470,22 @@ impl NotesViewModels {
         sync_rows(&self.outline, headings);
     }
 
-    /// A note that can only be read.
-    pub fn show_body(&self, blocks: &[DisplayBlock], photos: &HashMap<String, Photo>, dark: bool) {
-        self.blocks.apply(
-            blocks
-                .iter()
-                .enumerate()
-                .map(|(index, each)| {
-                    let id = index as i32;
-                    let mut row = NoteBlock {
-                        id,
-                        ..block(each, photos, self.text_of(each, dark))
-                    };
-                    if each.kind == Kind::Table {
-                        row.column_shares = self.shares(id, &each.shares);
-                        row.cells = self.cells(id, each.cells.iter().map(cell).collect());
-                    }
-                    row
-                })
-                .collect(),
-        );
-        self.commands.set_vec(Vec::new());
-    }
-
-    /// The editor's blocks, the focused one as an input.
+    /// The editor's blocks, the focused one as an input. A note that can only be
+    /// read has nothing to change it with.
     pub fn show_editor(
         &self,
         ui: &AppWindow,
         editor: &NoteEditor,
         photos: &HashMap<String, Photo>,
         dark: bool,
+        editable: bool,
     ) {
         let blocks = editor.blocks();
         let focus = editor.focus();
-        let untouched =
-            matches!(blocks, [only] if only.kind == BlockKind::Paragraph && only.is_empty());
+        let parts: HashMap<u64, Range<usize>> = editor.selected_parts().into_iter().collect();
+        let last_selected = editor.selected_parts().last().map(|(id, _)| *id);
+        let untouched = editable
+            && matches!(blocks, [only] if only.kind == BlockKind::Paragraph && only.is_empty());
         let mut rows = Vec::new();
         let kept = self.drawn_blocks.borrow();
         for source in blocks {
@@ -531,11 +517,22 @@ impl NotesViewModels {
                 }
                 row.id = id;
                 row.piece = piece as i32;
-                row.editable = true;
-                row.selected = editor.block_selected(source.id);
+                row.editable = editable;
+                if let Some(part) = parts.get(&source.id) {
+                    if matches!(shape.kind, Kind::Photo | Kind::Rule | Kind::Table) {
+                        row.selected = !source.kind.is_text() || part.contains(&shape.start);
+                    } else if shape.length == 0 && last_selected != Some(source.id) {
+                        // The space that stands for an empty line.
+                        row.selected_to = 1;
+                    } else {
+                        let within = |at: usize| at.clamp(shape.start, shape.start + shape.length);
+                        row.selected_from = (within(part.start) - shape.start) as i32;
+                        row.selected_to = (within(part.end) - shape.start) as i32;
+                    }
+                }
                 row.found = self.found.borrow().contains(&source.id);
                 row.typable = source.kind.is_text();
-                if shape.kind == Kind::Code {
+                if shape.kind == Kind::Code && editable {
                     row.marker = shape.language.as_str().into();
                 }
                 if shape.kind == Kind::Table {
@@ -545,8 +542,10 @@ impl NotesViewModels {
                         typing.input = self.input(id, editor.generation() as i32);
                     }
                     let rows = shape.cells.iter().map(|cell| cell.row + cell.rows).max();
-                    [row.row_grips, row.column_grips] =
-                        self.grips(id, [rows.unwrap_or(0), shape.columns]);
+                    if editable {
+                        [row.row_grips, row.column_grips] =
+                            self.grips(id, [rows.unwrap_or(0), shape.columns]);
+                    }
                     row.cells = self.cells(id, cells);
                     row.column_shares = self.shares(id, &shape.shares);
                 }
@@ -555,6 +554,9 @@ impl NotesViewModels {
                 }
                 if let Some(focus) = focused {
                     row.editing = true;
+                    if focus.cell.is_none() {
+                        row.edge = STARTS | ENDS;
+                    }
                     row.generation = editor.generation() as i32;
                     row.source = source.text.as_str().into();
                     row.caret = focus.caret as i32;
@@ -565,6 +567,13 @@ impl NotesViewModels {
                 }
                 rows.push(row);
             }
+        }
+        let selected = |row: &NoteBlock| row.selected || row.selected_to > row.selected_from;
+        if let Some(row) = rows.iter_mut().find(|row| selected(row)) {
+            row.edge |= STARTS;
+        }
+        if let Some(row) = rows.iter_mut().rev().find(|row| selected(row)) {
+            row.edge |= ENDS;
         }
         self.blocks.apply(rows);
         let bridge = ui.global::<NotesBridge>();

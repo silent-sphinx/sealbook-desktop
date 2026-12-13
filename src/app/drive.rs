@@ -2742,7 +2742,7 @@ fn notes_edit_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 bridge
                     .get_note_blocks()
                     .iter()
-                    .filter(|block| block.selected)
+                    .filter(|block| block.selected || block.selected_to > block.selected_from)
                     .count()
             );
         }

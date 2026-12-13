@@ -62,6 +62,7 @@ export component ContextMenu {
                     }
                     MenuRow {
                         label: item.label;
+                        hint: item.hint;
                         tone: item.danger ? Theme.danger : item.caution ? Theme.warning : Theme.text;
                         highlight: item.danger || item.caution ? self.tone.with-alpha(0.1) : Theme.hover;
                         clicked => {

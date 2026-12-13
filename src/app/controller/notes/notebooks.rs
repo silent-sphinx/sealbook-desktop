@@ -210,6 +210,9 @@ impl Controller {
                 || "No parent notebook".to_string(),
                 |book| format!("Inside {}", book.name),
             );
+        let colour_from = model::colour_source(&books, parent.as_deref())
+            .map(|top| top.name.clone())
+            .unwrap_or_default();
         let mut rows = vec!["No parent notebook".to_string()];
         rows.extend(
             choices
@@ -223,6 +226,7 @@ impl Controller {
         self.note_state.parent_choices = ids;
         self.with_notes(|bridge| {
             bridge.set_parent_label(label.into());
+            bridge.set_dialog_color_from(colour_from.into());
             bridge.set_parent_items(plain(rows));
         });
     }
@@ -274,14 +278,21 @@ impl Controller {
         }
         let Some(ui) = self.ui.upgrade() else { return };
         let bridge = ui.global::<NotesBridge>();
-        let color = Some(bridge.get_dialog_color().to_string()).filter(|c| !c.is_empty());
+        let picked = Some(bridge.get_dialog_color().to_string()).filter(|c| !c.is_empty());
         let hidden = bridge.get_dialog_hidden();
         self.close_note_dialog();
         let id = id.unwrap_or_else(new_id);
         self.write(
             "save notebook",
             move |ctx| {
-                let previous = ctx.model.notebooks().find(|book| book.id == id);
+                let books: Vec<&CoreNotebook> = ctx.model.notebooks().collect();
+                let previous = books.iter().copied().find(|book| book.id == id);
+                let color = model::colour_to_store(
+                    &books,
+                    parent.as_deref(),
+                    previous.and_then(|book| book.color.as_deref()),
+                    picked,
+                );
                 let edit = NotebookEdit {
                     name: &name,
                     parent_id: parent.as_deref(),

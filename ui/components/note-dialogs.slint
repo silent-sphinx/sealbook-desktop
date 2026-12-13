@@ -72,12 +72,19 @@ export component NoteDialog inherits Modal {
         if root.notebook: VerticalLayout {
             spacing: 14px;
 
-            SwatchGrid {
+            if NotesBridge.dialog-color-from == "": SwatchGrid {
                 palette: NotesBridge.palette;
                 chosen: NotesBridge.dialog-color;
                 picked(key) => {
                     NotesBridge.dialog-color = key;
                 }
+            }
+
+            if NotesBridge.dialog-color-from != "": Text {
+                text: "Uses the colour of " + NotesBridge.dialog-color-from;
+                color: Theme.mute;
+                font-size: Theme.text-sm;
+                overflow: elide;
             }
 
             if !NotesBridge.dialog-protected: Picker {

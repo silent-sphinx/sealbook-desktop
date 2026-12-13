@@ -2,51 +2,7 @@ import { Theme } from "../theme.slint";
 import { NotesBridge } from "../globals/notes.slint";
 import { NoteTableAction } from "../models.slint";
 import { Icon } from "icon.slint";
-
-component ToolButton inherits Rectangle {
-    in property <string> label;
-    in property <image> icon;
-    in property <bool> enabled: true;
-    in property <bool> danger;
-    callback clicked();
-    // The pointer arriving (with the button's name) or leaving, and the button's
-    // middle in the window.
-    callback hovered(bool, string, length);
-
-    width: 28px;
-    height: 28px;
-    horizontal-stretch: 0;
-    border-radius: Theme.radius-md;
-    background: root.enabled && touch.has-hover ? Theme.hover : transparent;
-    accessible-role: button;
-    accessible-label: root.label;
-    accessible-enabled: root.enabled;
-    accessible-action-default => {
-        if root.enabled {
-            root.clicked();
-        }
-    }
-
-    Icon {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        source: root.icon;
-        size: 15px;
-        tint: !root.enabled ? Theme.faint : root.danger ? Theme.danger : Theme.text;
-    }
-    // Left enabled so that a button which cannot be used still gives its name.
-    touch := TouchArea {
-        mouse-cursor: root.enabled ? pointer : default;
-        changed has-hover => {
-            root.hovered(self.has-hover, root.label, root.absolute-position.x + root.width / 2);
-        }
-        clicked => {
-            if root.enabled {
-                root.clicked();
-            }
-        }
-    }
-}
+import { FloatingButton } from "floating-button.slint";
 
 component Choice inherits Rectangle {
     in property <string> label;
@@ -106,7 +62,7 @@ component Choice inherits Rectangle {
 }
 
 // A toolbar button that opens a list with the current choice ticked.
-component ChoiceButton inherits ToolButton {
+component ChoiceButton inherits FloatingButton {
     in property <[string]> choices;
     in property <int> current;
     // Colours for every row after the first, which is "none".
@@ -249,7 +205,7 @@ export component TableToolbar inherits Rectangle {
     row := HorizontalLayout {
         padding: 4px;
         spacing: 2px;
-        ToolButton {
+        FloatingButton {
             label: "Add row";
             icon: @image-url("../../assets/icons/insert-row.svg");
             clicked => {
@@ -259,7 +215,7 @@ export component TableToolbar inherits Rectangle {
                 root.point(on, name, middle);
             }
         }
-        ToolButton {
+        FloatingButton {
             label: "Delete row";
             icon: @image-url("../../assets/icons/delete-row.svg");
             enabled: NotesBridge.table-can-delete-row;
@@ -270,7 +226,7 @@ export component TableToolbar inherits Rectangle {
                 root.point(on, name, middle);
             }
         }
-        ToolButton {
+        FloatingButton {
             label: "Add column";
             icon: @image-url("../../assets/icons/insert-column.svg");
             clicked => {
@@ -280,7 +236,7 @@ export component TableToolbar inherits Rectangle {
                 root.point(on, name, middle);
             }
         }
-        ToolButton {
+        FloatingButton {
             label: "Delete column";
             icon: @image-url("../../assets/icons/delete-column.svg");
             enabled: NotesBridge.table-can-delete-column;
@@ -292,7 +248,7 @@ export component TableToolbar inherits Rectangle {
             }
         }
         Rule { }
-        ToolButton {
+        FloatingButton {
             label: "Merge";
             icon: @image-url("../../assets/icons/merge.svg");
             enabled: NotesBridge.table-can-merge;
@@ -303,7 +259,7 @@ export component TableToolbar inherits Rectangle {
                 root.point(on, name, middle);
             }
         }
-        ToolButton {
+        FloatingButton {
             label: "Split";
             icon: @image-url("../../assets/icons/split.svg");
             enabled: NotesBridge.table-can-split;
@@ -355,7 +311,7 @@ export component TableToolbar inherits Rectangle {
             }
         }
         Rule { }
-        ToolButton {
+        FloatingButton {
             label: "Delete table";
             icon: @image-url("../../assets/icons/trash.svg");
             danger: true;

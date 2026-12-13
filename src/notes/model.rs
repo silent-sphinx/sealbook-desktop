@@ -315,6 +315,32 @@ pub fn tones(notebooks: &[&CoreNotebook]) -> impl Fn(&str) -> String {
     }
 }
 
+/// The top-level notebook whose colour one filed under `parent` wears, or `None`
+/// where it has its own. A parent that is gone counts as none.
+pub fn colour_source<'a>(
+    notebooks: &[&'a CoreNotebook],
+    parent: Option<&str>,
+) -> Option<&'a CoreNotebook> {
+    let tops = top_levels(notebooks);
+    let top = tops.get(parent?)?;
+    notebooks.iter().copied().find(|book| book.id == *top)
+}
+
+/// The colour to store for a notebook saved under `parent`. A nested one cannot
+/// be given a colour, but keeps any it had for when it is top level again.
+pub fn colour_to_store(
+    notebooks: &[&CoreNotebook],
+    parent: Option<&str>,
+    stored: Option<&str>,
+    picked: Option<String>,
+) -> Option<String> {
+    if colour_source(notebooks, parent).is_some() {
+        stored.map(str::to_string)
+    } else {
+        picked
+    }
+}
+
 /// The notebook a note is filed in. One naming a notebook that is gone counts
 /// under the default, so it can still be found from the sidebar.
 pub fn filed_in(note: &CoreNote, notebooks: &[&CoreNotebook]) -> String {
@@ -805,6 +831,30 @@ mod tests {
     fn book(id: &str, parent: Option<&str>, archived: bool, hidden: bool) -> CoreNotebook {
         let raw = notebook_write(id, parent, None, archived, hidden, None, NOW).unwrap();
         notebook_parse(id, &raw)
+    }
+
+    #[test]
+    fn only_a_top_level_notebook_takes_a_picked_colour() {
+        let books = [
+            book("top", None, false, false),
+            book("sub", Some("top"), false, false),
+            book("orphan", Some("gone"), false, false),
+        ];
+        let books: Vec<&CoreNotebook> = books.iter().collect();
+        let source = |parent| colour_source(&books, parent).map(|top| top.id.as_str());
+        assert_eq!(source(None), None);
+        assert_eq!(source(Some("gone")), None);
+        assert_eq!(source(Some("top")), Some("top"));
+        assert_eq!(source(Some("sub")), Some("top"));
+
+        let saved =
+            |parent, stored| colour_to_store(&books, parent, stored, Some("#111111".into()));
+        assert_eq!(saved(None, Some("#222222")).as_deref(), Some("#111111"));
+        assert_eq!(saved(Some("top"), None), None);
+        assert_eq!(
+            saved(Some("sub"), Some("#222222")).as_deref(),
+            Some("#222222")
+        );
     }
 
     fn snapshot(

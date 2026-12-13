@@ -191,6 +191,8 @@ export struct MenuItem {
     caution: bool,
     // Draws a divider above this entry in a right-click menu.
     starts-section: bool,
+    // The shortcut for the same thing, shown at the right.
+    hint: string,
 }
 
 export struct TaskRow {
@@ -569,8 +571,13 @@ export struct NoteBlock {
     caret: int,
     anchor: int,
     placeholder: string,
-    // Part of a selection of whole blocks.
+    // A photo, table or divider that is selected, which is all of it.
     selected: bool,
+    // The part of `text` that is selected, in bytes. Empty for none.
+    selected-from: int,
+    selected-to: int,
+    // Where the selection starts (1), ends (2) or both (3), for the toolbar.
+    edge: int,
     // Holds a match of the text being searched for.
     found: bool,
 }
@@ -581,6 +588,19 @@ export enum NoteKey {
     select-up, select-down, select-left, select-right,
     select-all, copy, cut,
     doc-start, doc-end,
+    left, right, select-word-left, select-word-right,
+}
+
+// A place in or near a block's text, measured from its top left corner, with
+// how the text is set.
+export struct NoteSpot {
+    id: int,
+    piece: int,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    size: length,
 }
 
 export struct NoteHeading {

@@ -9,12 +9,12 @@ export component Segmented inherits Rectangle {
 
     height: 34px;
     border-radius: Theme.radius-lg;
-    background: Theme.surface;
+    background: Theme.bg;
     border-width: 1px;
     border-color: Theme.divider-strong;
 
     HorizontalLayout {
-        padding: 3px;
+        padding: 2px;
         spacing: 2px;
         for label[index] in root.labels: Rectangle {
             border-radius: Theme.radius-md;
@@ -29,7 +29,7 @@ export component Segmented inherits Rectangle {
             Text {
                 text: label;
                 color: index == root.current ? Theme.accent : Theme.text;
-                font-size: Theme.text-xs;
+                font-size: Theme.text-sm;
                 font-weight: index == root.current ? Theme.weight-semibold : Theme.weight-medium;
                 horizontal-alignment: center;
                 vertical-alignment: center;

@@ -95,6 +95,7 @@ impl NoteEditor {
         self.history.record_typing(id, now, || Snapshot {
             blocks: blocks.clone(),
             focus,
+            span: None,
         });
         self.blocks[index].set_field(cell, text.to_string());
         self.focus = Some(Focus {

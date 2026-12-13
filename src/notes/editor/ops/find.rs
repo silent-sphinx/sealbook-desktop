@@ -1,11 +1,8 @@
 //! Find and replace over the text as it reads: each block and table cell with
 //! its formatting marks left out, and a code block's code as it is.
 
-use std::ops::Range;
-
-use sealbook_core::markdown::Inline;
-
-use super::{doc, BlockKind, NoteEditor, Spot};
+use super::{BlockKind, NoteEditor, Spot};
+use crate::notes::editor::shown::Shown;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Match {
@@ -47,78 +44,21 @@ pub fn hits(text: &str, query: &str) -> Vec<(usize, usize)> {
     out
 }
 
-fn push_shown(nodes: &[Inline], out: &mut String) {
-    for node in nodes {
-        match node {
-            Inline::Text { text } | Inline::Code { text } => out.push_str(text),
-            Inline::Break => out.push('\n'),
-            Inline::Image { .. } => {}
-            Inline::Strong { children }
-            | Inline::Em { children }
-            | Inline::Strike { children }
-            | Inline::Link { children, .. } => push_shown(children, out),
-        }
-    }
-}
-
-/// The parts of `source` that name a link's target or a photo.
-fn targets(source: &str) -> Vec<Range<usize>> {
-    let mut out = Vec::new();
-    let mut from = 0;
-    while let Some(found) = source[from..].find("](") {
-        let middle = from + found;
-        let Some(close) = source[middle..].find(')') else {
-            break;
-        };
-        let end = middle + close + 1;
-        let image = source[..middle]
-            .rfind('[')
-            .filter(|&open| source[..open].ends_with('!'));
-        out.push(image.map_or(middle, |open| open - 1)..end);
-        from = end;
-    }
-    out
-}
-
-/// Where in `source` each character of `shown` was written, in order.
-fn align(source: &str, shown: &str, skip: &[Range<usize>]) -> Option<Vec<Range<usize>>> {
-    let mut from = 0;
-    shown
-        .chars()
-        .map(|wanted| {
-            let at = source[from..]
-                .char_indices()
-                .map(|(at, c)| (from + at, c))
-                .find(|&(at, c)| c == wanted && !skip.iter().any(|range| range.contains(&at)))?
-                .0;
-            let escaped =
-                wanted.is_ascii_punctuation() && at > from && source[..at].ends_with('\\');
-            from = at + wanted.len_utf8();
-            Some(if escaped { at - 1 } else { at }..from)
-        })
-        .collect()
-}
-
 /// Where `query` occurs in what inline markdown shows, as ranges of the source
 /// and whether each is unbroken there.
 fn hits_shown(source: &str, query: &str) -> Vec<(usize, usize, bool)> {
-    let mut shown = String::new();
-    push_shown(&doc::parse_source(source), &mut shown);
-    let spans = align(source, &shown, &targets(source)).or_else(|| align(source, &shown, &[]));
+    let shown = Shown::prose(source);
     // Better to search the source than to miss what cannot be lined up.
-    let Some(spans) = spans else {
+    let Some(spans) = shown.spans() else {
         return hits(source, query)
             .into_iter()
             .map(|(start, end)| (start, end, true))
             .collect();
     };
-    let starts: Vec<usize> = shown.char_indices().map(|(at, _)| at).collect();
-    hits(&shown, query)
+    hits(&shown.text, query)
         .into_iter()
         .map(|(start, end)| {
-            let first = starts.partition_point(|&at| at < start);
-            let past = starts.partition_point(|&at| at < end);
-            let covered = &spans[first..past];
+            let covered = &spans[shown.index_of(start)..shown.index_of(end)];
             let whole = covered.windows(2).all(|pair| pair[0].end == pair[1].start);
             (covered[0].start, covered[covered.len() - 1].end, whole)
         })

@@ -17,11 +17,6 @@ fn literal(line: &str) -> String {
 }
 
 impl NoteEditor {
-    /// While set, text arriving is a paste to be kept as it reads.
-    pub fn plain_paste(&mut self, on: bool) {
-        self.plain = on;
-    }
-
     /// Links the selection if what replaced it is a web or mail address.
     pub(super) fn link_pasted(
         &mut self,

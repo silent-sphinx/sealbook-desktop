@@ -23,6 +23,10 @@ pub(super) fn press_for(key: NoteKey, shift: bool, command: bool) -> Option<Pres
         NoteKey::SelectDown => Press::Extend(Side::Down),
         NoteKey::SelectLeft => Press::Extend(Side::Left),
         NoteKey::SelectRight => Press::Extend(Side::Right),
+        NoteKey::SelectWordLeft => Press::ExtendWord { forward: false },
+        NoteKey::SelectWordRight => Press::ExtendWord { forward: true },
+        NoteKey::Left => Press::Left,
+        NoteKey::Right => Press::Right,
         NoteKey::SelectAll => Press::SelectAll,
         NoteKey::DocStart => Press::DocStart { shift },
         NoteKey::DocEnd => Press::DocEnd { shift },
@@ -46,8 +50,14 @@ impl Controller {
         };
         editor.selected(caret, anchor);
         if matches!(key, NoteKey::Copy | NoteKey::Cut) {
-            return self.copy_cells(key == NoteKey::Cut);
+            return self.copy_text(key == NoteKey::Cut);
         }
+        if key == NoteKey::Escape && self.dismiss_format() {
+            return true;
+        }
+        let Some(editor) = self.speaking(id, generation) else {
+            return true;
+        };
         let Some(press) = press_for(key, shift, command) else {
             return false;
         };
@@ -86,54 +96,65 @@ impl Controller {
         true
     }
 
-    /// A key pressed with whole blocks selected, when no block has the caret.
+    /// A key pressed while the selection is not in an input, so no block has the
+    /// caret. A note that can only be read takes those that change nothing.
     pub(super) fn selection_key(&mut self, key: NoteKey, shift: bool, command: bool) -> bool {
-        let Some(editor) = self.draft_mut().map(|draft| &mut draft.editor) else {
+        let reading = self.note_state.draft.is_none();
+        let Some(editor) = self.body_editor_mut() else {
             return false;
         };
         if !editor.blocks_selected() {
+            if reading && key == NoteKey::SelectAll {
+                self.select_all_text();
+                return true;
+            }
             return false;
         }
         if matches!(key, NoteKey::Copy | NoteKey::Cut) {
-            let Some(text) = editor.selected_markdown() else {
-                return false;
-            };
-            if key == NoteKey::Cut {
-                editor.delete_selected_blocks();
-            }
-            self.with_notes(|bridge| {
-                bridge.set_copy_text(text.into());
-                bridge.set_copy_request(bridge.get_copy_request() + 1);
-            });
-            self.edited();
+            return self.copy_text(key == NoteKey::Cut);
+        }
+        if reading && key == NoteKey::Escape {
+            editor.clear_block_selection();
+            self.draw_open_note();
             return true;
+        }
+        let selects = matches!(
+            key,
+            NoteKey::SelectAll
+                | NoteKey::SelectUp
+                | NoteKey::SelectDown
+                | NoteKey::SelectLeft
+                | NoteKey::SelectRight
+                | NoteKey::SelectWordLeft
+                | NoteKey::SelectWordRight
+        ) || (shift && matches!(key, NoteKey::DocStart | NoteKey::DocEnd));
+        if reading && !selects {
+            return false;
         }
         let Some(press) = press_for(key, shift, command) else {
             return false;
         };
         let handled = editor.press(press, 0, 0);
-        if handled {
+        if handled && reading {
+            self.draw_open_note();
+        } else if handled {
             self.edited();
         }
         handled
     }
 
     pub(super) fn selection_typed(&mut self, text: &str) -> bool {
+        // Slint names the keys without a character from this range.
+        let unprintable = |c: char| c.is_control() || ('\u{f700}'..='\u{f8ff}').contains(&c);
         let Some(editor) = self.draft_mut().map(|draft| &mut draft.editor) else {
             return false;
         };
-        if !editor.blocks_selected() || text.is_empty() || text.chars().any(char::is_control) {
+        if !editor.blocks_selected() || text.is_empty() || text.chars().any(unprintable) {
             return false;
         }
         editor.type_over_blocks(text);
         self.edited();
         true
-    }
-
-    pub(super) fn plain_paste(&mut self, on: bool) {
-        if let Some(draft) = self.draft_mut() {
-            draft.editor.plain_paste(on);
-        }
     }
 
     pub(super) fn block_edited(&mut self, id: i32, generation: i32, text: &str, caret: usize) {
@@ -147,7 +168,12 @@ impl Controller {
 
     pub(super) fn caret_moved(&mut self, id: i32, generation: i32, caret: usize, anchor: usize) {
         if let Some(editor) = self.speaking(id, generation) {
+            let before = editor.focus().map(|focus| focus.range());
             editor.selected(caret, anchor);
+            if editor.focus().map(|focus| focus.range()) != before {
+                self.note_state.text.dismissed = false;
+            }
+            self.show_format();
         }
     }
 

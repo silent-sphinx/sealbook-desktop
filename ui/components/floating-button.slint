@@ -1,0 +1,51 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+// A button of a floating toolbar.
+export component FloatingButton inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> enabled: true;
+    in property <bool> danger;
+    // What it turns on is on.
+    in property <bool> active;
+    out property <bool> has-hover: touch.has-hover;
+    callback clicked();
+    // The pointer arriving (with the button's name) or leaving, and the button's
+    // middle in the window.
+    callback hovered(bool, string, length);
+
+    width: 28px;
+    height: 28px;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius-md;
+    background: root.active ? Theme.accent-soft : root.enabled && touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        if root.enabled {
+            root.clicked();
+        }
+    }
+
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        source: root.icon;
+        size: 15px;
+        tint: !root.enabled ? Theme.faint : root.danger ? Theme.danger : root.active ? Theme.accent : Theme.text;
+    }
+    // Left enabled so that a button which cannot be used still gives its name.
+    touch := TouchArea {
+        mouse-cursor: root.enabled ? pointer : default;
+        changed has-hover => {
+            root.hovered(self.has-hover, root.label, root.absolute-position.x + root.width / 2);
+        }
+        clicked => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
+    }
+}

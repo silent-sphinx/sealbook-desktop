@@ -6,6 +6,8 @@ use crate::MenuItem;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Section {
+    /// Cut, copy and paste.
+    Clipboard,
     /// Opens the item, or makes something inside it.
     Create,
     Change,
@@ -86,6 +88,7 @@ fn items<L: Into<SharedString>>(
             starts_section: previous
                 .replace(section)
                 .is_some_and(|before| before != section),
+            ..Default::default()
         })
         .collect()
 }

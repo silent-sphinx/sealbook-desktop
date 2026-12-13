@@ -1,6 +1,7 @@
 //! Marks and links within a block.
 
 use super::*;
+use crate::notes::editor::shown::Shown;
 
 impl NoteEditor {
     pub(super) fn mark(&mut self, index: usize, mark: Mark) -> bool {
@@ -11,6 +12,20 @@ impl NoteEditor {
             return true;
         }
         self.record();
+        if let Some((runs, part)) = self.typed_part() {
+            let on = !runs.marked(part.clone(), mark);
+            let text = doc::to_source(&runs.with_mark(part.clone(), mark, on).inline());
+            let kept = Shown::prose(&text).source_range(part);
+            self.blocks[index].set_field(focus.cell, text);
+            self.focus = Some(Focus {
+                caret: kept.end,
+                anchor: kept.start,
+                ..focus
+            });
+            self.generation += 1;
+            return true;
+        }
+        // Nothing to mark yet, so the markers go in ready to be typed between.
         let (from, to) = focus.range();
         let (text, from, to) = marks::toggle(self.blocks[index].field(focus.cell), from, to, mark);
         self.blocks[index].set_field(focus.cell, text);

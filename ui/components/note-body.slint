@@ -1,6 +1,6 @@
 import { Theme } from "../theme.slint";
 import { NotesBridge } from "../globals/notes.slint";
-import { NoteBlock, NoteBlockKind, NoteCell, NoteKey } from "../models.slint";
+import { NoteBlock, NoteBlockKind, NoteCell, NoteKey, NoteSpot } from "../models.slint";
 import { Checkbox } from "checkbox.slint";
 import { Icon } from "icon.slint";
 import { ContextMenu } from "context-menu.slint";
@@ -9,7 +9,32 @@ component Prose inherits StyledText {
     // Otherwise the longest word sets the narrowest it can be, and in a narrow
     // column it runs over the next one instead of breaking.
     min-width: 0px;
+    // The selected bytes, which are none while the two are the same.
+    in property <int> from;
+    in property <int> to;
+    function mark() {
+        if self.to > self.from {
+            self.set-selection-offsets(self.from, self.to);
+        } else {
+            self.clear-selection();
+        }
+    }
+    init => {
+        self.mark();
+    }
+    changed from => {
+        self.mark();
+    }
+    changed to => {
+        self.mark();
+    }
+    changed text => {
+        self.mark();
+    }
+    selection-background-color: Theme.selection;
+    selection-foreground-color: Theme.text;
     default-color: Theme.text;
+    default-font-family: Theme.note-font;
     default-font-size: Theme.text-base;
     link-color: Theme.accent;
     link-clicked(url) => {
@@ -17,11 +42,31 @@ component Prose inherits StyledText {
     }
 }
 
+// Reads the clipboard, which only an input can, and hands the text to the host.
+export component Paster inherits Rectangle {
+    width: 0px;
+    height: 0px;
+    public function paste(plain: bool) {
+        input.text = "";
+        input.paste();
+        let text = input.text;
+        input.text = "";
+        // Last, as the host may replace whatever this sits in.
+        NotesBridge.pasted(text, plain);
+    }
+    input := TextInput {
+        width: 0px;
+        height: 0px;
+        visible: false;
+        single-line: false;
+    }
+}
+
 // The one block being typed in, showing its markdown.
 component BlockInput inherits VerticalLayout {
     in property <NoteBlock> block;
     in property <length> font-size: Theme.text-base;
-    in property <string> font-family: Theme.font-family;
+    in property <string> font-family: Theme.note-font;
     in property <TextHorizontalAlignment> alignment-of-text: TextHorizontalAlignment.left;
     in property <bool> in-cell;
     in property <int> cell-row;
@@ -56,7 +101,6 @@ component BlockInput inherits VerticalLayout {
             NotesBridge.cell-drag-y = NotesBridge.pointer-y;
             NotesBridge.cell-drag = root.block.id;
         } else {
-            NotesBridge.blocks-dragged = false;
             NotesBridge.block-drag-x = NotesBridge.pointer-x;
             NotesBridge.block-drag-y = NotesBridge.pointer-y;
             NotesBridge.block-drag = root.block.id;
@@ -115,12 +159,9 @@ component BlockInput inherits VerticalLayout {
             if event.text == "a" {
                 return root.send(NoteKey.select-all, false, true);
             }
-            // The input has no plain paste of its own, so its ordinary one is flagged.
-            if event.modifiers.shift && (event.text == "v" || event.text == "V") {
-                NotesBridge.plain-paste(true);
-                input.paste();
+            if event.text == "v" || event.text == "V" {
+                paster.paste(event.modifiers.shift);
                 // The paste may have replaced this input, so nothing of it is read here.
-                NotesBridge.plain-paste(false);
                 return true;
             }
             if !event.modifiers.shift && event.text == "c" {
@@ -214,6 +255,11 @@ component BlockInput inherits VerticalLayout {
         }
     }
 
+    Rectangle {
+        height: 0;
+        paster := Paster { }
+    }
+
     probe := Text {
         visible: false;
         height: 0;
@@ -227,12 +273,12 @@ component BlockInput inherits VerticalLayout {
         color: Theme.text;
         font-size: root.font-size;
         font-family: root.font-family;
-        font-weight: root.block.kind == NoteBlockKind.heading ? Theme.weight-semibold : 400;
+        font-weight: root.block.kind == NoteBlockKind.heading ? 700 : 400;
         single-line: false;
         wrap: word-wrap;
         horizontal-alignment: root.alignment-of-text;
         // A match being shown has to stand out from its tinted block.
-        selection-background-color: NotesBridge.find-holds-focus ? Theme.accent : Theme.accent-soft;
+        selection-background-color: NotesBridge.find-holds-focus ? Theme.accent : Theme.selection;
         selection-foreground-color: NotesBridge.find-holds-focus ? Theme.on-accent : Theme.text;
         init => {
             if !NotesBridge.find-holds-focus {
@@ -262,6 +308,7 @@ component BlockInput inherits VerticalLayout {
             width: 100%;
             text: root.block.placeholder;
             color: Theme.faint;
+            font-family: root.font-family;
             font-size: root.font-size;
             overflow: elide;
         }
@@ -397,6 +444,7 @@ component CellView inherits Rectangle {
             alignment: start;
             if !root.cell.editing: Prose {
                 text: root.cell.text;
+                default-font-family: Theme.font-family;
                 default-font-size: Theme.text-sm;
                 horizontal-alignment: root.cell.align == 1 ? center : root.cell.align == 2 ? right : left;
             }
@@ -410,6 +458,7 @@ component CellView inherits Rectangle {
                     anchor: root.cell.anchor,
                 };
                 in-cell: true;
+                font-family: Theme.font-family;
                 cell-row: root.cell.row;
                 cell-column: root.cell.column;
                 font-size: Theme.text-sm;
@@ -619,13 +668,15 @@ component PhotoView inherits HorizontalLayout {
 component BlockHandle inherits Rectangle {
     in property <NoteBlock> block;
     in property <bool> shown;
+    // The height of the block's first line, which the grip is level with.
+    in property <length> line;
     property <bool> moved;
 
     width: 24px;
     horizontal-stretch: 0;
 
     if root.block.piece == 0: Rectangle {
-        y: 0;
+        y: max(0px, (root.line - 22px) / 2);
         x: 0;
         width: 18px;
         // A divider or a single line is shorter than this, and the row clips.
@@ -633,6 +684,9 @@ component BlockHandle inherits Rectangle {
         border-radius: Theme.radius-md;
         background: grip.has-hover ? Theme.hover : transparent;
         opacity: root.shown || grip.has-hover || grip.pressed ? 1 : 0;
+        animate opacity {
+            duration: 120ms;
+        }
         Icon {
             source: @image-url("../../assets/icons/grip.svg");
             size: 14px;
@@ -650,7 +704,10 @@ component BlockHandle inherits Rectangle {
             pointer-event(event) => {
                 if event.kind == PointerEventKind.down {
                     root.moved = false;
-                    NotesBridge.drag-target = 0;
+                    NotesBridge.drop-before = 0;
+                }
+                if event.kind == PointerEventKind.cancel {
+                    NotesBridge.dragging = 0;
                 }
                 if event.kind == PointerEventKind.up {
                     if root.moved {
@@ -676,49 +733,95 @@ export component NoteBlockView inherits Rectangle {
     // The width the body has, which tables and photos size themselves against.
     in property <length> body-width;
     in property <bool> first;
+    in property <bool> last;
     // The kind of the block above, which the first block doesn't have.
     in property <NoteBlockKind> previous;
 
     property <length> inset: root.block.indent * 24px + root.block.quote * 14px;
     property <length> room: root.body-width - root.inset;
-    property <[length]> heading-sizes: [26px, 20px, 17px, 14px, 14px, 14px];
+    property <[length]> heading-sizes: [24px, 20px, 17px, 15px, 15px, 15px];
     // The web editor's spacing: list items sit close, and sections get air above them.
-    property <length> gap: root.block.kind == NoteBlockKind.heading && (root.block.level == 2 || root.block.level == 3) ? 26px
+    property <length> gap: root.block.kind == NoteBlockKind.heading && (root.block.level == 2 || root.block.level == 3) ? 24px
         : root.first ? 0px
-        : root.block.kind == NoteBlockKind.item && root.previous == NoteBlockKind.item ? 4px
-        : 14px;
-    property <length> text-size: root.block.kind == NoteBlockKind.heading ? root.heading-sizes[root.block.level - 1] : Theme.text-base;
+        : root.block.kind == NoteBlockKind.item && root.previous == NoteBlockKind.item ? 2px
+        : 12px;
+    property <length> text-size: root.block.kind == NoteBlockKind.heading ? root.heading-sizes[root.block.level - 1]
+        : root.block.kind == NoteBlockKind.code ? Theme.text-sm : Theme.text-base;
+    // The note font's lines, as tall as `scripts/build-note-fonts.py` makes them.
+    property <length> line: root.text-size * 1.6;
+    property <bool> labelled: root.block.editable && root.block.marker != "";
+    property <length> text-inset: root.block.kind == NoteBlockKind.code ? 12px : 0px;
+    property <length> text-left: content.absolute-position.x + root.text-inset;
+    property <length> text-top: content.absolute-position.y + root.text-inset
+        + (root.block.kind == NoteBlockKind.code && root.labelled ? 20px : 0px);
+    function spot(x: length, y: length) -> NoteSpot {
+        return {
+            id: root.block.id,
+            piece: root.block.piece,
+            x: x,
+            y: y,
+            width: content.width - root.text-inset * 2,
+            height: content.height,
+            size: root.text-size,
+        };
+    }
 
     // Each block watches for the pointer crossing it while another is dragged.
-    property <bool> under-drag: NotesBridge.dragging != 0
-        && NotesBridge.drag-y >= self.absolute-position.y
-        && NotesBridge.drag-y < self.absolute-position.y + self.height;
+    // Rows after a block's first count as its lower half.
+    property <{ over: bool, after: bool }> under-drag: NotesBridge.dragging != 0
+        && (root.first || NotesBridge.drag-y >= self.absolute-position.y)
+        && (root.last || NotesBridge.drag-y < self.absolute-position.y + self.height)
+        ? { over: true, after: root.block.piece > 0
+            || NotesBridge.drag-y >= self.absolute-position.y + (root.gap + self.height) / 2 }
+        : { over: false, after: false };
     changed under-drag => {
-        if self.under-drag {
-            NotesBridge.drag-target = root.block.id;
+        if root.under-drag.over {
+            NotesBridge.drag-over(root.block.id, root.under-drag.after);
         }
     }
-    property <bool> under-block-drag: NotesBridge.block-drag != 0
-        && NotesBridge.block-drag-y >= self.absolute-position.y
-        && NotesBridge.block-drag-y < self.absolute-position.y + self.height;
-    changed under-block-drag => {
-        // Nothing is selected until the pointer leaves the block it began on.
-        if self.under-block-drag && (NotesBridge.blocks-dragged || root.block.id != NotesBridge.block-drag) {
-            NotesBridge.blocks-dragged = true;
-            NotesBridge.drag-blocks(NotesBridge.block-drag, root.block.id);
+    // Where a drag that selects text has the pointer, from this block's text. The
+    // space above and below the note counts as its first and last block.
+    property <{ over: bool, x: length, y: length }> dragged-to: NotesBridge.block-drag != 0
+        && (root.first || NotesBridge.block-drag-y >= self.absolute-position.y)
+        && (root.last || NotesBridge.block-drag-y < self.absolute-position.y + self.height)
+        ? { over: true, x: NotesBridge.block-drag-x - root.text-left, y: NotesBridge.block-drag-y - root.text-top }
+        : { over: false, x: 0px, y: 0px };
+    changed dragged-to => {
+        if root.dragged-to.over {
+            NotesBridge.text-dragged(root.spot(root.dragged-to.x, root.dragged-to.y));
         }
+    }
+
+    property <{ edge: int, x: length, y: length, width: length, height: length }> place: root.block.edge == 0
+        ? { edge: 0, x: 0px, y: 0px, width: 0px, height: 0px }
+        : { edge: root.block.edge, x: root.text-left, y: root.text-top, width: content.width, height: content.height };
+    function report-place() {
+        if root.place.edge != 0 {
+            NotesBridge.selection-placed(root.spot(root.place.x, root.place.y), root.place.edge);
+        }
+    }
+    changed place => {
+        root.report-place();
+    }
+    init => {
+        root.report-place();
     }
 
     // Lets a frame skip everything inside a row that is off screen.
     clip: true;
-    background: root.block.selected ? Theme.accent-soft
-        : root.block.found ? Theme.accent-faint
-        : NotesBridge.dragging != 0 && NotesBridge.drag-target == root.block.id && NotesBridge.dragging != root.block.id
-        ? Theme.accent-faint : transparent;
+    background: root.block.found ? Theme.accent-faint : transparent;
 
-    // For the handle, over the parts of the row nothing else covers.
+    // For the handle, over the parts of the row nothing else covers. The input
+    // leaves it the right button.
     hover := TouchArea {
-        enabled: root.block.editable;
+        pointer-event(event) => {
+            if event.button == PointerEventButton.right && event.kind == PointerEventKind.up {
+                root.open-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    function open-menu(x: length, y: length) {
+        NotesBridge.text-menu(root.spot(x - root.text-left, y - root.text-top), x, y);
     }
 
     HorizontalLayout {
@@ -726,6 +829,8 @@ export component NoteBlockView inherits Rectangle {
         padding-top: root.gap;
         if root.block.editable: BlockHandle {
             block: root.block;
+            line: root.block.kind == NoteBlockKind.text || root.block.kind == NoteBlockKind.item
+                || root.block.kind == NoteBlockKind.heading ? root.line : 22px;
             shown: hover.has-hover || target.has-hover || root.block.editing;
         }
         for bar in root.block.quote: Rectangle {
@@ -742,69 +847,59 @@ export component NoteBlockView inherits Rectangle {
             horizontal-stretch: 0;
         }
 
-        VerticalLayout {
+        if root.block.kind == NoteBlockKind.item: HorizontalLayout {
+            padding-right: 8px;
+            horizontal-stretch: 0;
+            if root.block.task: VerticalLayout {
+                alignment: start;
+                padding-top: (root.line - 20px) / 2;
+                Checkbox {
+                    checked: root.block.checked;
+                    label: "Task done";
+                    enabled: root.block.editable;
+                    toggled => {
+                        NotesBridge.toggle-task(root.block.id);
+                    }
+                }
+            }
+            if !root.block.task: Text {
+                min-width: 16px;
+                horizontal-alignment: right;
+                text: root.block.marker;
+                color: Theme.mute;
+                font-family: Theme.note-font;
+                font-size: Theme.text-base;
+            }
+        }
+
+        content := VerticalLayout {
+            property <bool> prose: root.block.kind == NoteBlockKind.text
+                || root.block.kind == NoteBlockKind.heading || root.block.kind == NoteBlockKind.item;
             horizontal-stretch: 1;
 
-            if root.block.kind == NoteBlockKind.text && !root.block.editing: VerticalLayout {
-                Prose {
-                    text: root.block.text;
-                }
-                if root.block.placeholder != "": Rectangle {
-                    height: 0;
-                    Text {
-                        y: -20px;
-                        height: 20px;
-                        width: 100%;
-                        text: root.block.placeholder;
-                        color: Theme.faint;
-                        font-size: Theme.text-base;
-                        overflow: elide;
-                    }
-                }
-            }
-
-            if root.block.kind == NoteBlockKind.heading && !root.block.editing: Prose {
+            if content.prose && !root.block.editing: Prose {
                 text: root.block.text;
+                from: root.block.selected-from;
+                to: root.block.selected-to;
                 default-font-size: root.text-size;
-                default-color: root.block.level >= 4 ? Theme.mute : Theme.text;
+                default-color: root.block.kind == NoteBlockKind.heading && root.block.level >= 4 ? Theme.mute : Theme.text;
             }
-
-            if (root.block.kind == NoteBlockKind.text || root.block.kind == NoteBlockKind.heading) && root.block.editing: BlockInput {
+            if content.prose && !root.block.editing && root.block.placeholder != "": Rectangle {
+                height: 0;
+                Text {
+                    y: -root.line;
+                    height: root.line;
+                    width: 100%;
+                    text: root.block.placeholder;
+                    color: Theme.faint;
+                    font-family: Theme.note-font;
+                    font-size: root.text-size;
+                    overflow: elide;
+                }
+            }
+            if content.prose && root.block.editing: BlockInput {
                 block: root.block;
                 font-size: root.text-size;
-            }
-
-            if root.block.kind == NoteBlockKind.item: HorizontalLayout {
-                spacing: 8px;
-                if root.block.task: VerticalLayout {
-                    alignment: start;
-                    padding-top: 1px;
-                    Checkbox {
-                        checked: root.block.checked;
-                        label: "Task done";
-                        enabled: root.block.editable;
-                        toggled => {
-                            NotesBridge.toggle-task(root.block.id);
-                        }
-                    }
-                }
-                if !root.block.task: Text {
-                    min-width: 16px;
-                    horizontal-stretch: 0;
-                    horizontal-alignment: right;
-                    text: root.block.marker;
-                    color: Theme.mute;
-                    font-size: Theme.text-base;
-                }
-                VerticalLayout {
-                    horizontal-stretch: 1;
-                    if !root.block.editing: Prose {
-                        text: root.block.text;
-                    }
-                    if root.block.editing: BlockInput {
-                        block: root.block;
-                    }
-                }
             }
 
             if root.block.kind == NoteBlockKind.code: Rectangle {
@@ -815,21 +910,23 @@ export component NoteBlockView inherits Rectangle {
                 VerticalLayout {
                     padding: 12px;
                     spacing: 4px;
-                    if root.block.editable && root.block.marker != "": Text {
+                    if root.labelled: Text {
+                        height: 16px;
                         text: root.block.marker;
                         color: Theme.faint;
                         font-size: Theme.text-xs;
                     }
-                    if !root.block.editing: StyledText {
+                    if !root.block.editing: Prose {
                         text: root.block.text;
-                        default-color: Theme.text;
-                        default-font-family: "Menlo";
-                        default-font-size: Theme.text-sm;
+                        from: root.block.selected-from;
+                        to: root.block.selected-to;
+                        default-font-family: Theme.mono-font;
+                        default-font-size: root.text-size;
                     }
                     if root.block.editing: BlockInput {
                         block: root.block;
                         font-size: Theme.text-sm;
-                        font-family: "Menlo";
+                        font-family: Theme.mono-font;
                     }
                 }
             }
@@ -900,41 +997,71 @@ export component NoteBlockView inherits Rectangle {
         }
     }
 
-    // StyledText takes every press, so this lies over it. A link in a note
-    // being edited is opened from the block's menu, as a click here means the
-    // caret. Placed by hand: wrapping the content would lose its wrapped height.
+    if root.block.selected: Rectangle {
+        x: content.x - 4px;
+        y: root.gap;
+        width: content.width + 8px;
+        height: root.height - root.gap;
+        border-radius: Theme.radius-md;
+        border-width: 1.5px;
+        border-color: Theme.accent;
+        background: Theme.accent-soft;
+    }
+
+    // Where the dragged block will land.
+    property <bool> drop-above: root.block.piece == 0 && NotesBridge.drop-before == root.block.id;
+    if NotesBridge.dragging != 0 && (root.drop-above || (root.last && NotesBridge.drop-before == -1)): Rectangle {
+        x: 24px;
+        y: root.drop-above ? max(0px, root.gap / 2 - 1px) : root.height - self.height;
+        width: root.width - self.x;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+
+    // StyledText takes every press, so this lies over it. Placed by hand:
+    // wrapping the content would lose its wrapped height.
     target := TouchArea {
-        property <bool> active: root.block.typable && !root.block.editing && !NotesBridge.probing;
-        // Past the handle, the quote bars and a task's tick box, which keep their clicks.
-        x: 24px + root.inset + (root.block.task ? 28px : 0px);
+        property <bool> active: root.block.typable && !root.block.editing;
+        property <bool> dragging;
+        x: content.x;
         y: 0;
         width: self.active ? parent.width - self.x : 0px;
         height: self.active ? parent.height : 0px;
         enabled: self.active;
         mouse-cursor: text;
         moved => {
-            if self.pressed {
-                if NotesBridge.block-drag == 0 {
-                    NotesBridge.blocks-dragged = false;
-                    NotesBridge.block-drag = root.block.id;
-                }
+            if self.pressed && (self.dragging || abs(self.mouse-x - self.pressed-x) > 3px
+                    || abs(self.mouse-y - self.pressed-y) > 3px) {
+                self.dragging = true;
                 NotesBridge.block-drag-x = self.absolute-position.x + self.mouse-x;
                 NotesBridge.block-drag-y = self.absolute-position.y + self.mouse-y;
+                NotesBridge.block-drag = root.block.id;
             }
         }
         pointer-event(event) => {
-            if event.kind == PointerEventKind.down {
-                NotesBridge.blocks-dragged = false;
+            let x = self.absolute-position.x + self.mouse-x;
+            let y = self.absolute-position.y + self.mouse-y;
+            if event.button == PointerEventButton.right {
+                if event.kind == PointerEventKind.up {
+                    root.open-menu(x, y);
+                }
+                return;
             }
-            if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel {
+            if event.button == PointerEventButton.left && event.kind == PointerEventKind.down {
+                self.dragging = false;
+                NotesBridge.text-pressed(root.spot(x - root.text-left, y - root.text-top), event.modifiers.shift);
+            }
+            if (event.button == PointerEventButton.left && event.kind == PointerEventKind.up)
+                    || event.kind == PointerEventKind.cancel {
                 NotesBridge.block-drag = 0;
+                NotesBridge.text-released();
             }
         }
-        clicked => {
-            if !NotesBridge.blocks-dragged {
-                NotesBridge.focus-block(root.block.id,
-                    self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-            }
+        double-clicked => {
+            NotesBridge.text-double-clicked(root.spot(
+                self.absolute-position.x + self.mouse-x - root.text-left,
+                self.absolute-position.y + self.mouse-y - root.text-top));
         }
     }
 }

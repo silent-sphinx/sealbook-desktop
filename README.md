@@ -19,7 +19,7 @@ A quantum-ready native desktop client for Sealbook, written in Rust. Save, edit,
 - A current stable Rust toolchain: `rustup update stable`. It was built with rustc 1.100.
 - FFmpeg 7 or later, which plays voice notes and video: `brew install ffmpeg pkg-config`
 
-No other setup is needed. The Inter font, the icons and the placeholder photos are all in `assets/`,
+No other setup is needed. The Inter and JetBrains Mono fonts, the icons and the placeholder photos are all in `assets/`,
 so the app doesn't depend on fonts installed on the machine.
 
 ### Build and run
@@ -101,4 +101,4 @@ warnings from macOS Gatekeeper and Windows SmartScreen.
 ## Licensing note
 
 Slint is available under GPLv3, its Royalty-free licence (which requires attribution) or a commercial licence.
-Choose one before distributing a build. Settings > About shows Slint's attribution badge. Inter is under the SIL Open Font License 1.1 (`assets/fonts/OFL.txt`).
+Choose one before distributing a build. Settings > About shows Slint's attribution badge. Inter and JetBrains Mono are under the SIL Open Font License 1.1 (`assets/fonts/OFL.txt`). Notes are set in "Sealbook Text", which is Inter with taller lines, made by `scripts/build-note-fonts.py`.
