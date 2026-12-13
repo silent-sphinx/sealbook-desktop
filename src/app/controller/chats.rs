@@ -852,6 +852,36 @@ impl Controller {
         self.show_chat_thread();
     }
 
+    /// Fills the open demo conversation with more messages than fit on screen,
+    /// as the demo's own are too few to scroll.
+    pub(crate) fn show_long_demo_chat(&mut self, count: u64) {
+        let Some(thread) = &mut self.chats_state.thread else {
+            return;
+        };
+        let sample = crate::demo::demo_chat_messages();
+        thread.messages = (0..count)
+            .zip(sample.iter().cycle())
+            .map(|(seq, message)| CoreChatMessage {
+                seq,
+                ..message.clone()
+            })
+            .collect();
+        self.place_thread(Then::End);
+    }
+
+    /// Scrolling far back drops the newest messages from the window, which the
+    /// conversation should not still be missing when it is next shown.
+    fn rest_chat_thread(&mut self) {
+        let at_rest = self
+            .chats_state
+            .thread
+            .as_ref()
+            .is_some_and(|thread| !thread.loading && !thread.messages.is_empty());
+        if at_rest {
+            self.place_thread(Then::End);
+        }
+    }
+
     fn earlier_messages(&mut self) {
         let Some(thread) = self.chats_state.thread.as_ref().filter(|t| !t.loading) else {
             return;
@@ -2144,8 +2174,12 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_show_trash, |c, on| {
         c.chats_state.in_trash = on;
         c.chats_state.selection.clear();
+        if on {
+            c.rest_chat_thread();
+        }
         c.show_chat_list();
     });
+    on!(on_rest_thread, |c| c.rest_chat_thread());
     on!(on_restore, |c, id| c.restore_chat(id.into()));
     on!(on_ask_purge, |c, id| c.ask_purge_chat(id.into()));
     on!(on_set_keep_downloaded, |c, keep| {
@@ -2361,6 +2395,45 @@ mod tests {
         let mut controller = demo_controller(ui);
         controller.show_chat_list();
         controller
+    }
+
+    fn shown_window(controller: &Controller) -> std::ops::Range<usize> {
+        controller
+            .chats_state
+            .thread
+            .as_ref()
+            .unwrap()
+            .window
+            .clone()
+    }
+
+    #[test]
+    fn a_thread_scrolled_back_returns_to_its_newest_message() {
+        let (_screen, ui) = headless_window();
+        let mut controller = controller_listing_chats(&ui);
+        controller.open_chat("demo-chat");
+        controller.show_long_demo_chat(300);
+
+        controller.earlier_messages();
+        assert_eq!(shown_window(&controller), 50..250);
+
+        let scroll = controller.chats_state.scroll;
+        controller.rest_chat_thread();
+        assert_eq!(shown_window(&controller), 100..300);
+        assert_ne!(controller.chats_state.scroll, scroll);
+    }
+
+    #[test]
+    fn a_thread_still_loading_is_not_moved() {
+        let (_screen, ui) = headless_window();
+        let mut controller = controller_listing_chats(&ui);
+        controller.open_chat("demo-chat");
+        controller.show_long_demo_chat(300);
+        controller.earlier_messages();
+        controller.chats_state.thread.as_mut().unwrap().loading = true;
+
+        controller.rest_chat_thread();
+        assert_eq!(shown_window(&controller), 50..250);
     }
 
     #[test]

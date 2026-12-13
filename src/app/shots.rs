@@ -535,10 +535,17 @@ pub fn chats(
             {"sender_name":"Ada","timestamp_ms":1772445600000,"content":"Saturday?"}]}"#,
     )
     .map_err(failed)?;
-    const VIEWS: [&str; 9] = [
+    const VIEWS: [&str; 16] = [
         "list",
+        "selection",
+        "sidebar-closed",
+        "searching",
         "collection",
         "thread",
+        "long",
+        "long-info",
+        "long-away",
+        "long-back",
         "info",
         "find-date",
         "import",
@@ -560,15 +567,26 @@ pub fn chats(
             ui.global::<ShellBridge>().set_route(Route::Chats);
             let bridge = ui.global::<ChatsBridge>();
             bridge.invoke_close_import();
+            bridge.invoke_clear_selection();
+            bridge.invoke_set_search("".into());
+            ui.set_sidebar_open(view != "sidebar-closed");
             bridge.invoke_select_collection("".into());
             bridge.invoke_show_trash(view == "trash");
-            if view != "list" && view != "trash" {
+            // The thread is left as it was for these, to show where it comes back to.
+            if !["list", "trash", "long-info", "long-away", "long-back"].contains(&view) {
                 bridge.invoke_select("demo-chat".into());
             }
-            if bridge.get_info_open() != (view == "info") {
+            if bridge.get_info_open() != ["info", "long-info"].contains(&view) {
                 bridge.invoke_toggle_info();
             }
             match view {
+                "selection" => bridge.invoke_pick_row("demo-chat-2".into(), false),
+                "searching" => bridge.invoke_set_search("week".into()),
+                "long" => controller.borrow_mut().show_long_demo_chat(300),
+                "long-away" => {
+                    bridge.invoke_earlier();
+                    ui.global::<ShellBridge>().set_route(Route::Contacts);
+                }
                 "collection" => bridge.invoke_select_collection("demo-friends".into()),
                 "find-date" => bridge.invoke_go_to_date("2026-11-27".into()),
                 "import" => bridge.invoke_open_import(),

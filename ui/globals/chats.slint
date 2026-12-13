@@ -121,6 +121,8 @@ export global ChatsBridge {
     callback later();
     callback find(string);
     callback find-step(int);
+    // Puts the open conversation back on its newest messages, for when it is next shown.
+    callback rest-thread();
     callback go-to-date(string);
     callback open-file(string);
     callback save-file(string);
