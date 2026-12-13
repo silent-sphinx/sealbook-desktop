@@ -1771,7 +1771,10 @@ impl Controller {
                 dialog.pick_folder().await
             } else {
                 dialog
-                    .add_filter("Chat exports", &["txt", "zip", "json", "xml", "csv"])
+                    .add_filter(
+                        "Chat exports",
+                        &["txt", "zip", "json", "html", "xml", "csv"],
+                    )
                     .pick_file()
                     .await
             };
@@ -1878,7 +1881,7 @@ impl Controller {
             }
             note = notes.join(" ");
             ambiguous = read.import.date_order_ambiguous;
-            needs_zone = matches!(format, "whatsapp" | "csv") || read.csv.is_some();
+            needs_zone = model::needs_zone(read);
             if let Some(mapping) = &read.csv {
                 let name = |column: Option<u32>| {
                     column
@@ -2033,14 +2036,7 @@ impl Controller {
         let Some(import) = &mut self.chats_state.import else {
             return;
         };
-        let needs_zone = import.read.as_ref().is_some_and(|read| {
-            read.csv.is_some()
-                || read
-                    .import
-                    .chats
-                    .iter()
-                    .any(|chat| chat.format == "whatsapp")
-        });
+        let needs_zone = import.read.as_ref().is_some_and(model::needs_zone);
         if needs_zone && jiff::tz::TimeZone::get(zone.trim()).is_err() {
             import.error = "That time zone is not known. Write it like Europe/London.".into();
             self.show_chat_import();

@@ -85,6 +85,24 @@ pub fn local_time(at: &str, zone: &TimeZone) -> Option<DateTime> {
     }
 }
 
+/// Whether the person has to say which zone an export's times are in.
+/// Instagram's JSON gives instants, and its HTML does not.
+pub fn needs_zone(read: &ExportRead) -> bool {
+    read.csv.is_some()
+        || read
+            .import
+            .chats
+            .iter()
+            .any(|chat| match chat.format.as_str() {
+                "whatsapp" | "csv" => true,
+                "instagram" => chat
+                    .messages
+                    .iter()
+                    .any(|message| message.at.parse::<Timestamp>().is_err()),
+                _ => false,
+            })
+}
+
 pub fn zone_of(chat: &CoreChatConversation) -> TimeZone {
     chat.time_zone
         .as_deref()

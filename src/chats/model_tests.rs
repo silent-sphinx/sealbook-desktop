@@ -5,9 +5,9 @@ use jiff::civil::date;
 use sealbook_core::{
     chat_collection_parse, chat_collection_write, chat_conversation_parse, chat_conversation_write,
     contact_parse, contact_write, whatsapp_parse, CoreChannelKind, CoreChatCollection,
-    CoreChatCollectionDraft, CoreChatConversation, CoreChatConversationDraft, CoreChatMessage,
-    CoreChatMessageKind, CoreChatParticipant, CoreChatSource, CoreContactChannel, CoreContactDraft,
-    CHAT_PLATFORMS,
+    CoreChatCollectionDraft, CoreChatConversation, CoreChatConversationDraft, CoreChatImport,
+    CoreChatMessage, CoreChatMessageKind, CoreChatParticipant, CoreChatSource, CoreContactChannel,
+    CoreContactDraft, CoreImportedChat, CHAT_PLATFORMS,
 };
 use sealbook_vault::chats::{ExportRead, ReadOptions};
 
@@ -385,4 +385,28 @@ fn a_collection_moves_anywhere_but_under_itself_and_the_default_stays_on_top() {
     assert!(!can_move_collection(&all, "work", Some("clients")));
     assert!(!can_move_collection(&all, "work", Some("work")));
     assert!(!can_move_collection(&all, &default, Some("work")));
+}
+
+#[test]
+fn only_instagram_times_without_a_zone_ask_for_one() {
+    let read = |at: &str| ExportRead {
+        import: CoreChatImport {
+            chats: vec![CoreImportedChat {
+                title: "Ada".into(),
+                format: "instagram".into(),
+                key: "ada_1".into(),
+                participants: Vec::new(),
+                messages: vec![CoreChatMessage {
+                    at: at.into(),
+                    ..Default::default()
+                }],
+            }],
+            ..Default::default()
+        },
+        csv: None,
+        media_found: 0,
+        media_missing: 0,
+    };
+    assert!(needs_zone(&read("2021-01-05T15:04:00")));
+    assert!(!needs_zone(&read("2021-01-05T15:04:00Z")));
 }
