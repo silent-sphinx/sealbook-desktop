@@ -80,6 +80,18 @@ impl Controller {
         true
     }
 
+    /// All of a code block's text, from its copy button.
+    pub(super) fn copy_code(&mut self, id: i32) {
+        let code = self
+            .body_editor()
+            .and_then(|editor| editor.blocks().iter().find(|block| block.id as i32 == id))
+            .map(|block| block.text.clone());
+        if let Some(code) = code {
+            self.copy_plain(code);
+            toast(&self.ui, "Code copied", false);
+        }
+    }
+
     pub(super) fn copy_markdown(&mut self) {
         let Some(editor) = self.body_editor() else {
             return;

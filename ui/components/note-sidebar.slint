@@ -2,6 +2,7 @@ import { DragBridge, DragSource } from "../globals/drag.slint";
 import { NotesBridge } from "../globals/notes.slint";
 import { NotebookItem } from "../models.slint";
 import { ArchivedHeading } from "sidebar-parts.slint";
+import { SidebarRow } from "sidebar-row.slint";
 import { TreeRow } from "tree-row.slint";
 import { TopLevelZone, TreeHeading, TreeSidebar } from "tree-sidebar.slint";
 
@@ -19,6 +20,9 @@ component NotebookRow inherits TreeRow {
     indent: root.notebook.depth * 16px;
     active: NotesBridge.view-key == root.notebook.id;
     hidden: root.notebook.hidden-from-all;
+    has-children: root.notebook.has-children;
+    expanded: root.notebook.expanded;
+    children-name: "subnotebooks";
     resting-strength: root.notebook.hidden-from-all ? 0.5 : 1;
     editable: true;
     edit-label: "Edit notebook";
@@ -31,6 +35,9 @@ component NotebookRow inherits TreeRow {
     }
     edit => {
         NotesBridge.edit-notebook(root.notebook.id);
+    }
+    toggle-expanded => {
+        NotesBridge.toggle-notebook-expanded(root.notebook.id);
     }
     went-down => {
         NotesBridge.list-pressed += 1;
@@ -63,6 +70,16 @@ export component NoteSidebar inherits TreeSidebar {
         description: "New notebook";
         add => {
             NotesBridge.new-notebook();
+        }
+    }
+
+    SidebarRow {
+        icon: @image-url("../../assets/icons/page.svg");
+        label: "All notes";
+        count: NotesBridge.all-count;
+        active: NotesBridge.view-key == "overview";
+        clicked => {
+            NotesBridge.select-view("overview");
         }
     }
 

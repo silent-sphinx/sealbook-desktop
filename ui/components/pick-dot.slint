@@ -1,0 +1,50 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+
+// A row's colour, which is also its tick box: it grows on hover, is a ring while selecting,
+// and holds a check once picked.
+export component PickDot inherits Rectangle {
+    in property <string> name;
+    in property <color> tone;
+    in property <bool> picked;
+    in property <bool> selecting;
+    out property <bool> hovered: touch.has-hover;
+    // The flag is the Shift key.
+    callback pick(bool);
+
+    width: 22px;
+    accessible-role: checkbox;
+    accessible-label: "Select " + root.name;
+    accessible-checked: root.picked;
+    accessible-action-default => {
+        root.pick(false);
+    }
+
+    Rectangle {
+        property <length> size: root.picked || root.selecting || touch.has-hover ? 18px : 10px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: self.size;
+        height: self.size;
+        border-radius: self.size / 2;
+        border-width: !root.picked && (root.selecting || touch.has-hover) ? 2px : 0px;
+        border-color: root.tone;
+        background: root.picked ? Theme.accent : root.selecting || touch.has-hover ? transparent : root.tone;
+        animate width, height { duration: 90ms; }
+
+        if root.picked: Icon {
+            source: @image-url("../../assets/icons/check.svg");
+            size: 12px;
+            tint: Theme.on-accent;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && self.has-hover {
+                root.pick(event.modifiers.shift);
+            }
+        }
+    }
+}

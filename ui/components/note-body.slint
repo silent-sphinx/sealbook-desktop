@@ -4,6 +4,8 @@ import { NoteBlock, NoteBlockKind, NoteCell, NoteKey, NoteSpot } from "../models
 import { Checkbox } from "checkbox.slint";
 import { Icon } from "icon.slint";
 import { ContextMenu } from "context-menu.slint";
+import { HDivider } from "divider.slint";
+import { IconButton } from "icon-button.slint";
 
 component Prose inherits StyledText {
     // Otherwise the longest word sets the narrowest it can be, and in a narrow
@@ -737,7 +739,10 @@ export component NoteBlockView inherits Rectangle {
     // The kind of the block above, which the first block doesn't have.
     in property <NoteBlockKind> previous;
 
-    property <length> inset: root.block.indent * 24px + root.block.quote * 14px;
+    // Each level of a list or quote sits this far in, which is also the room an
+    // item's bullet, number or tick box has.
+    property <length> step: 28px;
+    property <length> inset: (root.block.indent + root.block.quote) * root.step;
     property <length> room: root.body-width - root.inset;
     property <[length]> heading-sizes: [24px, 20px, 17px, 15px, 15px, 15px];
     // The web editor's spacing: list items sit close, and sections get air above them.
@@ -749,11 +754,11 @@ export component NoteBlockView inherits Rectangle {
         : root.block.kind == NoteBlockKind.code ? Theme.text-sm : Theme.text-base;
     // The note font's lines, as tall as `scripts/build-note-fonts.py` makes them.
     property <length> line: root.text-size * 1.6;
-    property <bool> labelled: root.block.editable && root.block.marker != "";
+    // The bar over a code block, with its language and copy button.
+    property <length> code-bar: root.block.kind == NoteBlockKind.code ? 32px : 0px;
     property <length> text-inset: root.block.kind == NoteBlockKind.code ? 12px : 0px;
     property <length> text-left: content.absolute-position.x + root.text-inset;
-    property <length> text-top: content.absolute-position.y + root.text-inset
-        + (root.block.kind == NoteBlockKind.code && root.labelled ? 20px : 0px);
+    property <length> text-top: content.absolute-position.y + root.text-inset + root.code-bar;
     function spot(x: length, y: length) -> NoteSpot {
         return {
             id: root.block.id,
@@ -834,7 +839,7 @@ export component NoteBlockView inherits Rectangle {
             shown: hover.has-hover || target.has-hover || root.block.editing;
         }
         for bar in root.block.quote: Rectangle {
-            width: 14px;
+            width: root.step;
             horizontal-stretch: 0;
             Rectangle {
                 x: 0;
@@ -843,7 +848,7 @@ export component NoteBlockView inherits Rectangle {
             }
         }
         if root.block.indent > 0: Rectangle {
-            width: root.block.indent * 24px;
+            width: root.block.indent * root.step;
             horizontal-stretch: 0;
         }
 
@@ -856,6 +861,7 @@ export component NoteBlockView inherits Rectangle {
                 Checkbox {
                     checked: root.block.checked;
                     label: "Task done";
+                    ring: Theme.text.with-alpha(0.32);
                     enabled: root.block.editable;
                     toggled => {
                         NotesBridge.toggle-task(root.block.id);
@@ -863,8 +869,9 @@ export component NoteBlockView inherits Rectangle {
                 }
             }
             if !root.block.task: Text {
-                min-width: 16px;
-                horizontal-alignment: right;
+                property <bool> bullet: root.block.marker == "\u{2022}";
+                min-width: root.step - 8px;
+                horizontal-alignment: self.bullet ? center : left;
                 text: root.block.marker;
                 color: Theme.mute;
                 font-family: Theme.note-font;
@@ -882,7 +889,8 @@ export component NoteBlockView inherits Rectangle {
                 from: root.block.selected-from;
                 to: root.block.selected-to;
                 default-font-size: root.text-size;
-                default-color: root.block.kind == NoteBlockKind.heading && root.block.level >= 4 ? Theme.mute : Theme.text;
+                default-color: (root.block.kind == NoteBlockKind.heading && root.block.level >= 4)
+                    || (root.block.task && root.block.checked) ? Theme.mute : Theme.text;
             }
             if content.prose && !root.block.editing && root.block.placeholder != "": Rectangle {
                 height: 0;
@@ -907,15 +915,23 @@ export component NoteBlockView inherits Rectangle {
                 background: Theme.surface;
                 border-width: 1px;
                 border-color: root.block.editing ? Theme.accent-dim : Theme.divider;
+                Text {
+                    x: root.text-inset;
+                    y: 0px;
+                    width: parent.width - 48px;
+                    height: root.code-bar;
+                    text: root.block.marker == "" ? "Code" : root.block.marker;
+                    color: Theme.mute;
+                    font-size: Theme.text-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                HDivider {
+                    y: root.code-bar - 1px;
+                }
                 VerticalLayout {
-                    padding: 12px;
-                    spacing: 4px;
-                    if root.labelled: Text {
-                        height: 16px;
-                        text: root.block.marker;
-                        color: Theme.faint;
-                        font-size: Theme.text-xs;
-                    }
+                    padding: root.text-inset;
+                    padding-top: root.code-bar + root.text-inset;
                     if !root.block.editing: Prose {
                         text: root.block.text;
                         from: root.block.selected-from;
@@ -1062,6 +1078,20 @@ export component NoteBlockView inherits Rectangle {
             NotesBridge.text-double-clicked(root.spot(
                 self.absolute-position.x + self.mouse-x - root.text-left,
                 self.absolute-position.y + self.mouse-y - root.text-top));
+        }
+    }
+
+    // Over the touch area above, so that a press on it does not select.
+    if root.block.kind == NoteBlockKind.code: IconButton {
+        x: content.x + content.width - self.width - 4px;
+        y: root.gap + (root.code-bar - self.height) / 2;
+        size: 24px;
+        icon-size: 14px;
+        bordered: false;
+        icon: @image-url("../../assets/icons/copy.svg");
+        label: "Copy code";
+        clicked => {
+            NotesBridge.copy-code(root.block.id);
         }
     }
 }

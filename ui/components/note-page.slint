@@ -11,21 +11,93 @@ import { TableToolbar } from "table-toolbar.slint";
 import { FormatToolbar } from "format-toolbar.slint";
 import { ContextMenu } from "context-menu.slint";
 import { IconButton } from "icon-button.slint";
-import { Picker } from "picker.slint";
+import { Icon } from "icon.slint";
+import { ChoiceMenu } from "choice-menu.slint";
+import { Menu } from "menu.slint";
 import { HDivider } from "divider.slint";
 import { Centred } from "centred.slint";
+import { Activate } from "activate.slint";
+
+// The open note's notebook, which a click changes.
+component NotebookButton inherits Rectangle {
+    width: min(name.preferred-width, 180px) + 64px;
+    height: 28px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.divider-strong;
+    background: touch.has-hover ? Theme.hover : Theme.bg;
+    accessible-role: button;
+    accessible-label: "Notebook: " + NotesBridge.note-notebook;
+    accessible-action-default => {
+        menu.open();
+    }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 8px;
+        Icon {
+            source: @image-url("../../assets/icons/book.svg");
+            size: 14px;
+            tint: NotesBridge.note-tone;
+        }
+        name := Text {
+            horizontal-stretch: 1;
+            text: NotesBridge.note-notebook;
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Icon {
+            source: @image-url("../../assets/icons/chevron.svg");
+            size: 12px;
+            rotation: 90deg;
+            tint: Theme.mute;
+        }
+    }
+    Activate {
+        activated => {
+            menu.open();
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            menu.open();
+        }
+    }
+    menu := ChoiceMenu {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        heading: "Move to";
+        items: NotesBridge.note-move-choices;
+        chosen(id) => {
+            NotesBridge.move-open-note(id);
+        }
+    }
+}
 
 // One note: its title over its body.
 export component NotePage inherits Rectangle {
+    in property <bool> show-sidebar-toggle;
+    callback toggle-sidebar();
+
     property <int> revision: NotesBridge.note-revision;
     // The note the title field was last loaded for, so a late edit is never filed on another.
     property <string> loaded-id;
     // Room for the outline beside the reading column. Set from a change, as
     // binding the layout straight to this width would loop.
     property <bool> wide;
+    // Likewise for the notebooks the note's own sits inside.
+    property <bool> roomy;
     property <length> own-width: self.width;
     changed own-width => {
         root.wide = self.own-width >= 760px;
+        root.roomy = self.own-width >= 560px;
     }
 
     function load() {
@@ -36,6 +108,7 @@ export component NotePage inherits Rectangle {
     init => {
         root.load();
         root.wide = self.width >= 760px;
+        root.roomy = self.width >= 560px;
     }
     changed revision => {
         root.load();
@@ -45,31 +118,53 @@ export component NotePage inherits Rectangle {
         Rectangle {
             height: Theme.bar-height;
             HorizontalLayout {
-                padding-left: 12px;
+                padding-left: root.show-sidebar-toggle ? 8px : Theme.gutter;
                 padding-right: 12px;
                 spacing: 8px;
-                Centred {
+                if root.show-sidebar-toggle: Centred {
                     IconButton {
-                        icon: @image-url("../../assets/icons/arrow-left.svg");
-                        label: "Back to notes";
+                        icon: @image-url("../../assets/icons/sidebar.svg");
+                        label: "Toggle sidebar";
                         clicked => {
-                            NotesBridge.close-note();
+                            root.toggle-sidebar();
                         }
                     }
+                }
+                if root.roomy: HorizontalLayout {
+                    spacing: 8px;
+                    for crumb in NotesBridge.note-crumbs: HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: crumb.name;
+                            color: up.has-hover ? Theme.text : Theme.mute;
+                            font-size: Theme.text-sm;
+                            vertical-alignment: center;
+                            max-width: 140px;
+                            overflow: elide;
+                            accessible-role: button;
+                            accessible-action-default => {
+                                NotesBridge.select-view(crumb.id);
+                            }
+                            up := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    NotesBridge.select-view(crumb.id);
+                                }
+                            }
+                        }
+                        Text {
+                            text: "/";
+                            color: Theme.faint;
+                            font-size: Theme.text-sm;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+                Centred {
+                    NotebookButton { }
                 }
                 Rectangle {
                     horizontal-stretch: 1;
-                }
-                Centred {
-                    Picker {
-                        width: 190px;
-                        height: 28px;
-                        text: NotesBridge.note-notebook;
-                        items: NotesBridge.move-items;
-                        chosen(index) => {
-                            NotesBridge.move-open-note(index);
-                        }
-                    }
                 }
                 if !NotesBridge.note-read-only: Centred {
                     IconButton {
@@ -92,19 +187,48 @@ export component NotePage inherits Rectangle {
                 }
                 Centred {
                     IconButton {
-                        icon: @image-url("../../assets/icons/download.svg");
-                        label: "Export note";
+                        icon: @image-url("../../assets/icons/more.svg");
+                        label: "More";
                         clicked => {
-                            NotesBridge.export-open-note();
+                            more.open();
+                        }
+                    }
+                    more := Menu {
+                        width: 0px;
+                        height: 0px;
+                        items: [{ label: "Export note" }, { label: "Move to trash", danger: true }];
+                        chosen(index) => {
+                            if index == 0 {
+                                NotesBridge.export-open-note();
+                            } else {
+                                NotesBridge.delete-open-note();
+                            }
+                        }
+                    }
+                }
+                Centred {
+                    Rectangle {
+                        width: 1px;
+                        height: 20px;
+                        background: Theme.divider-strong;
+                    }
+                }
+                Centred {
+                    IconButton {
+                        icon: @image-url("../../assets/icons/fit.svg");
+                        label: NotesBridge.note-expanded ? "Show the list" : "Fill the window";
+                        tint: NotesBridge.note-expanded ? Theme.accent : Theme.mute;
+                        clicked => {
+                            NotesBridge.toggle-note-expanded();
                         }
                     }
                 }
                 Centred {
                     IconButton {
-                        icon: @image-url("../../assets/icons/trash.svg");
-                        label: "Move note to trash";
+                        icon: @image-url("../../assets/icons/close.svg");
+                        label: "Close note";
                         clicked => {
-                            NotesBridge.delete-open-note();
+                            NotesBridge.close-note();
                         }
                     }
                 }
@@ -476,9 +600,9 @@ export component NotePage inherits Rectangle {
         Rectangle {
             height: Theme.bar-height + 1px;
             Text {
-                x: 16px;
+                x: Theme.gutter;
                 y: 1px;
-                width: parent.width - 32px;
+                width: parent.width - 2 * Theme.gutter;
                 height: parent.height - 1px;
                 text: NotesBridge.note-meta;
                 color: Theme.mute;

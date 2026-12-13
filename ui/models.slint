@@ -472,11 +472,13 @@ export struct BulkRow {
 export struct NoteRow {
     id: string,
     title: string,
+    // The start of the body, a line for each of its blocks.
     preview: string,
+    // The line under the title in a list.
+    detail: string,
     notebook-name: string,
     tone: color,
-    updated: string,
-    created: string,
+    date: string,
     picked: bool,
 }
 
@@ -487,6 +489,8 @@ export struct NotebookItem {
     depth: int,
     tone: color,
     hidden-from-all: bool,
+    has-children: bool,
+    expanded: bool,
     // False for the default notebook, which always stays at the top level.
     movable: bool,
 }

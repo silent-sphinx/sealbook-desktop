@@ -30,6 +30,8 @@ pub struct DevicePrefs {
     pub note_table: bool,
     /// The open note's headings listed beside it.
     pub note_outline: bool,
+    /// An open note takes the whole width, with the list put away.
+    pub note_expanded: bool,
     /// How Drive orders a folder: one of `drive::model::SORTS`.
     pub drive_sort: &'static str,
     /// Drive shows files as tiles rather than rows.
@@ -53,6 +55,7 @@ impl Default for DevicePrefs {
             note_sort: NoteSort::default(),
             note_table: false,
             note_outline: false,
+            note_expanded: false,
             drive_sort: DRIVE_SORTS[0].0,
             drive_grid: false,
             drive_info: false,
@@ -110,6 +113,10 @@ impl DevicePrefs {
                 .get("noteOutline")
                 .and_then(Value::as_bool)
                 .unwrap_or(defaults.note_outline),
+            note_expanded: object
+                .get("noteExpanded")
+                .and_then(Value::as_bool)
+                .unwrap_or(defaults.note_expanded),
             drive_sort: object
                 .get("driveSort")
                 .and_then(Value::as_str)
@@ -153,6 +160,7 @@ impl DevicePrefs {
             "noteSort": self.note_sort.key(),
             "noteTable": self.note_table,
             "noteOutline": self.note_outline,
+            "noteExpanded": self.note_expanded,
             "driveSort": self.drive_sort,
             "driveGrid": self.drive_grid,
             "driveInfo": self.drive_info,
@@ -183,6 +191,7 @@ mod tests {
                     note_sort: NoteSort::TitleDescending,
                     note_table: true,
                     note_outline: true,
+                    note_expanded: true,
                     drive_sort: "largest",
                     drive_grid: true,
                     drive_info: true,
@@ -238,6 +247,7 @@ mod tests {
             note_sort: NoteSort::CreatedOldest,
             note_table: true,
             note_outline: false,
+            note_expanded: true,
             drive_sort: "newest",
             drive_grid: false,
             drive_info: true,

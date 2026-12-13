@@ -80,32 +80,51 @@ fn placed(kind: Kind, place: Place) -> DisplayBlock {
     }
 }
 
-/// Slint has no font weight for styled text, so a heading is bold by markup.
-/// Bold already inside it is dropped, since the marks cannot nest in themselves.
-fn bolded(children: &[Inline]) -> Vec<Inline> {
-    fn unbold(nodes: &[Inline]) -> Vec<Inline> {
+/// Puts `outer` around inline content. Marks of the same kind already inside are
+/// dropped, since the marks cannot nest in themselves.
+fn marked(children: &[Inline], outer: fn(Vec<Inline>) -> Inline) -> Vec<Inline> {
+    fn without(nodes: &[Inline], outer: &std::mem::Discriminant<Inline>) -> Vec<Inline> {
         let mut out = Vec::new();
         for node in nodes {
+            let same = std::mem::discriminant(node) == *outer;
             match node {
-                Inline::Strong { children } => out.extend(unbold(children)),
+                Inline::Strong { children }
+                | Inline::Em { children }
+                | Inline::Strike { children }
+                    if same =>
+                {
+                    out.extend(without(children, outer));
+                }
+                Inline::Strong { children } => out.push(Inline::Strong {
+                    children: without(children, outer),
+                }),
                 Inline::Em { children } => out.push(Inline::Em {
-                    children: unbold(children),
+                    children: without(children, outer),
                 }),
                 Inline::Strike { children } => out.push(Inline::Strike {
-                    children: unbold(children),
+                    children: without(children, outer),
                 }),
                 Inline::Link { href, children } => out.push(Inline::Link {
                     href: href.clone(),
-                    children: unbold(children),
+                    children: without(children, outer),
                 }),
                 leaf => out.push(leaf.clone()),
             }
         }
         out
     }
-    vec![Inline::Strong {
-        children: unbold(children),
-    }]
+    let kind = std::mem::discriminant(&outer(Vec::new()));
+    vec![outer(without(children, &kind))]
+}
+
+/// Slint has no font weight for styled text, so a heading is bold by markup.
+fn bolded(children: &[Inline]) -> Vec<Inline> {
+    marked(children, |children| Inline::Strong { children })
+}
+
+/// A finished task's text, struck through.
+fn struck(children: &[Inline]) -> Vec<Inline> {
+    marked(children, |children| Inline::Strike { children })
 }
 
 enum Part {
@@ -271,7 +290,9 @@ pub fn editor_pieces(block: &doc::Block, marker: &str) -> Vec<DisplayBlock> {
             shape.task = item.task.is_some();
             shape.checked = item.task == Some(true);
             shape.marker = marker.to_string();
-            prose(&block.inline(), &shape, &mut out);
+            let text = block.inline();
+            let text = if shape.checked { struck(&text) } else { text };
+            prose(&text, &shape, &mut out);
         }
         BlockKind::Code { language } => {
             let mut shape = placed(Kind::Code, place);
@@ -627,5 +648,13 @@ mod tests {
                 (2, 1, 1, None),
             ]
         );
+    }
+
+    #[test]
+    fn a_finished_task_is_struck_through_once() {
+        let drawn = blocks("- [x] a ~~b~~ **c**\n- [ ] d");
+        assert_eq!(drawn[0].markup, "~~a b **c**~~");
+        assert_eq!(drawn[1].markup, "d");
+        StyledText::from_markdown(&drawn[0].markup).unwrap();
     }
 }

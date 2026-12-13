@@ -464,6 +464,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     });
     on!(on_resize_photo, |c, photo, width| c
         .resize_photo(photo.into(), width));
+    on!(on_copy_code, |c, id| c.copy_code(id));
     on!(on_link_note, |c, id| c.link_note(&id));
     find::wire(ui, controller);
     text::wire(ui, controller);

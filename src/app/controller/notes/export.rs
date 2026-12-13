@@ -42,7 +42,13 @@ impl Controller {
 
     /// The notebook an import lands in: the one open on the Notes screen.
     pub(in crate::app::controller) fn note_import_targets(&self) -> Vec<(String, String)> {
-        notebook_targets(&self.source.note_data())
+        notebook_targets(&self.source.note_data().live_notebooks())
+            .into_iter()
+            .map(|target| {
+                let indent = "  ".repeat(target.depth as usize);
+                (target.key.into(), format!("{indent}{}", target.label))
+            })
+            .collect()
     }
 
     pub(in crate::app::controller) fn note_import_target(&self) -> (String, String) {

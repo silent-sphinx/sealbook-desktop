@@ -1116,8 +1116,8 @@ impl Page {
         });
         let found = (90..700).step_by(6).find_map(|y| {
             let y = y as f32;
-            self.point_event(Some((700.0, y)), true);
-            self.point_event(Some((700.0, y)), false);
+            self.point_event(Some((1100.0, y)), true);
+            self.point_event(Some((1100.0, y)), false);
             let spot = seen.take()?;
             (spot.id as u64 == ids[block]).then_some((spot, y))
         });
@@ -1128,7 +1128,7 @@ impl Page {
             controller.drawn_place(&spot, at)
         };
         (
-            700.0 - spot.x + place.x + 1.0,
+            1100.0 - spot.x + place.x + 1.0,
             y - spot.y + place.y + place.height / 2.0,
         )
     }
@@ -1567,4 +1567,17 @@ fn a_dragged_block_lands_on_the_line_shown_for_it() {
     page.draw();
     assert_eq!(page.markdown(), "two\n\none\n\nthree");
     assert_eq!(bridge.get_dragging(), 0);
+}
+
+#[test]
+fn the_copy_button_takes_the_whole_code_block() {
+    let page = Page::open("before\n\n```rust\nfn main() {}\n\nend\n```");
+    page.draw();
+    let bridge = page.ui.global::<NotesBridge>();
+    let code = slint::Model::row_data(&bridge.get_note_blocks(), 1).unwrap();
+    assert_eq!(code.marker, "rust");
+    let before = bridge.get_copy_request();
+    page.controller.borrow_mut().copy_code(code.id);
+    assert_eq!(bridge.get_copy_text(), "fn main() {}\n\nend");
+    assert_eq!(bridge.get_copy_request(), before + 1);
 }

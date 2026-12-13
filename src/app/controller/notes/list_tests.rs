@@ -189,8 +189,8 @@ fn a_note_dragged_onto_a_sidebar_notebook_is_dropped_there() {
 
     let list = List::open();
     // Groceries' row in the overview, then Teaching in the sidebar.
-    let row = LogicalPosition::new(600.0, 520.0);
-    let notebook = LogicalPosition::new(130.0, 174.0);
+    let row = LogicalPosition::new(600.0, 394.0);
+    let notebook = LogicalPosition::new(130.0, 208.0);
     let button = PointerEventButton::Left;
     list.pointer(WindowEvent::PointerMoved { position: row });
     list.pointer(WindowEvent::PointerPressed {
@@ -288,8 +288,8 @@ fn a_sidebar_notebook_dragged_onto_another_is_dropped_there() {
 
     let list = List::open();
     // Home, then Teaching, both in the sidebar.
-    let home = LogicalPosition::new(130.0, 140.0);
-    let teaching = LogicalPosition::new(130.0, 174.0);
+    let home = LogicalPosition::new(130.0, 174.0);
+    let teaching = LogicalPosition::new(130.0, 208.0);
     let button = PointerEventButton::Left;
     list.pointer(WindowEvent::PointerMoved { position: home });
     list.pointer(WindowEvent::PointerPressed {
@@ -330,7 +330,7 @@ fn the_default_notebook_does_not_drag() {
     use slint::LogicalPosition;
 
     let list = List::open();
-    let default = LogicalPosition::new(130.0, 106.0);
+    let default = LogicalPosition::new(130.0, 140.0);
     let button = PointerEventButton::Left;
     list.pointer(WindowEvent::PointerMoved { position: default });
     list.pointer(WindowEvent::PointerPressed {
@@ -338,7 +338,7 @@ fn the_default_notebook_does_not_drag() {
         button,
     });
     list.pointer(WindowEvent::PointerMoved {
-        position: LogicalPosition::new(130.0, 160.0),
+        position: LogicalPosition::new(130.0, 194.0),
     });
     assert_eq!(list.ui.global::<crate::DragBridge>().get_id(), "");
 }
@@ -365,4 +365,121 @@ fn ticking_shows_what_a_full_refresh_would() {
     controller.clear_note_selection();
     assert!(shown().0.iter().all(|row| !row.picked));
     assert_eq!(shown().1, 0);
+}
+
+/// Enough notes that most are off screen, named in the order they are listed.
+fn many_notes() -> List {
+    let mut data = crate::demo::data();
+    let one = data.notes[0].clone();
+    data.notes = (0..2000)
+        .map(|at| CoreNote {
+            id: format!("note-{at}"),
+            title: format!("Note {at:04}"),
+            updated_at: None,
+            created_at: None,
+            ..one.clone()
+        })
+        .collect();
+    let list = List::with(data);
+    list.controller.borrow_mut().pick_note_sort(3);
+    list.draw();
+    list
+}
+
+impl List {
+    fn click(&self, x: f32, y: f32) {
+        use slint::platform::PointerEventButton;
+        let position = slint::LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        self.pointer(WindowEvent::PointerMoved { position });
+        self.pointer(WindowEvent::PointerPressed { position, button });
+        self.pointer(WindowEvent::PointerReleased { position, button });
+    }
+
+    fn scroll(&self, x: f32, y: f32, by: f32) {
+        self.pointer(WindowEvent::PointerScrolled {
+            position: slint::LogicalPosition::new(x, y),
+            delta_x: 0.0,
+            delta_y: by,
+        });
+    }
+
+    fn open_id(&self) -> Option<String> {
+        self.controller.borrow().note_state.open.clone()
+    }
+}
+
+#[test]
+fn a_click_opens_the_note_under_it_however_far_the_list_is_scrolled() {
+    let list = many_notes();
+    // The rows start at 184, under the notebooks.
+    list.scroll(600.0, 500.0, -60.0 * 1000.0);
+    list.click(600.0, 214.0);
+    assert_eq!(list.open_id().as_deref(), Some("note-1000"));
+}
+
+#[test]
+fn the_list_stays_beside_an_open_note_and_opens_others() {
+    let list = List::open();
+    let listed = list.listed();
+    list.click(600.0, 214.0);
+    assert_eq!(list.open_id(), Some(listed[0].clone()));
+
+    // The rows now start under the header.
+    list.click(450.0, 48.0 + 90.0);
+    assert_eq!(list.open_id(), Some(listed[1].clone()));
+
+    // With the list put away the same place is in the note.
+    list.controller.borrow_mut().toggle_note_expanded();
+    list.draw();
+    list.click(450.0, 78.0);
+    assert_eq!(list.open_id(), Some(listed[1].clone()));
+}
+
+#[test]
+fn a_note_opened_from_elsewhere_is_scrolled_to_in_the_list() {
+    let list = many_notes();
+    list.controller.borrow_mut().focus_note("note-1500".into());
+    list.draw();
+    // It is last in sight, as it was below what was shown.
+    list.click(450.0, 800.0 - 90.0);
+    assert_eq!(list.open_id().as_deref(), Some("note-1499"));
+}
+
+#[test]
+fn a_notebook_closed_in_the_sidebar_stays_closed_until_another_is_viewed() {
+    let list = List::open();
+    let bridge = list.ui.global::<crate::NotesBridge>();
+    let listed = || slint::Model::iter(&bridge.get_notebooks()).any(|book| book.id == "seminars");
+    let mut controller = list.controller.borrow_mut();
+    assert!(!listed());
+
+    controller.select_notes_view("teaching");
+    assert!(listed());
+    controller.toggle_notebook_expanded("teaching");
+    assert!(!listed());
+    controller.refresh_notes();
+    assert!(!listed());
+
+    controller.select_notes_view("seminars");
+    assert!(listed());
+}
+
+#[test]
+fn the_open_note_says_where_it_is_and_moves_by_notebook() {
+    let list = List::open();
+    let bridge = list.ui.global::<crate::NotesBridge>();
+    let mut controller = list.controller.borrow_mut();
+    controller.open_note(crate::demo::DEMO_NOTE.into());
+
+    assert_eq!(bridge.get_note_notebook(), "Seminars");
+    let crumbs: Vec<_> = slint::Model::iter(&bridge.get_note_crumbs())
+        .map(|crumb| crumb.name.to_string())
+        .collect();
+    assert_eq!(crumbs, ["Teaching"]);
+    let current: Vec<_> = slint::Model::iter(&bridge.get_note_move_choices())
+        .filter(|choice| choice.current)
+        .map(|choice| choice.key.to_string())
+        .collect();
+    assert_eq!(current, ["seminars"]);
 }

@@ -16,8 +16,8 @@ use super::render::{self, Cell, DisplayBlock, Kind};
 use crate::app::keyed_model::{sync_rows, KeyedModel};
 use crate::display::Rgb;
 use crate::{
-    AppWindow, NoteBlock, NoteBlockKind, NoteCell, NoteCommand, NoteCrumb, NoteHeading, NoteRow,
-    NotebookItem, NotesBridge, TrashRow,
+    AppWindow, NoteBlock, NoteBlockKind, NoteCell, NoteCommand, NoteHeading, NoteRow, NotebookItem,
+    NotesBridge, TrashRow,
 };
 
 /// A note photo as far as it has loaded.
@@ -34,7 +34,7 @@ pub struct NotesViewModels {
     rows: KeyedModel<NoteRow, SharedString>,
     notebooks: KeyedModel<NotebookItem, SharedString>,
     archived: KeyedModel<NotebookItem, SharedString>,
-    covers: KeyedModel<NotebookItem, SharedString>,
+    cards: KeyedModel<NotebookItem, SharedString>,
     trash: KeyedModel<TrashRow, SharedString>,
     blocks: KeyedModel<NoteBlock, (i32, i32, i32)>,
     /// Highlighted code, for the blocks that have to be drawn again.
@@ -219,6 +219,8 @@ fn notebook(data: &NotebookData) -> NotebookItem {
         depth: data.depth,
         tone: colour(&data.tone),
         hidden_from_all: data.hidden,
+        has_children: data.has_children,
+        expanded: data.expanded,
         movable: data.id != sealbook_core::default_notebook_id(),
     }
 }
@@ -244,7 +246,7 @@ impl NotesViewModels {
             rows: KeyedModel::new(|row| row.id.clone()),
             notebooks: KeyedModel::new(|book| book.id.clone()),
             archived: KeyedModel::new(|book| book.id.clone()),
-            covers: KeyedModel::new(|book| book.id.clone()),
+            cards: KeyedModel::new(|book| book.id.clone()),
             trash: KeyedModel::new(|item| item.id.clone()),
             blocks: KeyedModel::new(row_key),
             painted: Default::default(),
@@ -261,7 +263,7 @@ impl NotesViewModels {
         bridge.set_rows(view.rows.model());
         bridge.set_notebooks(view.notebooks.model());
         bridge.set_archived_notebooks(view.archived.model());
-        bridge.set_covers(view.covers.model());
+        bridge.set_cards(view.cards.model());
         bridge.set_trash(view.trash.model());
         bridge.set_note_blocks(view.blocks.model());
         bridge.set_outline(ModelRc::from(view.outline.clone()));
@@ -290,10 +292,10 @@ impl NotesViewModels {
                     id: row.id.as_str().into(),
                     title: row.title.as_str().into(),
                     preview: row.preview.as_str().into(),
+                    detail: row.detail.as_str().into(),
                     notebook_name: row.notebook_name.as_str().into(),
                     tone: colour(&row.tone),
-                    updated: row.updated.as_str().into(),
-                    created: row.created.as_str().into(),
+                    date: row.date.as_str().into(),
                     picked: picked.contains(&row.id),
                 })
                 .collect(),
@@ -302,8 +304,8 @@ impl NotesViewModels {
             .apply(snapshot.notebooks.iter().map(notebook).collect());
         self.archived
             .apply(snapshot.archived_notebooks.iter().map(notebook).collect());
-        self.covers
-            .apply(snapshot.covers.iter().map(notebook).collect());
+        self.cards
+            .apply(snapshot.cards.iter().map(notebook).collect());
         self.trash.apply(
             snapshot
                 .trash
@@ -320,23 +322,12 @@ impl NotesViewModels {
         bridge.set_view_key(view_key.into());
         bridge.set_title(snapshot.title.as_str().into());
         bridge.set_total(snapshot.total);
-        bridge.set_heading(snapshot.heading.as_str().into());
+        bridge.set_all_count(snapshot.all_count);
         bridge.set_empty_title(snapshot.empty_title.as_str().into());
         bridge.set_empty_detail(snapshot.empty_detail.as_str().into());
         bridge.set_trash_count(snapshot.trash_count);
         bridge.set_notebook_archived(snapshot.notebook_archived);
         bridge.set_selected_count(picked.len() as i32);
-        let crumbs: Vec<NoteCrumb> = snapshot
-            .crumbs
-            .iter()
-            .map(|(id, name)| NoteCrumb {
-                id: id.as_str().into(),
-                name: name.as_str().into(),
-            })
-            .collect();
-        if !bridge.get_crumbs().iter().eq(crumbs.iter().cloned()) {
-            bridge.set_crumbs(ModelRc::new(VecModel::from(crumbs)));
-        }
     }
 
     /// Moves the ticks, leaving everything else as it is.
@@ -532,7 +523,7 @@ impl NotesViewModels {
                 }
                 row.found = self.found.borrow().contains(&source.id);
                 row.typable = source.kind.is_text();
-                if shape.kind == Kind::Code && editable {
+                if shape.kind == Kind::Code {
                     row.marker = shape.language.as_str().into();
                 }
                 if shape.kind == Kind::Table {

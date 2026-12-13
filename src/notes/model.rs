@@ -8,15 +8,13 @@ use super::editor::doc;
 use crate::app::menu::{Section, Tone};
 use crate::app::trash_list;
 use crate::app::tree::{self, pairs, top_levels, Forest};
-use sealbook_core::markdown::{self, NOTE_LINK_PREFIX};
+use sealbook_core::markdown::{self, Block, NOTE_LINK_PREFIX};
 use sealbook_core::{
     ancestor_ids, default_notebook_id, may_reparent, name_key, notebook_tone, order_by_recency,
     order_containers, resolved_parents, subtree_ids, CoreNote, CoreNoteDraft, CoreNotebook,
     CoreOrderItem, DEFAULT_NOTEBOOK_NAME,
 };
 
-/// How many notes the overview lists.
-const RECENT_LIMIT: usize = 12;
 const PREVIEW_LENGTH: usize = 140;
 /// Mirrors the protocol's `MAX_PADDED_OBJECT_SIZE`.
 const MAX_PADDED_OBJECT_SIZE: usize = 8 * 1024 * 1024;
@@ -97,11 +95,15 @@ pub const SORTS: [(NoteSort, &str); 5] = [
 pub struct RowData {
     pub id: String,
     pub title: String,
+    /// The start of the body, a line for each of its blocks.
     pub preview: String,
+    /// The line under the title in a list: the preview, after the notebook's
+    /// name where the list mixes notebooks.
+    pub detail: String,
     pub notebook_name: String,
     pub tone: String,
-    pub updated: String,
-    pub created: String,
+    /// The day the list is ordered by: when it was made or last changed.
+    pub date: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -112,6 +114,8 @@ pub struct NotebookData {
     pub depth: i32,
     pub tone: String,
     pub hidden: bool,
+    pub has_children: bool,
+    pub expanded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -133,17 +137,14 @@ pub struct TrashItem {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub title: String,
-    /// The viewed notebook's ancestors, outermost first, as (id, name).
-    pub crumbs: Vec<(String, String)>,
     pub rows: Vec<RowData>,
-    /// How many notes the pane stands for, which on the overview is more than it lists.
     pub total: i32,
-    /// The heading above the overview's list.
-    pub heading: String,
+    /// How many notes the overview lists when nothing is searched for.
+    pub all_count: i32,
     pub notebooks: Vec<NotebookData>,
     pub archived_notebooks: Vec<NotebookData>,
     /// The overview's top-level notebooks, or the viewed notebook's children.
-    pub covers: Vec<NotebookData>,
+    pub cards: Vec<NotebookData>,
     pub trash: Vec<TrashData>,
     pub trash_count: i32,
     pub empty_title: String,
@@ -158,6 +159,8 @@ pub struct Inputs<'a> {
     pub hidden: &'a HashSet<String>,
     pub trash: &'a [TrashItem],
     pub view: &'a NotesView,
+    /// The notebooks whose children the sidebar lists.
+    pub expanded: &'a HashSet<String>,
     pub query: &'a str,
     pub sort: NoteSort,
 }
@@ -170,20 +173,53 @@ pub fn matches(note: &CoreNote, query: &str) -> bool {
         || note.body.to_lowercase().contains(&needle)
 }
 
-/// One line of plain text for a list row. The body is cut before it is parsed,
-/// so a megabyte-long note costs the same as a short one.
+/// The start of a note as plain text, a line for each of its blocks. The body is
+/// cut before it is parsed, so a megabyte-long note costs the same as a short one.
 pub fn preview(body: &str) -> String {
+    fn push(blocks: &[Block], lines: &mut Vec<String>) {
+        for block in blocks {
+            match block {
+                Block::List { items, .. } => {
+                    for item in items {
+                        let children = item.children.clone();
+                        push(&[Block::Paragraph { children }], lines);
+                        push(&item.blocks, lines);
+                    }
+                }
+                Block::Quote { blocks } => push(blocks, lines),
+                block => lines.push(markdown::plain_text(std::slice::from_ref(block))),
+            }
+        }
+    }
     let head: String = body.chars().take(PREVIEW_LENGTH * 4).collect();
-    let plain = markdown::plain_text(&markdown::parse(&head));
+    let mut lines = Vec::new();
+    push(&markdown::parse(&head), &mut lines);
+    lines.retain(|line| !line.is_empty());
+    let plain = lines.join("\n");
     if plain.chars().count() <= PREVIEW_LENGTH {
         return plain;
     }
     let cut: String = plain.chars().take(PREVIEW_LENGTH).collect();
-    let cut = match cut.rfind(' ') {
+    let cut = match cut.rfind([' ', '\n']) {
         Some(space) if cut[..space].chars().count() > PREVIEW_LENGTH / 2 => &cut[..space],
         _ => &cut,
     };
     format!("{}...", cut.trim_end())
+}
+
+/// A preview's lines run together, with a comma where nothing else parts two.
+fn one_line(preview: &str) -> String {
+    let mut out = String::with_capacity(preview.len());
+    for line in preview.lines() {
+        if out.ends_with(char::is_alphanumeric) {
+            out.push(',');
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(line);
+    }
+    out
 }
 
 /// Runs beginning with a letter or digit, so markdown punctuation does not count.
@@ -242,18 +278,28 @@ pub fn file_name_for(title: &str) -> String {
     format!("{}.md", base.chars().take(60).collect::<String>())
 }
 
+fn local_day(stamp: Option<&str>) -> Option<jiff::civil::Date> {
+    let stamp = stamp?.parse::<jiff::Timestamp>().ok()?;
+    Some(stamp.to_zoned(jiff::tz::TimeZone::system()).date())
+}
+
 /// A stored timestamp as a local date, or an empty string where there is none.
 pub fn day_label(stamp: Option<&str>) -> String {
-    let Some(stamp) = stamp.and_then(|stamp| stamp.parse::<jiff::Timestamp>().ok()) else {
-        return String::new();
-    };
-    let date = stamp.to_zoned(jiff::tz::TimeZone::system()).date();
-    format!(
-        "{} {} {}",
-        date.day(),
-        MONTHS[date.month() as usize - 1],
-        date.year()
-    )
+    local_day(stamp).map_or_else(String::new, |day| {
+        format!("{} {}", day_and_month(day), day.year())
+    })
+}
+
+fn day_and_month(day: jiff::civil::Date) -> String {
+    format!("{} {}", day.day(), MONTHS[day.month() as usize - 1])
+}
+
+/// As `day_label`, without the year where it is `this_year`.
+fn short_day_label(stamp: Option<&str>, this_year: i16) -> String {
+    match local_day(stamp) {
+        Some(day) if day.year() == this_year => day_and_month(day),
+        _ => day_label(stamp),
+    }
 }
 
 fn recency_stamp(note: &CoreNote) -> String {
@@ -382,6 +428,14 @@ pub fn tree_order(notebooks: &[&CoreNotebook]) -> Vec<(String, String, i32)> {
         true
     });
     out
+}
+
+/// The notebooks `id` sits inside, outermost first, then `id`.
+pub fn path_to(notebooks: &[&CoreNotebook], id: &str) -> Vec<String> {
+    let mut path = ancestor_ids(&pairs(notebooks), id);
+    path.reverse();
+    path.push(id.to_string());
+    path
 }
 
 /// What a notebook's right-click menu can do.
@@ -650,6 +704,12 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         .collect();
     let name_of = |id: &str| names.get(id).copied().unwrap_or(DEFAULT_NOTEBOOK_NAME);
     let tone_of = tones(&books);
+    let parents = resolved_parents(&pairs(&books));
+    let with_children: HashSet<&str> = parents
+        .iter()
+        .filter(|(child, _)| !archived.contains(*child))
+        .filter_map(|(_, parent)| parent.as_deref())
+        .collect();
     let data = |id: &str, depth: i32| NotebookData {
         id: id.to_string(),
         name: name_of(id).to_string(),
@@ -657,27 +717,24 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         depth,
         tone: tone_of(id),
         hidden: books.iter().any(|book| book.id == id && book.hide_from_all),
+        has_children: with_children.contains(id),
+        expanded: with_children.contains(id) && inputs.expanded.contains(id),
     };
 
     let ordered = tree_order(&books);
-    let parents = resolved_parents(&pairs(&books));
-    // The viewed notebook and its ancestors, whose children the sidebar lists.
-    let open: HashSet<String> = match inputs.view {
-        NotesView::Notebook(id) => ancestor_ids(&pairs(&books), id)
-            .into_iter()
-            .chain([id.clone()])
-            .collect(),
-        NotesView::Overview | NotesView::Trash => HashSet::new(),
-    };
-    let mut sidebar: Vec<NotebookData> = ordered
-        .iter()
-        .filter(|(id, _, depth)| {
-            let revealed = *depth == 0
-                || matches!(parents.get(id), Some(Some(parent)) if open.contains(parent));
-            revealed && !archived.contains(id)
-        })
-        .map(|(id, _, depth)| data(id, *depth))
-        .collect();
+    // Tree order puts every parent before its children, so one pass knows
+    // whether a parent is listed.
+    let mut shown: HashSet<&str> = HashSet::new();
+    let mut sidebar: Vec<NotebookData> = Vec::new();
+    for (id, _, depth) in &ordered {
+        let revealed = *depth == 0
+            || matches!(parents.get(id), Some(Some(parent))
+                if shown.contains(parent.as_str()) && inputs.expanded.contains(parent));
+        if revealed && !archived.contains(id) {
+            shown.insert(id);
+            sidebar.push(data(id, *depth));
+        }
+    }
     // The default notebook exists for every account, written or not.
     let default = default_notebook_id();
     if !books.iter().any(|book| book.id == default) {
@@ -689,24 +746,48 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         .map(|(id, _, _)| data(id, 0))
         .collect();
 
+    let this_year = jiff::Zoned::now().year();
     let row = |note: &CoreNote| {
         let book = &filed[note.id.as_str()];
+        let preview = preview(&note.body);
+        let mut detail = match preview.as_str() {
+            "" => "Empty note".to_string(),
+            preview => one_line(preview),
+        };
+        if *inputs.view == NotesView::Overview {
+            detail = format!("{}  \u{b7}  {detail}", name_of(book));
+        }
+        let created = note.created_at.as_deref();
+        let date = match inputs.sort {
+            NoteSort::CreatedNewest | NoteSort::CreatedOldest => created,
+            _ => note.updated_at.as_deref().or(created),
+        };
         RowData {
             id: note.id.clone(),
             title: note.title.clone(),
-            preview: preview(&note.body),
+            preview,
+            detail,
             notebook_name: name_of(book).to_string(),
             tone: tone_of(book),
-            updated: day_label(note.updated_at.as_deref().or(note.created_at.as_deref())),
-            created: day_label(note.created_at.as_deref()),
+            date: short_day_label(date, this_year),
         }
     };
+
+    // What the overview draws on: an archived notebook's notes are left out of
+    // it, and a hidden one's are only found by searching.
+    let live: Vec<&CoreNote> = notes
+        .iter()
+        .copied()
+        .filter(|note| !archived.contains(&filed[note.id.as_str()]))
+        .collect();
+    let in_overview = |note: &CoreNote| !left_out.contains(&filed[note.id.as_str()]);
 
     let trash = trash_rows(inputs);
     let mut snapshot = Snapshot {
         notebooks: sidebar,
         archived_notebooks: archived_rows,
         trash_count: trash.len() as i32,
+        all_count: live.iter().filter(|note| in_overview(note)).count() as i32,
         ..Default::default()
     };
     let searching = !inputs.query.trim().is_empty();
@@ -715,12 +796,6 @@ pub fn build(inputs: &Inputs) -> Snapshot {
     match inputs.view {
         NotesView::Overview => {
             snapshot.title = "All notes".into();
-            let live: Vec<&CoreNote> = notes
-                .iter()
-                .copied()
-                .filter(|note| !archived.contains(&filed[note.id.as_str()]))
-                .collect();
-            // A hidden notebook stays searchable.
             let mut listed: Vec<&CoreNote> = live
                 .iter()
                 .copied()
@@ -728,27 +803,23 @@ pub fn build(inputs: &Inputs) -> Snapshot {
                     if searching {
                         matches(note, inputs.query)
                     } else {
-                        !left_out.contains(&filed[note.id.as_str()])
+                        in_overview(note)
                     }
                 })
                 .collect();
             snapshot.total = listed.len() as i32;
-            sort_notes(&mut listed, NoteSort::Updated);
+            sort_notes(&mut listed, inputs.sort);
             if searching {
-                snapshot.heading = "Results".into();
                 snapshot.empty_title = no_match;
             } else {
-                listed.truncate(RECENT_LIMIT);
-                snapshot.heading = "Recently modified".into();
                 snapshot.empty_title = "No notes yet".into();
                 snapshot.empty_detail =
                     "Notes are encrypted on this device before they leave it.".into();
-                snapshot.covers = ordered
+                snapshot.cards = snapshot
+                    .notebooks
                     .iter()
-                    .filter(|(id, _, depth)| {
-                        *depth == 0 && !archived.contains(id) && !left_out.contains(id)
-                    })
-                    .map(|(id, _, _)| data(id, 0))
+                    .filter(|book| book.depth == 0 && !left_out.contains(&book.id))
+                    .cloned()
                     .collect();
             }
             snapshot.rows = listed.into_iter().map(row).collect();
@@ -756,22 +827,16 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         NotesView::Notebook(id) => {
             snapshot.title = name_of(id).to_string();
             snapshot.notebook_archived = books.iter().any(|book| book.id == *id && book.archived);
-            snapshot.crumbs = ancestor_ids(&pairs(&books), id)
-                .into_iter()
-                .rev()
-                .map(|above| {
-                    let name = name_of(&above).to_string();
-                    (above, name)
-                })
-                .collect();
-            snapshot.covers = ordered
-                .iter()
-                .filter(|(child, _, _)| {
-                    parents.get(child).is_some_and(|p| p.as_deref() == Some(id))
-                        && (!archived.contains(child) || archived.contains(id))
-                })
-                .map(|(child, _, _)| data(child, 0))
-                .collect();
+            if !searching {
+                snapshot.cards = ordered
+                    .iter()
+                    .filter(|(child, _, _)| {
+                        parents.get(child).is_some_and(|p| p.as_deref() == Some(id))
+                            && (!archived.contains(child) || archived.contains(id))
+                    })
+                    .map(|(child, _, _)| data(child, 0))
+                    .collect();
+            }
             let mut listed: Vec<&CoreNote> = notes
                 .iter()
                 .copied()
@@ -863,6 +928,17 @@ mod tests {
         view: NotesView,
         query: &str,
     ) -> Snapshot {
+        snapshot_with(notes, books, view, query, &[], NoteSort::Updated)
+    }
+
+    fn snapshot_with(
+        notes: &[CoreNote],
+        books: &[CoreNotebook],
+        view: NotesView,
+        query: &str,
+        expanded: &[&str],
+        sort: NoteSort,
+    ) -> Snapshot {
         let notes: Vec<&CoreNote> = notes.iter().collect();
         let books: Vec<&CoreNotebook> = books.iter().collect();
         build(&Inputs {
@@ -871,8 +947,9 @@ mod tests {
             hidden: &HashSet::new(),
             trash: &[],
             view: &view,
+            expanded: &expanded.iter().map(|id| (*id).to_string()).collect(),
             query,
-            sort: NoteSort::Updated,
+            sort,
         })
     }
 
@@ -946,11 +1023,68 @@ mod tests {
     fn a_preview_drops_markers_and_cuts_on_a_word() {
         assert_eq!(
             preview("# Head\n\n- [x] **bold** [link](https://e.com)"),
-            "Head bold link"
+            "Head\nbold link"
         );
         let long = preview(&"word ".repeat(100));
         assert!(long.ends_with("word..."));
         assert!(long.chars().count() <= PREVIEW_LENGTH + 3);
+    }
+
+    #[test]
+    fn a_preview_gives_each_item_a_line_and_skips_empty_blocks() {
+        assert_eq!(
+            preview("- one\n  - inner\n- [ ] two\n\n---\n\n> quoted\n\n![](attachment:x)"),
+            "one\ninner\ntwo\nquoted"
+        );
+    }
+
+    #[test]
+    fn lines_run_together_are_parted_once() {
+        assert_eq!(one_line("Oats\nDone.\nTea:\nmilk"), "Oats, Done. Tea: milk");
+        assert_eq!(one_line(""), "");
+    }
+
+    #[test]
+    fn only_the_overview_names_the_notebook_under_a_title() {
+        let books = [book("a", None, false, false)];
+        let notes = [
+            note("1", "n", "- x\n- y", "a", NOW),
+            note("2", "m", "", "a", NOW),
+        ];
+        let details = |view| -> Vec<String> {
+            let mut page = snapshot(&notes, &books, view, "");
+            page.rows.sort_by(|a, b| a.id.cmp(&b.id));
+            page.rows.into_iter().map(|row| row.detail).collect()
+        };
+        assert_eq!(
+            details(NotesView::Overview),
+            ["a  \u{b7}  x, y", "a  \u{b7}  Empty note"]
+        );
+        assert_eq!(
+            details(NotesView::Notebook("a".into())),
+            ["x, y", "Empty note"]
+        );
+    }
+
+    #[test]
+    fn a_row_shows_the_date_it_is_ordered_by() {
+        let mut one = note("1", "n", "", "a", "2020-06-15T12:00:00Z");
+        one.created_at = Some("2019-03-10T12:00:00Z".into());
+        let date = |sort| {
+            snapshot_with(&[one.clone()], &[], NotesView::Overview, "", &[], sort).rows[0]
+                .date
+                .clone()
+        };
+        assert_eq!(date(NoteSort::Updated), "15 Jun 2020");
+        assert_eq!(date(NoteSort::CreatedNewest), "10 Mar 2019");
+    }
+
+    #[test]
+    fn a_short_day_names_the_year_only_when_it_is_another() {
+        let stamp = Some("2026-06-15T12:00:00Z");
+        assert_eq!(short_day_label(stamp, 2026), "15 Jun");
+        assert_eq!(short_day_label(stamp, 2027), "15 Jun 2026");
+        assert_eq!(short_day_label(None, 2026), "");
     }
 
     #[test]
@@ -985,7 +1119,8 @@ mod tests {
         ];
         let overview = snapshot(&notes, &books, NotesView::Overview, "");
         assert_eq!(titles(&overview.rows), ["kept"]);
-        assert_eq!(ids(&overview.covers), ["a"]);
+        assert_eq!(overview.all_count, 1);
+        assert_eq!(ids(&overview.cards), [&default_notebook_id(), "a"]);
         assert_eq!(ids(&overview.archived_notebooks), ["old"]);
         // Hidden notebooks stay in the sidebar and in search.
         assert!(ids(&overview.notebooks).contains(&"quiet"));
@@ -997,7 +1132,7 @@ mod tests {
     }
 
     #[test]
-    fn the_overview_lists_only_the_recent_notes() {
+    fn the_overview_lists_every_note_in_the_chosen_order() {
         let notes: Vec<CoreNote> = (0..20)
             .map(|i| {
                 note(
@@ -1009,19 +1144,19 @@ mod tests {
                 )
             })
             .collect();
-        let overview = snapshot(
-            &notes,
-            &[book("a", None, false, false)],
-            NotesView::Overview,
-            "",
-        );
-        assert_eq!(overview.rows.len(), RECENT_LIMIT);
-        assert_eq!(overview.total, 20);
-        assert_eq!(overview.rows[0].id, "19");
+        let first = |sort| {
+            let books = [book("a", None, false, false)];
+            let overview = snapshot_with(&notes, &books, NotesView::Overview, "", &[], sort);
+            assert_eq!(overview.rows.len(), 20);
+            assert_eq!(overview.total, 20);
+            overview.rows[0].id.clone()
+        };
+        assert_eq!(first(NoteSort::Updated), "19");
+        assert_eq!(first(NoteSort::CreatedOldest), "0");
     }
 
     #[test]
-    fn a_notebook_page_shows_its_notes_children_and_ancestors() {
+    fn a_notebook_page_shows_its_notes_and_children() {
         let books = [
             book("a", None, false, false),
             book("b", Some("a"), false, false),
@@ -1033,12 +1168,13 @@ mod tests {
         ];
         let page = snapshot(&notes, &books, NotesView::Notebook("b".into()), "");
         assert_eq!(titles(&page.rows), ["in b"]);
-        assert_eq!(ids(&page.covers), ["c"]);
-        assert_eq!(page.crumbs, [("a".to_string(), "a".to_string())]);
+        assert_eq!(ids(&page.cards), ["c"]);
+        let books: Vec<&CoreNotebook> = books.iter().collect();
+        assert_eq!(path_to(&books, "c"), ["a", "b", "c"]);
     }
 
     #[test]
-    fn the_sidebar_opens_only_the_path_to_the_viewed_notebook() {
+    fn the_sidebar_lists_the_children_of_expanded_notebooks() {
         let books = [
             book("a", None, false, false),
             book("b", Some("a"), false, false),
@@ -1047,21 +1183,31 @@ mod tests {
             book("e", None, false, false),
             book("f", Some("e"), false, false),
         ];
-        let shown = |view| {
-            let page = snapshot(&[], &books, view, "");
-            ids(&page.notebooks)
+        let sidebar = |expanded: &[&str]| {
+            let view = NotesView::Overview;
+            snapshot_with(&[], &books, view, "", expanded, NoteSort::Updated)
+                .notebooks
                 .into_iter()
-                .filter(|id| *id != default_notebook_id())
-                .map(String::from)
+                .filter(|book| book.id != default_notebook_id())
                 .collect::<Vec<_>>()
         };
-        let viewing = |id: &str| shown(NotesView::Notebook(id.into()));
-        assert_eq!(shown(NotesView::Overview), ["a", "e"]);
-        assert_eq!(shown(NotesView::Trash), ["a", "e"]);
-        assert_eq!(viewing("a"), ["a", "b", "d", "e"]);
-        assert_eq!(viewing("b"), ["a", "b", "c", "d", "e"]);
-        assert_eq!(viewing("c"), ["a", "b", "c", "d", "e"]);
-        assert_eq!(viewing("e"), ["a", "e", "f"]);
+        assert_eq!(ids(&sidebar(&[])), ["a", "e"]);
+        assert_eq!(ids(&sidebar(&["a"])), ["a", "b", "d", "e"]);
+        assert_eq!(
+            ids(&sidebar(&["a", "b", "e"])),
+            ["a", "b", "c", "d", "e", "f"]
+        );
+        // One inside a closed notebook stays out of sight.
+        assert_eq!(ids(&sidebar(&["b"])), ["a", "e"]);
+
+        let rows = sidebar(&["a", "d"]);
+        let state = |id: &str| {
+            let book = rows.iter().find(|book| book.id == id).unwrap();
+            (book.has_children, book.expanded)
+        };
+        assert_eq!(state("a"), (true, true));
+        assert_eq!(state("b"), (true, false));
+        assert_eq!(state("d"), (false, false));
     }
 
     #[test]

@@ -667,13 +667,17 @@ pub fn notes(
 ) -> Result<(), slint::PlatformError> {
     use crate::{NotesBridge, Route, ShellBridge};
 
-    const VIEWS: [&str; 16] = [
+    const VIEWS: [&str; 20] = [
         "overview",
         "search",
         "grid",
-        "table",
+        "list",
         "selection",
         "note",
+        "note-expanded",
+        "note-search",
+        "note-picked",
+        "note-small-window",
         "note-typing",
         "note-selected",
         "note-selected-blocks",
@@ -708,10 +712,19 @@ pub fn notes(
             let notes = ui.global::<NotesBridge>();
             notes.invoke_close_dialog();
             notes.invoke_select_view("overview".into());
+            notes.set_dragging(0);
+            if notes.get_note_expanded() != (view == "note-expanded") {
+                notes.invoke_toggle_note_expanded();
+            }
+            let (width, height) = match view {
+                "note-small-window" => (1100.0, 640.0),
+                _ => (1470.0, 812.0),
+            };
+            ui.window().set_size(slint::LogicalSize::new(width, height));
             match view {
                 "search" => notes.invoke_set_search("seminar".into()),
                 "grid" => notes.invoke_select_view("teaching".into()),
-                "table" | "selection" => {
+                "list" | "selection" => {
                     notes.invoke_select_view("teaching".into());
                     notes.invoke_set_table_view(true);
                     if view == "selection" {
@@ -720,8 +733,16 @@ pub fn notes(
                         notes.invoke_clear_selection();
                     }
                 }
-                "note" => {
+                "note" | "note-expanded" | "note-small-window" => {
                     notes.invoke_press_note(crate::demo::DEMO_NOTE.into(), false, false);
+                }
+                "note-search" => {
+                    notes.invoke_press_note(crate::demo::DEMO_NOTE.into(), false, false);
+                    notes.invoke_set_search("a".into());
+                }
+                "note-picked" => {
+                    notes.invoke_press_note(crate::demo::DEMO_NOTE.into(), false, false);
+                    notes.invoke_pick_note("reading-list".into(), false);
                 }
                 "note-typing" | "note-selected" | "note-selected-blocks" | "note-menu" => {
                     notes.invoke_press_note(crate::demo::DEMO_NOTE.into(), false, false);

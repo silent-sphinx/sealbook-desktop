@@ -1,10 +1,11 @@
 import { Theme } from "../theme.slint";
-import { DragBridge, DragSource } from "../globals/drag.slint";
+import { DragSource } from "../globals/drag.slint";
 import { NotesBridge } from "../globals/notes.slint";
 import { NoteRow, NotebookItem, MenuItem } from "../models.slint";
-import { Checkbox } from "checkbox.slint";
 import { ContextMenu } from "context-menu.slint";
-import { Centred } from "centred.slint";
+import { HDivider } from "divider.slint";
+import { Icon } from "icon.slint";
+import { PickDot } from "pick-dot.slint";
 import { DropProbe } from "list-drag.slint";
 import { NoteTouch } from "note-touch.slint";
 
@@ -29,44 +30,33 @@ component NotePress inherits NoteTouch {
     }
 }
 
-component PickBox inherits Rectangle {
-    in property <NoteRow> note;
-
-    width: 20px;
-    height: 20px;
-    Checkbox {
-        checked: root.note.picked;
-        label: "Select " + root.note.title;
-        toggled => {
-            NotesBridge.pick-note(root.note.id, false);
-        }
-    }
-}
-
 export component NoteListRow inherits Rectangle {
     in property <NoteRow> note;
-    in property <bool> show-notebook;
-    // The table view's columns in place of the preview line.
-    in property <bool> table;
 
-    height: root.table ? 40px : 60px;
-    background: root.note.picked ? Theme.accent.with-alpha(0.12) : press.has-hover ? Theme.hover : transparent;
+    property <bool> current: NotesBridge.open-id != "" && NotesBridge.open-id == root.note.id;
+
+    height: 60px;
+    background: root.note.picked ? Theme.accent.with-alpha(0.12)
+        : root.current ? Theme.accent-soft
+        : press.has-hover || dot.hovered ? Theme.hover : transparent;
 
     press := NotePress {
         key: root.note.id;
     }
 
     HorizontalLayout {
-        padding-left: 14px;
-        // The table's columns match its headings, clear of the scrollbar.
-        padding-right: root.table ? 30px : 14px;
-        spacing: 12px;
+        padding-left: Theme.gutter - 6px;
+        padding-right: Theme.gutter;
+        spacing: 10px;
 
-        Centred {
-            PickBox {
-                note: root.note;
-                // Shown once something is picked, or under the pointer.
-                opacity: root.note.picked || NotesBridge.selected-count > 0 || press.has-hover ? 1 : 0.25;
+        dot := PickDot {
+            name: root.note.title;
+            tone: root.note.tone;
+            picked: root.note.picked;
+            selecting: NotesBridge.selected-count > 0;
+            pick(shift) => {
+                NotesBridge.list-pressed += 1;
+                NotesBridge.pick-note(root.note.id, shift);
             }
         }
         VerticalLayout {
@@ -77,62 +67,50 @@ export component NoteListRow inherits Rectangle {
                 text: root.note.title;
                 color: Theme.text;
                 font-size: Theme.text-sm;
-                font-weight: Theme.weight-medium;
                 overflow: elide;
             }
-            if !root.table: Text {
-                text: root.note.preview == "" ? "Empty note" : root.note.preview;
+            Text {
+                text: root.note.detail;
                 color: Theme.mute;
                 font-size: Theme.text-xs;
                 overflow: elide;
             }
         }
-        if root.show-notebook: Text {
-            width: 130px;
-            text: root.note.notebook-name;
-            color: Theme.faint;
-            font-size: Theme.text-xs;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        if root.table: Text {
-            width: 90px;
-            text: root.note.created;
+        Text {
+            text: root.note.date;
             color: Theme.mute;
             font-size: Theme.text-xs;
             vertical-alignment: center;
         }
-        Text {
-            width: 90px;
-            text: root.note.updated;
-            color: Theme.faint;
-            font-size: Theme.text-xs;
-            vertical-alignment: center;
-            horizontal-alignment: root.table ? left : right;
-        }
     }
 
-    Rectangle {
+    if root.current: Rectangle {
+        x: 0px;
+        width: 3px;
+        background: Theme.accent;
+    }
+
+    HDivider {
         y: parent.height - 1px;
-        height: 1px;
-        background: Theme.divider-soft;
     }
 }
 
 export component NoteCard inherits Rectangle {
     in property <NoteRow> note;
 
+    property <bool> hovered: press.has-hover || dot.hovered;
+
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: root.note.picked ? Theme.accent : press.has-hover ? Theme.divider-strong : Theme.divider;
-    background: root.note.picked ? Theme.accent-faint : Theme.surface;
+    border-color: root.note.picked ? Theme.accent : root.hovered ? Theme.accent-line : Theme.divider;
+    background: root.note.picked ? Theme.accent.with-alpha(0.12) : root.hovered ? Theme.hover : Theme.panel-tint;
 
     press := NotePress {
         key: root.note.id;
     }
 
     VerticalLayout {
-        padding: 12px;
+        padding: 14px;
         spacing: 8px;
         HorizontalLayout {
             spacing: 8px;
@@ -141,12 +119,21 @@ export component NoteCard inherits Rectangle {
                 text: root.note.title;
                 color: Theme.text;
                 font-size: Theme.text-sm;
-                font-weight: Theme.weight-semibold;
+                font-weight: Theme.weight-medium;
+                vertical-alignment: center;
                 overflow: elide;
             }
-            PickBox {
-                note: root.note;
-                opacity: root.note.picked || NotesBridge.selected-count > 0 || press.has-hover ? 1 : 0.25;
+            dot := PickDot {
+                height: 18px;
+                opacity: root.note.picked || self.selecting || self.hovered ? 1 : 0;
+                name: root.note.title;
+                tone: root.note.tone;
+                picked: root.note.picked;
+                selecting: NotesBridge.selected-count > 0 || press.has-hover;
+                pick(shift) => {
+                    NotesBridge.list-pressed += 1;
+                    NotesBridge.pick-note(root.note.id, shift);
+                }
             }
         }
         Text {
@@ -162,28 +149,56 @@ export component NoteCard inherits Rectangle {
             overflow: elide;
         }
         Text {
-            text: root.note.updated;
+            text: root.note.date;
             color: Theme.faint;
             font-size: Theme.text-2xs;
         }
     }
 }
 
-// A notebook drawn as a book: its colour down the edge, its name and how many notes it holds.
-export component NotebookCover inherits Rectangle {
+export component NotebookCard inherits Rectangle {
     in property <NotebookItem> notebook;
 
-    width: 140px;
-    height: 172px;
+    height: 56px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: touch.has-hover ? Theme.divider-strong : Theme.divider;
-    background: Theme.surface.mix(root.notebook.tone, 0.86);
+    border-color: touch.has-hover ? Theme.accent-line : Theme.divider;
+    background: touch.has-hover ? Theme.hover : Theme.panel-tint;
+    accessible-role: button;
+    accessible-label: root.notebook.name + ", " + (root.notebook.count == 1 ? "1 note" : root.notebook.count + " notes");
+    accessible-action-default => {
+        NotesBridge.select-view(root.notebook.id);
+    }
 
-    DropProbe {
-        source: DragSource.notes;
-        key: root.notebook.id;
-        place: "cover";
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 10px;
+
+        Icon {
+            source: @image-url("../../assets/icons/book.svg");
+            tint: root.notebook.tone;
+        }
+        Text {
+            text: root.notebook.name;
+            horizontal-stretch: 1;
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.notebook.hidden-from-all: Icon {
+            source: @image-url("../../assets/icons/eye-off.svg");
+            size: 14px;
+            tint: Theme.faint;
+        }
+        Text {
+            text: root.notebook.count;
+            color: Theme.faint;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+        }
     }
 
     touch := NoteTouch {
@@ -197,52 +212,19 @@ export component NotebookCover inherits Rectangle {
             menu.items = NotesBridge.notebook-menu(root.notebook.id);
             menu.open-at(x, y);
         }
-        menu := ContextMenu {
-            x: 0;
-            y: 0;
-            chosen(index) => {
-                NotesBridge.notebook-menu-chosen(root.notebook.id, index);
-            }
+    }
+
+    menu := ContextMenu {
+        x: 0;
+        y: 0;
+        chosen(index) => {
+            NotesBridge.notebook-menu-chosen(root.notebook.id, index);
         }
     }
 
-    Rectangle {
-        x: parent.width - 18px;
-        y: 14px;
-        width: 6px;
-        height: parent.height - 28px;
-        border-radius: 3px;
-        background: root.notebook.tone;
-        opacity: 0.7;
-    }
-
-    Rectangle {
-        x: 12px;
-        y: 12px;
-        width: parent.width - 40px;
-        height: 62px;
-        border-radius: Theme.radius-md;
-        border-width: 1px;
-        border-color: Theme.divider;
-        background: Theme.bg.with-alpha(0.65);
-        Text {
-            x: 8px;
-            y: 6px;
-            width: parent.width - 16px;
-            height: parent.height - 12px;
-            text: root.notebook.name;
-            color: Theme.text;
-            font-size: Theme.text-sm;
-            font-weight: Theme.weight-medium;
-            wrap: word-wrap;
-            overflow: elide;
-        }
-    }
-    Text {
-        x: 12px;
-        y: parent.height - self.height - 12px;
-        text: root.notebook.count == 1 ? "1 note" : root.notebook.count + " notes";
-        color: Theme.mute;
-        font-size: Theme.text-2xs;
+    DropProbe {
+        source: DragSource.notes;
+        key: root.notebook.id;
+        place: "card";
     }
 }

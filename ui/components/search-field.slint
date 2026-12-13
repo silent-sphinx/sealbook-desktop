@@ -41,6 +41,9 @@ export component SearchField inherits Rectangle {
     in property <string> placeholder;
     in-out property <string> text;
     callback edited(string);
+    public function focus-field() {
+        input.focus();
+    }
     // Where the search can look. Empty for a search with no choice to make.
     in property <[string]> scopes;
     in property <int> scope;

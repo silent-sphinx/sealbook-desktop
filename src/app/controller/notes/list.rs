@@ -52,6 +52,21 @@ impl Controller {
         self.show_open_note();
     }
 
+    pub(super) fn toggle_note_expanded(&mut self) {
+        self.prefs.note_expanded = !self.prefs.note_expanded;
+        self.save_prefs();
+        let expanded = self.prefs.note_expanded;
+        self.with_notes(|bridge| bridge.set_note_expanded(expanded));
+    }
+
+    pub(super) fn toggle_notebook_expanded(&mut self, id: &str) {
+        let expanded = &mut self.note_state.expanded;
+        if !expanded.remove(id) {
+            expanded.insert(id.to_string());
+        }
+        self.refresh_notes();
+    }
+
     pub(super) fn pick_note_sort(&mut self, index: usize) {
         if let Some((sort, _)) = SORTS.get(index) {
             self.prefs.note_sort = *sort;
@@ -229,10 +244,8 @@ impl Controller {
         self.move_notes(dragged, notebook);
     }
 
-    pub(super) fn move_selected(&mut self, index: usize) {
-        if let Some(target) = self.note_state.move_targets.get(index).cloned() {
-            self.move_notes(self.picked_notes(), target);
-        }
+    pub(super) fn move_selected(&mut self, notebook: String) {
+        self.move_notes(self.picked_notes(), notebook);
     }
 
     pub(super) fn move_selected_to_new(&mut self, name: String) {
@@ -255,15 +268,11 @@ impl Controller {
         self.refresh_notes();
     }
 
-    pub(super) fn move_open_note(&mut self, index: usize) {
+    pub(super) fn move_open_note(&mut self, notebook: String) {
         self.save_open_note();
-        let (Some(id), Some(target)) = (
-            self.note_state.open.clone(),
-            self.note_state.move_targets.get(index).cloned(),
-        ) else {
-            return;
-        };
-        self.move_notes(vec![id], target);
+        if let Some(id) = self.note_state.open.clone() {
+            self.move_notes(vec![id], notebook);
+        }
     }
 
     /// How many notes a row's menu covers: the selection when the row is in
@@ -307,7 +316,11 @@ impl Controller {
         match action {
             NoteRowAction::Open => self.open_note(id),
             NoteRowAction::Rename => self.open_rename(id),
-            NoteRowAction::MoveTo(target) => self.move_selected(target),
+            NoteRowAction::MoveTo(index) => {
+                if let Some(notebook) = self.note_state.move_targets.get(index).cloned() {
+                    self.move_selected(notebook);
+                }
+            }
             NoteRowAction::Delete if whole_selection => {
                 self.ask_trash_notes(self.picked_notes());
             }
