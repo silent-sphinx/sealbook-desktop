@@ -14,13 +14,15 @@ use sealbook_core::{
     CoreChatCollection, CoreChatCollectionDraft, CoreChatConversation, CoreChatMessage,
     CoreChatPart, CoreContact, CorePayloadKind,
 };
-use sealbook_vault::chats::{self, ChatHit, ExportFormat, ExportRead, ReadOptions};
+use sealbook_vault::chats::{self, ChatHit, ChatThread, ExportFormat, ExportRead, ReadOptions};
 use sealbook_vault::edits::new_id;
 use sealbook_vault::transfers::{TransferInfo, TransferState};
 use sealbook_vault::{trash, Item, VaultModel};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::{report, toast, with_controller, Controller, Shared, Source};
+
+mod merge;
 use crate::app::menu::{self, ticked};
 use crate::app::selection::Selection;
 use crate::app::trash_list::{forever_prompt, purge_writes, restore_writes};
@@ -54,6 +56,8 @@ enum Then {
 #[derive(Default)]
 struct Thread {
     id: String,
+    /// The conversations and parts it reads from. `None` in the demo.
+    view: Option<ChatThread>,
     /// The parts read, oldest first, always up to the newest.
     parts: Vec<String>,
     messages: Vec<CoreChatMessage>,
@@ -93,6 +97,7 @@ struct Import {
 
 #[derive(Default)]
 pub struct ChatsState {
+    merging: Option<merge::Merging>,
     /// The collection being looked at, empty for all conversations.
     view: String,
     collapsed: HashSet<String>,
@@ -137,27 +142,69 @@ fn latest(counter: &AtomicU32, request: u32) -> bool {
 const CSV_FIELDS: [&str; 5] = ["Time", "Sender", "Text", "Conversation", "Direction"];
 
 impl Source {
-    /// Those neither in the trash nor inside something that is.
+    /// The threads that are neither in the trash nor inside something that is,
+    /// each as one conversation.
     pub(super) fn chat_conversations(&self) -> Vec<&CoreChatConversation> {
         match self {
             Source::Demo(data) => data.chats.iter().collect(),
-            Source::Live(vault) => {
-                let hidden = vault.hidden();
-                vault
-                    .chat_conversations()
-                    .filter(|chat| !hidden.contains(&chat.id))
-                    .collect()
-            }
+            Source::Live(vault) => vault
+                .chat_threads()
+                .iter()
+                .map(|thread| &thread.conversation)
+                .collect(),
         }
     }
 
-    /// One of those, by id. Looked up directly, since a search asks once per hit.
+    /// The thread holding conversation `id`, as one of those.
     fn chat_conversation(&self, id: &str) -> Option<&CoreChatConversation> {
         match self {
             Source::Demo(data) => data.chats.iter().find(|chat| chat.id == id),
-            Source::Live(vault) => {
-                conversation_in(vault, id).filter(|_| !vault.hidden().contains(id))
-            }
+            Source::Live(vault) => vault.chat_thread_of(id).map(|thread| &thread.conversation),
+        }
+    }
+
+    /// The conversations merged into the thread holding `id`, the kept one
+    /// first, or nothing for one that stands alone.
+    fn chat_sources(&self, id: &str) -> &[CoreChatConversation] {
+        match self {
+            Source::Demo(_) => &[],
+            Source::Live(vault) => vault
+                .chat_thread_of(id)
+                .map(|thread| thread.sources.as_slice())
+                .filter(|sources| sources.len() > 1)
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The sources of every merged thread, by the thread's id.
+    fn merged_chats(&self) -> model::Merged<'_> {
+        self.chat_conversations()
+            .into_iter()
+            .map(|chat| (chat.id.as_str(), self.chat_sources(&chat.id)))
+            .filter(|(_, sources)| !sources.is_empty())
+            .collect()
+    }
+
+    /// Every conversation that shows, merged or not, which is what an import
+    /// can add to.
+    fn stored_chats(&self) -> Vec<&CoreChatConversation> {
+        match self {
+            Source::Demo(data) => data.chats.iter().collect(),
+            Source::Live(vault) => vault
+                .chat_threads()
+                .iter()
+                .flat_map(|thread| &thread.sources)
+                .collect(),
+        }
+    }
+
+    /// The thread holding `id` with its parts. The demo's has none stored.
+    fn chat_thread(&self, id: &str) -> Option<ChatThread> {
+        match self {
+            Source::Demo(_) => None,
+            Source::Live(vault) => vault
+                .chat_thread_of(id)
+                .map(|thread| ChatThread::new(vault, thread.clone())),
         }
     }
 
@@ -171,13 +218,6 @@ impl Source {
                     .filter(|each| !hidden.contains(&each.id))
                     .collect()
             }
-        }
-    }
-
-    fn chat_parts_of(&self, conversation: &str) -> Vec<&CoreChatPart> {
-        match self {
-            Source::Demo(_) => Vec::new(),
-            Source::Live(vault) => vault.chat_parts_of(conversation),
         }
     }
 
@@ -257,32 +297,52 @@ impl Controller {
     }
 
     pub(super) fn refresh_chats(&mut self) {
-        // A conversation trashed or purged on another device closes.
         if let Some(id) = self.open_chat_id() {
-            if self.chat(&id).is_none() {
-                self.close_thread();
+            match self.chat(&id).map(|chat| chat.id.clone()) {
+                // A conversation trashed or purged on another device closes.
+                None => self.close_thread(),
+                // One merged into another is followed there.
+                Some(kept) if kept != id => {
+                    self.open_chat(&kept);
+                    return;
+                }
+                Some(_) => {}
             }
         }
-        // New parts, from an import here or elsewhere, are read afresh.
-        let stale = self.chats_state.thread.as_ref().is_some_and(|thread| {
-            let parts: Vec<String> = self
-                .source
-                .chat_parts_of(&thread.id)
-                .iter()
-                .map(|part| part.id.clone())
-                .collect();
-            !thread.loading && !thread.parts.is_empty() && !parts.ends_with(&thread.parts)
-        });
-        if stale {
-            if let Some(id) = self.open_chat_id() {
-                self.open_chat(&id);
-                return;
-            }
+        if self.reread_thread() {
+            return;
         }
         self.show_chat_list();
         self.show_chat_thread();
         self.show_chat_info();
         self.show_contact_chats();
+    }
+
+    /// Starts the open thread again when its parts or what is merged into it
+    /// have changed, from an import or a merge here or elsewhere.
+    fn reread_thread(&mut self) -> bool {
+        let Some(thread) = &self.chats_state.thread else {
+            return false;
+        };
+        if thread.loading {
+            return false;
+        }
+        let next = self.source.chat_thread(&thread.id);
+        let stale = thread
+            .view
+            .as_ref()
+            .zip(next.as_ref())
+            .is_some_and(|(old, new)| {
+                let parts: Vec<String> = new.parts.iter().map(|part| part.id.clone()).collect();
+                !new.reads_like(old) || !thread.parts.is_empty() && !parts.ends_with(&thread.parts)
+            });
+        let id = thread.id.clone();
+        if stale {
+            self.open_chat(&id);
+        } else if let Some(thread) = &mut self.chats_state.thread {
+            thread.view = next;
+        }
+        stale
     }
 
     pub(super) fn show_contact_chats(&mut self) {
@@ -306,7 +366,14 @@ impl Controller {
             })
             .collect();
         let tones = model::tones(&self.source.chat_collections());
-        let rows = model::list(&linked, &tones, "", SORTS[0].0, jiff::Zoned::now().date());
+        let rows = model::list(
+            &linked,
+            &tones,
+            &self.source.merged_chats(),
+            "",
+            SORTS[0].0,
+            jiff::Zoned::now().date(),
+        );
         self.chats.show_for_contact(&rows, self.dark);
     }
 
@@ -337,6 +404,7 @@ impl Controller {
         let rows = model::list(
             &shown,
             &model::tones(&collections),
+            &self.source.merged_chats(),
             &state.query,
             sort,
             today,
@@ -464,14 +532,16 @@ impl Controller {
         let files = self.virtual_drive.files_of(&thread.id);
         let window = thread.window.start.min(thread.messages.len())
             ..thread.window.end.min(thread.messages.len());
+        let sources = self.source.chat_sources(&thread.id);
         let rows = model::thread(
             &thread.messages,
             window.clone(),
             chat,
+            &model::apps(sources),
             files.unwrap_or(&Default::default()),
             thread.highlight,
         );
-        let total_parts = self.source.chat_parts_of(&thread.id).len();
+        let total_parts = thread.view.as_ref().map_or(0, |view| view.parts.len());
         let has_earlier = window.start > 0 || thread.parts.len() < total_parts;
         let has_later = window.end < thread.messages.len();
         let find = &self.chats_state.find;
@@ -485,15 +555,18 @@ impl Controller {
             format!("{} of {}", find.at + 1, find.matches.len())
         };
         let title = model::visible(&chat.title);
-        let platform = chat
-            .platform_key()
-            .map(model::platform_name)
-            .unwrap_or_default();
-        let detail = format!(
-            "{} messages from {}",
-            chat.message_count,
-            model::source_name(&chat.source.format)
-        );
+        let platform = model::platform_label(chat, sources);
+        // A merged thread's count includes the copies it hides, so it is left
+        // to the parts in Details.
+        let detail = if sources.is_empty() {
+            format!(
+                "{} messages from {}",
+                chat.message_count,
+                model::source_name(&chat.source.format)
+            )
+        } else {
+            format!("Merged from {} threads", sources.len())
+        };
         let (id, loading, error) = (thread.id.clone(), thread.loading, thread.error.clone());
         let wanted: Vec<String> = rows
             .iter()
@@ -574,10 +647,12 @@ impl Controller {
                 .and_then(|at| model::local_time(at, &model::zone_of(chat)))
                 .map(|at| at.strftime("%-d %b %Y").to_string())
         };
-        let imported = chat
-            .source
-            .imported_at
-            .last()
+        let sources = self.source.chat_sources(&chat.id);
+        let imported = sources
+            .iter()
+            .chain([chat])
+            .filter_map(|each| each.source.imported_at.last())
+            .max()
             .and_then(|at| model::local_time(at, &jiff::tz::TimeZone::system()))
             .map(|at| at.strftime("%-d %b %Y").to_string());
         let span = match (day(&chat.first_at), day(&chat.last_at)) {
@@ -586,13 +661,24 @@ impl Controller {
             (None, Some(last)) => last,
             (None, None) => String::new(),
         };
+        let mut formats: Vec<&str> = sources
+            .iter()
+            .chain(sources.is_empty().then_some(chat))
+            .map(|each| model::source_name(&each.source.format))
+            .collect();
+        formats.sort_unstable();
+        formats.dedup();
         let facts: Vec<DriveFact> = [
-            ("From", Some(model::source_name(&chat.source.format).into())),
+            ("From", Some(formats.join(", "))),
             ("Messages", Some(chat.message_count.to_string())),
             ("Files", Some(chat.media_count.to_string())),
             ("First", day(&chat.first_at)),
             ("Last", day(&chat.last_at)),
-            ("Time zone", chat.time_zone.clone()),
+            // Each part of a merged thread can have its own.
+            (
+                "Time zone",
+                chat.time_zone.clone().filter(|_| sources.is_empty()),
+            ),
             ("Imported", imported),
         ]
         .into_iter()
@@ -624,10 +710,9 @@ impl Controller {
             .platform
             .is_some()
             .then(|| (String::new(), "Automatic".to_string()));
-        let all = self.source.chat_conversations();
         let platforms: Vec<Choice> = automatic
             .into_iter()
-            .chain(model::platform_choices(&all))
+            .chain(model::platform_choices(&self.source.stored_chats()))
             .map(|(key, label)| Choice {
                 current: chat.platform_key() == Some(key.as_str()),
                 key: key.into(),
@@ -636,7 +721,11 @@ impl Controller {
             })
             .collect();
         let info = self.prefs.chat_info;
+        let merged = merge::source_rows(sources);
+        let others = merge::other_choices(&self.source.chat_conversations(), chat);
         self.with_chats(|bridge| {
+            bridge.set_merged(ModelRc::new(VecModel::from(merged)));
+            bridge.set_merge_choices(ModelRc::new(VecModel::from(others)));
             bridge.set_info_open(info);
             bridge.set_people(ModelRc::new(VecModel::from(people)));
             bridge.set_contacts(ModelRc::new(VecModel::from(choices)));
@@ -658,14 +747,21 @@ impl Controller {
         self.chats_state.find = Find::default();
     }
 
+    /// Opens the thread holding conversation `id`.
     pub(super) fn open_chat(&mut self, id: &str) {
-        if self.chat(id).is_none() {
+        let Some(id) = self.chat(id).map(|chat| chat.id.clone()) else {
             return;
-        }
+        };
         self.close_thread();
         self.chats_state.in_trash = false;
+        let view = self.source.chat_thread(&id);
+        let from = view.as_ref().map_or(0, |view| {
+            let counts: Vec<u32> = view.parts.iter().map(|part| part.message_count).collect();
+            model::first_part_to_load(&counts)
+        });
         self.chats_state.thread = Some(Thread {
-            id: id.to_string(),
+            id,
+            view,
             ..Thread::default()
         });
         if matches!(self.source, Source::Demo(_)) {
@@ -674,11 +770,6 @@ impl Controller {
             }
             self.place_thread(Then::End);
         } else {
-            let from = {
-                let parts = self.source.chat_parts_of(id);
-                let counts: Vec<u32> = parts.iter().map(|part| part.message_count).collect();
-                model::first_part_to_load(&counts)
-            };
             self.load_parts(from, Then::End);
         }
         self.show_chat_list();
@@ -695,16 +786,18 @@ impl Controller {
             self.chats_state.in_trash = false;
             self.chats_state.thread = Some(Thread {
                 id: id.to_string(),
+                view: self.source.chat_thread(id),
                 ..Thread::default()
             });
             self.show_chat_list();
             self.show_chat_info();
         }
         let at = self
-            .source
-            .chat_parts_of(id)
-            .iter()
-            .position(|each| each.id == part);
+            .chats_state
+            .thread
+            .as_ref()
+            .and_then(|thread| thread.view.as_ref())
+            .and_then(|view| view.parts.iter().position(|each| each.id == part));
         if let Some(at) = at {
             self.load_parts(at, Then::Show(seq));
         }
@@ -713,25 +806,20 @@ impl Controller {
     /// Reads the parts from `from` up to the ones already held, then moves the
     /// view as `then` says.
     fn load_parts(&mut self, from: usize, then: Then) {
-        let Some(id) = self.open_chat_id() else {
+        let Some(thread) = &self.chats_state.thread else {
             return;
         };
-        let parts = self.source.chat_parts_of(&id);
+        let Some(view) = thread.view.clone() else {
+            return;
+        };
+        let parts: Vec<&CoreChatPart> = view.parts.iter().collect();
         let from = chat_part_page_start(&parts, from);
-        let held = self
-            .chats_state
-            .thread
-            .as_ref()
-            .map_or(0, |thread| thread.parts.len());
-        let until = parts.len().saturating_sub(held);
+        let until = parts.len().saturating_sub(thread.parts.len());
         if from >= until {
             self.place_thread(then);
             return;
         }
-        let wanted: Vec<(String, _)> = parts[from..until]
-            .iter()
-            .map(|part| (part.id.clone(), part.transcript.clone()))
-            .collect();
+        let wanted: Vec<CoreChatPart> = view.parts[from..until].to_vec();
         let Some(vault) = self.vault.clone() else {
             return;
         };
@@ -745,8 +833,8 @@ impl Controller {
             let mut ids = Vec::new();
             let mut messages = Vec::new();
             let mut error = None;
-            for (part, transcript) in wanted {
-                let read = match transcript {
+            for part in wanted {
+                let read = match part.transcript.clone() {
                     Some(entry) => match vault.chat_transcript(entry).await {
                         Ok(Ok(read)) => Ok(read),
                         Ok(Err(error)) => Err(error.to_string()),
@@ -756,8 +844,8 @@ impl Controller {
                 };
                 match read {
                     Ok(read) => {
-                        ids.push(part);
-                        messages.extend(read.iter().cloned());
+                        messages.extend(view.adopt(&part, &read));
+                        ids.push(part.id);
                     }
                     Err(reason) => {
                         error = Some(reason);
@@ -792,7 +880,11 @@ impl Controller {
             self.show_chat_thread();
             return;
         }
-        let mut messages = chat_thread_order(std::mem::take(&mut messages));
+        let read = std::mem::take(&mut messages);
+        let mut messages = match &thread.view {
+            Some(view) => view.order(read),
+            None => chat_thread_order(read),
+        };
         let added = messages.len();
         messages.append(&mut thread.messages);
         thread.messages = messages;
@@ -801,6 +893,8 @@ impl Controller {
         parts.append(&mut thread.parts);
         thread.parts = parts;
         self.place_thread(then);
+        // A change that synced while these were being read was passed over.
+        self.reread_thread();
     }
 
     fn place_thread(&mut self, then: Then) {
@@ -890,7 +984,7 @@ impl Controller {
             self.place_thread(Then::Earlier);
             return;
         }
-        let total = self.source.chat_parts_of(&thread.id).len();
+        let total = thread.view.as_ref().map_or(0, |view| view.parts.len());
         if let Some(previous) = total.checked_sub(thread.parts.len() + 1) {
             self.load_parts(previous, Then::Earlier);
         }
@@ -913,7 +1007,10 @@ impl Controller {
             return;
         };
         let zone = model::zone_of(chat);
-        let parts = self.source.chat_parts_of(&chat.id);
+        let thread = self.chats_state.thread.as_ref();
+        let parts = thread
+            .and_then(|thread| thread.view.as_ref())
+            .map_or(&[][..], |view| &view.parts);
         let at = parts
             .iter()
             .position(|part| {
@@ -1116,10 +1213,18 @@ impl Controller {
     }
 
     fn ask_trash_chat(&mut self, id: String) {
+        let merged = self.source.chat_sources(&id).len();
+        let body = if merged == 0 {
+            "Its messages and files can be restored from the trash until it is emptied.".to_string()
+        } else {
+            format!(
+                "All {merged} threads merged here go with it. Their messages and files can be restored from the trash until it is emptied."
+            )
+        };
         self.chats_state.pending = Some(Pending::Trash(id));
         self.ask_chats(
             "Move this conversation to the trash?",
-            "Its messages and files can be restored from the trash until it is emptied.",
+            &body,
             "Move to trash",
             true,
         );
@@ -1466,7 +1571,10 @@ impl Controller {
         if self.chats_state.selection.picked.len() > 1
             && self.chats_state.selection.picked.contains(id)
         {
-            return vec![(RowAction::Trash, "Move selected to trash")];
+            return vec![
+                (RowAction::Merge, "Merge selected\u{2026}"),
+                (RowAction::Trash, "Move selected to trash"),
+            ];
         }
         vec![(RowAction::Trash, "Move to trash")]
     }
@@ -1474,6 +1582,7 @@ impl Controller {
     fn chat_row_menu_chosen(&mut self, id: String, index: i32) {
         let actions = self.chat_row_actions(&id);
         match usize::try_from(index).ok().and_then(|at| actions.get(at)) {
+            Some((RowAction::Merge, _)) => self.merge_picked_chats(),
             Some((RowAction::Trash, _)) => {
                 if self.chats_state.selection.picked.len() > 1
                     && self.chats_state.selection.picked.contains(&id)
@@ -1592,13 +1701,7 @@ impl Controller {
         };
         self.write(
             "rename a participant",
-            move |ctx| {
-                Ok(
-                    chats::rename_participant(&ctx.editor, ctx.model, &id, &person, &name)?
-                        .into_iter()
-                        .collect(),
-                )
-            },
+            move |ctx| chats::rename_participant(&ctx.editor, ctx.model, &id, &person, &name),
             report(&self.ui, "rename them"),
         );
     }
@@ -1610,15 +1713,7 @@ impl Controller {
         self.write(
             "link a participant",
             move |ctx| {
-                Ok(chats::link_participant(
-                    &ctx.editor,
-                    ctx.model,
-                    &id,
-                    &person,
-                    contact.as_deref(),
-                )?
-                .into_iter()
-                .collect())
+                chats::link_participant(&ctx.editor, ctx.model, &id, &person, contact.as_deref())
             },
             report(&self.ui, "change the link"),
         );
@@ -1637,9 +1732,7 @@ impl Controller {
             "say which participant is you",
             move |ctx| {
                 let own = (!already).then_some(person.as_str());
-                Ok(chats::set_self(&ctx.editor, ctx.model, &id, own)?
-                    .into_iter()
-                    .collect())
+                chats::set_self(&ctx.editor, ctx.model, &id, own)
             },
             report(&self.ui, "change that"),
         );
@@ -1744,6 +1837,7 @@ impl Controller {
             bridge.set_people(ModelRc::default());
             bridge.set_contacts(ModelRc::default());
         });
+        self.clear_merge_bridge();
     }
 
     fn open_chat_import(&mut self) {
@@ -1816,7 +1910,7 @@ impl Controller {
         if !latest(&IMPORT, request) {
             return;
         }
-        let archived = self.source.chat_conversations();
+        let archived = self.source.stored_chats();
         let contacts = self.source.contacts_shown();
         let Some(import) = &mut self.chats_state.import else {
             return;
@@ -1825,6 +1919,15 @@ impl Controller {
         match read {
             Ok(read) => {
                 import.chats = model::review(&read, &archived, &contacts);
+                // One that was merged says which thread it now shows in.
+                for chat in &mut import.chats {
+                    for (id, title) in &mut chat.targets {
+                        let kept = self.source.chat_conversation(id);
+                        if let Some(kept) = kept.filter(|kept| kept.id != *id) {
+                            *title = format!("{title} (in {})", kept.title);
+                        }
+                    }
+                }
                 import.read = Some(read);
             }
             Err(error) => {
@@ -2086,6 +2189,7 @@ enum CollectionAction {
 
 #[derive(Clone, Copy)]
 enum RowAction {
+    Merge,
     Trash,
 }
 
@@ -2129,6 +2233,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     let bridge = ui.global::<ChatsBridge>();
 
     define_on!(bridge, controller);
+    merge::wire(ui, controller);
 
     on!(on_select, |c, id| c.open_chat(&id));
     on!(on_press_row, |c, id, command, shift| c.press_chat(
@@ -2575,9 +2680,9 @@ mod tests {
             .into_iter()
             .map(|(_, label)| label)
             .collect();
-        assert_eq!(labels, ["Move selected to trash"]);
+        assert_eq!(labels, ["Merge selected\u{2026}", "Move selected to trash"]);
 
-        controller.chat_row_menu_chosen("demo-chat".into(), 0);
+        controller.chat_row_menu_chosen("demo-chat".into(), 1);
         match &controller.chats_state.pending {
             Some(Pending::TrashChats(ids)) => assert_eq!(ids.len(), 2),
             other => panic!("expected a bulk trash to be pending, got {other:?}"),

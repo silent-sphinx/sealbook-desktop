@@ -16,6 +16,7 @@ import { ChatsBridge } from "globals/chats.slint";
 import { MediaBridge } from "globals/media.slint";
 import { ChatsScreen } from "screens/chats-screen.slint";
 import { ChatImportDialog } from "components/chat-import.slint";
+import { ChatMergeDialog } from "components/chat-merge.slint";
 import { NotesBridge, NotesDialog } from "globals/notes.slint";
 import { NotesScreen } from "screens/notes-screen.slint";
 import { NoteDialog } from "components/note-dialogs.slint";
@@ -110,7 +111,7 @@ export component AppWindow inherits Window {
 
     // A dialog is up, which search must not open over. Names every overlay below.
     out property <bool> dialog-showing: DialogBridge.confirm-owner != DialogOwner.none || DialogBridge.colour-owner != DialogOwner.none
-        || ChatsBridge.import-open || SettingsBridge.modal != SettingsModal.none || TasksBridge.due-open || DriveBridge.viewer-open
+        || ChatsBridge.import-open || ChatsBridge.merge-open || SettingsBridge.modal != SettingsModal.none || TasksBridge.due-open || DriveBridge.viewer-open
         || CalendarBridge.dialog-open || CalendarBridge.editor-open || CalendarBridge.data-open
         || NotesBridge.dialog != NotesDialog.none || ContactsBridge.picker-open || ContactsBridge.book-editor-open
         || ContactsBridge.viewer-open || AddDeviceBridge.open || OnboardingBridge.open || ShellBridge.dialog != DialogKind.none;
@@ -413,6 +414,10 @@ export component AppWindow inherits Window {
     }
 
     if AuthBridge.step == AuthStep.main && ChatsBridge.import-open: ChatImportDialog {
+        width: root.width;
+        height: root.height;
+    }
+    if AuthBridge.step == AuthStep.main && ChatsBridge.merge-open: ChatMergeDialog {
         width: root.width;
         height: root.height;
     }

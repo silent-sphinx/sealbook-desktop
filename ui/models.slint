@@ -843,6 +843,25 @@ export struct ChatReviewPerson {
     link: bool,
 }
 
+// One conversation behind a merged thread.
+export struct ChatSourceRow {
+    id: string,
+    title: string,
+    detail: string,
+    // The one the others were merged into, which cannot be taken out.
+    kept: bool,
+}
+
+// Someone in a thread being merged in.
+export struct ChatMergePerson {
+    name: string,
+    // The title of the thread they are in.
+    from: string,
+    // Who they are taken to be, as shown.
+    same-as: string,
+    choices: [Choice],
+}
+
 export struct ChatCsvField {
     label: string,
     value: string,

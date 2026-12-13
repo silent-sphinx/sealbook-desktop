@@ -535,9 +535,10 @@ pub fn chats(
             {"sender_name":"Ada","timestamp_ms":1772445600000,"content":"Saturday?"}]}"#,
     )
     .map_err(failed)?;
-    const VIEWS: [&str; 16] = [
+    const VIEWS: [&str; 17] = [
         "list",
         "selection",
+        "merge",
         "sidebar-closed",
         "searching",
         "collection",
@@ -567,6 +568,7 @@ pub fn chats(
             ui.global::<ShellBridge>().set_route(Route::Chats);
             let bridge = ui.global::<ChatsBridge>();
             bridge.invoke_close_import();
+            bridge.invoke_close_merge();
             bridge.invoke_clear_selection();
             bridge.invoke_set_search("".into());
             ui.set_sidebar_open(view != "sidebar-closed");
@@ -581,6 +583,10 @@ pub fn chats(
             }
             match view {
                 "selection" => bridge.invoke_pick_row("demo-chat-2".into(), false),
+                "merge" => {
+                    bridge.invoke_pick_row("demo-chat-2".into(), false);
+                    bridge.invoke_bulk_merge();
+                }
                 "searching" => bridge.invoke_set_search("week".into()),
                 "long" => controller.borrow_mut().show_long_demo_chat(300),
                 "long-away" => {

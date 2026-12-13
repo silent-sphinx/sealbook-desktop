@@ -1,6 +1,6 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
-import { ChatPerson, MenuItem } from "../models.slint";
+import { ChatPerson, ChatSourceRow, MenuItem } from "../models.slint";
 import { ChatsBridge } from "../globals/chats.slint";
 import { Avatar } from "avatar.slint";
 import { ChoiceMenu } from "choice-menu.slint";
@@ -318,6 +318,50 @@ component PersonRow inherits Rectangle {
     }
 }
 
+// One conversation behind a merged thread, and the way to take it out again.
+component SourceRow inherits Rectangle {
+    in property <ChatSourceRow> source;
+    in property <bool> first;
+
+    if !root.first: HDivider {
+        y: 0;
+    }
+    HorizontalLayout {
+        padding: 10px;
+        spacing: 8px;
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: root.source.title;
+                min-width: 0px;
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                font-weight: Theme.weight-medium;
+                overflow: elide;
+            }
+            Text {
+                text: root.source.detail;
+                min-width: 0px;
+                color: Theme.mute;
+                font-size: Theme.text-2xs;
+                overflow: elide;
+            }
+        }
+        if !root.source.kept: VerticalLayout {
+            alignment: center;
+            LinkText {
+                text: "Unmerge";
+                clicked => {
+                    ChatsBridge.unmerge(root.source.id);
+                }
+            }
+        }
+    }
+}
+
 // Who is in the open conversation, where it came from, and what can be done with it.
 export component ChatInfoPane inherits Rectangle {
     width: 300px;
@@ -456,7 +500,8 @@ export component ChatInfoPane inherits Rectangle {
                                 }
                             }
                         }
-                        PickRow {
+                        // A merged thread spans apps, so each keeps what it was given.
+                        if ChatsBridge.merged.length == 0: PickRow {
                             label: "App";
                             value: ChatsBridge.open-platform;
                             placeholder: "Choose";
@@ -482,6 +527,39 @@ export component ChatInfoPane inherits Rectangle {
                                     ChatsBridge.set-platform(name);
                                 }
                             }
+                        }
+                    }
+                }
+
+                if ChatsBridge.merged.length > 0: Segment {
+                    title: "MERGED FROM";
+                    count: ChatsBridge.merged.length;
+                    Card {
+                        for source[index] in ChatsBridge.merged: SourceRow {
+                            source: source;
+                            first: index == 0;
+                        }
+                    }
+                }
+
+                if ChatsBridge.merge-choices.length > 0: VerticalLayout {
+                    FormButton {
+                        height: 30px;
+                        text: "Merge with\u{2026}";
+                        secondary: true;
+                        clicked => {
+                            merge-with.open();
+                        }
+                    }
+                    merge-with := ChoiceMenu {
+                        height: 0px;
+                        width: 0px;
+                        heading: "Merge this thread with";
+                        items: ChatsBridge.merge-choices;
+                        always-search: true;
+                        footer-field: false;
+                        chosen(key) => {
+                            ChatsBridge.merge-with(key);
                         }
                     }
                 }

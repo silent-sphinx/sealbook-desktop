@@ -2874,6 +2874,30 @@ fn chats_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     let shot = |name: &str| {
         let _ = save(ui, dir, name);
     };
+    let own_me = || {
+        let me = chats
+            .get_import_people()
+            .iter()
+            .position(|person| person.name == "Me");
+        if let Some(me) = me {
+            chats.invoke_toggle_own(me as i32);
+        }
+    };
+    let row_titled = |title: &str| {
+        chats
+            .get_rows()
+            .iter()
+            .find(|row| row.title.contains(title))
+            .map(|row| row.id)
+    };
+    let merged_from = |label: &str| {
+        let sources: Vec<String> = chats
+            .get_merged()
+            .iter()
+            .map(|source| format!("{} | {} kept {}", source.title, source.detail, source.kept))
+            .collect();
+        println!("chats: {label}: merged from {sources:?}");
+    };
     match step {
         0 => {
             ui.global::<ShellBridge>().set_route(Route::Chats);
@@ -2896,13 +2920,7 @@ fn chats_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 chats.get_import_summary(),
                 chats.get_import_error()
             );
-            let me = chats
-                .get_import_people()
-                .iter()
-                .position(|person| person.name == "Me");
-            if let Some(me) = me {
-                chats.invoke_toggle_own(me as i32);
-            }
+            own_me();
             shot("c1-review");
             chats.invoke_run_import();
         }
@@ -3064,6 +3082,97 @@ fn chats_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             ui.global::<ShellBridge>().set_route(Route::Drive);
             drive.invoke_go_home();
             files("root after delete");
+            ui.global::<ShellBridge>().set_route(Route::Chats);
+            let hikers = export.with_file_name("WhatsApp Chat with Hikers.txt");
+            std::fs::write(&hikers, first).unwrap();
+            chats.invoke_open_import();
+            super::controller::drive_chat_export(hikers);
+        }
+        140 => {
+            own_me();
+            chats.invoke_run_import();
+        }
+        152 => {
+            // A second copy of the same chat that has gone a message further.
+            let again = export.with_file_name("WhatsApp Chat with Ada.txt");
+            let copy: String = first
+                .lines()
+                .take(2)
+                .map(|line| format!("{line}\n"))
+                .collect();
+            std::fs::write(
+                &again,
+                format!("{copy}14/01/2024, 09:00 - Ada: Meet at nine\n"),
+            )
+            .unwrap();
+            chats.invoke_open_import();
+            super::controller::drive_chat_export(again);
+        }
+        156 => {
+            chats.invoke_set_target(0, "".into());
+            own_me();
+            chats.invoke_run_import();
+        }
+        170 => {
+            organised("two threads");
+            if let Some(id) = row_titled("Hikers") {
+                chats.invoke_select(id);
+            }
+        }
+        174 => {
+            report("before merge");
+            if let Some(id) = row_titled("Ada") {
+                chats.invoke_pick_row(id, false);
+            }
+            chats.invoke_bulk_merge();
+            if let Some(id) = row_titled("Hikers") {
+                chats.invoke_set_merge_kept(id);
+            }
+        }
+        176 => {
+            let people: Vec<String> = chats
+                .get_merge_people()
+                .iter()
+                .map(|person| {
+                    format!(
+                        "{} ({}) same as {:?}",
+                        person.name, person.from, person.same_as
+                    )
+                })
+                .collect();
+            println!(
+                "chats: merge open {} people {people:?}",
+                chats.get_merge_open()
+            );
+            shot("c5-merge");
+            chats.invoke_run_merge();
+        }
+        182 => {
+            if !chats.get_info_open() {
+                chats.invoke_toggle_info();
+            }
+        }
+        186 => {
+            report("merged");
+            merged_from("merged");
+            shot("c6-merged");
+            ui.global::<ShellBridge>().set_route(Route::Drive);
+            drive.invoke_go_home();
+            if let Some(id) = drive_row("Messages") {
+                drive.invoke_select_view(id);
+            }
+        }
+        188 => {
+            files("Messages while merged");
+            ui.global::<ShellBridge>().set_route(Route::Chats);
+            if let Some(source) = chats.get_merged().iter().find(|source| !source.kept) {
+                chats.invoke_unmerge(source.id);
+            }
+        }
+        196 => {
+            organised("unmerged");
+            report("unmerged");
+            merged_from("unmerged");
             return true;
         }
         _ => {}

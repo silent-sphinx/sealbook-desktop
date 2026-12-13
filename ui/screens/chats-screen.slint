@@ -456,6 +456,10 @@ export component ChatsScreen inherits Rectangle {
                     count: ChatsBridge.selected-count;
                     total: ChatsBridge.rows.length;
                     can-move: !ChatsBridge.view-archived;
+                    can-merge: ChatsBridge.selected-count > 1;
+                    merge => {
+                        ChatsBridge.bulk-merge();
+                    }
                     has-more: false;
                     move-heading: "Move to";
                     move-choices: ChatsBridge.bulk-targets;

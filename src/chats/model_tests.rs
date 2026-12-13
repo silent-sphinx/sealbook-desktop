@@ -65,14 +65,32 @@ fn the_list_sorts_by_last_message_or_title_and_finds_people() {
     let new = chat("b", "Zed", "2026-12-07T09:30:00", &[("p1", "Zoe", false)]);
     let chats = [&old, &new];
     let today = date(2026, 12, 7);
-    let rows = list(&chats, &HashMap::new(), "", "recent", today);
+    let rows = list(
+        &chats,
+        &HashMap::new(),
+        &HashMap::new(),
+        "",
+        "recent",
+        today,
+    );
     assert_eq!(rows[0].id, "b");
     assert_eq!(rows[0].when, "09:30");
     assert_eq!(rows[1].when, "1 Mar 2024");
     assert_eq!(rows[0].preview, "3 messages");
-    assert_eq!(list(&chats, &HashMap::new(), "", "title", today)[0].id, "a");
     assert_eq!(
-        list(&chats, &HashMap::new(), "zoe", "title", today).len(),
+        list(&chats, &HashMap::new(), &HashMap::new(), "", "title", today)[0].id,
+        "a"
+    );
+    assert_eq!(
+        list(
+            &chats,
+            &HashMap::new(),
+            &HashMap::new(),
+            "zoe",
+            "title",
+            today
+        )
+        .len(),
         1
     );
 }
@@ -103,7 +121,7 @@ fn a_thread_marks_days_senders_and_who_is_you() {
             ..message(4, "2024-01-02T09:01:00", "p2", "")
         },
     ];
-    let rows = thread(&messages, 0..4, &group, &HashMap::new(), Some(3));
+    let rows = thread(&messages, 0..4, &group, &[], &HashMap::new(), Some(3));
     // Half past eleven in UTC is already the next day in Paris.
     assert_eq!(rows[0].day, "Tue 2 Jan 2024");
     assert_eq!(rows[0].time, "00:30");
@@ -284,7 +302,14 @@ fn everything_wears_the_colour_of_its_top_level_collection() {
     let mut plain = chat("b", "B", NOW, &[]);
     plain.collection_id = "cousins".into();
     plain.color = Some("#c678dd".into());
-    let rows = list(&[&filed, &plain], &shades, "", "title", date(2026, 12, 7));
+    let rows = list(
+        &[&filed, &plain],
+        &shades,
+        &HashMap::new(),
+        "",
+        "title",
+        date(2026, 12, 7),
+    );
     assert_eq!(rows[0].color.as_deref(), Some("#e06c75"));
     assert_eq!(rows[1].color, None);
 }
@@ -294,11 +319,18 @@ fn a_thread_says_which_app_it_is_from_and_shows_a_chosen_name() {
     let mut talk = chat("a", "A", NOW, &[("p1", "+44 7700 900123", false)]);
     talk.participants[0].alias = Some("Bo".into());
     talk.platform = Some("signal".into());
-    let rows = list(&[&talk], &HashMap::new(), "bo", "recent", date(2026, 12, 7));
+    let rows = list(
+        &[&talk],
+        &HashMap::new(),
+        &HashMap::new(),
+        "bo",
+        "recent",
+        date(2026, 12, 7),
+    );
     assert_eq!(rows[0].platform, "Signal");
     assert_eq!(platform_name("matrix"), "matrix");
     let messages = [message(1, NOW, "p1", "hi")];
-    let thread = thread(&messages, 0..1, &talk, &HashMap::new(), None);
+    let thread = thread(&messages, 0..1, &talk, &[], &HashMap::new(), None);
     assert_eq!(thread[0].hue_of, "Bo");
 }
 
@@ -409,4 +441,73 @@ fn only_instagram_times_without_a_zone_ask_for_one() {
     };
     assert!(needs_zone(&read("2021-01-05T15:04:00")));
     assert!(!needs_zone(&read("2021-01-05T15:04:00Z")));
+}
+
+#[test]
+fn a_merged_thread_is_listed_under_its_apps_and_found_by_what_went_into_it() {
+    let kept = chat("a", "Anna", NOW, &[("p1", "Anna", false)]);
+    let mut texts = chat("b", "07700 900123", NOW, &[("p1", "Nana", false)]);
+    texts.source.format = "sms-backup".into();
+    let sources = [kept.clone(), texts];
+    let merged = Merged::from([("a", &sources[..])]);
+    let found = |query| {
+        list(
+            &[&kept],
+            &HashMap::new(),
+            &merged,
+            query,
+            "recent",
+            date(2026, 12, 7),
+        )
+    };
+    assert_eq!(found("")[0].platform, "WhatsApp, SMS");
+    assert_eq!(found("nana").len(), 1);
+    assert_eq!(found("07700").len(), 1);
+    assert!(found("zed").is_empty());
+}
+
+#[test]
+fn a_bubble_says_which_app_it_came_through_only_when_they_differ() {
+    let talk = chat("a", "Anna", NOW, &[("p1", "Anna", false)]);
+    let messages = [
+        message(1, "2026-12-07T09:00:00Z", "p1", "one"),
+        message((1 << 40) | 1, "2026-12-07T09:01:00Z", "p1", "two"),
+    ];
+    let times = |apps: &[String]| {
+        thread(&messages, 0..2, &talk, apps, &HashMap::new(), None)
+            .into_iter()
+            .map(|row| row.time)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        times(&["WhatsApp".into(), "SMS".into()]),
+        ["10:00 \u{b7} WhatsApp", "10:01 \u{b7} SMS"]
+    );
+    assert_eq!(
+        times(&["WhatsApp".into(), "WhatsApp".into()]),
+        ["10:00", "10:01"]
+    );
+}
+
+#[test]
+fn merging_pairs_the_people_of_the_others_with_the_kept_threads() {
+    let kept = chat(
+        "a",
+        "Anna",
+        NOW,
+        &[("p1", "Me", true), ("p2", "Anna", false)],
+    );
+    let other = chat(
+        "b",
+        "Texts",
+        NOW,
+        &[("p1", "You", true), ("p2", "+44 7700 900123", false)],
+    );
+    let people = merge_people(&kept, &[&kept, &other]);
+    let paired: Vec<_> = people
+        .iter()
+        .map(|person| (person.id.as_str(), person.same_as.as_deref()))
+        .collect();
+    assert_eq!(paired, [("p1", Some("p1")), ("p2", Some("p2"))]);
+    assert_eq!(people[0].from, "Texts");
 }

@@ -1,11 +1,12 @@
 //! The unlocked vault's model, with the trash state worked out once per snapshot.
 
-use std::collections::HashSet;
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 use std::ops::Deref;
 use std::sync::Arc;
 
-use sealbook_core::{trash_roots, TrashNode, TrashRoot};
-use sealbook_vault::{trash, VaultModel};
+use sealbook_core::{trash_roots, CoreChatThread, TrashNode, TrashRoot};
+use sealbook_vault::{chats, trash, VaultModel};
 
 use super::Source;
 use crate::app::live_view::LiveView;
@@ -15,6 +16,14 @@ pub struct Live {
     model: Arc<VaultModel>,
     nodes: Vec<TrashNode>,
     hidden: HashSet<String>,
+    threads: OnceCell<Threads>,
+}
+
+/// The message threads that show, and which one each conversation is in.
+#[derive(Default)]
+struct Threads {
+    all: Vec<CoreChatThread>,
+    by_conversation: HashMap<String, usize>,
 }
 
 impl Live {
@@ -25,7 +34,38 @@ impl Live {
             model,
             nodes,
             hidden,
+            threads: OnceCell::new(),
         }
+    }
+
+    fn threads(&self) -> &Threads {
+        self.threads.get_or_init(|| {
+            let all = chats::grouped(&self.model);
+            let by_conversation = all
+                .iter()
+                .enumerate()
+                .flat_map(|(at, thread)| {
+                    thread
+                        .sources
+                        .iter()
+                        .map(move |source| (source.id.clone(), at))
+                })
+                .collect();
+            Threads {
+                all,
+                by_conversation,
+            }
+        })
+    }
+
+    pub fn chat_threads(&self) -> &[CoreChatThread] {
+        &self.threads().all
+    }
+
+    /// The thread a conversation is kept or merged in.
+    pub fn chat_thread_of(&self, id: &str) -> Option<&CoreChatThread> {
+        let threads = self.threads();
+        threads.by_conversation.get(id).map(|&at| &threads.all[at])
     }
 
     /// Ids left out of the live views, because they or something above them
