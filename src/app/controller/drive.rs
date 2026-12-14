@@ -1229,6 +1229,8 @@ impl Controller {
         let _ = slint::spawn_local(async move {
             let viewed = match kind {
                 model::PreviewKind::Image => {
+                    let byte_limit = model::image_preview_limit(&name);
+                    let decoder_name = name.clone();
                     match vault
                         .drive_download(name, reference, DownloadTarget::Open)
                         .await
@@ -1237,13 +1239,10 @@ impl Controller {
                             let decoded = images::off_thread({
                                 let path = path.clone();
                                 move || {
-                                    let bytes = crate::files::read_capped(
-                                        &path,
-                                        model::IMAGE_PREVIEW_LIMIT,
-                                    )
-                                    .ok()
-                                    .flatten()?;
-                                    images::decode(&bytes, images::FULL)
+                                    let bytes = crate::files::read_capped(&path, byte_limit)
+                                        .ok()
+                                        .flatten()?;
+                                    images::decode_named(&bytes, &decoder_name, images::FULL)
                                         .ok()
                                         .map(images::to_pixels)
                                 }
@@ -1906,6 +1905,11 @@ async fn queue_upload(
     folder: &str,
 ) -> Result<(), String> {
     let mime = thumbnail::mime_for(&path);
+    let name = path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or_default()
+        .to_string();
     let preview = if mime.starts_with("image/") && mime != "image/svg+xml" {
         images::off_thread({
             let path = path.clone();
@@ -1913,7 +1917,7 @@ async fn queue_upload(
                 let bytes = crate::files::read_capped(&path, 64 * 1024 * 1024)
                     .ok()
                     .flatten()?;
-                thumbnail::make(&bytes)
+                thumbnail::make_named(&bytes, &name)
             }
         })
         .await

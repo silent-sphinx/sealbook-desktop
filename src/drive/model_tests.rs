@@ -303,6 +303,7 @@ fn sizes_read_as_decimal_units_and_names_are_judged_by_extension() {
     assert_eq!(format_size(250_000_000), "250 MB");
     assert_eq!(format_size(4_294_967_296), "4.3 GB");
     assert_eq!(kind_label("Holiday.JPG"), "Image");
+    assert_eq!(kind_label("camera.NEF"), "Image");
     assert_eq!(kind_label("noextension"), "File");
     assert!(runs_programs("setup.EXE") && runs_programs("run.sh"));
     assert!(!runs_programs("photo.png"));
@@ -361,6 +362,18 @@ fn a_download_of_the_top_leaves_out_trashed_files_and_names_no_root() {
 #[test]
 fn a_preview_is_chosen_from_the_name_and_size() {
     assert_eq!(preview_kind("Sunset.PNG", 1_000), PreviewKind::Image);
+    assert_eq!(
+        preview_kind("camera.NEF", 48 * 1024 * 1024),
+        if cfg!(target_os = "macos") {
+            PreviewKind::Image
+        } else {
+            PreviewKind::External
+        }
+    );
+    assert_eq!(
+        preview_kind("camera.nef", NEF_PREVIEW_LIMIT + 1),
+        PreviewKind::External
+    );
     assert_eq!(
         preview_kind("huge.jpg", IMAGE_PREVIEW_LIMIT + 1),
         PreviewKind::External

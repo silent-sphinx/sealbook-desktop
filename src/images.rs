@@ -65,6 +65,83 @@ pub fn decode(bytes: &[u8], limit: Limit) -> Result<DynamicImage, Refusal> {
     Ok(DynamicImage::from_decoder(decoder)?)
 }
 
+pub fn decode_named(bytes: &[u8], name: &str, limit: Limit) -> Result<DynamicImage, Refusal> {
+    let is_nef = name
+        .rsplit_once('.')
+        .is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("nef"));
+    if !is_nef {
+        return decode(bytes, limit);
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        return decode_nef(bytes, limit);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (bytes, limit);
+        Err(Refusal::Unreadable)
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn decode_nef(bytes: &[u8], limit: Limit) -> Result<DynamicImage, Refusal> {
+    use std::ffi::c_void;
+    use std::slice;
+
+    unsafe extern "C" {
+        fn sealbook_nef_decode(
+            bytes: *const u8,
+            count: usize,
+            max_side: u32,
+            max_pixels: u64,
+            status: *mut i32,
+            width: *mut u32,
+            height: *mut u32,
+        ) -> *mut u8;
+        fn sealbook_nef_free(pixels: *mut c_void);
+    }
+
+    let (mut status, mut width, mut height) = (0, 0, 0);
+    // SAFETY: the Swift decoder reads `bytes` for `count` bytes, writes the
+    // three results to live pointers, and returns a buffer released by its
+    // paired free function.
+    let pixels = unsafe {
+        sealbook_nef_decode(
+            bytes.as_ptr(),
+            bytes.len(),
+            limit.max_side,
+            limit.max_pixels,
+            &mut status,
+            &mut width,
+            &mut height,
+        )
+    };
+    if pixels.is_null() {
+        return Err(if status == 1 {
+            Refusal::TooLarge
+        } else {
+            Refusal::Unreadable
+        });
+    }
+    let Some(length) = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(4))
+    else {
+        unsafe { sealbook_nef_free(pixels.cast()) };
+        return Err(Refusal::TooLarge);
+    };
+    let rgba = unsafe {
+        let rgba = slice::from_raw_parts(pixels, length).to_vec();
+        sealbook_nef_free(pixels.cast());
+        rgba
+    };
+    image::RgbaImage::from_raw(width, height, rgba)
+        .map(DynamicImage::ImageRgba8)
+        .ok_or(Refusal::Unreadable)
+}
+
 /// The picture as pixels Slint can show. Unlike an [`Image`], the buffer can
 /// be made on another thread and handed to the window.
 pub fn to_pixels(picture: DynamicImage) -> SharedPixelBuffer<Rgba8Pixel> {
@@ -164,6 +241,25 @@ pub(crate) mod tests {
         let wide = png(8_193, 1);
         assert_eq!(refusal(&wide, SMALL), Some(Refusal::TooLarge));
         assert_eq!(refusal(&wide, FULL), None);
+    }
+
+    #[test]
+    fn named_nef_files_use_the_raw_decoder() {
+        assert_eq!(
+            decode_named(b"not a NEF", "camera.NEF", FULL).err(),
+            Some(Refusal::Unreadable)
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "set SEALBOOK_NEF_TEST_FILE to a camera RAW file and run with --ignored"]
+    fn real_nef_renders_at_high_resolution() {
+        let path = std::env::var_os("SEALBOOK_NEF_TEST_FILE").expect("NEF test file path");
+        let bytes = std::fs::read(path).expect("read NEF test file");
+        let picture = decode_named(&bytes, "camera.nef", FULL).expect("decode NEF");
+        assert!(picture.width() >= 1_000 && picture.height() >= 1_000);
+        assert!(picture.width() <= 3_000 && picture.height() <= 3_000);
     }
 }
 

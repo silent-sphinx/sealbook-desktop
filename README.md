@@ -22,6 +22,10 @@ A quantum-ready native desktop client for Sealbook, written in Rust. Save, edit,
 No other setup is needed. The Inter and JetBrains Mono fonts, the icons and the placeholder photos are all in `assets/`,
 so the app doesn't depend on fonts installed on the machine.
 
+On macOS 12 and newer, Drive renders Nikon RAW `.nef` photos at screen resolution for faster loading.
+Older macOS versions may show an embedded preview; other platforms open NEF files with their
+configured system viewer.
+
 ### Build and run
 
 ```sh
