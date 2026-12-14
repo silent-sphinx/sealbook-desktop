@@ -75,7 +75,7 @@ pub fn decode_named(bytes: &[u8], name: &str, limit: Limit) -> Result<DynamicIma
 
     #[cfg(target_os = "macos")]
     {
-        return decode_nef(bytes, limit);
+        decode_nef(bytes, limit)
     }
 
     #[cfg(not(target_os = "macos"))]
