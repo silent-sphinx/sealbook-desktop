@@ -4,13 +4,15 @@ use super::*;
 
 impl Controller {
     pub(super) fn open_link_box(&mut self) {
-        let Some(draft) = self.note_state.draft.as_ref() else {
+        let Some(draft) = self.note_state.draft.as_mut() else {
             return;
         };
-        let Some(focus) = draft.editor.focus() else {
+        let Some(focus) = draft.editor.link_focus() else {
             return;
         };
+        draft.editor.take_caret(focus);
         let current = draft.editor.link_here();
+        self.draw_open_note();
         self.note_state.dialog = Dialog::Link(focus);
         let choices = self.note_link_choices();
         self.with_notes(|bridge| {

@@ -59,6 +59,16 @@ impl<T> History<T> {
         self.typing = None;
     }
 
+    /// How many steps there are to undo, for [`Self::join_since`].
+    pub fn steps(&self) -> usize {
+        self.undo.len()
+    }
+
+    /// Makes one step of everything recorded since there were `steps`.
+    pub fn join_since(&mut self, steps: usize) {
+        self.undo.truncate(steps + 1);
+    }
+
     pub fn undo(&mut self, current: T) -> Option<T> {
         let previous = self.undo.pop_back()?;
         self.typing = None;

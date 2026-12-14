@@ -10,6 +10,7 @@ use crate::{
     AppWindow, OverviewBridge, OverviewDate, OverviewDay, OverviewEvent, OverviewRecent,
     OverviewStat, OverviewTask, OverviewTaskGroup,
 };
+use slint::{Rgba8Pixel, SharedPixelBuffer};
 
 #[derive(Default)]
 pub struct OverviewView {
@@ -83,6 +84,22 @@ fn recent(data: &RecentRowData) -> OverviewRecent {
 }
 
 impl OverviewView {
+    pub fn take_wanted_photos(&mut self) -> Vec<String> {
+        self.photos.take_wanted()
+    }
+
+    pub fn store_photos(
+        &mut self,
+        uris: Vec<String>,
+        decoded: Vec<Option<SharedPixelBuffer<Rgba8Pixel>>>,
+    ) {
+        let mut decoded = decoded.into_iter();
+        for uri in uris {
+            self.photos.store(uri, decoded.next().flatten());
+        }
+        self.shown = None;
+    }
+
     fn date(&mut self, data: &DateRowData, dark: bool) -> OverviewDate {
         OverviewDate {
             contact_id: text(&data.contact_id),
@@ -124,5 +141,46 @@ impl OverviewView {
         bridge.set_bookmarks(vec_model(overview.bookmarks.iter().map(recent).collect()));
         bridge.set_files(vec_model(overview.files.iter().map(recent).collect()));
         self.shown = Some((overview, dark));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use base64::Engine;
+
+    use super::*;
+    use crate::contacts::model::AvatarData as ContactAvatar;
+
+    #[test]
+    fn date_rows_show_photos_after_they_are_decoded() {
+        let uri = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(crate::images::tests::png(4, 4))
+        );
+        let date = DateRowData {
+            contact_id: "ada".into(),
+            name: "Ada".into(),
+            detail: "Birthday".into(),
+            when: "Today".into(),
+            today: true,
+            avatar: ContactAvatar {
+                initials: "A".into(),
+                name: "Ada".into(),
+                photo: Some(uri),
+            },
+        };
+        let mut view = OverviewView::default();
+
+        assert!(!view.date(&date, false).avatar.has_photo);
+        let wanted = view.take_wanted_photos();
+        let decoded = wanted
+            .iter()
+            .map(|uri| crate::contacts::bridge::decode_photo_pixels(uri))
+            .collect();
+        view.shown = Some((Overview::default(), false));
+        view.store_photos(wanted, decoded);
+
+        assert!(view.shown.is_none());
+        assert!(view.date(&date, false).avatar.has_photo);
     }
 }

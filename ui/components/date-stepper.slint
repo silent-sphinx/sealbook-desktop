@@ -32,12 +32,12 @@ export component DateStepper inherits Rectangle {
     width: 132px;
     height: 28px;
     border-radius: Theme.radius-lg;
-    background: Theme.surface;
+    background: Theme.bg;
     border-width: 1px;
     border-color: Theme.divider-strong;
 
     HorizontalLayout {
-        padding: 3px;
+        padding: 2px;
         spacing: 2px;
         Step {
             width: 32px;
@@ -59,7 +59,7 @@ export component DateStepper inherits Rectangle {
             Text {
                 text: "Today";
                 color: Theme.text;
-                font-size: Theme.text-xs;
+                font-size: Theme.text-sm;
                 font-weight: Theme.weight-medium;
                 horizontal-alignment: center;
                 vertical-alignment: center;

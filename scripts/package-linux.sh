@@ -21,7 +21,7 @@ install -Dm644 packaging/icon.png "$ROOT/usr/share/pixmaps/sealbook.png"
 install -Dm644 packaging/linux/sealbook.desktop "$ROOT/usr/share/applications/sealbook.desktop"
 install -Dm644 ../sealbook/LICENSE "$ROOT/usr/share/doc/sealbook/LICENSE"
 install -Dm644 ../sealbook/NOTICE "$ROOT/usr/share/doc/sealbook/NOTICE"
-install -Dm644 assets/fonts/OFL.txt "$ROOT/usr/share/doc/sealbook/Inter-OFL.txt"
+install -Dm644 assets/fonts/OFL.txt "$ROOT/usr/share/doc/sealbook/Fonts-OFL.txt"
 
 tar -C "$ROOT" -czf "$OUT/$NAME.tar.gz" usr
 

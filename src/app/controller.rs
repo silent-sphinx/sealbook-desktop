@@ -227,6 +227,7 @@ pub struct Controller {
     /// The new recovery phrase waiting to be written down and checked.
     phrase_check: Option<phrase::PhraseCheck>,
     phrase_clipboard: secret_clipboard::SecretClipboard,
+    text_clipboard: notes::RichClipboard,
     /// Takes a copied phrase back off the clipboard.
     phrase_clipboard_timer: slint::Timer,
     onboarding: Option<onboarding::Wizard>,
@@ -300,6 +301,7 @@ impl Controller {
             drafts_checked: false,
             phrase_check: None,
             phrase_clipboard: secret_clipboard::SecretClipboard::default(),
+            text_clipboard: notes::RichClipboard::default(),
             phrase_clipboard_timer: slint::Timer::default(),
             onboarding: None,
         }

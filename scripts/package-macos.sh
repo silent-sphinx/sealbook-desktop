@@ -37,7 +37,7 @@ if otool -L "$APP/Contents/MacOS/sealbook-desktop" | tail -n +2 | grep -v -E '^[
 fi
 
 cp ../sealbook/LICENSE ../sealbook/NOTICE "$APP/Contents/Resources/"
-cp assets/fonts/OFL.txt "$APP/Contents/Resources/Inter-OFL.txt"
+cp assets/fonts/OFL.txt "$APP/Contents/Resources/Fonts-OFL.txt"
 cp "$FFMPEG_DIR/COPYING.LGPLv2.1" "$APP/Contents/Resources/FFmpeg-LGPL.txt"
 
 ICONSET="$OUT/$APP_NAME.iconset"

@@ -475,6 +475,9 @@ impl NoteEditor {
             Press::DocStart { .. }
             | Press::DocEnd { .. }
             | Press::SelectAll
+            | Press::ExtendWord { .. }
+            | Press::Left
+            | Press::Right
             | Press::Undo
             | Press::Redo => false,
         }

@@ -10,9 +10,10 @@ use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use sealbook_core::{
-    chat_collection_parse, chat_contact_matches, default_chat_collection_id, may_reparent,
-    resolved_parents, subtree_ids, CoreChatCollection, CoreChatConversation, CoreChatMessage,
-    CoreChatMessageKind, CoreChatParticipant, CoreChatRow, CoreContact, CHAT_PLATFORMS,
+    chat_collection_parse, chat_contact_matches, chat_people_matches, chat_seq_source,
+    default_chat_collection_id, may_reparent, resolved_parents, subtree_ids, CoreChatCollection,
+    CoreChatConversation, CoreChatMessage, CoreChatMessageKind, CoreChatParticipant, CoreChatRow,
+    CoreContact, CHAT_PLATFORMS,
 };
 use sealbook_vault::chats::{ChatChoice, ExportRead, ImportRequest, ReadOptions};
 
@@ -55,6 +56,34 @@ pub fn platform_name(key: &str) -> String {
         .map_or_else(|| visible(key), |(_, label)| label.to_string())
 }
 
+/// The app a conversation is from, falling back to what kind of export it was.
+pub fn app_of(chat: &CoreChatConversation) -> String {
+    chat.platform_key()
+        .map(platform_name)
+        .unwrap_or_else(|| source_name(&chat.source.format).to_string())
+}
+
+/// The app of each source of a merged thread, in the sources' order.
+pub fn apps(sources: &[CoreChatConversation]) -> Vec<String> {
+    sources.iter().map(app_of).collect()
+}
+
+/// The apps a thread spans, each once, or empty when it is not known.
+pub fn platform_label(chat: &CoreChatConversation, sources: &[CoreChatConversation]) -> String {
+    let mut names: Vec<String> = Vec::new();
+    for each in sources.iter().chain(sources.is_empty().then_some(chat)) {
+        if let Some(name) = each.platform_key().map(platform_name) {
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names.join(", ")
+}
+
+/// The sources of each merged thread, by the thread's id.
+pub type Merged<'a> = HashMap<&'a str, &'a [CoreChatConversation]>;
+
 /// The platforms to offer as key and label: the known apps, then any name typed
 /// on another conversation so it need not be typed again.
 pub fn platform_choices(chats: &[&CoreChatConversation]) -> Vec<(String, String)> {
@@ -83,6 +112,24 @@ pub fn local_time(at: &str, zone: &TimeZone) -> Option<DateTime> {
         Ok(instant) => Some(instant.to_zoned(zone.clone()).datetime()),
         Err(_) => at.parse().ok(),
     }
+}
+
+/// Whether the person has to say which zone an export's times are in.
+/// Instagram's JSON gives instants, and its HTML does not.
+pub fn needs_zone(read: &ExportRead) -> bool {
+    read.csv.is_some()
+        || read
+            .import
+            .chats
+            .iter()
+            .any(|chat| match chat.format.as_str() {
+                "whatsapp" | "csv" => true,
+                "instagram" => chat
+                    .messages
+                    .iter()
+                    .any(|message| message.at.parse::<Timestamp>().is_err()),
+                _ => false,
+            })
 }
 
 pub fn zone_of(chat: &CoreChatConversation) -> TimeZone {
@@ -119,26 +166,35 @@ pub struct ListRow {
     pub platform: String,
 }
 
+fn matches(chat: &CoreChatConversation, needle: &str) -> bool {
+    chat.title.to_lowercase().contains(needle)
+        || chat.participants.iter().any(|person| {
+            person.name.to_lowercase().contains(needle)
+                || person.shown_name().to_lowercase().contains(needle)
+                || person.addresses.iter().any(|a| a.contains(needle))
+        })
+}
+
 /// The conversations to list, filtered by title and the people in them, each in
-/// its collection's colour from `tones`.
+/// its collection's colour from `tones`. A merged thread is also found by what
+/// went into it.
 pub fn list(
     chats: &[&CoreChatConversation],
     tones: &HashMap<String, String>,
+    merged: &Merged<'_>,
     query: &str,
     sort: &str,
     today: Date,
 ) -> Vec<ListRow> {
     let needle = query.trim().to_lowercase();
+    let sources =
+        |chat: &CoreChatConversation| merged.get(chat.id.as_str()).copied().unwrap_or_default();
     let mut shown: Vec<&&CoreChatConversation> = chats
         .iter()
         .filter(|chat| {
             needle.is_empty()
-                || chat.title.to_lowercase().contains(&needle)
-                || chat.participants.iter().any(|person| {
-                    person.name.to_lowercase().contains(&needle)
-                        || person.shown_name().to_lowercase().contains(&needle)
-                        || person.addresses.iter().any(|a| a.contains(&needle))
-                })
+                || matches(chat, &needle)
+                || sources(chat).iter().any(|each| matches(each, &needle))
         })
         .collect();
     match sort {
@@ -161,7 +217,7 @@ pub fn list(
                 .map(|at| short_when(at, today))
                 .unwrap_or_default(),
             color: tones.get(&chat.collection_id).cloned(),
-            platform: chat.platform_key().map(platform_name).unwrap_or_default(),
+            platform: platform_label(chat, sources(chat)),
         })
         .collect()
 }
@@ -414,11 +470,13 @@ pub fn first_link(text: &str) -> Option<&str> {
         })
 }
 
-/// The messages of `window`, which is within `messages`.
+/// The messages of `window`, which is within `messages`. `apps` names each
+/// source of a merged thread, and is empty otherwise.
 pub fn thread(
     messages: &[CoreChatMessage],
     window: Range<usize>,
     chat: &CoreChatConversation,
+    apps: &[String],
     files: &HashMap<String, FileRef>,
     highlight: Option<u64>,
 ) -> Vec<ThreadRow> {
@@ -429,6 +487,8 @@ pub fn thread(
         .map(|person| (person.id.as_str(), person))
         .collect();
     let grouped = chat.participants.len() > 2;
+    // Saying which app a message came through only helps when they differ.
+    let several = apps.iter().any(|app| *app != apps[0]);
     let mut day = None;
     let mut last_from: Option<&str> = None;
     messages[window]
@@ -488,10 +548,14 @@ pub fn thread(
                     let clock = at
                         .map(|at| at.strftime("%H:%M").to_string())
                         .unwrap_or_default();
-                    if message.edited {
+                    let clock = if message.edited {
                         format!("edited {clock}")
                     } else {
                         clock
+                    };
+                    match apps.get(chat_seq_source(message.seq)).filter(|_| several) {
+                        Some(app) => format!("{clock} \u{b7} {app}"),
+                        None => clock,
                     }
                 },
                 files: shown,
@@ -536,6 +600,45 @@ pub fn index_of_date(
         .iter()
         .position(|message| local_time(&message.at, &zone).is_some_and(|at| at.date() >= date))
         .or_else(|| messages.len().checked_sub(1))
+}
+
+/// Someone in a thread being merged in, and who they are taken to be.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergePerson {
+    pub thread: String,
+    /// Their participant id in that thread.
+    pub id: String,
+    pub name: String,
+    /// The title of the thread they are in.
+    pub from: String,
+    /// One of the kept thread's participant ids, or `None` for someone else.
+    pub same_as: Option<String>,
+}
+
+/// The people of every one of `threads` but `kept`, each paired with who they
+/// look to be there.
+pub fn merge_people(
+    kept: &CoreChatConversation,
+    threads: &[&CoreChatConversation],
+) -> Vec<MergePerson> {
+    threads
+        .iter()
+        .filter(|thread| thread.id != kept.id)
+        .flat_map(|thread| {
+            let found = chat_people_matches(&kept.participants, &thread.participants);
+            thread
+                .participants
+                .iter()
+                .zip(found)
+                .map(|(person, same_as)| MergePerson {
+                    thread: thread.id.clone(),
+                    id: person.id.clone(),
+                    name: visible(person.shown_name()),
+                    from: visible(&thread.title),
+                    same_as,
+                })
+        })
+        .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

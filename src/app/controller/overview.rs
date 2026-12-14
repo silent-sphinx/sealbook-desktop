@@ -70,6 +70,31 @@ impl Controller {
             overview.greeting = format!("{}, {}", overview.greeting, account.username);
         }
         self.overview.show(&ui, overview, self.dark);
+        self.fetch_overview_photos();
+    }
+
+    /// Decodes the date-row photos off the UI thread, then redraws the Overview.
+    fn fetch_overview_photos(&mut self) {
+        let uris = self.overview.take_wanted_photos();
+        if uris.is_empty() {
+            return;
+        }
+        let _ = slint::spawn_local(async move {
+            let decoded = crate::images::off_thread({
+                let uris = uris.clone();
+                move || {
+                    uris.iter()
+                        .map(|uri| crate::contacts::bridge::decode_photo_pixels(uri))
+                        .collect::<Vec<_>>()
+                }
+            })
+            .await
+            .unwrap_or_default();
+            super::with_controller(|controller| {
+                controller.overview.store_photos(uris, decoded);
+                controller.refresh_overview();
+            });
+        });
     }
 
     pub(super) fn go_to(&self, route: Route) {

@@ -191,6 +191,8 @@ export struct MenuItem {
     caution: bool,
     // Draws a divider above this entry in a right-click menu.
     starts-section: bool,
+    // The shortcut for the same thing, shown at the right.
+    hint: string,
 }
 
 export struct TaskRow {
@@ -470,11 +472,13 @@ export struct BulkRow {
 export struct NoteRow {
     id: string,
     title: string,
+    // The start of the body, a line for each of its blocks.
     preview: string,
+    // The line under the title in a list.
+    detail: string,
     notebook-name: string,
     tone: color,
-    updated: string,
-    created: string,
+    date: string,
     picked: bool,
 }
 
@@ -485,6 +489,8 @@ export struct NotebookItem {
     depth: int,
     tone: color,
     hidden-from-all: bool,
+    has-children: bool,
+    expanded: bool,
     // False for the default notebook, which always stays at the top level.
     movable: bool,
 }
@@ -569,8 +575,13 @@ export struct NoteBlock {
     caret: int,
     anchor: int,
     placeholder: string,
-    // Part of a selection of whole blocks.
+    // A photo, table or divider that is selected, which is all of it.
     selected: bool,
+    // The part of `text` that is selected, in bytes. Empty for none.
+    selected-from: int,
+    selected-to: int,
+    // Where the selection starts (1), ends (2) or both (3), for the toolbar.
+    edge: int,
     // Holds a match of the text being searched for.
     found: bool,
 }
@@ -581,6 +592,19 @@ export enum NoteKey {
     select-up, select-down, select-left, select-right,
     select-all, copy, cut,
     doc-start, doc-end,
+    left, right, select-word-left, select-word-right,
+}
+
+// A place in or near a block's text, measured from its top left corner, with
+// how the text is set.
+export struct NoteSpot {
+    id: int,
+    piece: int,
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+    size: length,
 }
 
 export struct NoteHeading {
@@ -817,6 +841,25 @@ export struct ChatReviewPerson {
     // The suggested contact, empty when there is none.
     contact: string,
     link: bool,
+}
+
+// One conversation behind a merged thread.
+export struct ChatSourceRow {
+    id: string,
+    title: string,
+    detail: string,
+    // The one the others were merged into, which cannot be taken out.
+    kept: bool,
+}
+
+// Someone in a thread being merged in.
+export struct ChatMergePerson {
+    name: string,
+    // The title of the thread they are in.
+    from: string,
+    // Who they are taken to be, as shown.
+    same-as: string,
+    choices: [Choice],
 }
 
 export struct ChatCsvField {

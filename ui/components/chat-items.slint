@@ -45,8 +45,8 @@ export component ChatListRow inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
         spacing: 10px;
         Centred {
             // The avatar is also the tick box: a ring on hover or while selecting, a check once picked.
@@ -381,7 +381,7 @@ export component ImportRow inherits Rectangle {
 
     height: 44px;
     HorizontalLayout {
-        padding-left: 14px;
+        padding-left: Theme.gutter;
         padding-right: 8px;
         spacing: 8px;
         VerticalLayout {
@@ -441,7 +441,7 @@ export component ContactChats inherits VerticalLayout {
     padding-bottom: 12px;
     spacing: 4px;
     HorizontalLayout {
-        padding-left: 14px;
+        padding-left: Theme.gutter;
         Text {
             text: "Conversations";
             color: Theme.mute;

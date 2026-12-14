@@ -22,6 +22,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 mod editing;
 
 use editing::Draft;
+pub(super) use editing::RichClipboard;
 #[cfg(debug_assertions)]
 pub use editing::{drive_attach_photo, drive_note_markdown};
 use writes::{move_writes, note_write, trash_writes};
@@ -36,7 +37,7 @@ use crate::images;
 use crate::notes::bridge::{colour, Photo};
 use crate::notes::editor::ops::Focus;
 use crate::notes::model::{self, Inputs, NotebookAction, NotesView, TrashItem, SORTS};
-use crate::{AccentOption, AppWindow, MenuItem, NoteCrumb, NotesBridge, NotesDialog};
+use crate::{AccentOption, AppWindow, Choice, MenuItem, NoteCrumb, NotesBridge, NotesDialog};
 
 /// What a confirmation is about to do.
 #[derive(Clone, Debug)]
@@ -83,8 +84,16 @@ pub struct NoteState {
     shown: Option<String>,
     /// The open note's editor. None while there is none, or it can only be read.
     draft: Option<Draft>,
+    /// The open note when it can only be read, for its text to be selected.
+    viewer: Option<editing::Viewer>,
+    text: editing::TextState,
     /// Drafts of notes no longer open whose last write may not have landed.
     parked: Vec<Draft>,
+    /// The notebooks whose children the sidebar lists.
+    expanded: HashSet<String>,
+    /// The notebook last opened up to in the sidebar, so one closed by hand
+    /// stays closed.
+    revealed: Option<String>,
     timer: slint::Timer,
     retry: slint::Timer,
     find: Option<editing::Find>,
@@ -121,6 +130,17 @@ struct NoteData<'a> {
     notebooks: Vec<&'a CoreNotebook>,
     hidden: Cow<'a, HashSet<String>>,
     trash: Vec<TrashItem>,
+}
+
+impl<'a> NoteData<'a> {
+    /// The notebooks that are not in the trash.
+    fn live_notebooks(&self) -> Vec<&'a CoreNotebook> {
+        self.notebooks
+            .iter()
+            .copied()
+            .filter(|book| !self.hidden.contains(&book.id))
+            .collect()
+    }
 }
 
 impl Source {
@@ -180,29 +200,47 @@ fn word_meta(body: &str, updated_at: Option<&str>) -> String {
     meta
 }
 
-/// The notebooks a note can be filed in, `(id, name indented by depth)` in sidebar order.
-fn notebook_targets(data: &NoteData<'_>) -> Vec<(String, String)> {
-    let books: Vec<&CoreNotebook> = data
-        .notebooks
-        .iter()
-        .copied()
-        .filter(|book| !data.hidden.contains(&book.id))
-        .collect();
-    let mut targets: Vec<(String, String)> = model::tree_order(&books)
+/// The notebooks a note can be filed in, in sidebar order.
+fn notebook_targets(books: &[&CoreNotebook]) -> Vec<Choice> {
+    let tone_of = model::tones(books);
+    let choice = |id: &str, name: &str, depth| Choice {
+        key: id.into(),
+        label: name.into(),
+        tone: colour(&tone_of(id)),
+        has_tone: true,
+        depth,
+        ..Default::default()
+    };
+    let mut targets: Vec<Choice> = model::tree_order(books)
         .into_iter()
         .filter(|(id, _, _)| !books.iter().any(|b| b.id == *id && b.archived))
-        .map(|(id, name, depth)| (id, format!("{}{name}", "  ".repeat(depth as usize))))
+        .map(|(id, name, depth)| choice(&id, &name, depth))
         .collect();
-    if !targets.iter().any(|(id, _)| *id == default_notebook_id()) {
-        targets.insert(
-            0,
-            (
-                default_notebook_id(),
-                sealbook_core::DEFAULT_NOTEBOOK_NAME.into(),
-            ),
-        );
+    let default = default_notebook_id();
+    if !targets.iter().any(|target| target.key == default) {
+        let name = sealbook_core::DEFAULT_NOTEBOOK_NAME;
+        targets.insert(0, choice(&default, name, 0));
     }
     targets
+}
+
+/// The same choices with a tick on `current`.
+fn ticking(choices: &[Choice], current: &str) -> Vec<Choice> {
+    choices
+        .iter()
+        .map(|choice| Choice {
+            current: choice.key == current,
+            ..choice.clone()
+        })
+        .collect()
+}
+
+/// A new model only where the rows differ, as one replaced resets an open menu.
+fn changed<T: Clone + PartialEq + 'static>(
+    shown: &ModelRc<T>,
+    wanted: Vec<T>,
+) -> Option<ModelRc<T>> {
+    (!shown.iter().eq(wanted.iter().cloned())).then(|| ModelRc::new(VecModel::from(wanted)))
 }
 
 impl Controller {
@@ -223,12 +261,22 @@ impl Controller {
                 state.view = NotesView::Overview;
             }
         }
+        let books = data.live_notebooks();
+        match &state.view {
+            NotesView::Notebook(id) if state.revealed.as_ref() != Some(id) => {
+                state.expanded.extend(model::path_to(&books, id));
+                state.revealed = Some(id.clone());
+            }
+            NotesView::Notebook(_) => {}
+            NotesView::Overview | NotesView::Trash => state.revealed = None,
+        }
         let snapshot = model::build(&Inputs {
             notes: &data.notes,
             notebooks: &data.notebooks,
             hidden: &data.hidden,
             trash: &data.trash,
             view: &state.view,
+            expanded: &state.expanded,
             query: &state.query,
             sort: self.prefs.note_sort,
         });
@@ -248,14 +296,11 @@ impl Controller {
             state.open = None;
         }
 
-        let books: Vec<&CoreNotebook> = data
-            .notebooks
+        let targets = notebook_targets(&books);
+        state.move_targets = targets
             .iter()
-            .copied()
-            .filter(|book| !data.hidden.contains(&book.id))
+            .map(|target| target.key.to_string())
             .collect();
-        let targets = notebook_targets(&data);
-        state.move_targets = targets.iter().map(|(id, _)| id.clone()).collect();
 
         self.notes
             .show(&ui, &state.view.key(), &snapshot, &state.selection.picked);
@@ -267,27 +312,54 @@ impl Controller {
             .iter()
             .position(|(sort, _)| *sort == self.prefs.note_sort)
             .unwrap_or(0);
-        bridge.set_sort_label(SORTS[current].1.into());
         bridge.set_sort_items(ticked(
             SORTS
                 .iter()
                 .enumerate()
                 .map(|(index, (_, label))| (label, index == current)),
         ));
-        bridge.set_move_items(plain(targets.iter().map(|(_, name)| name.clone())));
+        bridge.set_note_expanded(self.prefs.note_expanded);
+        let place = state
+            .open
+            .as_ref()
+            .and_then(|open| state.listed.iter().position(|id| id == open));
+        bridge.set_open_index(place.map_or(-1, |at| at as i32));
 
         let open = state
             .open
             .as_ref()
             .and_then(|id| data.notes.iter().find(|note| note.id == *id))
             .map(|note| (*note).clone());
-        let notebook_name = open.as_ref().map(|note| {
-            let id = model::filed_in(note, &books);
-            books.iter().find(|book| book.id == id).map_or_else(
-                || sealbook_core::DEFAULT_NOTEBOOK_NAME.to_string(),
-                |book| book.name.clone(),
-            )
-        });
+        if let Some(note) = &open {
+            let home = model::filed_in(note, &books);
+            let name_of = |id: &str| {
+                books.iter().find(|book| book.id == id).map_or_else(
+                    || sealbook_core::DEFAULT_NOTEBOOK_NAME.into(),
+                    |book| slint::SharedString::from(book.name.as_str()),
+                )
+            };
+            let mut path = model::path_to(&books, &home);
+            path.pop();
+            let crumbs = path
+                .iter()
+                .map(|id| NoteCrumb {
+                    id: id.as_str().into(),
+                    name: name_of(id),
+                })
+                .collect();
+            bridge.set_note_notebook(name_of(&home));
+            bridge.set_note_tone(colour(&model::tones(&books)(&home)));
+            if let Some(crumbs) = changed(&bridge.get_note_crumbs(), crumbs) {
+                bridge.set_note_crumbs(crumbs);
+            }
+            let choices = ticking(&targets, &home);
+            if let Some(choices) = changed(&bridge.get_note_move_choices(), choices) {
+                bridge.set_note_move_choices(choices);
+            }
+        }
+        if let Some(targets) = changed(&bridge.get_move_choices(), targets) {
+            bridge.set_move_choices(targets);
+        }
         let backlinks: Vec<NoteCrumb> = open.as_ref().map_or_else(Vec::new, |open| {
             model::backlinks(&data.notes, &data.hidden, &open.id)
                 .into_iter()
@@ -299,14 +371,15 @@ impl Controller {
         });
         drop(books);
         drop(data);
-        if !bridge.get_backlinks().iter().eq(backlinks.iter().cloned()) {
-            bridge.set_backlinks(ModelRc::new(VecModel::from(backlinks)));
+        if let Some(backlinks) = changed(&bridge.get_backlinks(), backlinks) {
+            bridge.set_backlinks(backlinks);
         }
 
         let Some(note) = open else {
             bridge.set_open_id("".into());
             // The note may have gone to the trash elsewhere with text unwritten.
             self.close_draft();
+            self.note_state.viewer = None;
             self.note_state.shown = None;
             self.notes.clear_body();
             self.end_find();
@@ -338,7 +411,6 @@ impl Controller {
             .draft
             .as_ref()
             .map_or_else(|| editing::field_title(&note), |draft| draft.title.clone());
-        bridge.set_note_notebook(notebook_name.unwrap_or_default().into());
         bridge.set_note_read_only(!note.readable);
         if reload {
             bridge.set_note_title(title.into());
@@ -479,7 +551,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_pick_note, |c, id, shift| c.pick_note(id.into(), shift));
     on!(on_select_all, |c| c.select_all_notes());
     on!(on_clear_selection, |c| c.clear_note_selection());
-    on!(on_move_selected, |c, at| c.move_selected(slint_index(at)));
+    on!(on_move_selected, |c, notebook| c
+        .move_selected(notebook.into()));
     on!(on_move_selected_new, |c, name| c
         .move_selected_to_new(name.into()));
     on!(on_delete_selected, |c| {
@@ -493,7 +566,11 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_notebook_menu_chosen, |c, id, at| c
         .notebook_menu_chosen(id.into(), slint_index(at)));
     on!(on_close_note, |c| c.close_note());
-    on!(on_move_open_note, |c, at| c.move_open_note(slint_index(at)));
+    on!(on_move_open_note, |c, notebook| c
+        .move_open_note(notebook.into()));
+    on!(on_toggle_note_expanded, |c| c.toggle_note_expanded());
+    on!(on_toggle_notebook_expanded, |c, id| c
+        .toggle_notebook_expanded(&id));
     on!(on_delete_open_note, |c| {
         if let Some(id) = c.note_state.open.clone() {
             c.ask_trash_notes(vec![id]);

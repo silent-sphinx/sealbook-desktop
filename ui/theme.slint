@@ -30,6 +30,8 @@ export global Theme {
     out property <color> hover: text.with-alpha(0.05);
     out property <color> pressed: text.with-alpha(0.08);
     out property <color> accent-soft: accent.with-alpha(0.14);
+    // Behind selected text, which has to stand out more than a tinted row.
+    out property <color> selection: accent.with-alpha(dark ? 0.36 : 0.26);
     out property <color> accent-faint: accent.with-alpha(0.07);
     out property <color> accent-line: accent.with-alpha(0.4);
     out property <color> accent-ring: accent.with-alpha(0.25);
@@ -46,12 +48,17 @@ export global Theme {
     out property <color> selected-row: surface.with-alpha(0.7);
 
     out property <string> font-family: "Inter";
+    // Inter with taller lines, as styled text has no line height to set. Both
+    // are named again in src/notes/layout.rs.
+    out property <string> note-font: "Sealbook Text";
+    out property <string> mono-font: "JetBrains Mono";
     out property <length> text-2xs: 11px;
     out property <length> text-xs: 12px;
     out property <length> text-sm: 13px;
     out property <length> text-base: 15px;
     out property <length> text-xl: 20px;
     out property <length> text-2xl: 26px;
+    out property <length> text-title: 30px;
     out property <length> text-display: 40px;
     out property <int> weight-medium: 500;
     out property <int> weight-semibold: 600;

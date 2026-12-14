@@ -73,6 +73,9 @@ export component BulkBar inherits Rectangle {
     in property <int> count;
     in property <int> total;
     in property <bool> can-move: true;
+    // Lists whose items can be joined into one offer to.
+    in property <bool> can-merge;
+    callback merge();
     // Lists with nothing for More to hold hide it.
     in property <bool> has-more: true;
     in property <string> move-heading;
@@ -151,6 +154,15 @@ export component BulkBar inherits Rectangle {
                 }
                 create(name) => {
                     root.move-new(name);
+                }
+            }
+        }
+        if root.can-merge: VerticalLayout {
+            alignment: center;
+            BarButton {
+                text: "Merge\u{2026}";
+                clicked => {
+                    root.merge();
                 }
             }
         }

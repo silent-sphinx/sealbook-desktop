@@ -38,7 +38,10 @@ component RailButton inherits Rectangle {
     callback clicked();
 
     width: 40px;
-    height: 40px;
+    // Gives way so that the whole rail fits the smallest window.
+    min-height: 32px;
+    preferred-height: 40px;
+    max-height: 40px;
     border-radius: Theme.radius-lg;
     accessible-role: button;
     accessible-label: root.label;

@@ -1,0 +1,159 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { Choice, ChatMergePerson } from "../models.slint";
+import { ChatsBridge } from "../globals/chats.slint";
+import { Modal } from "modal.slint";
+import { ChoiceMenu } from "choice-menu.slint";
+import { LinkText } from "chat-info.slint";
+import { Checkbox } from "checkbox.slint";
+import { FormButton } from "form-button.slint";
+import { SectionLabel } from "section-label.slint";
+
+component Note inherits Text {
+    color: Theme.mute;
+    font-size: Theme.text-xs;
+    wrap: word-wrap;
+}
+
+// One of the threads, ticked when it is the one whose name and collection are kept.
+component ThreadRow inherits HorizontalLayout {
+    in property <Choice> thread;
+    height: 28px;
+    spacing: 8px;
+    alignment: start;
+
+    VerticalLayout {
+        alignment: center;
+        Checkbox {
+            checked: root.thread.current;
+            label: "Keep " + root.thread.label;
+            toggled => {
+                ChatsBridge.set-merge-kept(root.thread.key);
+            }
+        }
+    }
+    Text {
+        text: root.thread.label + " \u{b7} " + root.thread.detail;
+        color: Theme.text;
+        font-size: Theme.text-xs;
+        vertical-alignment: center;
+        overflow: elide;
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                ChatsBridge.set-merge-kept(root.thread.key);
+            }
+        }
+    }
+}
+
+component PersonPick inherits VerticalLayout {
+    in property <ChatMergePerson> person;
+    in property <int> index;
+    height: 46px;
+    spacing: 2px;
+
+    Text {
+        text: root.person.name + " in " + root.person.from;
+        color: Theme.text;
+        font-size: Theme.text-xs;
+        overflow: elide;
+    }
+    HorizontalLayout {
+        alignment: start;
+        VerticalLayout {
+            LinkText {
+                text: root.person.same-as == "Someone else" ? "Someone else" : "Same person as " + root.person.same-as;
+                clicked => {
+                    choices.open();
+                }
+            }
+            choices := ChoiceMenu {
+                height: 0px;
+                width: 0px;
+                heading: "Who is this?";
+                items: root.person.choices;
+                chosen(key) => {
+                    ChatsBridge.set-merge-person(root.index, key);
+                }
+            }
+        }
+    }
+}
+
+// Settling a merge: which thread is kept, and which people are the same.
+export component ChatMergeDialog inherits Modal {
+    card-width: 440px;
+    scrim-dismisses: false;
+    dismiss => {
+        ChatsBridge.close-merge();
+    }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+
+        Text {
+            text: "Merge conversations";
+            color: Theme.text;
+            font-size: Theme.text-base;
+            font-weight: Theme.weight-semibold;
+        }
+        Note {
+            text: "They show as one thread. No messages are changed, and you can unmerge them from Details.";
+        }
+
+        SectionLabel {
+            text: "KEEP THE NAME AND COLLECTION OF";
+        }
+        Rectangle {
+            height: min(ChatsBridge.merge-threads.length * 28px, 140px);
+            ScrollView {
+                mouse-drag-pan-enabled: false;
+                VerticalLayout {
+                    alignment: start;
+                    for thread in ChatsBridge.merge-threads: ThreadRow {
+                        thread: thread;
+                    }
+                }
+            }
+        }
+
+        if ChatsBridge.merge-people.length > 0: SectionLabel {
+            text: "PEOPLE";
+        }
+        if ChatsBridge.merge-people.length > 0: Rectangle {
+            height: min(ChatsBridge.merge-people.length * 46px, 230px);
+            ScrollView {
+                mouse-drag-pan-enabled: false;
+                VerticalLayout {
+                    alignment: start;
+                    for person[index] in ChatsBridge.merge-people: PersonPick {
+                        person: person;
+                        index: index;
+                    }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            FormButton {
+                width: 90px;
+                text: "Cancel";
+                secondary: true;
+                clicked => {
+                    ChatsBridge.close-merge();
+                }
+            }
+            FormButton {
+                width: 110px;
+                text: "Merge";
+                clicked => {
+                    ChatsBridge.run-merge();
+                }
+            }
+        }
+    }
+}

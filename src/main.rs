@@ -70,6 +70,7 @@ fn main() -> Result<(), slint::PlatformError> {
         .backend_name("winit".into())
         .select()?;
     let ui = AppWindow::new()?;
+    notes::layout::use_bundled_mono();
     ui.global::<AppInfo>().set_version(version::VERSION.into());
     let system_dark = theme::system_is_dark(&ui);
     ui.set_account_initial(ACCOUNT_INITIAL.into());

@@ -14,7 +14,11 @@ const QUALITY: u8 = 70;
 /// are not a picture this build reads or are too large to decode safely.
 /// Re-encoding drops the original's metadata, GPS included.
 pub fn make(bytes: &[u8]) -> Option<(Vec<u8>, u32, u32)> {
-    let picture = images::decode(bytes, images::FULL).ok()?;
+    make_named(bytes, "")
+}
+
+pub fn make_named(bytes: &[u8], name: &str) -> Option<(Vec<u8>, u32, u32)> {
+    let picture = images::decode_named(bytes, name, images::FULL).ok()?;
     let small = picture.thumbnail(SIDE, SIDE).into_rgb8();
     let (width, height) = small.dimensions();
     let mut out = Cursor::new(Vec::new());
@@ -36,6 +40,7 @@ pub fn mime_for(path: &std::path::Path) -> &'static str {
         Some("jpg" | "jpeg") => "image/jpeg",
         Some("gif") => "image/gif",
         Some("webp") => "image/webp",
+        Some("nef") => "image/x-nikon-nef",
         Some("pdf") => "application/pdf",
         Some("txt" | "md" | "log") => "text/plain",
         Some("zip") => "application/zip",

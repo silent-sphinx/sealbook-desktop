@@ -3,9 +3,11 @@
 //! from the note's own text, so the note follows our rules and not Slint's.
 //! The escaping rules are in `docs/spikes.md`.
 
-use sealbook_core::markdown::{self, safe_href, Align, Block, Inline, ListItem, TableFill};
+use sealbook_core::markdown::{safe_href, Align, Inline, TableFill};
 
 use super::editor::doc::{self, BlockKind};
+use super::editor::runs::Runs;
+use super::editor::shown::Shown;
 use super::editor::table::Grid;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,6 +48,10 @@ pub struct DisplayBlock {
     pub task: bool,
     pub checked: bool,
     pub markup: String,
+    /// Where this piece's text starts in the block's, and its length. Only a
+    /// paragraph with photos has more than one.
+    pub start: usize,
+    pub length: usize,
     /// A code block's text, drawn as it is.
     pub code: String,
     pub language: String,
@@ -65,12 +71,6 @@ struct Place {
     quote: u8,
 }
 
-pub fn blocks(body: &str) -> Vec<DisplayBlock> {
-    let mut out = Vec::new();
-    walk(&markdown::parse(body), Place::default(), &mut out);
-    out
-}
-
 fn placed(kind: Kind, place: Place) -> DisplayBlock {
     DisplayBlock {
         kind,
@@ -80,84 +80,51 @@ fn placed(kind: Kind, place: Place) -> DisplayBlock {
     }
 }
 
-fn walk(blocks: &[Block], place: Place, out: &mut Vec<DisplayBlock>) {
-    for block in blocks {
-        match block {
-            Block::Paragraph { children } => prose(children, &placed(Kind::Text, place), out),
-            Block::Heading { level, children } => {
-                let mut shape = placed(Kind::Heading, place);
-                shape.level = *level;
-                prose(&bolded(children), &shape, out);
-            }
-            Block::List {
-                ordered,
-                start,
-                items,
-            } => list(*ordered, *start, items, place, out),
-            Block::Quote { blocks } => {
-                let inner = Place {
-                    quote: place.quote + 1,
-                    ..place
-                };
-                walk(blocks, inner, out);
-            }
-            Block::Code { language, text } => {
-                let mut shape = placed(Kind::Code, place);
-                shape.code = text.clone();
-                shape.language = language.clone().unwrap_or_default();
-                out.push(shape);
-            }
-            Block::Rule => out.push(placed(Kind::Rule, place)),
-            Block::Table(table) => out.push(table_block(&Grid::from_table(table), place)),
-        }
-    }
-}
-
-fn list(ordered: bool, start: u32, items: &[ListItem], place: Place, out: &mut Vec<DisplayBlock>) {
-    for (index, item) in items.iter().enumerate() {
-        let mut shape = placed(Kind::Item, place);
-        shape.task = item.task;
-        shape.checked = item.checked;
-        shape.marker = if ordered {
-            format!("{}.", u64::from(start) + index as u64)
-        } else {
-            "\u{2022}".to_string()
-        };
-        prose(&item.children, &shape, out);
-        let inner = Place {
-            indent: place.indent + 1,
-            ..place
-        };
-        walk(&item.blocks, inner, out);
-    }
-}
-
-/// Slint has no font weight for styled text, so a heading is bold by markup.
-/// Bold already inside it is dropped, since the marks cannot nest in themselves.
-fn bolded(children: &[Inline]) -> Vec<Inline> {
-    fn unbold(nodes: &[Inline]) -> Vec<Inline> {
+/// Puts `outer` around inline content. Marks of the same kind already inside are
+/// dropped, since the marks cannot nest in themselves.
+fn marked(children: &[Inline], outer: fn(Vec<Inline>) -> Inline) -> Vec<Inline> {
+    fn without(nodes: &[Inline], outer: &std::mem::Discriminant<Inline>) -> Vec<Inline> {
         let mut out = Vec::new();
         for node in nodes {
+            let same = std::mem::discriminant(node) == *outer;
             match node {
-                Inline::Strong { children } => out.extend(unbold(children)),
+                Inline::Strong { children }
+                | Inline::Em { children }
+                | Inline::Strike { children }
+                    if same =>
+                {
+                    out.extend(without(children, outer));
+                }
+                Inline::Strong { children } => out.push(Inline::Strong {
+                    children: without(children, outer),
+                }),
                 Inline::Em { children } => out.push(Inline::Em {
-                    children: unbold(children),
+                    children: without(children, outer),
                 }),
                 Inline::Strike { children } => out.push(Inline::Strike {
-                    children: unbold(children),
+                    children: without(children, outer),
                 }),
                 Inline::Link { href, children } => out.push(Inline::Link {
                     href: href.clone(),
-                    children: unbold(children),
+                    children: without(children, outer),
                 }),
                 leaf => out.push(leaf.clone()),
             }
         }
         out
     }
-    vec![Inline::Strong {
-        children: unbold(children),
-    }]
+    let kind = std::mem::discriminant(&outer(Vec::new()));
+    vec![outer(without(children, &kind))]
+}
+
+/// Slint has no font weight for styled text, so a heading is bold by markup.
+fn bolded(children: &[Inline]) -> Vec<Inline> {
+    marked(children, |children| Inline::Strong { children })
+}
+
+/// A finished task's text, struck through.
+fn struck(children: &[Inline]) -> Vec<Inline> {
+    marked(children, |children| Inline::Strike { children })
 }
 
 enum Part {
@@ -226,9 +193,13 @@ fn prose(children: &[Inline], shape: &DisplayBlock, out: &mut Vec<DisplayBlock>)
         out.push(shape.clone());
         first = false;
     }
+    let mut start = 0;
     for part in parts {
         match part {
             Part::Text(nodes) => {
+                let length = Runs::new(&nodes).len();
+                let from = start;
+                start += length;
                 let text = markup(&nodes);
                 if !first && text.trim().is_empty() {
                     continue;
@@ -239,6 +210,8 @@ fn prose(children: &[Inline], shape: &DisplayBlock, out: &mut Vec<DisplayBlock>)
                     block.indent += 1;
                 }
                 block.markup = text;
+                block.start = from;
+                block.length = length;
                 out.push(block);
                 first = false;
             }
@@ -250,6 +223,7 @@ fn prose(children: &[Inline], shape: &DisplayBlock, out: &mut Vec<DisplayBlock>)
                         quote: shape.quote,
                     },
                 );
+                block.start = start;
                 block.photo_id = id;
                 block.alt = alt;
                 out.push(block);
@@ -316,10 +290,13 @@ pub fn editor_pieces(block: &doc::Block, marker: &str) -> Vec<DisplayBlock> {
             shape.task = item.task.is_some();
             shape.checked = item.task == Some(true);
             shape.marker = marker.to_string();
-            prose(&block.inline(), &shape, &mut out);
+            let text = block.inline();
+            let text = if shape.checked { struck(&text) } else { text };
+            prose(&text, &shape, &mut out);
         }
         BlockKind::Code { language } => {
             let mut shape = placed(Kind::Code, place);
+            shape.length = Shown::code(&block.text).text.len();
             shape.code = block.text.clone();
             shape.language = language.clone().unwrap_or_default();
             out.push(shape);
@@ -494,6 +471,16 @@ mod tests {
     use super::*;
     use slint::StyledText;
 
+    /// A note's blocks as they are drawn while none is being typed in.
+    fn blocks(body: &str) -> Vec<DisplayBlock> {
+        let loaded = doc::load(body, &mut doc::Ids::default());
+        loaded
+            .iter()
+            .zip(markers(&loaded))
+            .flat_map(|(block, marker)| editor_pieces(block, &marker))
+            .collect()
+    }
+
     fn kinds(body: &str) -> Vec<Kind> {
         blocks(body).iter().map(|block| block.kind).collect()
     }
@@ -599,15 +586,16 @@ mod tests {
     }
 
     #[test]
-    fn the_editor_draws_a_note_as_the_reader_does() {
-        let body = "# T\n\n3. a\n   - [x] b\n4. c\n\n> q\n>\n> 1. one\n> 2. two\n\n```js\nx\n```\n\n---\n\nsee ![p](attachment:1) here\n\n| a |\n| --- |\n| 1 |";
-        let blocks_ = doc::load(body, &mut doc::Ids::default());
-        let drawn: Vec<DisplayBlock> = blocks_
+    fn each_piece_of_a_paragraph_with_photos_knows_where_its_text_starts() {
+        let drawn = blocks("see **me** ![p](attachment:1) here");
+        let places: Vec<_> = drawn
             .iter()
-            .zip(markers(&blocks_))
-            .flat_map(|(block, marker)| editor_pieces(block, &marker))
+            .map(|piece| (piece.kind, piece.start, piece.length))
             .collect();
-        assert_eq!(drawn, blocks(body));
+        assert_eq!(
+            places,
+            [(Kind::Text, 0, 7), (Kind::Photo, 7, 0), (Kind::Text, 7, 5)]
+        );
     }
 
     #[test]
@@ -660,5 +648,13 @@ mod tests {
                 (2, 1, 1, None),
             ]
         );
+    }
+
+    #[test]
+    fn a_finished_task_is_struck_through_once() {
+        let drawn = blocks("- [x] a ~~b~~ **c**\n- [ ] d");
+        assert_eq!(drawn[0].markup, "~~a b **c**~~");
+        assert_eq!(drawn[1].markup, "d");
+        StyledText::from_markdown(&drawn[0].markup).unwrap();
     }
 }

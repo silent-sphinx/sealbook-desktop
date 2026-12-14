@@ -1,11 +1,14 @@
 //! The open note's editor: what it is told, what it draws, and when it writes.
 
+mod clipboard;
+mod format;
 mod keys;
 mod links;
 mod photos;
 mod pointer;
 mod save;
 mod table;
+mod text;
 
 #[cfg(debug_assertions)]
 pub use photos::drive_attach_photo;
@@ -24,7 +27,7 @@ use table::resize_columns;
 use table::{exact_height, table_action_for, table_menu, MenuAction};
 
 use sealbook_core::markdown::{
-    self, attachment_ids_in, note_link_id, Align, TableFill, NOTE_LINK_PREFIX, TABLE_FILLS,
+    self, note_link_id, Align, TableFill, NOTE_LINK_PREFIX, TABLE_FILLS,
 };
 use sealbook_core::{CoreNote, CoreNoteAttachment, PendingWrite};
 use slint::platform::{PointerEventButton, WindowEvent};
@@ -49,7 +52,9 @@ use crate::{
     AppWindow, Choice, MenuItem, NoteHeading, NoteKey, NoteTableAction, NotesBridge, NotesDialog,
     Theme,
 };
+pub(in crate::app::controller) use clipboard::RichClipboard;
 pub(super) use find::Find;
+pub(super) use text::{TextState, Viewer};
 
 /// The open note while it can be changed.
 pub(super) struct Draft {
@@ -287,11 +292,12 @@ impl Controller {
             _ => Vec::new(),
         };
         self.notes.show_outline(outline);
-        let draft = self.note_state.draft.as_ref();
-        let shown = match draft {
-            Some(draft) => self.notes.prepare_editor(&draft.editor, dark),
-            None => attachment_ids_in(&note.body),
+        self.follow_viewer(&note);
+        let Some(editor) = self.body_editor() else {
+            return;
         };
+        let draft = self.note_state.draft.as_ref();
+        let shown = self.notes.prepare_editor(editor, dark);
         let wanted: Vec<(CoreNoteAttachment, Option<u32>)> = note
             .attachments
             .iter()
@@ -315,16 +321,12 @@ impl Controller {
             self.fetch_photo(entry);
         }
 
-        match &self.note_state.draft {
-            Some(draft) => {
-                self.notes
-                    .show_editor(&ui, &draft.editor, &self.note_state.photos, dark)
-            }
-            None => {
-                self.notes
-                    .show_body(&render::blocks(&note.body), &self.note_state.photos, dark)
-            }
+        if let Some(editor) = self.body_editor() {
+            let editable = self.note_state.draft.is_some();
+            self.notes
+                .show_editor(&ui, editor, &self.note_state.photos, dark, editable);
         }
+        self.show_format();
     }
 
     /// After anything that may have changed the note: redraws it and arranges
@@ -381,15 +383,11 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
             (at(caret), at(anchor)),
         )
     });
-    on!(on_plain_paste, |c, on| c.plain_paste(on));
+    on!(on_pasted, |c, text, plain| c.pasted(&text, plain));
     on!(on_block_edited, |c, id, generation, text, caret| c
         .block_edited(id, generation, &text, at(caret)));
     when_free!(on_caret_moved, |c, id, generation, caret, anchor| c
         .caret_moved(id, generation, at(caret), at(anchor)));
-    let shared = std::rc::Rc::clone(controller);
-    bridge.on_focus_block(move |id, x, y| {
-        unless_link(&shared, (x, y), move |c| c.click_block(id, x, y));
-    });
     let shared = std::rc::Rc::clone(controller);
     bridge.on_focus_cell(move |id, row, column, extend, x, y| {
         let cell = (at(row), at(column));
@@ -406,9 +404,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
             c.change_note(|editor| editor.table_action(action));
         }
     });
-    on!(on_drag_blocks, |c, anchor, head| c.change_note(|editor| {
-        editor.select_block_range(anchor as u64, head as u64)
-    }));
     on!(on_drag_cells, |c,
                         id,
                         from_row,
@@ -457,8 +452,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_block_menu, |c, id| c.block_menu(id));
     on!(on_block_menu_chosen, |c, id, index| c
         .block_menu_chosen(id, at(index)));
+    on!(on_drag_over, |c, id, after| c.drag_over(id, after));
     on!(on_drop_block, |c| c.drop_block());
-    on!(on_insert_photo, |c| c.insert_photo_here());
     on!(on_resize_columns, |c, id, line, moved, room| c
         .resize_columns(id, at(line), moved, room));
     on!(on_even_columns, |c, id| c.change_note(
@@ -469,8 +464,11 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     });
     on!(on_resize_photo, |c, photo, width| c
         .resize_photo(photo.into(), width));
+    on!(on_copy_code, |c, id| c.copy_code(id));
     on!(on_link_note, |c, id| c.link_note(&id));
     find::wire(ui, controller);
+    text::wire(ui, controller);
+    format::wire(ui, controller);
 }
 
 #[cfg(test)]

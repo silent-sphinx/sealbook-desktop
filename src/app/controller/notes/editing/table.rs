@@ -60,6 +60,9 @@ pub(super) enum MenuAction {
     Act(TableAction),
     SelectRows,
     SelectColumns,
+    Cut,
+    Copy,
+    Paste,
 }
 
 impl crate::app::menu::MenuAction for MenuAction {
@@ -83,6 +86,7 @@ impl crate::app::menu::MenuAction for MenuAction {
             Self::Act(TableAction::DeleteRow | TableAction::DeleteColumn | TableAction::Delete) => {
                 Section::Remove
             }
+            Self::Cut | Self::Copy | Self::Paste => Section::Clipboard,
             _ => Section::Change,
         }
     }

@@ -141,12 +141,4 @@ impl Controller {
             });
         });
     }
-
-    pub(super) fn insert_photo_here(&mut self) {
-        let after = self
-            .draft_mut()
-            .and_then(|draft| draft.editor.focus())
-            .map(|focus| focus.block);
-        self.pick_photo(after);
-    }
 }

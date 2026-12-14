@@ -1,0 +1,75 @@
+import { Theme } from "../theme.slint";
+import { NotesBridge } from "../globals/notes.slint";
+import { NoteKey } from "../models.slint";
+import { FloatingButton } from "floating-button.slint";
+
+// Formatting for the selected text, floating beside it. It never takes the
+// keyboard, so typing goes on in the note.
+export component FormatToolbar inherits Rectangle {
+    width: buttons.preferred-width;
+    height: 36px;
+    border-radius: Theme.radius-lg;
+    border-width: 1px;
+    border-color: Theme.divider-strong;
+    background: Theme.elevated;
+    drop-shadow-color: Theme.shadow-popover-color;
+    drop-shadow-blur: Theme.shadow-popover-blur;
+    drop-shadow-offset-y: Theme.shadow-popover-offset;
+
+    // Out of sight while the selection is still being made. Not removed, as a
+    // button has to outlast the press on it to be clicked.
+    opacity: NotesBridge.pointer-down && !root.hovered ? 0 : 1;
+    property <bool> hovered: between.has-hover || bold.has-hover || italic.has-hover || strike.has-hover
+        || code.has-hover || root.link-hovered;
+    property <bool> link-hovered;
+
+    // Keeps a press between the buttons from reaching the note.
+    between := TouchArea { }
+
+    buttons := HorizontalLayout {
+        padding: 4px;
+        spacing: 2px;
+        bold := FloatingButton {
+            label: "Bold";
+            icon: @image-url("../../assets/icons/bold.svg");
+            active: NotesBridge.format-bold;
+            clicked => {
+                NotesBridge.format(NoteKey.bold);
+            }
+        }
+        italic := FloatingButton {
+            label: "Italic";
+            icon: @image-url("../../assets/icons/italic.svg");
+            active: NotesBridge.format-italic;
+            clicked => {
+                NotesBridge.format(NoteKey.italic);
+            }
+        }
+        strike := FloatingButton {
+            label: "Strikethrough";
+            icon: @image-url("../../assets/icons/strikethrough.svg");
+            active: NotesBridge.format-strike;
+            clicked => {
+                NotesBridge.format(NoteKey.strike);
+            }
+        }
+        code := FloatingButton {
+            label: "Code";
+            icon: @image-url("../../assets/icons/code.svg");
+            active: NotesBridge.format-code;
+            clicked => {
+                NotesBridge.format(NoteKey.code);
+            }
+        }
+        if NotesBridge.format-can-link: FloatingButton {
+            label: "Link";
+            icon: @image-url("../../assets/icons/link.svg");
+            hovered(over, _, _) => {
+                root.link-hovered = over;
+            }
+            clicked => {
+                NotesBridge.format-link();
+            }
+        }
+    }
+}

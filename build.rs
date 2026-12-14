@@ -69,10 +69,13 @@ fn link_ffmpeg_dependencies() {
     }
 }
 
-/// Compiles the Swift half of Touch ID unlock and of camera scanning into a
-/// static library and links it.
+/// Compiles the Swift helpers into a static library and links it.
 fn build_swift() {
-    const SOURCES: [&str; 2] = ["src/auth/touch_id.swift", "src/auth/camera.swift"];
+    const SOURCES: [&str; 3] = [
+        "src/auth/touch_id.swift",
+        "src/auth/camera.swift",
+        "src/images_nef.swift",
+    ];
     for source in SOURCES {
         println!("cargo:rerun-if-changed={source}");
     }

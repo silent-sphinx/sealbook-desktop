@@ -1,0 +1,137 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { DragBridge, DragSource } from "../globals/drag.slint";
+import { NotesBridge } from "../globals/notes.slint";
+import { NoteCard, NotebookCard, NoteListRow } from "note-items.slint";
+import { EdgeScroll } from "edge-scroll.slint";
+import { EmptyState } from "empty-state.slint";
+import { SectionLabel } from "section-label.slint";
+
+// The notes of a view, as rows or cards, under its notebooks.
+export component NoteList inherits Rectangle {
+    in property <bool> grid;
+    // Beside an open note, where there is only room for the notes.
+    in property <bool> narrow;
+
+    property <bool> headed: !root.narrow && NotesBridge.cards.length > 0;
+    property <length> inner: list.visible-width - 2 * Theme.gutter;
+    property <int> columns: max(2, min(4, floor(root.inner / 220px)));
+    property <length> cell-width: (root.inner - (root.columns - 1) * 10px) / root.columns;
+    property <length> notes-label-y: 36px + ceil(NotesBridge.cards.length / root.columns) * 66px + 10px;
+    property <length> notes-y: root.headed ? root.notes-label-y + 24px : root.grid ? Theme.gutter : 0px;
+
+    // Only the notes on screen are made, and scrolling hands them other notes.
+    // ListView would do this for rows all alike, but not under the notebooks.
+    property <int> per-line: root.grid ? root.columns : 1;
+    property <length> line: root.grid ? 158px : 60px;
+    property <int> first-line: max(0, floor((-list.content-y - root.notes-y) / root.line));
+    property <int> slots: min(NotesBridge.rows.length, (ceil(root.height / root.line) + 1) * root.per-line);
+    property <length> tall: NotesBridge.rows.length == 0 ? max(root.height, root.notes-y + 160px)
+        : root.notes-y + ceil(NotesBridge.rows.length / root.per-line) * root.line
+            + (root.grid ? Theme.gutter - 10px : 0px);
+
+    // The open note is kept in sight, also as the list comes back once it closes.
+    property <int> open-index: NotesBridge.open-index;
+    property <int> last-index: -1;
+    property <string> view-key: NotesBridge.view-key;
+    property <string> query: NotesBridge.query;
+
+    function reveal() {
+        if root.last-index >= 0 {
+            let top = root.notes-y + floor(root.last-index / root.per-line) * root.line;
+            list.content-y = min(0px, clamp(list.content-y, -top, list.visible-height - top - root.line));
+        }
+    }
+    function follow-open() {
+        if root.open-index >= 0 {
+            root.last-index = root.open-index;
+            root.reveal();
+        }
+    }
+    changed open-index => {
+        root.follow-open();
+    }
+    changed narrow => {
+        root.reveal();
+    }
+    changed view-key => {
+        list.content-y = 0px;
+        root.last-index = -1;
+        root.follow-open();
+    }
+    changed query => {
+        list.content-y = 0px;
+    }
+    changed tall => {
+        list.content-y = clamp(list.content-y, min(0px, list.visible-height - root.tall), 0px);
+    }
+    // A moment later, as the list has no height while it is made.
+    Timer {
+        interval: 20ms;
+        running: true;
+        triggered => {
+            self.running = false;
+            root.follow-open();
+        }
+    }
+
+    list := ScrollView {
+        mouse-drag-pan-enabled: false;
+        content-width: self.visible-width;
+        content-height: root.tall;
+
+        if root.headed: SectionLabel {
+            x: Theme.gutter;
+            y: 12px;
+            height: 16px;
+            text: "NOTEBOOKS";
+        }
+        for notebook[index] in root.headed ? NotesBridge.cards : []: NotebookCard {
+            x: Theme.gutter + mod(index, root.columns) * (root.cell-width + 10px);
+            y: 36px + floor(index / root.columns) * 66px;
+            width: root.cell-width;
+            notebook: notebook;
+        }
+        if root.headed: SectionLabel {
+            x: Theme.gutter;
+            y: root.notes-label-y;
+            height: 16px;
+            text: "NOTES";
+        }
+
+        for slot in root.grid ? 0 : root.slots: NoteListRow {
+            property <int> index: root.first-line + slot;
+            visible: self.index < NotesBridge.rows.length;
+            x: 0px;
+            y: root.notes-y + self.index * root.line;
+            width: list.visible-width;
+            note: NotesBridge.rows[self.index];
+        }
+        for slot in root.grid ? root.slots : 0: NoteCard {
+            property <int> index: root.first-line * root.columns + slot;
+            visible: self.index < NotesBridge.rows.length;
+            x: Theme.gutter + mod(self.index, root.columns) * (root.cell-width + 10px);
+            y: root.notes-y + floor(self.index / root.columns) * root.line;
+            width: root.cell-width;
+            height: root.line - 10px;
+            note: NotesBridge.rows[self.index];
+        }
+
+        if NotesBridge.rows.length == 0: EmptyState {
+            x: 0px;
+            y: root.notes-y;
+            width: list.visible-width;
+            height: root.tall - root.notes-y;
+            icon: @image-url("../../assets/icons/page.svg");
+            title: NotesBridge.empty-title;
+            detail: NotesBridge.empty-detail;
+        }
+    }
+    EdgeScroll {
+        dragging: DragBridge.id != "" && DragBridge.source == DragSource.notes;
+        pointer-x: DragBridge.x;
+        pointer-y: DragBridge.y;
+        content-y <=> list.content-y;
+        limit: min(0px, list.visible-height - list.content-height);
+    }
+}

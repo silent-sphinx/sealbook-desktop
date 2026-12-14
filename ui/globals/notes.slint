@@ -1,5 +1,5 @@
 import { AccentOption } from "shell.slint";
-import { NoteRow, NotebookItem, TrashRow, NoteCrumb, NoteBlock, NoteHeading, NoteKey, NoteCommand, NoteTableAction, MenuItem, Choice } from "../models.slint";
+import { NoteRow, NotebookItem, TrashRow, NoteCrumb, NoteBlock, NoteHeading, NoteKey, NoteSpot, NoteCommand, NoteTableAction, MenuItem, Choice } from "../models.slint";
 
 export enum NotesDialog { none, rename-note, notebook, link }
 
@@ -9,42 +9,54 @@ export global NotesBridge {
     in property <[NotebookItem]> notebooks;
     in property <[NotebookItem]> archived-notebooks;
     // The overview's top-level notebooks, or the viewed notebook's children.
-    in property <[NotebookItem]> covers;
+    in property <[NotebookItem]> cards;
     in property <[TrashRow]> trash;
-    in property <[NoteCrumb]> crumbs;
 
     // "overview", "trash" or a notebook's id.
     in property <string> view-key: "overview";
     in property <string> title;
     in property <int> total;
-    in property <string> heading;
+    in property <int> all-count;
     in property <string> empty-title;
     in property <string> empty-detail;
     in property <int> trash-count;
-    in property <string> query;
+    in-out property <string> query;
     in property <bool> notebook-archived;
 
-    in property <string> sort-label;
     in property <[MenuItem]> sort-items;
     in property <bool> table-view;
 
     in property <int> selected-count;
-    // The notebooks the selection can move to, by name.
-    in property <[MenuItem]> move-items;
+    // The notebooks the selection can move to.
+    in property <[Choice]> move-choices;
 
     // The note open on the note page, or "". `note-revision` bumps when the title field should reload.
     in property <string> open-id;
     in property <string> note-title;
     in property <int> note-revision;
+    // Where the open note is listed, or -1.
+    in property <int> open-index: -1;
+    // The open note takes the whole width, with the list put away.
+    in property <bool> note-expanded;
+    callback toggle-note-expanded();
+    // The open note's notebook, what that sits inside, and where else it can go.
     in property <string> note-notebook;
+    in property <color> note-tone;
+    in property <[NoteCrumb]> note-crumbs;
+    in property <[Choice]> note-move-choices;
     in property <string> note-meta;
     in property <bool> note-read-only;
     in property <[NoteBlock]> note-blocks;
-    // Whole blocks are selected, which the body's key handler then takes the keys for.
+    // The selection is not in an input, so the body's key handler takes the keys
+    // for it. The count goes up each time it should take the keyboard.
     in property <bool> blocks-selected;
+    in property <int> keys-request;
     // Text for the system clipboard, and a count that goes up each time it is to be copied.
     in property <string> copy-text;
     in property <int> copy-request;
+    // As for the copy, for a paste chosen from a menu.
+    in property <int> paste-request;
+    in property <bool> paste-plain;
     // Scrolls the page to an end of the note each time the count goes up.
     in-out property <int> jump-request;
     in-out property <bool> jump-bottom;
@@ -87,10 +99,11 @@ export global NotesBridge {
     in-out property <length> input-top;
     in-out property <length> input-bottom;
     // The block being dragged by its handle (0 for none), the pointer's height in
-    // the window, and the block it is over.
+    // the window, and the block it would land before (0 where it would not move,
+    // -1 for the end of the note).
     in-out property <int> dragging;
     in-out property <length> drag-y;
-    in-out property <int> drag-target;
+    in-out property <int> drop-before;
 
     in-out property <NotesDialog> dialog: NotesDialog.none;
     in property <string> dialog-title;
@@ -99,6 +112,8 @@ export global NotesBridge {
     // The notes the link box can link to.
     in property <[Choice]> link-choices;
     callback link-note(string);
+    // Copies all of a code block.
+    callback copy-code(int);
     // The notes that link to the open one.
     // Set while a click is replayed onto the text under the editor's click
     // layer, to find out whether it was on a link.
@@ -111,6 +126,8 @@ export global NotesBridge {
     in property <bool> dialog-archived;
     in-out property <bool> dialog-hidden;
     in-out property <string> dialog-color;
+    // The top-level notebook a nested one takes its colour from, or "" for one with its own.
+    in property <string> dialog-color-from;
     in property <[[AccentOption]]> palette;
     in property <string> parent-label;
     in property <[MenuItem]> parent-items;
@@ -126,7 +143,7 @@ export global NotesBridge {
     callback pick-note(string, bool);
     callback select-all();
     callback clear-selection();
-    callback move-selected(int);
+    callback move-selected(string);
     callback move-selected-new(string);
     callback delete-selected();
     callback note-menu(string) -> [MenuItem];
@@ -134,28 +151,57 @@ export global NotesBridge {
     // Goes up each time a note in the list is pressed, so the list takes the keyboard.
     in-out property <int> list-pressed;
 
+    callback toggle-notebook-expanded(string);
     callback notebook-menu(string) -> [MenuItem];
     callback notebook-menu-chosen(string, int);
 
     callback close-note();
     callback title-edited(string, string);
     callback commit-title();
-    callback move-open-note(int);
+    callback move-open-note(string);
     callback delete-open-note();
     callback export-open-note();
     callback link-clicked(string);
 
     // Typing. `generation` says which input is speaking, so one already replaced is ignored.
     callback block-key(int, int, NoteKey, bool, bool, int, int) -> bool;
-    // A key pressed while whole blocks are selected, so no block has the caret.
+    // A key pressed while the selection is not in an input, so no block has the caret.
     callback selection-key(NoteKey, bool, bool) -> bool;
     callback selection-typed(string) -> bool;
     callback block-edited(int, int, string, int);
-    // Set around a paste whose text is to be kept as it reads.
-    callback plain-paste(bool);
+    // The clipboard's text, and whether it is to be kept as it reads.
+    callback pasted(string, bool);
     callback caret-moved(int, int, int, int);
-    // A block clicked, with where in the window, so the caret can follow.
-    callback focus-block(int, length, length);
+    // The pointer over a block's text. The flag is the Shift key. Which character
+    // it is on, and so what is selected, is worked out by the host.
+    callback text-pressed(NoteSpot, bool);
+    callback text-dragged(NoteSpot);
+    callback text-released();
+    callback text-double-clicked(NoteSpot);
+    // A right click, with where it was in the window. The menu opens when the
+    // count goes up.
+    callback text-menu(NoteSpot, length, length);
+    in property <[MenuItem]> text-menu-items;
+    in property <int> text-menu-request;
+    in property <length> text-menu-x;
+    in property <length> text-menu-y;
+    callback text-menu-chosen(int);
+
+    // The floating toolbar over selected text. A block the selection starts or
+    // ends in reports where its text is in the window, and the host answers with
+    // where the selection is.
+    callback selection-placed(NoteSpot, int);
+    in property <bool> format-shown;
+    in property <length> format-x;
+    in property <length> format-top;
+    in property <length> format-bottom;
+    in property <bool> format-bold;
+    in property <bool> format-italic;
+    in property <bool> format-strike;
+    in property <bool> format-code;
+    in property <bool> format-can-link;
+    callback format(NoteKey);
+    callback format-link();
     callback focus-end();
     callback title-accepted();
     callback title-focused();
@@ -206,14 +252,11 @@ export global NotesBridge {
     in-out property <length> cell-drag-x;
     in-out property <length> cell-drag-y;
     callback drag-cells(int, int, int, int, int);
-    // A drag from one block's text across others selects whole blocks. The block
-    // it began on (0 for none), where the pointer is, and whether it has left
-    // that block yet.
+    // A drag that selects text: the block it began on (0 for none), and where
+    // the pointer is.
     in-out property <int> block-drag;
-    in-out property <bool> blocks-dragged;
     in-out property <length> block-drag-x;
     in-out property <length> block-drag-y;
-    callback drag-blocks(int, int);
     // The left button as the window reports it, for a drag that begins in the
     // input being typed in, which tells nothing else where the pointer went.
     // `input-drag` is set while such a drag is on.
@@ -240,8 +283,9 @@ export global NotesBridge {
     callback resize-columns(int, int, length, length);
     callback even-columns(int);
 
+    // A block dragged by its handle is over the upper or lower (true) half of this one.
+    callback drag-over(int, bool);
     callback drop-block();
-    callback insert-photo();
     callback resize-photo(string, int);
 
     callback new-notebook();

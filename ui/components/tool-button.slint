@@ -16,7 +16,7 @@ export component ToolButton inherits Rectangle {
     height: 28px;
     border-radius: Theme.radius-lg;
     border-width: 1px;
-    border-color: root.active ? Theme.accent-line : Theme.divider;
+    border-color: root.active ? Theme.accent-line : Theme.divider-strong;
     background: root.active ? Theme.accent-soft : touch.has-hover ? Theme.hover : Theme.bg;
     accessible-role: button;
     accessible-label: root.text;
@@ -37,7 +37,7 @@ export component ToolButton inherits Rectangle {
             visible: !root.compact;
             text: root.text;
             color: root.active || touch.has-hover ? Theme.text : Theme.mute;
-            font-size: Theme.text-xs;
+            font-size: Theme.text-sm;
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
             overflow: elide;

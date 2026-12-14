@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model};
 
 use super::accents::ACCENTS_DARK;
 use super::controller::Shared;
@@ -535,10 +535,18 @@ pub fn chats(
             {"sender_name":"Ada","timestamp_ms":1772445600000,"content":"Saturday?"}]}"#,
     )
     .map_err(failed)?;
-    const VIEWS: [&str; 9] = [
+    const VIEWS: [&str; 17] = [
         "list",
+        "selection",
+        "merge",
+        "sidebar-closed",
+        "searching",
         "collection",
         "thread",
+        "long",
+        "long-info",
+        "long-away",
+        "long-back",
         "info",
         "find-date",
         "import",
@@ -560,15 +568,31 @@ pub fn chats(
             ui.global::<ShellBridge>().set_route(Route::Chats);
             let bridge = ui.global::<ChatsBridge>();
             bridge.invoke_close_import();
+            bridge.invoke_close_merge();
+            bridge.invoke_clear_selection();
+            bridge.invoke_set_search("".into());
+            ui.set_sidebar_open(view != "sidebar-closed");
             bridge.invoke_select_collection("".into());
             bridge.invoke_show_trash(view == "trash");
-            if view != "list" && view != "trash" {
+            // The thread is left as it was for these, to show where it comes back to.
+            if !["list", "trash", "long-info", "long-away", "long-back"].contains(&view) {
                 bridge.invoke_select("demo-chat".into());
             }
-            if bridge.get_info_open() != (view == "info") {
+            if bridge.get_info_open() != ["info", "long-info"].contains(&view) {
                 bridge.invoke_toggle_info();
             }
             match view {
+                "selection" => bridge.invoke_pick_row("demo-chat-2".into(), false),
+                "merge" => {
+                    bridge.invoke_pick_row("demo-chat-2".into(), false);
+                    bridge.invoke_bulk_merge();
+                }
+                "searching" => bridge.invoke_set_search("week".into()),
+                "long" => controller.borrow_mut().show_long_demo_chat(300),
+                "long-away" => {
+                    bridge.invoke_earlier();
+                    ui.global::<ShellBridge>().set_route(Route::Contacts);
+                }
                 "collection" => bridge.invoke_select_collection("demo-friends".into()),
                 "find-date" => bridge.invoke_go_to_date("2026-11-27".into()),
                 "import" => bridge.invoke_open_import(),
@@ -667,13 +691,23 @@ pub fn notes(
 ) -> Result<(), slint::PlatformError> {
     use crate::{NotesBridge, Route, ShellBridge};
 
-    const VIEWS: [&str; 10] = [
+    const VIEWS: [&str; 20] = [
         "overview",
         "search",
         "grid",
-        "table",
+        "list",
         "selection",
         "note",
+        "note-expanded",
+        "note-search",
+        "note-picked",
+        "note-small-window",
+        "note-typing",
+        "note-selected",
+        "note-selected-blocks",
+        "note-menu",
+        "note-dragging",
+        "note-untitled",
         "rename",
         "notebook",
         "trash",
@@ -690,13 +724,31 @@ pub fn notes(
             theme::apply(ui, dark, super::accents::DEFAULT_ACCENT);
             controller.borrow_mut().set_dark(dark);
             ui.global::<ShellBridge>().set_route(Route::Notes);
+            // A click on an empty part of the rail closes a menu left open by the view before.
+            let position = slint::LogicalPosition::new(30.0, 470.0);
+            let button = slint::platform::PointerEventButton::Left;
+            for event in [
+                slint::platform::WindowEvent::PointerPressed { position, button },
+                slint::platform::WindowEvent::PointerReleased { position, button },
+            ] {
+                ui.window().dispatch_event(event);
+            }
             let notes = ui.global::<NotesBridge>();
             notes.invoke_close_dialog();
             notes.invoke_select_view("overview".into());
+            notes.set_dragging(0);
+            if notes.get_note_expanded() != (view == "note-expanded") {
+                notes.invoke_toggle_note_expanded();
+            }
+            let (width, height) = match view {
+                "note-small-window" => (1100.0, 640.0),
+                _ => (1470.0, 812.0),
+            };
+            ui.window().set_size(slint::LogicalSize::new(width, height));
             match view {
                 "search" => notes.invoke_set_search("seminar".into()),
                 "grid" => notes.invoke_select_view("teaching".into()),
-                "table" | "selection" => {
+                "list" | "selection" => {
                     notes.invoke_select_view("teaching".into());
                     notes.invoke_set_table_view(true);
                     if view == "selection" {
@@ -705,8 +757,34 @@ pub fn notes(
                         notes.invoke_clear_selection();
                     }
                 }
-                "note" => {
+                "note" | "note-expanded" | "note-small-window" => {
                     notes.invoke_press_note(crate::demo::DEMO_NOTE.into(), false, false);
+                }
+                "note-search" => {
+                    notes.invoke_press_note(crate::demo::DEMO_NOTE.into(), false, false);
+                    notes.invoke_set_search("a".into());
+                }
+                "note-picked" => {
+                    notes.invoke_press_note(crate::demo::DEMO_NOTE.into(), false, false);
+                    notes.invoke_pick_note("reading-list".into(), false);
+                }
+                "note-typing" | "note-selected" | "note-selected-blocks" | "note-menu" => {
+                    notes.invoke_press_note(crate::demo::DEMO_NOTE.into(), false, false);
+                    let _ = ui.window().take_snapshot();
+                    select_in_note(&notes, view);
+                }
+                "note-dragging" => {
+                    notes.invoke_press_note(crate::demo::DEMO_NOTE.into(), false, false);
+                    let _ = ui.window().take_snapshot();
+                    let first = notes.get_note_blocks().row_data(0);
+                    notes.set_dragging(first.map_or(0, |block| block.id));
+                    notes.set_drag_y(400.0);
+                }
+                // The demo account cannot take a new note.
+                "note-untitled" => {
+                    notes.invoke_press_note(crate::demo::DEMO_NOTE.into(), false, false);
+                    notes.set_note_title("".into());
+                    notes.set_note_revision(notes.get_note_revision() + 1);
                 }
                 // The second row of a note's menu is Rename.
                 "rename" => notes.invoke_note_menu_chosen("reading-list".into(), 1),
@@ -725,6 +803,38 @@ pub fn notes(
             shot_name(dark, view)
         },
     )
+}
+
+/// Puts the pointer on the open note's text as each view of it needs.
+fn select_in_note(notes: &crate::NotesBridge, view: &str) {
+    let rows: Vec<_> = notes
+        .get_note_blocks()
+        .iter()
+        .filter(|row| row.kind == crate::NoteBlockKind::Text)
+        .collect();
+    let spot = |row: usize, x: f32| crate::NoteSpot {
+        id: rows[row].id,
+        piece: rows[row].piece,
+        x,
+        y: 4.0,
+        width: 700.0,
+        height: 24.0,
+        size: 15.0,
+    };
+    notes.invoke_text_pressed(spot(0, 60.0), false);
+    if view != "note-typing" {
+        let last = rows.len() - 1;
+        let row = if view == "note-selected-blocks" {
+            last
+        } else {
+            0
+        };
+        notes.invoke_text_dragged(spot(row, 260.0));
+    }
+    notes.invoke_text_released();
+    if view == "note-menu" {
+        notes.invoke_text_menu(spot(0, 120.0), 620.0, 220.0);
+    }
 }
 
 /// `sealbook-desktop --search-shots <dir>` writes the search palette on the

@@ -1,5 +1,6 @@
 //! What Enter, Backspace, Delete, Tab and the arrows do to blocks.
 
+use super::selection::Span;
 use super::*;
 
 impl NoteEditor {
@@ -266,7 +267,7 @@ impl NoteEditor {
             };
             let anchor = self
                 .span
-                .map(|(anchor, _)| anchor)
+                .map(|span| span.start_block())
                 .or(self.focus.map(|focus| focus.block));
             let (Some(anchor), Some(end)) = (anchor, end.map(|block| block.id)) else {
                 return false;
@@ -275,7 +276,7 @@ impl NoteEditor {
             if self.span.is_none() && anchor == end {
                 return false;
             }
-            self.span = Some((anchor, end));
+            self.span = Some(Span::blocks(anchor, end));
             self.blur();
             return true;
         }

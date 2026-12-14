@@ -9,4 +9,6 @@ pub mod history;
 pub mod marks;
 pub mod ops;
 pub mod rules;
+pub mod runs;
+pub mod shown;
 pub mod table;

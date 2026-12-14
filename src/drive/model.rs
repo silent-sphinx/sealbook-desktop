@@ -253,7 +253,9 @@ fn extension(name: &str) -> String {
 /// uploading device said, so it is not trusted to decide anything.
 pub fn kind_label(name: &str) -> &'static str {
     match extension(name).as_str() {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "heic" | "tiff" | "svg" => "Image",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "heic" | "tiff" | "svg" | "nef" => {
+            "Image"
+        }
         "pdf" => "PDF",
         "mp4" | "mov" | "mkv" | "avi" | "webm" | "m4v" => "Video",
         "mp3" | "wav" | "flac" | "m4a" | "ogg" | "aac" | "opus" | "amr" => "Audio",
@@ -962,11 +964,20 @@ pub enum PreviewKind {
 
 /// The largest picture fetched whole to be shown: it is held decoded, four bytes a pixel.
 pub const IMAGE_PREVIEW_LIMIT: u64 = 32 * 1024 * 1024;
+pub const NEF_PREVIEW_LIMIT: u64 = 64 * 1024 * 1024;
+
+pub fn image_preview_limit(name: &str) -> u64 {
+    if extension(name) == "nef" {
+        NEF_PREVIEW_LIMIT
+    } else {
+        IMAGE_PREVIEW_LIMIT
+    }
+}
 
 /// How much of a text file is read. Longer ones show their start, and say so.
 pub const TEXT_PREVIEW_LIMIT: usize = 512 * 1024;
 
-const IMAGE_TYPES: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "bmp"];
+const IMAGE_TYPES: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "nef"];
 const TEXT_TYPES: [&str; 24] = [
     "txt", "md", "markdown", "csv", "tsv", "json", "log", "toml", "yaml", "yml", "xml", "ini",
     "cfg", "conf", "rs", "py", "js", "ts", "css", "sh", "sql", "tex", "rtf", "html",
@@ -981,7 +992,10 @@ pub fn preview_kind(name: &str, size: u64) -> PreviewKind {
         .to_lowercase();
     if let Some(kind) = media::kind_of(name) {
         PreviewKind::Media(kind)
-    } else if IMAGE_TYPES.contains(&extension.as_str()) && size <= IMAGE_PREVIEW_LIMIT {
+    } else if IMAGE_TYPES.contains(&extension.as_str())
+        && (extension != "nef" || cfg!(target_os = "macos"))
+        && size <= image_preview_limit(name)
+    {
         PreviewKind::Image
     } else if TEXT_TYPES.contains(&extension.as_str()) || extension == "svg" {
         PreviewKind::Text

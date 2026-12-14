@@ -1,4 +1,4 @@
-import { ChatCollectionItem, ChatRow, ChatFound, ChatMessageRow, ChatPerson, ChatReviewRow, ChatReviewPerson, ChatCsvField, AvatarData, TrashRow, Choice, MenuItem, DriveTransfer, DriveFact } from "../models.slint";
+import { ChatCollectionItem, ChatRow, ChatFound, ChatMessageRow, ChatPerson, ChatReviewRow, ChatReviewPerson, ChatCsvField, ChatSourceRow, ChatMergePerson, AvatarData, TrashRow, Choice, MenuItem, DriveTransfer, DriveFact } from "../models.slint";
 
 export enum ChatImportStage { choose, reading, review }
 
@@ -107,6 +107,23 @@ export global ChatsBridge {
     callback bulk-move-new(string);
     callback bulk-trash();
 
+    // The conversations behind the open thread, empty unless it is merged.
+    in property <[ChatSourceRow]> merged;
+    // The threads the open one can be merged with.
+    in property <[Choice]> merge-choices;
+    callback merge-with(string);
+    callback unmerge(string);
+    callback bulk-merge();
+
+    // The dialog that settles a merge: the threads, the kept one current, and the others' people.
+    in property <bool> merge-open;
+    in property <[Choice]> merge-threads;
+    in property <[ChatMergePerson]> merge-people;
+    callback set-merge-kept(string);
+    callback set-merge-person(int, string);
+    callback close-merge();
+    callback run-merge();
+
     callback select(string);
     callback set-search(string);
     callback search-messages();
@@ -121,6 +138,8 @@ export global ChatsBridge {
     callback later();
     callback find(string);
     callback find-step(int);
+    // Puts the open conversation back on its newest messages, for when it is next shown.
+    callback rest-thread();
     callback go-to-date(string);
     callback open-file(string);
     callback save-file(string);

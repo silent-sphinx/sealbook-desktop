@@ -7,7 +7,10 @@ description = "Native desktop client for Sealbook, built with Slint"
 publish = false
 
 [dependencies]
-slint = { version = "~1.19", features = ["unstable-winit-030"] }
+slint = { version = "~1.19", features = ["unstable-winit-030", "unstable-fontique-012"] }
+# Finds the character under the pointer in a note, which Slint does not say.
+# The version Slint lays text out with, so the two agree on every line.
+parley = "0.12"
 sealbook-vault = { path = "../sealbook/crates/sealbook-vault" }
 sealbook-core = { path = "../sealbook/crates/sealbook-core", features = ["strength"] }
 sealbook-client = { path = "../sealbook/crates/sealbook-client" }
