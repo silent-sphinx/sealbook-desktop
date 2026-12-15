@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::CString;
+use std::io;
 use std::path::Path;
 
 use ffmpeg::format::sample::{Sample, Type};
@@ -11,6 +12,8 @@ use ffmpeg::{codec, decoder, ffi, frame, media, ChannelLayout, Dictionary, Packe
 use ffmpeg_next as ffmpeg;
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
+use super::wire::{Chunk, MAX_SIDE};
+
 /// The containers voice notes and videos come in. Files here are from other
 /// people, and FFmpeg's playlist formats can name other files and addresses.
 const FORMATS: &str = "mov,matroska,ogg,mp3,wav,flac,aac,amr,avi,caf";
@@ -19,19 +22,46 @@ const FORMATS: &str = "mov,matroska,ogg,mp3,wav,flac,aac,amr,avi,caf";
 const CODECS: &str = "aac,aac_latm,alac,amrnb,amrwb,flac,mp3,mp3float,opus,vorbis,\
 pcm_s16le,pcm_s16be,pcm_s24le,pcm_s32le,pcm_f32le,pcm_u8,pcm_alaw,pcm_mulaw,adpcm_ima_qt,\
 h264,hevc,vp8,vp9,mpeg4,h263,mjpeg";
-/// The longer side of a frame as shown.
-const MAX_SIDE: u32 = 1280;
 const MAX_PIXELS: i64 = 40_000_000;
 /// Damaged packets are skipped, but not for ever.
 const MAX_BAD_PACKETS: u32 = 200;
 
-pub enum Chunk {
-    /// Interleaved, at the rate and channel count asked for.
-    Audio(Vec<f32>),
-    Video {
-        at: f64,
-        pixels: SharedPixelBuffer<Rgba8Pixel>,
-    },
+/// A file ready to decode. On Unix it is already open, since the sandbox lets
+/// nothing be opened by name.
+#[cfg(unix)]
+pub type Source = std::fs::File;
+#[cfg(not(unix))]
+pub type Source = std::path::PathBuf;
+
+#[cfg(unix)]
+pub fn source(path: &Path) -> io::Result<Source> {
+    std::fs::File::open(path)
+}
+
+#[cfg(not(unix))]
+pub fn source(path: &Path) -> io::Result<Source> {
+    Ok(path.to_path_buf())
+}
+
+#[cfg(unix)]
+fn input(
+    source: &Source,
+    mut options: Dictionary,
+) -> Result<ffmpeg::format::context::Input, ffmpeg::Error> {
+    use std::os::fd::AsRawFd;
+
+    options.set("protocol_whitelist", "fd");
+    options.set("fd", &source.as_raw_fd().to_string());
+    ffmpeg::format::input_with_dictionary("fd:", options)
+}
+
+#[cfg(not(unix))]
+fn input(
+    source: &Source,
+    mut options: Dictionary,
+) -> Result<ffmpeg::format::context::Input, ffmpeg::Error> {
+    options.set("protocol_whitelist", "file");
+    ffmpeg::format::input_with_dictionary(source, options)
 }
 
 struct Audio {
@@ -64,6 +94,8 @@ pub struct Reader {
     ready: VecDeque<Chunk>,
     ended: bool,
     bad: u32,
+    /// Kept open for as long as `input` reads it.
+    _source: Source,
 }
 
 fn seconds(timestamp: i64, base: Rational) -> f64 {
@@ -112,15 +144,14 @@ fn quarter_turns(stream: &ffmpeg::format::stream::Stream) -> u8 {
 
 impl Reader {
     /// Sound comes out at `rate` with `channels` (1 or 2) a frame.
-    pub fn open(path: &Path, rate: u32, channels: u16) -> Result<Self, ffmpeg::Error> {
+    pub fn open(source: Source, rate: u32, channels: u16) -> Result<Self, ffmpeg::Error> {
         ffmpeg::init()?;
         ffmpeg::log::set_level(ffmpeg::log::Level::Quiet);
         let mut options = Dictionary::new();
-        options.set("protocol_whitelist", "file");
         options.set("format_whitelist", FORMATS);
         // Opening decodes a little to learn what the streams are.
         options.set("codec_whitelist", CODECS);
-        let input = ffmpeg::format::input_with_dictionary(path, options)?;
+        let input = input(&source, options)?;
 
         let audio = input.streams().best(media::Type::Audio).and_then(|stream| {
             let decoder = context_for(&stream).ok()?.decoder().audio().ok()?;
@@ -172,6 +203,7 @@ impl Reader {
             ready: VecDeque::new(),
             ended: false,
             bad: 0,
+            _source: source,
         })
     }
 
@@ -403,6 +435,10 @@ mod tests {
 
     use super::*;
 
+    fn open(path: &Path, rate: u32, channels: u16) -> Result<Reader, ffmpeg::Error> {
+        Reader::open(source(path).expect("the file is there"), rate, channels)
+    }
+
     fn fixture(name: &str) -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/media")
@@ -435,7 +471,7 @@ mod tests {
 
     #[test]
     fn a_voice_note_decodes_to_the_asked_rate() {
-        let mut reader = Reader::open(&fixture("voice.opus"), 44_100, 2).expect("opens");
+        let mut reader = open(&fixture("voice.opus"), 44_100, 2).expect("opens");
         assert!(reader.has_audio() && !reader.has_video());
         assert!((reader.duration - 2.0).abs() < 0.1, "{}", reader.duration);
         let samples = drain(&mut reader).samples;
@@ -445,7 +481,7 @@ mod tests {
 
     #[test]
     fn seeking_drops_what_came_before() {
-        let mut reader = Reader::open(&fixture("voice.opus"), 48_000, 1).expect("opens");
+        let mut reader = open(&fixture("voice.opus"), 48_000, 1).expect("opens");
         drain(&mut reader);
         reader.seek(1.5).expect("seeks back from the end");
         let samples = drain(&mut reader).samples;
@@ -457,7 +493,7 @@ mod tests {
     fn a_phone_video_stands_upright() {
         // 64x32, red on the left half and blue on the right, marked to be
         // shown a quarter turn anticlockwise, which puts blue on top.
-        let mut reader = Reader::open(&fixture("turned.mp4"), 48_000, 2).expect("opens");
+        let mut reader = open(&fixture("turned.mp4"), 48_000, 2).expect("opens");
         let Read {
             samples,
             frames,
@@ -508,9 +544,9 @@ mod tests {
         let path = dir.join("voice.wav");
         // 32-bit floats are on the list, and 64-bit ones are not.
         std::fs::write(&path, wav(3, 4)).expect("written");
-        let listed = Reader::open(&path, 48_000, 1).is_ok();
+        let listed = open(&path, 48_000, 1).is_ok();
         std::fs::write(&path, wav(3, 8)).expect("written");
-        let unlisted = Reader::open(&path, 48_000, 1).is_ok();
+        let unlisted = open(&path, 48_000, 1).is_ok();
         std::fs::remove_dir_all(&dir).expect("removed");
         assert_eq!((listed, unlisted), (true, false));
     }
@@ -525,7 +561,7 @@ mod tests {
             "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nfile:///etc/hosts\n#EXT-X-ENDLIST\n",
         )
         .expect("written");
-        let opened = Reader::open(&path, 48_000, 2);
+        let opened = open(&path, 48_000, 2);
         std::fs::remove_dir_all(&dir).expect("removed");
         assert!(opened.is_err());
     }

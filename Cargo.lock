@@ -5477,6 +5477,7 @@ dependencies = [
  "idna",
  "image",
  "jiff",
+ "libc",
  "mac-usernotifications",
  "notify-rust",
  "objc2 0.6.5",

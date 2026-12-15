@@ -71,6 +71,13 @@ fn platform_name() -> &'static str {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // First, so that a helper reads no settings and starts no window.
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == media::HELPER_FLAG)
+    {
+        std::process::exit(media::decode_helper());
+    }
     // Idle detection reads winit's events, so the backend is chosen explicitly.
     slint::BackendSelector::new()
         .backend_name("winit".into())

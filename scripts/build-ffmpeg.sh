@@ -33,7 +33,7 @@ CONFIGURE=(
   --enable-pic
   --enable-pthreads
   --enable-zlib
-  --enable-protocol=file
+  --enable-protocol=fd,file
   --enable-demuxer="$DEMUXERS"
   --enable-decoder="$DECODERS"
   --enable-parser="$PARSERS"
