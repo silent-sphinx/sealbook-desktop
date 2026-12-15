@@ -18,4 +18,17 @@ export global DialogBridge {
     in property <[[AccentOption]]> palette;
     callback pick-colour(string);
     callback close-colour();
+
+    // Shown before any link leaves the app. The link itself stays in Rust; these
+    // only describe it, so the UI cannot change what is opened.
+    in property <bool> link-open;
+    in property <string> link-title;
+    in property <string> link-body;
+    in property <string> link-host;
+    in property <string> link-host-note;
+    in property <string> link-address;
+    in property <[string]> link-warnings;
+    in property <string> link-action;
+    callback open-link();
+    callback cancel-link();
 }

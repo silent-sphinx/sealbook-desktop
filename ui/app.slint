@@ -40,6 +40,7 @@ import { Banner } from "components/banner.slint";
 import { Toast } from "components/toast.slint";
 import { IdleNotice } from "components/idle-notice.slint";
 import { DialogHost } from "components/dialog-host.slint";
+import { LinkDialog } from "components/link-dialog.slint";
 import { DialogBridge, DialogOwner } from "globals/dialogs.slint";
 import { LinkPicker } from "components/link-picker.slint";
 import { BookEditor } from "components/book-editor.slint";
@@ -114,7 +115,8 @@ export component AppWindow inherits Window {
         || ChatsBridge.import-open || ChatsBridge.merge-open || SettingsBridge.modal != SettingsModal.none || TasksBridge.due-open || DriveBridge.viewer-open
         || CalendarBridge.dialog-open || CalendarBridge.editor-open || CalendarBridge.data-open
         || NotesBridge.dialog != NotesDialog.none || ContactsBridge.picker-open || ContactsBridge.book-editor-open
-        || ContactsBridge.viewer-open || AddDeviceBridge.open || OnboardingBridge.open || ShellBridge.dialog != DialogKind.none;
+        || ContactsBridge.viewer-open || AddDeviceBridge.open || OnboardingBridge.open || ShellBridge.dialog != DialogKind.none
+        || DialogBridge.link-open;
 
     // Leaving a screen closes its fields without a focus change, so a note title
     // being typed is saved from here.
@@ -504,6 +506,25 @@ export component AppWindow inherits Window {
     if AuthBridge.step == AuthStep.main && ShellBridge.dialog != DialogKind.none: DialogHost {
         width: root.width;
         height: root.height;
+    }
+
+    // Over every other dialog, since a link can be followed from any of them.
+    if AuthBridge.step == AuthStep.main && DialogBridge.link-open: LinkDialog {
+        width: root.width;
+        height: root.height;
+        title: DialogBridge.link-title;
+        body: DialogBridge.link-body;
+        host: DialogBridge.link-host;
+        host-note: DialogBridge.link-host-note;
+        address: DialogBridge.link-address;
+        warnings: DialogBridge.link-warnings;
+        action: DialogBridge.link-action;
+        open => {
+            DialogBridge.open-link();
+        }
+        dismiss => {
+            DialogBridge.cancel-link();
+        }
     }
 
     if AuthBridge.step == AuthStep.main && ShellBridge.idle-warning != "": IdleNotice {

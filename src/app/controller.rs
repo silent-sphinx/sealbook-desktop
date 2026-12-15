@@ -52,6 +52,7 @@ mod dialogs;
 mod drafts;
 mod drag;
 mod drive;
+mod external_link;
 mod live;
 #[cfg(test)]
 pub(crate) mod lock_tests;
@@ -208,6 +209,8 @@ pub struct Controller {
     /// The card being edited or made in the detail pane, if any.
     editing: Option<Editing>,
     picker: Option<(Relation, String)>,
+    /// The link the person is being asked to open.
+    external_link: Option<crate::external_links::ExternalLink>,
     /// Where to go once the person agrees to drop the open draft.
     pending_nav: Option<Nav>,
     /// The card a "Move to trash?" prompt is asking about.
@@ -288,6 +291,7 @@ impl Controller {
             state,
             editing: None,
             picker: None,
+            external_link: None,
             pending_nav: None,
             pending_trash: None,
             viewer: None,
@@ -841,6 +845,7 @@ impl Controller {
     /// be of another account, and drops the text it was showing.
     fn close_leftovers(&mut self) {
         self.close_picker();
+        self.close_link_dialog();
         self.certificate = None;
         self.book_to_trash = None;
         self.pending_trash = None;
@@ -2377,6 +2382,7 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
 pub fn wire(ui: &AppWindow, controller: &Shared) {
     onboarding::wire(ui, controller);
     dialogs::wire(ui, controller);
+    external_link::wire(ui, controller);
     wire_shell(ui, controller);
     crate::app::choices::wire(ui);
     tasks::wire(ui, controller);
@@ -2547,16 +2553,14 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     });
     let shared = Rc::clone(controller);
     bridge.on_link_to(move |id| shared.borrow_mut().link_to(id.into()));
-    let weak = ui.as_weak();
+    let shared = Rc::clone(controller);
     bridge.on_open_href(move |href| {
         // The UI hands back what the bridge gave it; anything else is not opened.
         if !is_contact_href(&href) {
             eprintln!("open-href: refusing {href:?}");
             return;
         }
-        if let Err(error) = open::that_detached(href.as_str()) {
-            toast(&weak, &format!("Could not open it: {error}"), true);
-        }
+        shared.borrow_mut().ask_to_open(&href);
     });
     let shared = Rc::clone(controller);
     bridge.on_close_picker(move || shared.borrow_mut().close_picker());

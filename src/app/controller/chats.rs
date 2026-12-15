@@ -39,7 +39,6 @@ enum Pending {
     Trash(String),
     TrashChats(Vec<String>),
     Purge(String),
-    Link(String),
 }
 
 /// Where to put the view once the history it needs has been read.
@@ -1207,8 +1206,7 @@ impl Controller {
     }
 
     fn open_chat_link(&mut self, link: String) {
-        self.chats_state.pending = Some(Pending::Link(link.clone()));
-        self.ask_chats("Open this link?", &model::visible(&link), "Open", false);
+        self.ask_to_open(&link);
     }
 
     fn ask_chats(&self, title: &str, body: &str, action: &str, danger: bool) {
@@ -1252,11 +1250,6 @@ impl Controller {
                 move |ctx| Ok(purge_writes(ctx, std::slice::from_ref(&id))),
                 report(&self.ui, "delete it"),
             ),
-            Some(Pending::Link(link)) => {
-                if let Err(error) = open::that_detached(&link) {
-                    toast(&self.ui, &format!("Could not open the link: {error}"), true);
-                }
-            }
             None => {}
         }
     }
