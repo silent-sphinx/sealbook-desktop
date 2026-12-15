@@ -7,9 +7,10 @@ use slint::{
     ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
 };
 
-use super::model::{CollectionRow, ListRow, ThreadRow};
+use super::model::{CollectionRow, Face, ListRow, ThreadRow};
 use crate::app::keyed_model::KeyedModel;
 use crate::bookmarks::bridge::tone;
+use crate::contacts::bridge::PhotoCache;
 use crate::display::{avatar_colours, initials, Rgb};
 use crate::media;
 use crate::{
@@ -25,6 +26,10 @@ pub struct ChatsView {
     for_contact: KeyedModel<ChatRow, SharedString>,
     collections: KeyedModel<ChatCollectionItem, SharedString>,
     archived_collections: KeyedModel<ChatCollectionItem, SharedString>,
+    photos: PhotoCache,
+    /// The photos the contact card's list shows, which is drawn apart from the
+    /// rest and so kept through a sweep.
+    contact_photos: Vec<String>,
 }
 
 fn colour(rgb: Rgb) -> slint::Color {
@@ -49,7 +54,39 @@ pub fn avatar(name: &str, color: Option<&str>, dark: bool) -> AvatarData {
     }
 }
 
+/// Someone's photo once it is decoded, and their initials until then.
+pub(crate) fn face_avatar(photos: &mut PhotoCache, face: &Face, dark: bool) -> AvatarData {
+    let photo = face.photo.as_deref().and_then(|uri| photos.get(uri));
+    AvatarData {
+        has_photo: photo.is_some(),
+        photo: photo.unwrap_or_default(),
+        ..avatar(&face.name, None, dark)
+    }
+}
+
+/// How many of `faces` to show, and the first two.
+pub(crate) struct Faces {
+    pub count: i32,
+    pub first: AvatarData,
+    pub second: AvatarData,
+}
+
+fn faces_of(photos: &mut PhotoCache, faces: &[Face], dark: bool) -> Faces {
+    let mut avatar = |index: usize| {
+        faces
+            .get(index)
+            .map(|face| face_avatar(photos, face, dark))
+            .unwrap_or_default()
+    };
+    Faces {
+        count: faces.len().min(2) as i32,
+        first: avatar(0),
+        second: avatar(1),
+    }
+}
+
 fn list_rows(
+    photos: &mut PhotoCache,
     rows: &[ListRow],
     open: Option<&str>,
     picked: &HashSet<String>,
@@ -58,7 +95,11 @@ fn list_rows(
     rows.iter()
         .map(|row| {
             let face = avatar(&row.title, row.color.as_deref(), dark);
+            let shown = faces_of(photos, &row.faces, dark);
             ChatRow {
+                face_count: shown.count,
+                face: shown.first,
+                second_face: shown.second,
                 id: row.id.as_str().into(),
                 title: row.title.as_str().into(),
                 preview: row.preview.as_str().into(),
@@ -103,6 +144,8 @@ impl ChatsView {
             for_contact: KeyedModel::new(|row| row.id.clone()),
             collections: KeyedModel::new(|row| row.id.clone()),
             archived_collections: KeyedModel::new(|row| row.id.clone()),
+            photos: PhotoCache::default(),
+            contact_photos: Vec::new(),
         };
         let bridge = ui.global::<ChatsBridge>();
         bridge.set_rows(view.rows.model());
@@ -122,7 +165,40 @@ impl ChatsView {
         picked: &HashSet<String>,
         dark: bool,
     ) {
-        self.rows.apply(list_rows(rows, open, picked, dark));
+        self.rows
+            .apply(list_rows(&mut self.photos, rows, open, picked, dark));
+    }
+
+    /// The photos the last draw needed that are not decoded yet.
+    pub fn take_wanted_photos(&mut self) -> Vec<String> {
+        self.photos.take_wanted()
+    }
+
+    pub fn store_photos(
+        &mut self,
+        uris: Vec<String>,
+        decoded: Vec<Option<SharedPixelBuffer<Rgba8Pixel>>>,
+    ) {
+        let mut decoded = decoded.into_iter();
+        for uri in uris {
+            self.photos.store(uri, decoded.next().flatten());
+        }
+    }
+
+    /// Drops the photos nothing has drawn since the last sweep.
+    pub fn sweep_photos(&mut self) {
+        for uri in &self.contact_photos {
+            self.photos.keep(uri);
+        }
+        self.photos.sweep();
+    }
+
+    pub fn face_avatar(&mut self, face: &Face, dark: bool) -> AvatarData {
+        face_avatar(&mut self.photos, face, dark)
+    }
+
+    pub(crate) fn faces(&mut self, faces: &[Face], dark: bool) -> Faces {
+        faces_of(&mut self.photos, faces, dark)
     }
 
     /// Moves the ticks, leaving everything else as it is.
@@ -132,8 +208,18 @@ impl ChatsView {
     }
 
     pub fn show_for_contact(&mut self, rows: &[ListRow], dark: bool) {
-        self.for_contact
-            .apply(list_rows(rows, None, &HashSet::new(), dark));
+        self.contact_photos = rows
+            .iter()
+            .flat_map(|row| &row.faces)
+            .filter_map(|face| face.photo.clone())
+            .collect();
+        self.for_contact.apply(list_rows(
+            &mut self.photos,
+            rows,
+            None,
+            &HashSet::new(),
+            dark,
+        ));
     }
 
     pub fn show_collections(
@@ -153,9 +239,16 @@ impl ChatsView {
         thumbnails: &HashMap<String, SharedPixelBuffer<Rgba8Pixel>>,
         dark: bool,
     ) {
+        let photos = &mut self.photos;
         self.messages.apply(
             rows.iter()
                 .map(|row| ChatMessageRow {
+                    has_face: row.face.is_some(),
+                    face: row
+                        .face
+                        .as_ref()
+                        .map(|face| face_avatar(photos, face, dark))
+                        .unwrap_or_default(),
                     key: row.seq.to_string().into(),
                     day: row.day.as_str().into(),
                     system: row.system,
@@ -197,5 +290,73 @@ impl ChatsView {
 
     pub fn show_transfers(&mut self, rows: Vec<DriveTransfer>) {
         self.transfers.apply(rows);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use base64::Engine;
+
+    use super::*;
+
+    fn row(faces: Vec<Face>) -> ListRow {
+        ListRow {
+            id: "a".into(),
+            title: "Walk".into(),
+            preview: String::new(),
+            when: String::new(),
+            color: None,
+            platform: String::new(),
+            faces,
+        }
+    }
+
+    #[test]
+    fn a_row_shows_a_photo_after_it_is_decoded_and_redraws_alike() {
+        let uri = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(crate::images::tests::png(4, 4))
+        );
+        let rows = [row(vec![
+            Face {
+                name: "Ada".into(),
+                photo: Some(uri),
+            },
+            Face {
+                name: "Bo".into(),
+                photo: None,
+            },
+        ])];
+        let mut photos = PhotoCache::default();
+        let draw = |photos: &mut PhotoCache| {
+            list_rows(photos, &rows, None, &HashSet::new(), false).remove(0)
+        };
+
+        let first = draw(&mut photos);
+        assert_eq!(first.face_count, 2);
+        assert!(!first.face.has_photo);
+        assert_eq!(first.second_face.initials, "B");
+        let wanted = photos.take_wanted();
+        assert_eq!(wanted.len(), 1);
+        let decoded = crate::contacts::bridge::decode_photo_pixels(&wanted[0]);
+        photos.store(wanted[0].clone(), decoded);
+
+        let shown = draw(&mut photos);
+        assert!(shown.face.has_photo);
+        // Drawn again unchanged, the row reads as the same, so it is not redrawn.
+        assert_eq!(draw(&mut photos), shown);
+    }
+
+    #[test]
+    fn a_row_with_nobody_pictured_keeps_its_initials() {
+        let shown = list_rows(
+            &mut PhotoCache::default(),
+            &[row(Vec::new())],
+            None,
+            &HashSet::new(),
+            false,
+        );
+        assert_eq!(shown[0].face_count, 0);
+        assert_eq!(shown[0].initials, "W");
     }
 }

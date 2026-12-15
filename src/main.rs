@@ -13,12 +13,14 @@ mod contacts;
 mod demo;
 mod display;
 mod drive;
+mod external_links;
 mod files;
 mod images;
 mod media;
 mod notes;
 mod onboarding;
 mod overview;
+mod recovery;
 mod search;
 mod settings;
 mod tasks;
@@ -95,7 +97,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let session = if demo {
         None
     } else {
-        controller::phrase_print::remove_stale(&std::env::temp_dir(), std::time::SystemTime::now());
+        recovery::print::remove_stale(&std::env::temp_dir(), std::time::SystemTime::now());
         // The app starts locked, and a previous run may have left named reminders.
         calendar::reminders::clear_shown();
         let root = match flag_value("--data-dir") {

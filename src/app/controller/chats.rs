@@ -39,7 +39,6 @@ enum Pending {
     Trash(String),
     TrashChats(Vec<String>),
     Purge(String),
-    Link(String),
 }
 
 /// Where to put the view once the history it needs has been read.
@@ -237,6 +236,13 @@ impl Source {
             }
         }
     }
+
+    fn contact_photos(&self) -> model::Photos<'_> {
+        self.contacts_shown()
+            .into_iter()
+            .filter_map(|contact| Some((contact.id.as_str(), contact.avatar.as_deref()?)))
+            .collect()
+    }
 }
 
 /// The conversation stored under `id`, in the trash or not.
@@ -316,6 +322,33 @@ impl Controller {
         self.show_chat_thread();
         self.show_chat_info();
         self.show_contact_chats();
+        self.chats.sweep_photos();
+        self.fetch_chat_photos();
+    }
+
+    /// Decodes the contact photos Messages asked for on another thread, then
+    /// redraws with them. Until then their faces show initials.
+    pub(super) fn fetch_chat_photos(&mut self) {
+        let uris = self.chats.take_wanted_photos();
+        if uris.is_empty() {
+            return;
+        }
+        let _ = slint::spawn_local(async move {
+            let decoded = images::off_thread({
+                let uris = uris.clone();
+                move || {
+                    uris.iter()
+                        .map(|uri| crate::contacts::bridge::decode_photo_pixels(uri))
+                        .collect::<Vec<_>>()
+                }
+            })
+            .await
+            .unwrap_or_default();
+            super::with_controller(|controller| {
+                controller.chats.store_photos(uris, decoded);
+                controller.refresh_chats();
+            });
+        });
     }
 
     /// Starts the open thread again when its parts or what is merged into it
@@ -370,6 +403,7 @@ impl Controller {
             &linked,
             &tones,
             &self.source.merged_chats(),
+            &self.source.contact_photos(),
             "",
             SORTS[0].0,
             jiff::Zoned::now().date(),
@@ -405,6 +439,7 @@ impl Controller {
             &shown,
             &model::tones(&collections),
             &self.source.merged_chats(),
+            &self.source.contact_photos(),
             &state.query,
             sort,
             today,
@@ -539,6 +574,7 @@ impl Controller {
             chat,
             &model::apps(sources),
             files.unwrap_or(&Default::default()),
+            &self.source.contact_photos(),
             thread.highlight,
         );
         let total_parts = thread.view.as_ref().map_or(0, |view| view.parts.len());
@@ -604,18 +640,24 @@ impl Controller {
         self.fetch_thumbnails(wanted);
     }
 
-    fn show_chat_info(&self) {
-        let Some(chat) = self.open_chat_id().and_then(|id| self.chat(&id)) else {
+    fn show_chat_info(&mut self) {
+        let Some(chat) = self
+            .open_chat_id()
+            .and_then(|id| self.source.chat_conversation(&id))
+        else {
             return;
         };
         let contacts = self.source.contacts_shown();
+        let photos = self.source.contact_photos();
+        let dark = self.dark;
+        let chats = &mut self.chats;
         let people: Vec<ChatPerson> = chat
             .participants
             .iter()
             .map(|person| ChatPerson {
                 id: person.id.as_str().into(),
                 name: model::visible(person.shown_name()).into(),
-                avatar: crate::chats::bridge::avatar(person.shown_name(), None, self.dark),
+                avatar: chats.face_avatar(&model::face_of(person, &photos), dark),
                 original: person
                     .alias
                     .as_ref()
@@ -695,6 +737,9 @@ impl Controller {
         let has_tone = tone.is_some();
         let face =
             crate::chats::bridge::avatar(&model::visible(&chat.title), tone.as_deref(), self.dark);
+        let faces = self
+            .chats
+            .faces(&model::thread_faces(chat, &photos), self.dark);
         let targets: Vec<Choice> = model::collection_rows(&collections, &[], &HashSet::new())
             .into_iter()
             .map(|row| Choice {
@@ -731,6 +776,9 @@ impl Controller {
             bridge.set_contacts(ModelRc::new(VecModel::from(choices)));
             bridge.set_facts(ModelRc::new(VecModel::from(facts)));
             bridge.set_open_avatar(face);
+            bridge.set_open_face_count(faces.count);
+            bridge.set_open_face(faces.first);
+            bridge.set_open_second_face(faces.second);
             bridge.set_open_has_tone(has_tone);
             bridge.set_open_span(span.into());
             bridge.set_open_collection(filed.into());
@@ -1158,8 +1206,7 @@ impl Controller {
     }
 
     fn open_chat_link(&mut self, link: String) {
-        self.chats_state.pending = Some(Pending::Link(link.clone()));
-        self.ask_chats("Open this link?", &model::visible(&link), "Open", false);
+        self.ask_to_open(&link);
     }
 
     fn ask_chats(&self, title: &str, body: &str, action: &str, danger: bool) {
@@ -1203,11 +1250,6 @@ impl Controller {
                 move |ctx| Ok(purge_writes(ctx, std::slice::from_ref(&id))),
                 report(&self.ui, "delete it"),
             ),
-            Some(Pending::Link(link)) => {
-                if let Err(error) = open::that_detached(&link) {
-                    toast(&self.ui, &format!("Could not open the link: {error}"), true);
-                }
-            }
             None => {}
         }
     }

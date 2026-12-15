@@ -28,6 +28,14 @@ serde_json = "1"
 uuid = "1"
 # Reads a server address as the HTTP client does, to tell whether plain http stays on this computer. reqwest already depends on it.
 url = "2"
+# Turns an encoded (xn--) site name back into the letters it shows, for the
+# dialog before a link is opened. url already depends on it.
+idna = "1"
+# Unicode's confusable-character list and mixed-script rules (UTS #39), to warn
+# about a link whose site name imitates another. Its two dependencies are
+# already in the tree; unicode-script also names the alphabets in the warning.
+unicode-security = "0.1"
+unicode-script = "0.5"
 # Wipes the app's copies of passwords. sealbook-vault already depends on it.
 zeroize = "1"
 # Copies the recovery phrase out of clipboard history and clears it again. Slint's winit backend already depends on it.
@@ -44,9 +52,12 @@ cpal = "0.18"
 [target.'cfg(target_os = "macos")'.dependencies]
 # Closing to the Dock, saving on Quit and locking with the Mac. Slint's backend already builds all four.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWorkspace"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSDistributedNotificationCenter", "NSNotification", "NSOperation", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSWindow", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDistributedNotificationCenter", "NSNotification", "NSOperation", "NSString"] }
 block2 = "0.6"
+# Prints the recovery sheet from memory through the system print sheet. From the
+# same objc2 project as the two above.
+objc2-pdf-kit = { version = "0.3", default-features = false, features = ["std", "PDFDocument", "objc2-app-kit"] }
 # Posts reminders and clears them from Notification Center at lock. notify-rust
 # already depends on both; the second gives the delegate that opens a clicked one.
 mac-usernotifications = "0.3"

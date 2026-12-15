@@ -99,6 +99,8 @@ export global ShellBridge {
     // Closes the phrase without confirming it: nothing has been changed.
     callback abandon-phrase();
     callback print-phrase();
+    // Saves the recovery file where the person chooses.
+    callback save-phrase();
     // Puts the words on the clipboard for a minute, out of clipboard history. False if it could not.
     callback copy-phrase() -> bool;
 }

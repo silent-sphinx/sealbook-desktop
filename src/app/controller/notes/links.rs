@@ -34,8 +34,6 @@ impl Controller {
             toast(&self.ui, "Only web and mail links can be opened.", true);
             return;
         };
-        if let Err(error) = open::that_detached(url) {
-            toast(&self.ui, &format!("Could not open the link: {error}"), true);
-        }
+        self.ask_to_open(&url);
     }
 }

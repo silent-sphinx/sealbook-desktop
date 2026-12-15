@@ -9,6 +9,8 @@ import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
 import { DragTouch } from "list-drag.slint";
 import { VideoPlayer, AudioPlayer } from "media-player.slint";
+import { SectionHeader } from "section-header.slint";
+import { Avatar, ThreadFace } from "avatar.slint";
 
 export component ChatListRow inherits Rectangle {
     in property <ChatRow> entry;
@@ -54,9 +56,7 @@ export component ChatListRow inherits Rectangle {
                 width: 36px;
                 height: 36px;
                 border-radius: 18px;
-                border-width: root.selectable && !root.entry.picked && (root.selecting || tick.has-hover) ? 2px : 0px;
-                border-color: Theme.accent;
-                background: root.entry.picked ? Theme.accent : root.entry.background;
+                background: root.entry.picked ? Theme.accent : root.entry.face-count > 0 ? transparent : root.entry.background;
                 accessible-role: checkbox;
                 accessible-label: "Select " + root.entry.title;
                 accessible-checked: root.entry.picked;
@@ -65,11 +65,25 @@ export component ChatListRow inherits Rectangle {
                         ChatsBridge.pick-row(root.entry.id, false);
                     }
                 }
-                if !root.entry.picked: Text {
+                if !root.entry.picked && root.entry.face-count == 0: Text {
                     text: root.entry.initials;
                     color: root.entry.foreground;
                     font-size: Theme.text-xs;
                     font-weight: Theme.weight-semibold;
+                }
+                if !root.entry.picked && root.entry.face-count > 0: ThreadFace {
+                    count: root.entry.face-count;
+                    face: root.entry.face;
+                    second-face: root.entry.second-face;
+                    size: 36px;
+                    // The row's colour as it shows on the window.
+                    ring: root.entry.selected ? Theme.surface.mix(Theme.bg, 0.7) : touch.has-hover ? Theme.text.mix(Theme.bg, 0.05) : Theme.bg;
+                }
+                // Over the faces, so a photo cannot hide it.
+                Rectangle {
+                    border-radius: 18px;
+                    border-width: root.selectable && !root.entry.picked && (root.selecting || tick.has-hover) ? 2px : 0px;
+                    border-color: Theme.accent;
                 }
                 if root.entry.picked: Icon {
                     source: @image-url("../../assets/icons/check.svg");
@@ -206,11 +220,13 @@ export component ChatBubble inherits VerticalLayout {
         }
     }
 
-    property <length> widest: max(160px, root.available-width * 0.72);
+    // Someone else's messages leave room for their face.
+    property <length> face-room: root.message.own ? 0px : 36px;
+    property <length> widest: max(160px, root.available-width * 0.72 - root.face-room);
     property <length> bubble-width: min(root.widest, max(measure.preferred-width + 28px, root.message.files.length > 0 ? 300px : 96px));
 
     spacing: 4px;
-    padding-top: root.message.sender != "" ? 6px : 1px;
+    padding-top: root.message.sender != "" || root.message.has-face ? 6px : 1px;
 
     // Never shown: it says how wide the text would like to be.
     measure := Text {
@@ -259,6 +275,16 @@ export component ChatBubble inherits VerticalLayout {
         padding-left: Theme.gutter;
         padding-right: Theme.gutter;
         alignment: root.message.own ? end : start;
+        spacing: 8px;
+        if !root.message.own: VerticalLayout {
+            width: 28px;
+            alignment: start;
+            if root.message.has-face: Avatar {
+                data: root.message.face;
+                size: 28px;
+                font-size: Theme.text-2xs;
+            }
+        }
         Rectangle {
             width: root.bubble-width;
             border-radius: Theme.radius-lg;
@@ -437,17 +463,8 @@ export component ImportRow inherits Rectangle {
 
 // The conversations a contact takes part in, on its card.
 export component ContactChats inherits VerticalLayout {
-    padding-top: 12px;
-    padding-bottom: 12px;
-    spacing: 4px;
-    HorizontalLayout {
-        padding-left: Theme.gutter;
-        Text {
-            text: "Conversations";
-            color: Theme.mute;
-            font-size: Theme.text-xs;
-            font-weight: Theme.weight-semibold;
-        }
+    SectionHeader {
+        title: "Conversations";
     }
     for entry in ChatsBridge.for-contact: ChatListRow {
         entry: entry;

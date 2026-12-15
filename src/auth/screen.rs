@@ -25,6 +25,7 @@ use super::touch_id;
 use super::trust::{self, Standing};
 use super::{hand_over, secret};
 use crate::app::models::strings;
+use crate::recovery::print::Printed;
 use crate::{AppWindow, AuthBridge, AuthStep};
 
 /// A registered account that has not yet proved its phrase was written down.
@@ -259,6 +260,8 @@ impl Auth {
             bridge.set_busy(false);
             bridge.set_error("".into());
             bridge.set_phrase_words(ModelRc::default());
+            bridge.set_phrase_note("".into());
+            bridge.set_recover_phrase("".into());
             bridge.set_step(AuthStep::Main);
         });
     }
@@ -293,7 +296,39 @@ impl Auth {
             bridge.set_error("".into());
             bridge.set_phrase_words(strings(words));
             bridge.set_phrase_intro(intro.into());
+            bridge.set_phrase_note("".into());
+            // The phrase it was recovered with has stopped working.
+            bridge.set_recover_phrase("".into());
             bridge.set_step(AuthStep::Phrase);
+        });
+    }
+
+    /// Whether the new phrase went onto the clipboard.
+    fn copy_phrase(&self) -> bool {
+        let Some(pending) = &self.pending else {
+            return false;
+        };
+        match crate::app::controller::copy_recovery_phrase(&pending.phrase) {
+            Ok(()) => true,
+            Err(error) => {
+                self.with_bridge(|bridge| {
+                    bridge.set_error(format!("Could not copy the words: {error}").into());
+                });
+                false
+            }
+        }
+    }
+
+    fn print_phrase(&self) {
+        let Some(pending) = &self.pending else {
+            return;
+        };
+        let words: Vec<&str> = pending.phrase.split_whitespace().collect();
+        let result = crate::recovery::print::print(&words, crate::recovery::today());
+        self.with_bridge(|bridge| match result {
+            Ok(Printed::Dialog) => {}
+            Ok(Printed::Viewer) => bridge.set_phrase_note(crate::recovery::PRINT_IN_VIEWER.into()),
+            Err(error) => bridge.set_error(format!("Could not print the words: {error}").into()),
         });
     }
 
@@ -857,6 +892,45 @@ fn confirm_words(auth: &Shared, typed: [String; 3]) {
     });
 }
 
+fn save_phrase(auth: &Shared) {
+    let Some(words) = auth
+        .borrow()
+        .pending
+        .as_ref()
+        .map(|pending| crate::recovery::owned_words(&pending.phrase))
+    else {
+        return;
+    };
+    let auth = Rc::clone(auth);
+    let _ = slint::spawn_local(async move {
+        let result = crate::recovery::save(words).await;
+        auth.borrow().with_bridge(|bridge| match result {
+            Ok(Some(name)) => {
+                bridge.set_error("".into());
+                bridge.set_phrase_note(crate::recovery::saved_message(&name).into());
+            }
+            Ok(None) => {}
+            Err(error) => bridge.set_error(error.into()),
+        });
+    });
+}
+
+/// Fills the recover form's phrase from a file the person picks.
+fn import_phrase(auth: &Shared) {
+    let auth = Rc::clone(auth);
+    let _ = slint::spawn_local(async move {
+        let result = crate::recovery::import().await;
+        auth.borrow().with_bridge(|bridge| match result {
+            Ok(Some(phrase)) => {
+                bridge.set_error("".into());
+                bridge.set_recover_phrase(phrase.as_str().into());
+            }
+            Ok(None) => {}
+            Err(error) => bridge.set_error(error.into()),
+        });
+    });
+}
+
 /// Signs out from the lock screen, for someone who cannot unlock: a forgotten
 /// password, or handing the device on. Nothing is open, so there is nothing to
 /// save first.
@@ -941,6 +1015,14 @@ pub fn wire(ui: &AppWindow, auth: &Shared) {
     });
     let shared = Rc::clone(auth);
     bridge.on_show_phrase_again(move || shared.borrow_mut().look_again(""));
+    let shared = Rc::clone(auth);
+    bridge.on_copy_phrase(move || shared.borrow().copy_phrase());
+    let shared = Rc::clone(auth);
+    bridge.on_save_phrase(move || save_phrase(&shared));
+    let shared = Rc::clone(auth);
+    bridge.on_print_phrase(move || shared.borrow().print_phrase());
+    let shared = Rc::clone(auth);
+    bridge.on_import_phrase(move || import_phrase(&shared));
     let shared = Rc::clone(auth);
     bridge.on_sign_out(move || sign_out(&shared));
 }

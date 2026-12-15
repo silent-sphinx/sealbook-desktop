@@ -664,9 +664,9 @@ impl Controller {
         self.show_bookmark_selection();
     }
 
-    fn open_cursor_bookmark(&self) {
-        if let Some(id) = self.bookmark_state.cursor.id() {
-            self.open_bookmark_link(id);
+    fn open_cursor_bookmark(&mut self) {
+        if let Some(id) = self.bookmark_state.cursor.id().map(str::to_owned) {
+            self.open_bookmark_link(&id);
         }
     }
 
@@ -762,9 +762,9 @@ impl Controller {
         }
     }
 
-    /// Opens a saved address in the system browser. Only http and https are
-    /// opened, whatever the record holds.
-    pub(super) fn open_bookmark_link(&self, id: &str) {
+    /// Asks to open a saved address in the system browser. Only http and https
+    /// are opened, whatever the record holds.
+    pub(super) fn open_bookmark_link(&mut self, id: &str) {
         let data = self.source.bookmark_data();
         let Some(bookmark) = data.bookmark(id) else {
             return;
@@ -777,13 +777,8 @@ impl Controller {
             );
             return;
         }
-        if let Err(error) = open::that_detached(normalize_url(&bookmark.url)) {
-            toast(
-                &self.ui,
-                &format!("Could not open the address: {error}"),
-                true,
-            );
-        }
+        let url = normalize_url(&bookmark.url);
+        self.ask_to_open(&url);
     }
 
     fn copy_bookmark_url(&self, id: &str) {

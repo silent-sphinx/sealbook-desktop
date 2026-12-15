@@ -201,6 +201,14 @@ export component DialogHost inherits Rectangle {
                 }
                 FormButton {
                     width: 96px;
+                    text: "Save file";
+                    secondary: true;
+                    clicked => {
+                        ShellBridge.save-phrase();
+                    }
+                }
+                FormButton {
+                    width: 96px;
                     text: "Print";
                     secondary: true;
                     clicked => {

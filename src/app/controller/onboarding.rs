@@ -370,9 +370,5 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     });
     on!(on_finish_and_import, |c, key| c
         .finish_onboarding(Some(key.into())));
-    bridge.on_open_link(|url| {
-        if let Err(error) = open::that_detached(url.as_str()) {
-            eprintln!("open {url}: {error}");
-        }
-    });
+    on!(on_open_link, |c, url| c.ask_to_open(&url));
 }

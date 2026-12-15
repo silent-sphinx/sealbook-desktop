@@ -336,7 +336,7 @@ pub fn bookmarks(
 ) -> Result<(), slint::PlatformError> {
     use crate::{BookmarksBridge, Route, ShellBridge};
 
-    const VIEWS: [&str; 12] = [
+    const VIEWS: [&str; 14] = [
         "all",
         "collection",
         "nested",
@@ -349,6 +349,8 @@ pub fn bookmarks(
         "colour",
         "confirm",
         "trash",
+        "link",
+        "link-lookalike",
     ];
     let controller = controller.clone();
     shoot_each(
@@ -365,6 +367,7 @@ pub fn bookmarks(
             let dialogs = ui.global::<crate::DialogBridge>();
             dialogs.invoke_cancel_confirm();
             dialogs.invoke_close_colour();
+            dialogs.invoke_cancel_link();
             bridge.invoke_cancel_naming();
             bridge.invoke_close_detail();
             bridge.invoke_go_home();
@@ -387,6 +390,11 @@ pub fn bookmarks(
                 "colour" => bridge.invoke_collection_menu_chosen("teaching".into(), 2),
                 "confirm" => bridge.invoke_trash_bookmark("handbook".into()),
                 "trash" => bridge.invoke_select_view("trash".into()),
+                "link" => bridge.invoke_open_link("handbook".into()),
+                // Any screen's link takes the same way out; a chat's takes any address.
+                "link-lookalike" => ui
+                    .global::<crate::ChatsBridge>()
+                    .invoke_open_link("https://\u{430}\u{440}\u{440}\u{4CF}\u{435}.com/account/verify?session=8f2a61c0d94b7e35a1c6f0b28d47e93a&return=%2Fsettings%2Fbilling%2Fpayment-methods%3Fupdate%3Dcard&lang=en-GB".into()),
                 _ => {}
             }
             shot_name(dark, view)

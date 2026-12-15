@@ -109,7 +109,7 @@ impl PhotoCache {
         hasher.finish()
     }
 
-    fn get(&mut self, uri: &str) -> Option<Image> {
+    pub(crate) fn get(&mut self, uri: &str) -> Option<Image> {
         let generation = self.generation;
         let held = self
             .images
@@ -154,7 +154,7 @@ impl PhotoCache {
 
     /// Keeps a photo through the next sweep without decoding it if it is not
     /// already held: a card nobody has looked at yet costs nothing.
-    fn keep(&mut self, uri: &str) {
+    pub(crate) fn keep(&mut self, uri: &str) {
         let generation = self.generation;
         if let Some(cached) = self
             .images

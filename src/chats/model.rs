@@ -164,6 +164,63 @@ pub struct ListRow {
     pub color: Option<String>,
     /// Empty when it is not known which app the thread is from.
     pub platform: String,
+    /// The thread's picture, empty for its title's initials.
+    pub faces: Vec<Face>,
+}
+
+/// Someone as a picture: their initials and colour come from the name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Face {
+    pub name: String,
+    /// The linked contact's photo, as stored.
+    pub photo: Option<String>,
+}
+
+/// Photos by contact id, of the contacts that are shown.
+pub type Photos<'a> = HashMap<&'a str, &'a str>;
+
+pub fn face_of(person: &CoreChatParticipant, photos: &Photos<'_>) -> Face {
+    Face {
+        name: visible(person.shown_name()),
+        photo: person
+            .contact_id
+            .as_deref()
+            .and_then(|id| photos.get(id))
+            .map(|uri| uri.to_string()),
+    }
+}
+
+/// The picture for a thread: the other person's photo, or two faces for a
+/// group led by those with photos. Empty when nobody has a photo, which leaves
+/// the title's initials.
+pub fn thread_faces(chat: &CoreChatConversation, photos: &Photos<'_>) -> Vec<Face> {
+    let people = &chat.participants;
+    let mut others: Vec<&CoreChatParticipant> =
+        people.iter().filter(|person| !person.is_self).collect();
+    // Nobody marked as the owner: of two people, the one linked to a contact is
+    // taken to be the other.
+    if others.len() == 2 && others.len() == people.len() {
+        let linked: Vec<_> = others
+            .iter()
+            .copied()
+            .filter(|person| person.contact_id.is_some())
+            .collect();
+        if linked.len() == 1 {
+            others = linked;
+        }
+    }
+    let faces: Vec<Face> = others
+        .iter()
+        .map(|person| face_of(person, photos))
+        .collect();
+    if !faces.iter().any(|face| face.photo.is_some()) {
+        return Vec::new();
+    }
+    let (mut shown, rest): (Vec<Face>, Vec<Face>) =
+        faces.into_iter().partition(|face| face.photo.is_some());
+    shown.extend(rest);
+    shown.truncate(2);
+    shown
 }
 
 fn matches(chat: &CoreChatConversation, needle: &str) -> bool {
@@ -182,6 +239,7 @@ pub fn list(
     chats: &[&CoreChatConversation],
     tones: &HashMap<String, String>,
     merged: &Merged<'_>,
+    photos: &Photos<'_>,
     query: &str,
     sort: &str,
     today: Date,
@@ -218,6 +276,7 @@ pub fn list(
                 .unwrap_or_default(),
             color: tones.get(&chat.collection_id).cloned(),
             platform: platform_label(chat, sources(chat)),
+            faces: thread_faces(chat, photos),
         })
         .collect()
 }
@@ -452,6 +511,8 @@ pub struct ThreadRow {
     pub sender: String,
     /// The sender's name for their colour, set on every message of theirs.
     pub hue_of: String,
+    /// The sender's picture, on the first of their messages in a row.
+    pub face: Option<Face>,
     pub text: String,
     pub time: String,
     pub files: Vec<FileRef>,
@@ -478,6 +539,7 @@ pub fn thread(
     chat: &CoreChatConversation,
     apps: &[String],
     files: &HashMap<String, FileRef>,
+    photos: &Photos<'_>,
     highlight: Option<u64>,
 ) -> Vec<ThreadRow> {
     let zone = zone_of(chat);
@@ -539,6 +601,9 @@ pub fn thread(
                 } else {
                     String::new()
                 },
+                face: person
+                    .filter(|_| changed && !own && !system)
+                    .map(|person| face_of(person, photos)),
                 hue_of: name,
                 link: first_link(&message.text)
                     .map(str::to_string)

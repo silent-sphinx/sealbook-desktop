@@ -1,0 +1,107 @@
+import { Theme } from "../theme.slint";
+import { Modal } from "modal.slint";
+import { FormButton } from "form-button.slint";
+
+// Where a link goes, asked before it is opened, with any warning that its address imitates another.
+// Enter does nothing here, so a link is only ever opened by a click on the button.
+export component LinkDialog inherits Modal {
+    in property <string> title;
+    in property <string> body;
+    in property <string> host;
+    in property <string> host-note;
+    in property <string> address;
+    in property <[string]> warnings;
+    in property <string> action;
+    callback open();
+
+    card-width: 500px;
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 14px;
+
+        Text {
+            text: root.title;
+            color: root.warnings.length > 0 ? Theme.danger : Theme.text;
+            font-size: Theme.text-base;
+            font-weight: Theme.weight-semibold;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.body;
+            color: Theme.mute;
+            font-size: Theme.text-sm;
+            wrap: word-wrap;
+        }
+
+        Rectangle {
+            background: Theme.surface;
+            border-radius: Theme.radius-md;
+            border-width: 1px;
+            border-color: root.warnings.length > 0 ? Theme.danger : Theme.divider-strong;
+
+            VerticalLayout {
+                padding: 12px;
+                spacing: 6px;
+
+                Text {
+                    text: root.host;
+                    color: Theme.text;
+                    font-size: Theme.text-base;
+                    font-weight: Theme.weight-semibold;
+                    wrap: char-wrap;
+                }
+                if root.host-note != "": Text {
+                    text: root.host-note;
+                    color: Theme.mute;
+                    font-size: Theme.text-xs;
+                    wrap: char-wrap;
+                }
+                Text {
+                    text: root.address;
+                    color: Theme.mute;
+                    font-family: Theme.mono-font;
+                    font-size: Theme.text-xs;
+                    wrap: char-wrap;
+                }
+            }
+        }
+
+        for warning in root.warnings: Rectangle {
+            background: Theme.danger-soft;
+            border-radius: Theme.radius-md;
+
+            VerticalLayout {
+                padding: 10px;
+
+                Text {
+                    text: warning;
+                    color: Theme.danger;
+                    font-size: Theme.text-sm;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+            FormButton {
+                width: 96px;
+                text: "Cancel";
+                secondary: true;
+                clicked => {
+                    root.dismiss();
+                }
+            }
+            FormButton {
+                width: 140px;
+                text: root.action;
+                danger: root.warnings.length > 0;
+                clicked => {
+                    root.open();
+                }
+            }
+        }
+    }
+}

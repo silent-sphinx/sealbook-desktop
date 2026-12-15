@@ -28,3 +28,48 @@ export component Avatar inherits Rectangle {
         font-weight: root.font-weight;
     }
 }
+
+// A conversation's picture: one person, two overlapping faces for a group, or
+// `fallback` when nobody has a photo.
+export component ThreadFace inherits Rectangle {
+    in property <AvatarData> fallback;
+    // How many of `face` and `second-face` to show.
+    in property <int> count;
+    in property <AvatarData> face;
+    in property <AvatarData> second-face;
+    in property <length> size: 36px;
+    in property <length> font-size: Theme.text-xs;
+    // What the faces sit on, opaque, for the ring that parts two of them.
+    in property <color> ring: Theme.bg;
+
+    property <length> small: round(root.size * 0.68 / 1px) * 1px;
+
+    width: root.size;
+    height: root.size;
+
+    if root.count < 2: Avatar {
+        data: root.count == 0 ? root.fallback : root.face;
+        size: root.size;
+        font-size: root.font-size;
+    }
+    if root.count >= 2: Avatar {
+        x: 0;
+        y: 0;
+        data: root.face;
+        size: root.small;
+        font-size: root.font-size * 0.75;
+    }
+    if root.count >= 2: Rectangle {
+        x: root.size - root.small - 2px;
+        y: root.size - root.small - 2px;
+        width: root.small + 4px;
+        height: root.small + 4px;
+        border-radius: self.width / 2;
+        background: root.ring;
+        Avatar {
+            data: root.second-face;
+            size: root.small;
+            font-size: root.font-size * 0.75;
+        }
+    }
+}
