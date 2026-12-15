@@ -9,6 +9,7 @@ import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
 import { DragTouch } from "list-drag.slint";
 import { VideoPlayer, AudioPlayer } from "media-player.slint";
+import { SectionHeader } from "section-header.slint";
 
 export component ChatListRow inherits Rectangle {
     in property <ChatRow> entry;
@@ -437,17 +438,8 @@ export component ImportRow inherits Rectangle {
 
 // The conversations a contact takes part in, on its card.
 export component ContactChats inherits VerticalLayout {
-    padding-top: 12px;
-    padding-bottom: 12px;
-    spacing: 4px;
-    HorizontalLayout {
-        padding-left: Theme.gutter;
-        Text {
-            text: "Conversations";
-            color: Theme.mute;
-            font-size: Theme.text-xs;
-            font-weight: Theme.weight-semibold;
-        }
+    SectionHeader {
+        title: "Conversations";
     }
     for entry in ChatsBridge.for-contact: ChatListRow {
         entry: entry;

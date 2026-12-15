@@ -22,13 +22,61 @@ component FooterStamp inherits HorizontalLayout {
     spacing: 4px;
     Text {
         text: root.label;
-        color: Theme.mute.with-alpha(0.7);
-        font-size: Theme.text-2xs;
+        color: Theme.mute;
+        font-size: Theme.text-xs;
+        font-weight: Theme.weight-medium;
+        vertical-alignment: center;
     }
     Text {
         text: root.value;
         color: Theme.text.with-alpha(0.7);
-        font-size: Theme.text-2xs;
+        font-size: Theme.text-xs;
+        vertical-alignment: center;
+    }
+}
+
+// The card's created and modified dates in a band pinned under the scrolling card, styled like a section header. Stacked when the panel is narrow.
+component DatesFooter inherits Rectangle {
+    in property <string> created;
+    in property <string> modified;
+    background: Theme.section-bg;
+    height: max(36px, content.preferred-height);
+
+    content := VerticalLayout {
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        alignment: center;
+        if root.width < 420px: VerticalLayout {
+            spacing: 4px;
+            FooterStamp {
+                label: "Created:";
+                value: root.created;
+            }
+            if root.modified != "": FooterStamp {
+                label: "Modified:";
+                value: root.modified;
+            }
+        }
+        if root.width >= 420px: HorizontalLayout {
+            spacing: 24px;
+            alignment: start;
+            FooterStamp {
+                label: "Created:";
+                value: root.created;
+            }
+            if root.modified != "": FooterStamp {
+                label: "Modified:";
+                value: root.modified;
+            }
+        }
+    }
+
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.divider-soft;
     }
 }
 
@@ -327,75 +375,66 @@ export component DetailPanel inherits Rectangle {
         }
     }
 
-    if root.has-detail && !ContactsBridge.editing: ScrollView {
-        horizontal-scrollbar-policy: always-off;
-        VerticalLayout {
-            alignment: start;
-            // Repeated over the card's id so opening another card builds its fields afresh. The repeater sits inside a layout of its own because a ScrollView measures its content from its direct child.
-            for card-id in [root.detail.id]: VerticalLayout {
+    if root.has-detail && !ContactsBridge.editing: VerticalLayout {
+        ScrollView {
+            vertical-stretch: 1;
+            horizontal-scrollbar-policy: always-off;
+            VerticalLayout {
                 alignment: start;
-
-            DetailHeader {
-                detail: root.detail;
-                close => {
-                    root.close();
-                }
-                archive => {
-                    root.archive();
-                }
-                trash => {
-                    root.trash();
-                }
-                restore => {
-                    root.restore();
-                }
-                purge => {
-                    root.purge();
-                }
-                photo => {
-                    root.photo();
-                }
-                remove-photo => {
-                    root.remove-photo();
-                }
-            }
-
-            // A trashed address book has only its header: no fields, links or attachments.
-            if !root.detail.is-book: VerticalLayout {
-                ContactRead {
-                    detail: root.detail;
-                    available-width: root.width;
-                    unlink(section, id) => {
-                        root.unlink(section, id);
-                    }
-                    open-person(id) => {
-                        root.open-person(id);
-                    }
-                    link(section) => {
-                        root.link(section);
-                    }
-                }
-
-                ContactAttachments { }
-
-                HorizontalLayout {
-                    padding-left: Theme.gutter;
-                    padding-right: Theme.gutter;
-                    padding-top: 12px;
-                    padding-bottom: 12px;
-                    spacing: 24px;
+                // Repeated over the card's id so opening another card builds its fields afresh. The repeater sits inside a layout of its own because a ScrollView measures its content from its direct child.
+                for card-id in [root.detail.id]: VerticalLayout {
                     alignment: start;
-                    FooterStamp {
-                        label: "Created:";
-                        value: root.detail.created;
+
+                    DetailHeader {
+                        detail: root.detail;
+                        close => {
+                            root.close();
+                        }
+                        archive => {
+                            root.archive();
+                        }
+                        trash => {
+                            root.trash();
+                        }
+                        restore => {
+                            root.restore();
+                        }
+                        purge => {
+                            root.purge();
+                        }
+                        photo => {
+                            root.photo();
+                        }
+                        remove-photo => {
+                            root.remove-photo();
+                        }
                     }
-                    if root.detail.modified != "": FooterStamp {
-                        label: "Modified:";
-                        value: root.detail.modified;
+
+                    // A trashed address book has only its header: no fields, links or attachments.
+                    if !root.detail.is-book: VerticalLayout {
+                        ContactRead {
+                            detail: root.detail;
+                            available-width: root.width;
+                            unlink(section, id) => {
+                                root.unlink(section, id);
+                            }
+                            open-person(id) => {
+                                root.open-person(id);
+                            }
+                            link(section) => {
+                                root.link(section);
+                            }
+                        }
+
+                        ContactAttachments { }
                     }
                 }
             }
         }
+
+        if !root.detail.is-book: DatesFooter {
+            created: root.detail.created;
+            modified: root.detail.modified;
         }
     }
 }
