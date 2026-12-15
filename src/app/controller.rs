@@ -62,7 +62,6 @@ pub(crate) mod notes;
 mod onboarding;
 mod overview;
 mod phrase;
-pub(crate) mod phrase_print;
 mod reminders;
 mod search;
 mod secret_clipboard;
@@ -2788,6 +2787,15 @@ pub fn reminder_clicked(event_id: String) {
 /// Drops queued reminders when the account is removed from the lock screen.
 pub fn forget_reminders() {
     with_controller(|controller| controller.reminders.clear());
+}
+
+/// Copies a recovery phrase shown before sign-in, through the same clipboard
+/// as the settings one, so it comes off at the same times.
+pub fn copy_recovery_phrase(plain: &str) -> Result<(), String> {
+    CURRENT.with(|slot| match slot.borrow().as_ref() {
+        Some(controller) => controller.borrow_mut().copy_secret_phrase(plain),
+        None => Err("the app is still starting".into()),
+    })
 }
 
 fn with_controller(apply: impl FnOnce(&mut Controller)) {

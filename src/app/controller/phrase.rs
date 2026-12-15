@@ -11,7 +11,8 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::{phrase_print, secret_clipboard, toast, with_controller, Controller};
+use super::{secret_clipboard, toast, with_controller, Controller};
+use crate::recovery::print::Printed;
 use crate::{DialogKind, ShellBridge};
 
 pub(super) struct PhraseCheck {
@@ -80,11 +81,33 @@ impl Controller {
             return;
         };
         let words: Vec<&str> = check.phrase.split_whitespace().collect();
-        if let Err(error) = phrase_print::open_for_printing(&words) {
-            self.with_shell(|shell| {
-                shell.set_dialog_error(format!("Could not open the print page: {error}").into());
-            });
+        match crate::recovery::print::print(&words, crate::recovery::today()) {
+            Ok(Printed::Dialog) => {}
+            Ok(Printed::Viewer) => toast(&self.ui, crate::recovery::PRINT_IN_VIEWER, false),
+            Err(error) => self.with_shell(|shell| {
+                shell.set_dialog_error(format!("Could not print the words: {error}").into());
+            }),
         }
+    }
+
+    fn save_phrase(&mut self) {
+        let Some(check) = &self.phrase_check else {
+            return;
+        };
+        let words = crate::recovery::owned_words(&check.phrase);
+        let ui = self.ui.clone();
+        let _ = slint::spawn_local(async move {
+            match crate::recovery::save(words).await {
+                Ok(Some(name)) => toast(&ui, &crate::recovery::saved_message(&name), false),
+                Ok(None) => {}
+                Err(error) => {
+                    if let Some(ui) = ui.upgrade() {
+                        slint::ComponentHandle::global::<ShellBridge>(&ui)
+                            .set_dialog_error(error.into());
+                    }
+                }
+            }
+        });
     }
 
     /// Whether the words went onto the clipboard. They come off again after
@@ -100,18 +123,25 @@ impl Controller {
                 .collect::<Vec<_>>()
                 .join(" "),
         );
-        if let Err(error) = self.phrase_clipboard.copy(&plain) {
+        if let Err(error) = self.copy_secret_phrase(&plain) {
             self.with_shell(|shell| {
                 shell.set_dialog_error(format!("Could not copy the words: {error}").into());
             });
             return false;
         }
+        true
+    }
+
+    /// Puts a phrase on the clipboard, out of history, until `secret_clipboard::KEEP`
+    /// has passed or the app locks or quits.
+    pub(super) fn copy_secret_phrase(&mut self, plain: &str) -> Result<(), String> {
+        self.phrase_clipboard.copy(plain)?;
         self.phrase_clipboard_timer.start(
             slint::TimerMode::SingleShot,
             secret_clipboard::KEEP,
             || with_controller(|controller| controller.forget_copied_phrase()),
         );
-        true
+        Ok(())
     }
 
     /// Takes a copied phrase off the clipboard, unless something else has been copied since.
@@ -226,6 +256,8 @@ pub(super) fn wire(ui: &crate::AppWindow, controller: &super::Shared) {
     shell.on_print_phrase(move || shared.borrow_mut().print_phrase());
     let shared = std::rc::Rc::clone(controller);
     shell.on_copy_phrase(move || shared.borrow_mut().copy_phrase());
+    let shared = std::rc::Rc::clone(controller);
+    shell.on_save_phrase(move || shared.borrow_mut().save_phrase());
 }
 
 #[cfg(test)]

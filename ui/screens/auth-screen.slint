@@ -141,7 +141,13 @@ export component AuthScreen inherits Rectangle {
     in-out property <string> username;
     in-out property <string> password;
     in-out property <string> confirm;
-    in-out property <string> phrase;
+    in-out property <string> phrase <=> AuthBridge.recover-phrase;
+    // Whether this phrase is on the clipboard; a new phrase resets it.
+    property <bool> copied;
+    property <string> first-word: AuthBridge.phrase-words.length > 0 ? AuthBridge.phrase-words[0] : "";
+    changed first-word => {
+        root.copied = false;
+    }
     in-out property <string> word-a;
     in-out property <string> word-b;
     in-out property <string> word-c;
@@ -431,12 +437,29 @@ export component AuthScreen inherits Rectangle {
                                 }
                             }
 
-                            if step == AuthStep.recover: AuthField {
-                                label: "Recovery phrase";
-                                placeholder: "word word word ...";
-                                icon: @image-url("../../assets/icons/key.svg");
-                                text <=> root.phrase;
-                                enabled: !AuthBridge.busy;
+                            if step == AuthStep.recover: VerticalLayout {
+                                spacing: 4px;
+
+                                AuthField {
+                                    label: "Recovery phrase";
+                                    placeholder: "word word word ...";
+                                    icon: @image-url("../../assets/icons/key.svg");
+                                    text <=> root.phrase;
+                                    enabled: !AuthBridge.busy;
+                                }
+
+                                HorizontalLayout {
+                                    alignment: end;
+
+                                    AuthButton {
+                                        kind: AuthButtonKind.link;
+                                        text: "Import recovery file";
+                                        enabled: !AuthBridge.busy;
+                                        clicked => {
+                                            AuthBridge.import-phrase();
+                                        }
+                                    }
+                                }
                             }
 
                             if step != AuthStep.signin: AuthField {
@@ -606,6 +629,48 @@ export component AuthScreen inherits Rectangle {
                                     vertical-alignment: center;
                                     overflow: elide;
                                 }
+                            }
+                        }
+
+                        if step == AuthStep.phrase: VerticalLayout {
+                            spacing: 8px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                AuthButton {
+                                    width: (parent.width - 16px) / 3;
+                                    kind: AuthButtonKind.secondary;
+                                    text: root.copied ? "Copied" : "Copy";
+                                    clicked => {
+                                        root.copied = AuthBridge.copy-phrase();
+                                    }
+                                }
+
+                                AuthButton {
+                                    width: (parent.width - 16px) / 3;
+                                    kind: AuthButtonKind.secondary;
+                                    text: "Save file";
+                                    clicked => {
+                                        AuthBridge.save-phrase();
+                                    }
+                                }
+
+                                AuthButton {
+                                    width: (parent.width - 16px) / 3;
+                                    kind: AuthButtonKind.secondary;
+                                    text: "Print";
+                                    clicked => {
+                                        AuthBridge.print-phrase();
+                                    }
+                                }
+                            }
+
+                            if AuthBridge.phrase-note != "": Text {
+                                text: AuthBridge.phrase-note;
+                                color: Theme.mute;
+                                font-size: Theme.text-sm;
+                                wrap: word-wrap;
                             }
                         }
 

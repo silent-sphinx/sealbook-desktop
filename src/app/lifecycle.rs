@@ -3,12 +3,12 @@
 
 use sealbook_vault::VaultHandle;
 
-use super::controller::{phrase_print, Shared};
+use super::controller::Shared;
 
 /// Saves what is still in the editor, takes the recovery phrase off the
 /// clipboard and the disk, and stops the vault. Safe to call twice.
 pub fn finish(controller: &Shared, vault: Option<&VaultHandle>) {
-    phrase_print::remove_written();
+    crate::recovery::print::remove_written();
     match controller.try_borrow_mut() {
         Ok(mut controller) => {
             controller.forget_copied_phrase();

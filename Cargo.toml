@@ -52,9 +52,12 @@ cpal = "0.18"
 [target.'cfg(target_os = "macos")'.dependencies]
 # Closing to the Dock, saving on Quit and locking with the Mac. Slint's backend already builds all four.
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWorkspace"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSDistributedNotificationCenter", "NSNotification", "NSOperation", "NSString"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSPrintInfo", "NSPrintOperation", "NSResponder", "NSWindow", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSBundle", "NSData", "NSDistributedNotificationCenter", "NSNotification", "NSOperation", "NSString"] }
 block2 = "0.6"
+# Prints the recovery sheet from memory through the system print sheet. From the
+# same objc2 project as the two above.
+objc2-pdf-kit = { version = "0.3", default-features = false, features = ["std", "PDFDocument", "objc2-app-kit"] }
 # Posts reminders and clears them from Notification Center at lock. notify-rust
 # already depends on both; the second gives the delegate that opens a clicked one.
 mac-usernotifications = "0.3"

@@ -188,7 +188,10 @@ pub fn validate_recovery(
     confirm: &str,
 ) -> Result<Recovery, String> {
     let new_password = validate_new_account(server, username, password, confirm)?;
-    let phrase = Zeroizing::new(phrase.split_whitespace().collect::<Vec<_>>().join(" "));
+    // Text pasted from a recovery file holds the numbered words among the rest.
+    let phrase = crate::recovery::sheet::words_from(phrase).unwrap_or_else(|_| {
+        Zeroizing::new(phrase.split_whitespace().collect::<Vec<_>>().join(" "))
+    });
     if phrase.is_empty() {
         return Err("Enter your recovery phrase.".into());
     }
@@ -419,6 +422,10 @@ mod tests {
             validate_recovery("example.com", "ada", "  one two\n three ", strong, strong).unwrap();
         assert_eq!(ok.phrase.as_str(), "one two three");
         assert!(validate_recovery("example.com", "ada", "  ", strong, strong).is_err());
+        let words = crate::recovery::sheet::tests::words();
+        let pasted = crate::recovery::sheet::text(&words, crate::recovery::sheet::tests::date());
+        let from_file = validate_recovery("example.com", "ada", &pasted, strong, strong).unwrap();
+        assert_eq!(from_file.phrase.as_str(), words.join(" "));
         assert!(validate_recovery("example.com", "ada", "one", "weak", "weak").is_err());
     }
 
