@@ -37,7 +37,7 @@ idna = "1"
 unicode-security = "0.1"
 unicode-script = "0.5"
 # Wipes the app's copies of passwords. sealbook-vault already depends on it.
-zeroize = "1"
+zeroize = "1.9"
 # Copies the recovery phrase out of clipboard history and clears it again. Slint's winit backend already depends on it.
 arboard = { version = "3.7", default-features = false }
 open = "5"

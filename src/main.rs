@@ -17,6 +17,7 @@ mod external_links;
 mod files;
 mod images;
 mod media;
+mod memory;
 mod notes;
 mod onboarding;
 mod overview;
@@ -40,6 +41,9 @@ use sealbook_core::CoreDeviceKind;
 use sealbook_vault::{store, Timing, VaultConfig, VaultHandle};
 
 slint::include_modules!();
+
+#[global_allocator]
+static ALLOCATOR: memory::WipeOnFree = memory::WipeOnFree(std::alloc::System);
 
 const ACCOUNT_INITIAL: &str = "A";
 
