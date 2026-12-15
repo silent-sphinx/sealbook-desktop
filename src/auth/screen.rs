@@ -14,7 +14,7 @@ use sealbook_core::{
 };
 use sealbook_vault::store::{self, Store, StoreError};
 use sealbook_vault::{AccountEntry, ServerTrust, VaultError, VaultHandle};
-use slint::{ComponentHandle, ModelRc};
+use slint::{ComponentHandle, ModelRc, SharedString};
 use zeroize::Zeroizing;
 
 use super::flows::{
@@ -277,12 +277,7 @@ impl Auth {
             PhraseFor::Recovery => RECOVER_INTRO,
         };
         let positions = phrase_check_positions(registered.phrase.split_whitespace().count());
-        let words = registered
-            .phrase
-            .split_whitespace()
-            .enumerate()
-            .map(|(index, word)| format!("{}. {word}", index + 1))
-            .collect::<Vec<_>>();
+        let words = crate::recovery::numbered_words(&registered.phrase);
         self.pending = Some(Pending {
             state: registered.state,
             password,
@@ -843,7 +838,7 @@ fn cancel_join(auth: &Shared) {
     auth.borrow_mut().end_join("");
 }
 
-fn confirm_words(auth: &Shared, typed: [String; 3]) {
+fn confirm_words(auth: &Shared, typed: [SharedString; 3]) {
     let adoption = {
         let mut guard = auth.borrow_mut();
         let Some(pending) = &mut guard.pending else {
@@ -1011,7 +1006,7 @@ pub fn wire(ui: &AppWindow, auth: &Shared) {
     bridge.on_phrase_saved(move || shared.borrow_mut().ask_for_words());
     let shared = Rc::clone(auth);
     bridge.on_confirm_words(move |a, b, c| {
-        confirm_words(&shared, [a.into(), b.into(), c.into()]);
+        confirm_words(&shared, [a, b, c]);
     });
     let shared = Rc::clone(auth);
     bridge.on_show_phrase_again(move || shared.borrow_mut().look_again(""));

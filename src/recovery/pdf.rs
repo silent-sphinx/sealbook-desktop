@@ -2,6 +2,9 @@
 //! with a library: one page of text in the standard PDF fonts needs no font
 //! files and no layout engine.
 
+use std::fmt::Write;
+use std::io::Write as _;
+
 use zeroize::Zeroizing;
 
 use super::sheet::{self, COLUMNS};
@@ -11,6 +14,12 @@ const PAGE_WIDTH: f32 = 595.0;
 const PAGE_HEIGHT: f32 = 842.0;
 const MARGIN: f32 = 64.0;
 const TEXT_WIDTH: f32 = PAGE_WIDTH - 2.0 * MARGIN;
+
+/// Both buffers hold the words, so they are sized never to grow and leave a copy
+/// behind.
+const OPS_CAPACITY: usize = 16 * 1024;
+/// What the file holds around the page's drawing commands.
+const FRAME_CAPACITY: usize = 4 * 1024;
 
 const INK: &str = "0.12 0.12 0.14";
 const MUTED: &str = "0.42 0.42 0.46";
@@ -41,13 +50,13 @@ struct Page {
 
 impl Page {
     fn text(&mut self, font: Font, size: f32, colour: &str, x: f32, text: &str) {
-        let ops = &mut self.ops;
-        ops.push_str(&format!(
-            "BT {} {size} Tf {colour} rg {x:.1} {:.1} Td ({}) Tj ET\n",
+        let _ = writeln!(
+            *self.ops,
+            "BT {} {size} Tf {colour} rg {x:.1} {:.1} Td ({}) Tj ET",
             font.name(),
             self.y,
-            escape(text)
-        ));
+            escape(text).as_str()
+        );
     }
 
     fn paragraph(&mut self, size: f32, colour: &str, first: &str, rest: &str, text: &str) {
@@ -72,7 +81,7 @@ impl Page {
 /// The recovery sheet for `words`, made on `date`.
 pub fn document(words: &[&str], date: jiff::civil::Date) -> Zeroizing<Vec<u8>> {
     let mut page = Page {
-        ops: Zeroizing::new(String::with_capacity(8192)),
+        ops: Zeroizing::new(String::with_capacity(OPS_CAPACITY)),
         y: PAGE_HEIGHT - MARGIN - 18.0,
     };
     page.text(Font::Bold, 22.0, INK, MARGIN, sheet::TITLE);
@@ -129,6 +138,7 @@ pub fn document(words: &[&str], date: jiff::civil::Date) -> Zeroizing<Vec<u8>> {
 }
 
 fn assemble(content: &str) -> Zeroizing<Vec<u8>> {
+    const CONTENT: usize = 3;
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
@@ -136,41 +146,42 @@ fn assemble(content: &str) -> Zeroizing<Vec<u8>> {
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {PAGE_WIDTH} {PAGE_HEIGHT}] \
              /Resources << /Font << /F1 5 0 R /F2 6 0 R /F3 7 0 R >> >> /Contents 4 0 R >>"
         ),
-        format!(
-            "<< /Length {} >>\nstream\n{content}endstream",
-            content.len()
-        ),
+        // The content stream, written straight from `content` below.
+        String::new(),
         font("Helvetica"),
         font("Helvetica-Bold"),
         font("Courier"),
-        format!("<< /Title ({}) >>", escape(sheet::TITLE)),
+        format!("<< /Title ({}) >>", escape(sheet::TITLE).as_str()),
     ];
-    let mut out = Zeroizing::new(Vec::with_capacity(content.len() + 2048));
+    let mut out = Zeroizing::new(Vec::with_capacity(content.len() + FRAME_CAPACITY));
     out.extend_from_slice(b"%PDF-1.4\n");
     let mut offsets = Vec::with_capacity(objects.len());
+    // Writing to a Vec cannot fail.
     for (index, object) in objects.iter().enumerate() {
         offsets.push(out.len());
-        out.extend_from_slice(format!("{} 0 obj\n{object}\nendobj\n", index + 1).as_bytes());
+        let _ = writeln!(*out, "{} 0 obj", index + 1);
+        if index == CONTENT {
+            let _ = write!(
+                *out,
+                "<< /Length {} >>\nstream\n{content}endstream",
+                content.len()
+            );
+        } else {
+            out.extend_from_slice(object.as_bytes());
+        }
+        out.extend_from_slice(b"\nendobj\n");
     }
     let xref = out.len();
-    out.extend_from_slice(
-        format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
-    );
+    let _ = write!(*out, "xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
     for offset in offsets {
-        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        let _ = writeln!(*out, "{offset:010} 00000 n ");
     }
-    out.extend_from_slice(
-        format!(
-            "trailer\n<< /Size {} /Root 1 0 R /Info {} 0 R >>\nstartxref\n{xref}\n%%EOF\n",
-            objects.len() + 1,
-            objects.len()
-        )
-        .as_bytes(),
+    let _ = write!(
+        *out,
+        "trailer\n<< /Size {} /Root 1 0 R /Info {} 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        objects.len() + 1,
+        objects.len()
     );
-    // The content stream was copied into `objects`; wipe those copies too.
-    for object in objects {
-        drop(Zeroizing::new(object));
-    }
     out
 }
 
@@ -180,8 +191,9 @@ fn font(name: &str) -> String {
 
 /// A string for a PDF text operator. The sheet is ASCII apart from the bullet,
 /// which is 0x95 in WinAnsi; anything else would print wrongly, so it is dropped.
-fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 8);
+fn escape(text: &str) -> Zeroizing<String> {
+    // Twice the length covers every character escaped, so it never grows.
+    let mut out = Zeroizing::new(String::with_capacity(text.len() * 2));
     for character in text.chars() {
         match character {
             '\\' | '(' | ')' => {
@@ -284,6 +296,17 @@ mod tests {
     }
 
     #[test]
+    fn the_buffers_never_grow_and_leave_the_words_behind() {
+        let longest = ["wwwwwwww"; 24];
+        let pdf = document(&longest, date());
+        let text = String::from_utf8_lossy(&pdf);
+        let (_, body) = text.split_once("stream\n").unwrap();
+        let content = body.find("endstream").unwrap();
+        assert!(content <= OPS_CAPACITY, "{content}");
+        assert!(pdf.len() - content <= FRAME_CAPACITY, "{}", pdf.len());
+    }
+
+    #[test]
     fn every_word_is_on_the_page_with_its_number() {
         let pdf = document(&words(), date());
         let text = String::from_utf8_lossy(&pdf);
@@ -309,8 +332,8 @@ mod tests {
 
     #[test]
     fn brackets_and_backslashes_are_escaped() {
-        assert_eq!(escape(r"a (b) \c"), r"a \(b\) \\c");
-        assert_eq!(escape("\u{2022} \u{00e9}"), "\\225 ");
+        assert_eq!(escape(r"a (b) \c").as_str(), r"a \(b\) \\c");
+        assert_eq!(escape("\u{2022} \u{00e9}").as_str(), "\\225 ");
     }
 
     #[test]

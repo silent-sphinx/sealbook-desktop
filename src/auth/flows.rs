@@ -166,10 +166,7 @@ pub async fn register(
         .register(&account.server, &account.username, &account.password)
         .await?;
     let state = client.state.clone().ok_or(ClientError::NoState)?;
-    Ok(Registered {
-        state,
-        phrase: Zeroizing::new(phrase),
-    })
+    Ok(Registered { state, phrase })
 }
 
 /// What the recover form asks for, checked before anything is sent.
@@ -218,10 +215,7 @@ pub async fn recover(
         )
         .await?;
     let state = client.state.clone().ok_or(ClientError::NoState)?;
-    Ok(Registered {
-        state,
-        phrase: Zeroizing::new(phrase),
-    })
+    Ok(Registered { state, phrase })
 }
 
 /// What an approving device is shown, as words and as a QR code's text.

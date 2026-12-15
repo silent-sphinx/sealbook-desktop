@@ -689,7 +689,6 @@ impl Controller {
                     shell.set_dialog(DialogKind::None);
                     shell.set_dialog_busy(false);
                     shell.set_new_phrase_words(ModelRc::default());
-                    shell.set_new_phrase_plain("".into());
                     if let Some(root) = &self.data_root {
                         crate::auth::screen::show_home(&ui, root, self.account.as_ref());
                     }
@@ -821,7 +820,6 @@ impl Controller {
             if !shell.get_dialog_busy() {
                 shell.set_dialog(DialogKind::None);
                 shell.set_new_phrase_words(ModelRc::default());
-                shell.set_new_phrase_plain("".into());
             }
         });
     }

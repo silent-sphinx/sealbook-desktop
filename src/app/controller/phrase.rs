@@ -48,20 +48,14 @@ impl Controller {
         KeyChange::Confirmed { revoke, gate }
     }
 
-    fn show_phrase_to_check(&mut self, phrase: String) {
-        let phrase = Zeroizing::new(phrase);
+    fn show_phrase_to_check(&mut self, phrase: Zeroizing<String>) {
         let Some(check) = &mut self.phrase_check else {
             return;
         };
         check.positions = phrase_check_positions(phrase.split_whitespace().count());
         check.wrong = 0;
         check.shown = true;
-        let words: Vec<SharedString> = phrase
-            .split_whitespace()
-            .enumerate()
-            .map(|(index, word)| format!("{}. {word}", index + 1).into())
-            .collect();
-        let plain = phrase.split_whitespace().collect::<Vec<_>>().join(" ");
+        let words = crate::recovery::numbered_words(&phrase);
         check.phrase = phrase;
         // A password dialog that asked for this has done its part.
         self.set_settings_busy(false);
@@ -71,7 +65,6 @@ impl Controller {
             shell.set_dialog_error("".into());
             shell.set_phrase_checking(false);
             shell.set_new_phrase_words(ModelRc::new(VecModel::from(words)));
-            shell.set_new_phrase_plain(plain.into());
             shell.set_dialog(DialogKind::Phrase);
         });
     }
@@ -166,7 +159,7 @@ impl Controller {
         });
     }
 
-    fn confirm_phrase(&mut self, typed: [String; 3]) {
+    fn confirm_phrase(&mut self, typed: [SharedString; 3]) {
         let Some(check) = &mut self.phrase_check else {
             return;
         };
@@ -214,7 +207,6 @@ impl Controller {
             shell.set_dialog_error("".into());
             shell.set_phrase_checking(false);
             shell.set_new_phrase_words(ModelRc::default());
-            shell.set_new_phrase_plain("".into());
             shell.set_dialog(DialogKind::None);
         });
     }
@@ -246,9 +238,7 @@ pub(super) fn wire(ui: &crate::AppWindow, controller: &super::Shared) {
     shell.on_phrase_written(move || shared.borrow_mut().phrase_written());
     let shared = std::rc::Rc::clone(controller);
     shell.on_confirm_phrase(move |a, b, c| {
-        shared
-            .borrow_mut()
-            .confirm_phrase([a.into(), b.into(), c.into()]);
+        shared.borrow_mut().confirm_phrase([a, b, c]);
     });
     let shared = std::rc::Rc::clone(controller);
     shell.on_abandon_phrase(move || shared.borrow_mut().abandon_phrase());
@@ -277,13 +267,13 @@ mod tests {
         let KeyChange::Confirmed { gate, .. } = controller.confirmed_rotation(Vec::new()) else {
             unreachable!("a confirmed rotation");
         };
-        controller.show_phrase_to_check(PHRASE.into());
+        controller.show_phrase_to_check(Zeroizing::new(PHRASE.into()));
         gate.verdict
     }
 
-    fn right_words(controller: &Controller) -> [String; 3] {
+    fn right_words(controller: &Controller) -> [SharedString; 3] {
         let positions = &controller.phrase_check.as_ref().unwrap().positions;
-        let word = |position: usize| PHRASE.split_whitespace().nth(position).unwrap().to_string();
+        let word = |position: usize| PHRASE.split_whitespace().nth(position).unwrap().into();
         [word(positions[0]), word(positions[1]), word(positions[2])]
     }
 
