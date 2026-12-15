@@ -2,6 +2,8 @@ import { Theme } from "../theme.slint";
 import { HDivider } from "divider.slint";
 import { IconButton } from "icon-button.slint";
 import { Centred } from "centred.slint";
+import { ThreadFace } from "avatar.slint";
+import { AvatarData } from "../models.slint";
 
 // The bar above a pane: a title, an optional count, and the actions the screen puts in `@children`.
 // Screens order those as the add button, the search box, then sort, filter and view controls.
@@ -9,6 +11,12 @@ export component PaneHeader inherits Rectangle {
     in property <string> title;
     in property <int> count: -1;
     in property <bool> show-sidebar-toggle;
+    // A picture before the title, such as a conversation's.
+    in property <bool> has-face;
+    in property <AvatarData> fallback;
+    in property <int> face-count;
+    in property <AvatarData> face;
+    in property <AvatarData> second-face;
     callback toggle-sidebar();
 
     height: Theme.bar-height;
@@ -30,6 +38,16 @@ export component PaneHeader inherits Rectangle {
                 clicked => {
                     root.toggle-sidebar();
                 }
+            }
+        }
+        if root.has-face: Centred {
+            ThreadFace {
+                fallback: root.fallback;
+                count: root.face-count;
+                face: root.face;
+                second-face: root.second-face;
+                size: 28px;
+                font-size: Theme.text-2xs;
             }
         }
         Text {

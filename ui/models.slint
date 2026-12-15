@@ -764,6 +764,10 @@ export struct ChatRow {
     initials: string,
     background: color,
     foreground: color,
+    // How many people are pictured instead of the initials: none, one, or two for a group.
+    face-count: int,
+    face: AvatarData,
+    second-face: AvatarData,
     selected: bool,
     // Ticked for a bulk change.
     picked: bool,
@@ -805,6 +809,9 @@ export struct ChatMessageRow {
     own: bool,
     sender: string,
     sender-tone: color,
+    // The sender's picture, on the first of their messages in a row.
+    has-face: bool,
+    face: AvatarData,
     text: string,
     time: string,
     files: [ChatFile],

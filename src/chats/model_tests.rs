@@ -69,6 +69,7 @@ fn the_list_sorts_by_last_message_or_title_and_finds_people() {
         &chats,
         &HashMap::new(),
         &HashMap::new(),
+        &HashMap::new(),
         "",
         "recent",
         today,
@@ -78,12 +79,22 @@ fn the_list_sorts_by_last_message_or_title_and_finds_people() {
     assert_eq!(rows[1].when, "1 Mar 2024");
     assert_eq!(rows[0].preview, "3 messages");
     assert_eq!(
-        list(&chats, &HashMap::new(), &HashMap::new(), "", "title", today)[0].id,
+        list(
+            &chats,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            "",
+            "title",
+            today
+        )[0]
+        .id,
         "a"
     );
     assert_eq!(
         list(
             &chats,
+            &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
             "zoe",
@@ -121,7 +132,15 @@ fn a_thread_marks_days_senders_and_who_is_you() {
             ..message(4, "2024-01-02T09:01:00", "p2", "")
         },
     ];
-    let rows = thread(&messages, 0..4, &group, &[], &HashMap::new(), Some(3));
+    let rows = thread(
+        &messages,
+        0..4,
+        &group,
+        &[],
+        &HashMap::new(),
+        &HashMap::new(),
+        Some(3),
+    );
     // Half past eleven in UTC is already the next day in Paris.
     assert_eq!(rows[0].day, "Tue 2 Jan 2024");
     assert_eq!(rows[0].time, "00:30");
@@ -306,6 +325,7 @@ fn everything_wears_the_colour_of_its_top_level_collection() {
         &[&filed, &plain],
         &shades,
         &HashMap::new(),
+        &HashMap::new(),
         "",
         "title",
         date(2026, 12, 7),
@@ -323,6 +343,7 @@ fn a_thread_says_which_app_it_is_from_and_shows_a_chosen_name() {
         &[&talk],
         &HashMap::new(),
         &HashMap::new(),
+        &HashMap::new(),
         "bo",
         "recent",
         date(2026, 12, 7),
@@ -330,7 +351,15 @@ fn a_thread_says_which_app_it_is_from_and_shows_a_chosen_name() {
     assert_eq!(rows[0].platform, "Signal");
     assert_eq!(platform_name("matrix"), "matrix");
     let messages = [message(1, NOW, "p1", "hi")];
-    let thread = thread(&messages, 0..1, &talk, &[], &HashMap::new(), None);
+    let thread = thread(
+        &messages,
+        0..1,
+        &talk,
+        &[],
+        &HashMap::new(),
+        &HashMap::new(),
+        None,
+    );
     assert_eq!(thread[0].hue_of, "Bo");
 }
 
@@ -455,6 +484,7 @@ fn a_merged_thread_is_listed_under_its_apps_and_found_by_what_went_into_it() {
             &[&kept],
             &HashMap::new(),
             &merged,
+            &HashMap::new(),
             query,
             "recent",
             date(2026, 12, 7),
@@ -474,10 +504,18 @@ fn a_bubble_says_which_app_it_came_through_only_when_they_differ() {
         message((1 << 40) | 1, "2026-12-07T09:01:00Z", "p1", "two"),
     ];
     let times = |apps: &[String]| {
-        thread(&messages, 0..2, &talk, apps, &HashMap::new(), None)
-            .into_iter()
-            .map(|row| row.time)
-            .collect::<Vec<_>>()
+        thread(
+            &messages,
+            0..2,
+            &talk,
+            apps,
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+        )
+        .into_iter()
+        .map(|row| row.time)
+        .collect::<Vec<_>>()
     };
     assert_eq!(
         times(&["WhatsApp".into(), "SMS".into()]),
@@ -510,4 +548,134 @@ fn merging_pairs_the_people_of_the_others_with_the_kept_threads() {
         .collect();
     assert_eq!(paired, [("p1", Some("p1")), ("p2", Some("p2"))]);
     assert_eq!(people[0].from, "Texts");
+}
+
+const PHOTO: &str = "data:image/png;base64,AAAA";
+
+fn linked(id: &str, name: &str, contact: &str) -> CoreChatParticipant {
+    CoreChatParticipant {
+        contact_id: Some(contact.into()),
+        ..person(id, name, false)
+    }
+}
+
+fn photos() -> Photos<'static> {
+    Photos::from([("anna", PHOTO), ("bo", "data:image/png;base64,BBBB")])
+}
+
+fn names(faces: &[Face]) -> Vec<(&str, bool)> {
+    faces
+        .iter()
+        .map(|face| (face.name.as_str(), face.photo.is_some()))
+        .collect()
+}
+
+#[test]
+fn a_one_to_one_thread_shows_the_other_persons_photo() {
+    let mut talk = chat("a", "Anna", NOW, &[("me", "Me", true)]);
+    talk.participants.push(linked("p1", "Anna", "anna"));
+    assert_eq!(names(&thread_faces(&talk, &photos())), [("Anna", true)]);
+    assert_eq!(
+        thread_faces(&talk, &photos())[0].photo.as_deref(),
+        Some(PHOTO)
+    );
+
+    // A contact with no photo, one not shown, and no contact at all.
+    talk.participants[1].contact_id = Some("cleo".into());
+    assert!(thread_faces(&talk, &photos()).is_empty());
+    assert!(thread_faces(&talk, &Photos::new()).is_empty());
+    talk.participants[1].contact_id = None;
+    assert!(thread_faces(&talk, &photos()).is_empty());
+    let rows = list(
+        &[&talk],
+        &HashMap::new(),
+        &HashMap::new(),
+        &photos(),
+        "",
+        "recent",
+        date(2026, 12, 7),
+    );
+    assert!(rows[0].faces.is_empty());
+}
+
+#[test]
+fn with_nobody_marked_as_you_the_linked_one_of_two_is_the_other() {
+    let mut talk = chat("a", "Anna", NOW, &[("p2", "Someone", false)]);
+    talk.participants.push(linked("p1", "Anna", "anna"));
+    assert_eq!(names(&thread_faces(&talk, &photos())), [("Anna", true)]);
+}
+
+#[test]
+fn a_group_shows_two_faces_led_by_those_with_photos() {
+    let mut group = chat(
+        "g",
+        "Walk",
+        NOW,
+        &[
+            ("me", "Me", true),
+            ("p1", "Cleo", false),
+            ("p2", "Dan", false),
+        ],
+    );
+    group.participants.push(linked("p3", "Bo", "bo"));
+    assert_eq!(
+        names(&thread_faces(&group, &photos())),
+        [("Bo", true), ("Cleo", false)]
+    );
+    group.participants.pop();
+    assert!(thread_faces(&group, &photos()).is_empty());
+}
+
+#[test]
+fn a_merged_thread_takes_a_link_made_in_either_conversation() {
+    let kept = chat(
+        "a",
+        "Anna",
+        NOW,
+        &[("me", "Me", true), ("p1", "Anna", false)],
+    );
+    let mut texts = chat("b", "07700 900123", NOW, &[("me", "Me", true)]);
+    texts.merged_into = Some("a".into());
+    texts.participants.push(CoreChatParticipant {
+        same_as: Some("a/p1".into()),
+        ..linked("p1", "Nana", "anna")
+    });
+    texts.participants[0].same_as = Some("a/me".into());
+    let threads = sealbook_core::chat_threads(&[&kept, &texts]);
+    assert_eq!(threads.len(), 1);
+    assert_eq!(
+        names(&thread_faces(&threads[0].conversation, &photos())),
+        [("Anna", true)]
+    );
+}
+
+#[test]
+fn a_face_leads_each_run_of_someone_elses_messages() {
+    let mut talk = chat("a", "Anna", NOW, &[("me", "Me", true)]);
+    talk.participants.push(linked("p1", "Anna", "anna"));
+    let messages = [
+        message(1, "2026-12-06T09:00:00", "p1", "one"),
+        message(2, "2026-12-06T09:01:00", "p1", "two"),
+        message(3, "2026-12-06T09:02:00", "me", "mine"),
+        CoreChatMessage {
+            kind: CoreChatMessageKind::System,
+            ..message(4, "2026-12-06T09:03:00", "p1", "joined")
+        },
+        message(5, "2026-12-06T09:04:00", "p1", "three"),
+        message(6, "2026-12-07T09:00:00", "p1", "next day"),
+    ];
+    let rows = thread(
+        &messages,
+        0..6,
+        &talk,
+        &[],
+        &HashMap::new(),
+        &photos(),
+        None,
+    );
+    let faced: Vec<bool> = rows.iter().map(|row| row.face.is_some()).collect();
+    assert_eq!(faced, [true, false, false, false, true, true]);
+    assert_eq!(rows[0].face.as_ref().unwrap().photo.as_deref(), Some(PHOTO));
+    // Names stay for groups.
+    assert!(rows.iter().all(|row| row.sender.is_empty()));
 }

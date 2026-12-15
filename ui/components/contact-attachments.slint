@@ -7,11 +7,12 @@ import { MediaViewer } from "media-viewer.slint";
 
 // The open card's files as a grid of tiles: a preview, a picture icon, or a file icon and name. A tile opens the viewer.
 export component ContactAttachments inherits VerticalLayout {
-    property <int> columns: 5;
+    in property <length> available-width;
     property <length> tile: 80px;
     property <length> gap: 8px;
+    property <int> columns: max(1, floor((root.available-width - 2 * Theme.gutter + root.gap) / (root.tile + root.gap)));
     property <int> tiles: ContactsBridge.attachments.length + (ContactsBridge.attachments-busy ? 1 : 0);
-    property <int> rows: (root.tiles + root.columns - 1) / root.columns;
+    property <int> rows: ceil(root.tiles / root.columns);
 
     SectionHeader {
         title: "Photos & Attachments";

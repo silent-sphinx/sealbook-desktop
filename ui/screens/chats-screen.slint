@@ -135,6 +135,11 @@ component ListPane inherits VerticalLayout {
 component Thread inherits VerticalLayout {
     PaneHeader {
         title: ChatsBridge.open-title;
+        has-face: true;
+        fallback: ChatsBridge.open-avatar;
+        face-count: ChatsBridge.open-face-count;
+        face: ChatsBridge.open-face;
+        second-face: ChatsBridge.open-second-face;
         if ChatsBridge.open-platform != "": Centred {
             Pill {
                 text: ChatsBridge.open-platform;

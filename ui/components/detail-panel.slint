@@ -426,7 +426,9 @@ export component DetailPanel inherits Rectangle {
                             }
                         }
 
-                        ContactAttachments { }
+                        ContactAttachments {
+                            available-width: root.width;
+                        }
                     }
                 }
             }

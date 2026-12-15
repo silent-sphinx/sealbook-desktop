@@ -57,6 +57,10 @@ export global ChatsBridge {
     in property <string> open-title;
     in property <string> open-detail;
     in property <AvatarData> open-avatar;
+    // The people shown instead of `open-avatar`, when there are any.
+    in property <int> open-face-count;
+    in property <AvatarData> open-face;
+    in property <AvatarData> open-second-face;
     // Whether the open conversation's top-level collection has a colour.
     in property <bool> open-has-tone;
     // The days of the first and last messages, as one line.

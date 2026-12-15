@@ -998,9 +998,9 @@ fn demo_chats() -> Vec<CoreChatConversation> {
             "2026-11-28T18:42:00",
             "See you at the station",
             &[
-                ("me", "You", true),
-                ("ada", "Ada", false),
-                ("sam", "Sam", false),
+                ("me", "You", true, None),
+                ("ada", "Amelia Rowe", false, Some("amelia-rowe")),
+                ("sam", "Sam", false, None),
             ][..],
         ),
         (
@@ -1008,7 +1008,10 @@ fn demo_chats() -> Vec<CoreChatConversation> {
             "+44 7700 900123",
             "2026-09-02T09:05:00",
             "Your parcel is on its way",
-            &[("me", "You", true), ("them", "+44 7700 900123", false)][..],
+            &[
+                ("me", "You", true, None),
+                ("them", "+44 7700 900123", false, None),
+            ][..],
         ),
     ]
     .into_iter()
@@ -1023,10 +1026,11 @@ fn demo_chats() -> Vec<CoreChatConversation> {
             time_zone: Some("Europe/London".into()),
             participants: people
                 .iter()
-                .map(|(id, name, own)| CoreChatParticipant {
+                .map(|(id, name, own, contact)| CoreChatParticipant {
                     id: (*id).into(),
                     name: (*name).into(),
                     is_self: *own,
+                    contact_id: contact.map(Into::into),
                     ..Default::default()
                 })
                 .collect(),

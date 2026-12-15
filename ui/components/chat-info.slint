@@ -2,7 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { ChatPerson, ChatSourceRow, MenuItem } from "../models.slint";
 import { ChatsBridge } from "../globals/chats.slint";
-import { Avatar } from "avatar.slint";
+import { Avatar, ThreadFace } from "avatar.slint";
 import { ChoiceMenu } from "choice-menu.slint";
 import { ContextMenu } from "context-menu.slint";
 import { FormButton } from "form-button.slint";
@@ -408,10 +408,14 @@ export component ChatInfoPane inherits Rectangle {
                     padding-top: 4px;
                     HorizontalLayout {
                         alignment: center;
-                        Avatar {
-                            data: ChatsBridge.open-avatar;
+                        ThreadFace {
+                            fallback: ChatsBridge.open-avatar;
+                            count: ChatsBridge.open-face-count;
+                            face: ChatsBridge.open-face;
+                            second-face: ChatsBridge.open-second-face;
                             size: 60px;
                             font-size: Theme.text-xl;
+                            ring: Theme.panel.mix(Theme.bg, 0.3);
                         }
                     }
                     if root.retitling: NameInput {
