@@ -13,8 +13,9 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
-use super::remote::{self, Decoder, Helper, Pipes};
-use super::wire::Chunk;
+use super::remote::Decoder;
+use super::wire::{Chunk, HELPER_FLAG};
+use crate::isolate::{self, Helper, Pipes};
 
 /// How far ahead to decode, and the most to hold when the file keeps its sound
 /// and picture far apart.
@@ -133,14 +134,15 @@ impl Player {
         let theirs = shared.clone();
         // Held here, not by the thread, so that stopping can end a helper that
         // the thread is waiting on.
-        let (helper, pipes) =
-            match std::env::current_exe().and_then(|program| remote::spawn(&program)) {
-                Ok((helper, pipes)) => (Some(helper), Some(pipes)),
-                Err(error) => {
-                    eprintln!("start the decoder: {error}");
-                    (None, None)
-                }
-            };
+        let (helper, pipes) = match std::env::current_exe()
+            .and_then(|program| isolate::spawn(&program, HELPER_FLAG))
+        {
+            Ok((helper, pipes)) => (Some(helper), Some(pipes)),
+            Err(error) => {
+                eprintln!("start the decoder: {error}");
+                (None, None)
+            }
+        };
         let thread = thread::spawn(move || {
             if pipes.and_then(|pipes| run(pipes, &path, &theirs)).is_none() {
                 theirs.lock().failed = true;

@@ -658,6 +658,7 @@ impl Controller {
                 self.close_search();
                 self.editing = None;
                 self.stop_media();
+                images::forget_helpers();
                 self.close_viewer();
                 self.close_leftovers();
                 self.close_onboarding();

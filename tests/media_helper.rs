@@ -2,6 +2,9 @@
 
 // The app has no library to import from, and only its own side is used here.
 #[allow(dead_code)]
+#[path = "../src/isolate/mod.rs"]
+mod isolate;
+#[allow(dead_code)]
 #[path = "../src/media/remote.rs"]
 mod remote;
 #[allow(dead_code)]
@@ -11,8 +14,9 @@ mod wire;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use remote::{Decoder, Helper};
-use wire::Chunk;
+use isolate::Helper;
+use remote::Decoder;
+use wire::{Chunk, HELPER_FLAG};
 
 const APP: &str = env!("CARGO_BIN_EXE_sealbook-desktop");
 
@@ -23,7 +27,7 @@ fn fixture(name: &str) -> PathBuf {
 }
 
 fn open(path: &Path) -> io::Result<(Helper, Decoder)> {
-    let (helper, pipes) = remote::spawn(Path::new(APP))?;
+    let (helper, pipes) = isolate::spawn(Path::new(APP), HELPER_FLAG)?;
     Ok((helper, Decoder::open(pipes, path, 48_000, 1)?))
 }
 

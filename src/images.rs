@@ -1,18 +1,24 @@
-//! Decoding pictures from outside the app. A small file can claim huge
-//! dimensions, so they are checked before any pixels are decoded.
+//! Decoding pictures from outside the app. Other people made many of them, so
+//! the decoders run in helper processes that hold no keys.
 
-use std::io::Cursor;
+mod decoder;
+mod helper;
+// Unit tests decode in their own process.
+#[cfg_attr(test, allow(dead_code))]
+mod remote;
+mod wire;
+
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 
-use image::{DynamicImage, ImageDecoder, ImageReader, Limits};
+use image::DynamicImage;
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
-#[derive(Clone, Copy)]
-pub struct Limit {
-    max_side: u32,
-    max_pixels: u64,
-}
+pub use helper::run as decode_helper;
+pub use remote::forget_helpers;
+pub use wire::{Limit, Refusal, HELPER_FLAG, RAW_HELPER_FLAG};
+
+use wire::Pixels;
 
 /// Contact photos and attachment previews, which this app and the web store
 /// small. It still takes a phone photo imported whole.
@@ -28,41 +34,19 @@ pub const FULL: Limit = Limit {
     max_pixels: 64_000_000,
 };
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum Refusal {
-    TooLarge,
-    Unreadable,
-}
-
-impl From<image::ImageError> for Refusal {
-    fn from(error: image::ImageError) -> Self {
-        match error {
-            image::ImageError::Limits(_) => Refusal::TooLarge,
-            _ => Refusal::Unreadable,
-        }
-    }
-}
+/// A picture to search for a pairing code.
+pub const CODE_PHOTO: Limit = Limit {
+    max_side: 12_000,
+    max_pixels: 64_000_000,
+};
 
 pub fn decode(bytes: &[u8], limit: Limit) -> Result<DynamicImage, Refusal> {
-    // Screens and previews hold four bytes a pixel.
-    let max_bytes = limit.max_pixels * 4;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(limit.max_side);
-    limits.max_image_height = Some(limit.max_side);
-    limits.max_alloc = Some(max_bytes);
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|_| Refusal::Unreadable)?;
-    reader.limits(limits);
-    let decoder = reader.into_decoder()?;
-    let (width, height) = decoder.dimensions();
-    // `max_alloc` alone would let a one byte greyscale picture grow fourfold
-    // when converted, and `into_decoder` does not hold the output to it.
-    if u64::from(width) * u64::from(height) > limit.max_pixels || decoder.total_bytes() > max_bytes
-    {
-        return Err(Refusal::TooLarge);
-    }
-    Ok(DynamicImage::from_decoder(decoder)?)
+    #[cfg(not(test))]
+    let decoded = remote::raster(bytes, limit);
+    // There is no app to run as a helper; `tests/picture_helper.rs` covers that.
+    #[cfg(test)]
+    let decoded = decoder::raster(bytes, limit);
+    picture(decoded?)
 }
 
 pub fn decode_named(bytes: &[u8], name: &str, limit: Limit) -> Result<DynamicImage, Refusal> {
@@ -72,72 +56,15 @@ pub fn decode_named(bytes: &[u8], name: &str, limit: Limit) -> Result<DynamicIma
     if !is_nef {
         return decode(bytes, limit);
     }
-
-    #[cfg(target_os = "macos")]
-    {
-        decode_nef(bytes, limit)
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = (bytes, limit);
-        Err(Refusal::Unreadable)
-    }
+    #[cfg(not(test))]
+    let decoded = remote::raw(bytes, limit);
+    #[cfg(test)]
+    let decoded = decoder::raw(bytes, limit);
+    picture(decoded?)
 }
 
-#[cfg(target_os = "macos")]
-fn decode_nef(bytes: &[u8], limit: Limit) -> Result<DynamicImage, Refusal> {
-    use std::ffi::c_void;
-    use std::slice;
-
-    unsafe extern "C" {
-        fn sealbook_nef_decode(
-            bytes: *const u8,
-            count: usize,
-            max_side: u32,
-            max_pixels: u64,
-            status: *mut i32,
-            width: *mut u32,
-            height: *mut u32,
-        ) -> *mut u8;
-        fn sealbook_nef_free(pixels: *mut c_void);
-    }
-
-    let (mut status, mut width, mut height) = (0, 0, 0);
-    // SAFETY: the Swift decoder reads `bytes` for `count` bytes, writes the
-    // three results to live pointers, and returns a buffer released by its
-    // paired free function.
-    let pixels = unsafe {
-        sealbook_nef_decode(
-            bytes.as_ptr(),
-            bytes.len(),
-            limit.max_side,
-            limit.max_pixels,
-            &mut status,
-            &mut width,
-            &mut height,
-        )
-    };
-    if pixels.is_null() {
-        return Err(if status == 1 {
-            Refusal::TooLarge
-        } else {
-            Refusal::Unreadable
-        });
-    }
-    let Some(length) = (width as usize)
-        .checked_mul(height as usize)
-        .and_then(|pixels| pixels.checked_mul(4))
-    else {
-        unsafe { sealbook_nef_free(pixels.cast()) };
-        return Err(Refusal::TooLarge);
-    };
-    let rgba = unsafe {
-        let rgba = slice::from_raw_parts(pixels, length).to_vec();
-        sealbook_nef_free(pixels.cast());
-        rgba
-    };
-    image::RgbaImage::from_raw(width, height, rgba)
+fn picture(decoded: Pixels) -> Result<DynamicImage, Refusal> {
+    image::RgbaImage::from_raw(decoded.width, decoded.height, decoded.rgba)
         .map(DynamicImage::ImageRgba8)
         .ok_or(Refusal::Unreadable)
 }
@@ -249,17 +176,6 @@ pub(crate) mod tests {
             decode_named(b"not a NEF", "camera.NEF", FULL).err(),
             Some(Refusal::Unreadable)
         );
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    #[ignore = "set SEALBOOK_NEF_TEST_FILE to a camera RAW file and run with --ignored"]
-    fn real_nef_renders_at_high_resolution() {
-        let path = std::env::var_os("SEALBOOK_NEF_TEST_FILE").expect("NEF test file path");
-        let bytes = std::fs::read(path).expect("read NEF test file");
-        let picture = decode_named(&bytes, "camera.nef", FULL).expect("decode NEF");
-        assert!(picture.width() >= 1_000 && picture.height() >= 1_000);
-        assert!(picture.width() <= 3_000 && picture.height() <= 3_000);
     }
 }
 

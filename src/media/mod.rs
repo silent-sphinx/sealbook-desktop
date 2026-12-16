@@ -4,7 +4,6 @@ mod helper;
 mod player;
 mod reader;
 mod remote;
-mod sandbox;
 mod wire;
 
 pub use helper::run as decode_helper;

@@ -1,51 +1,11 @@
 //! The app's side of the decode helper. FFmpeg reads files that other people
 //! made, so it runs in a process of its own, which holds no keys.
 
-use std::io::{self, BufReader};
+use std::io;
 use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-use super::wire::{self, Chunk, Info, Open, Reply, HELPER_FLAG};
-
-/// The running helper, killed when dropped.
-pub struct Helper(Child);
-
-impl Drop for Helper {
-    fn drop(&mut self) {
-        // Both fail only when it has already gone.
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-pub struct Pipes {
-    to: ChildStdin,
-    from: BufReader<ChildStdout>,
-}
-
-/// Starts `program`, which is this app, as a decode helper.
-pub fn spawn(program: &Path) -> io::Result<(Helper, Pipes)> {
-    let mut command = Command::new(program);
-    command
-        .arg(HELPER_FLAG)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped());
-    #[cfg(unix)]
-    command.env_clear();
-    // Whatever takes over the decoder could write to a terminal through it.
-    if !cfg!(debug_assertions) {
-        command.stderr(Stdio::null());
-    }
-    let mut child = command.spawn()?;
-    let to = child.stdin.take();
-    let from = child.stdout.take();
-    let helper = Helper(child);
-    let (Some(to), Some(from)) = (to, from) else {
-        return Err(io::Error::other("the decode helper has no pipes"));
-    };
-    let from = BufReader::new(from);
-    Ok((helper, Pipes { to, from }))
-}
+use super::wire::{self, Chunk, Info, Open, Reply};
+use crate::isolate::Pipes;
 
 fn unexpected() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, "a reply that was not asked for")
