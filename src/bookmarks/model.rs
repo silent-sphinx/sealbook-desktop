@@ -94,6 +94,7 @@ pub struct RowData {
     pub detail: String,
     pub collection_id: String,
     pub tone: String,
+    pub letter: String,
     pub openable: bool,
     /// Where a search found the bookmark when the title, tags and host do not show it.
     pub snippet: String,
@@ -274,6 +275,15 @@ pub fn row_actions(picked: usize) -> Vec<(RowAction, String)> {
             (Action::Delete, "Delete bookmark".to_string()),
         ]
     }
+}
+
+/// The letter on a bookmark's tile: from its site, or its title where the address has none.
+fn site_letter(site: &str, title: &str) -> String {
+    [site, title]
+        .iter()
+        .find_map(|text| text.chars().find(|c| c.is_alphanumeric()))
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_default()
 }
 
 /// The host of an address, without `www.`, for a row's second line.
@@ -627,6 +637,7 @@ pub fn build(inputs: &Inputs) -> Snapshot {
                 id: bookmark.id.clone(),
                 title: bookmark.title.clone(),
                 detail,
+                letter: site_letter(&site, &bookmark.title),
                 tone: tones
                     .entry(filed.clone())
                     .or_insert_with(|| bookmark_collection_tone(&collections, &filed))

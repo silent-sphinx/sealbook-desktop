@@ -67,6 +67,7 @@ export component BookmarkListRow inherits Rectangle {
         dot := PickDot {
             name: root.bookmark.title;
             tone: root.bookmark.tone;
+            letter: root.bookmark.letter;
             picked: root.bookmark.picked;
             selecting: root.selecting;
             pick(shift) => {
@@ -168,12 +169,6 @@ export component BookmarkListRow inherits Rectangle {
         create(name) => {
             BookmarksBridge.move-bookmark-new(root.bookmark.id, name);
         }
-    }
-
-    if root.current: Rectangle {
-        x: 0px;
-        width: 3px;
-        background: Theme.accent;
     }
 
     if root.marked: SelectionBar { }

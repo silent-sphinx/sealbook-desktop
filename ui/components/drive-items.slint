@@ -282,7 +282,7 @@ export component DriveTile inherits Rectangle {
         }
     }
 
-    height: 150px;
+    height: 190px;
     border-radius: Theme.radius-lg;
     background: root.entry.picked || root.current ? Theme.selected-row : root.hovered ? Theme.hover : transparent;
     border-width: root.current ? 1px : 0px;
@@ -318,7 +318,7 @@ export component DriveTile inherits Rectangle {
                 source: root.entry.is-folder ? @image-url("../../assets/icons/folder.svg")
                     : root.entry.kind == "Image" ? @image-url("../../assets/icons/image.svg")
                     : @image-url("../../assets/icons/file.svg");
-                size: 36px;
+                size: 44px;
                 tint: root.entry.has-tone ? root.entry.tone : root.entry.is-folder ? Theme.accent : Theme.faint;
             }
         }

@@ -107,6 +107,7 @@ impl BookmarksView {
                     detail: row.detail.as_str().into(),
                     collection_id: row.collection_id.as_str().into(),
                     tone: tone(&row.tone, dark),
+                    letter: row.letter.as_str().into(),
                     openable: row.openable,
                     snippet: row.snippet.as_str().into(),
                     picked: picked.contains(&row.id),

@@ -165,11 +165,11 @@ component ColumnHeads inherits Rectangle {
 component TileGrid inherits Rectangle {
     callback pressed();
     callback reveal(length, length);
-    property <int> columns: max(2, floor(self.width / 160px));
+    property <int> columns: max(2, floor(self.width / 200px));
     property <int> rows: ceil(DriveBridge.rows.length / root.columns);
     property <length> cell-width: (self.width - 2 * Theme.gutter) / root.columns;
 
-    height: root.rows * 158px + 16px;
+    height: root.rows * 198px + 16px;
 
     init => {
         DriveBridge.grid-columns = root.columns;
@@ -180,7 +180,7 @@ component TileGrid inherits Rectangle {
 
     for row[index] in DriveBridge.rows: DriveTile {
         x: Theme.gutter + mod(index, root.columns) * root.cell-width;
-        y: 8px + floor(index / root.columns) * 158px;
+        y: 8px + floor(index / root.columns) * 198px;
         width: root.cell-width - 8px;
         entry: row;
         pressed => {

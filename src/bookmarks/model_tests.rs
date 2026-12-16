@@ -905,3 +905,10 @@ fn a_picked_bookmark_row_menu_acts_on_the_whole_selection() {
     );
     assert_eq!(row_actions(1)[0].0, RowAction::Edit);
 }
+
+#[test]
+fn a_tile_takes_its_letter_from_the_site_or_else_the_title() {
+    assert_eq!(site_letter("example.org", "Zebra"), "E");
+    assert_eq!(site_letter("", "\u{201c}zebra\u{201d} facts"), "Z");
+    assert_eq!(site_letter("", "..."), "");
+}
