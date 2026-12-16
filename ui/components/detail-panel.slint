@@ -249,8 +249,7 @@ component DetailHeader inherits Rectangle {
                     bordered: false;
                     icon: @image-url("../../assets/icons/trash.svg");
                     label: "Move to trash";
-                    tint: Theme.danger;
-                    hover-tint: Theme.danger.brighter(0.15);
+                    hover-tint: Theme.danger;
                     clicked => {
                         root.trash();
                     }
@@ -267,8 +266,7 @@ component DetailHeader inherits Rectangle {
                     bordered: false;
                     icon: @image-url("../../assets/icons/trash.svg");
                     label: "Delete for good";
-                    tint: Theme.danger;
-                    hover-tint: Theme.danger.brighter(0.15);
+                    hover-tint: Theme.danger;
                     clicked => {
                         root.purge();
                     }

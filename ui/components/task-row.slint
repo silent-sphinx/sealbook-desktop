@@ -13,7 +13,7 @@ import { DragTouch, DropProbe } from "list-drag.slint";
 export global PriorityStyle {
     out property <[string]> labels: ["None", "Low", "Medium", "High"];
     pure public function tint(priority: int) -> color {
-        return priority >= 3 ? Theme.danger : priority == 2 ? Theme.warning : priority == 1 ? Theme.accent : Theme.divider-strong;
+        return priority >= 3 ? Theme.danger : priority == 2 ? Theme.warning : priority == 1 ? Theme.mute : Theme.divider-strong;
     }
 }
 
