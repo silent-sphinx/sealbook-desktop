@@ -48,7 +48,7 @@ component Segment inherits VerticalLayout {
         }
         if root.count != "": Text {
             text: root.count;
-            color: Theme.faint;
+            color: Theme.mute;
             font-size: Theme.text-2xs;
             font-weight: Theme.weight-semibold;
             vertical-alignment: center;
@@ -104,7 +104,7 @@ component PickRow inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             text: root.value != "" ? root.value : root.placeholder;
-            color: root.value != "" ? Theme.text : Theme.faint;
+            color: root.value != "" ? Theme.text : Theme.mute;
             font-size: Theme.text-sm;
             font-weight: root.value != "" ? Theme.weight-medium : 400;
             horizontal-alignment: right;

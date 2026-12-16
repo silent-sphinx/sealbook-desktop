@@ -32,7 +32,7 @@ component EventBlock inherits Rectangle {
         }
         if !root.block.compact: Text {
             text: root.block.time;
-            color: root.block.ink.with-alpha(0.7);
+            color: root.block.ink;
             font-size: Theme.text-2xs;
             overflow: elide;
         }

@@ -66,7 +66,7 @@ component ProgressSegment inherits VerticalLayout {
 
     Text {
         text: root.label;
-        color: root.current ? Theme.text : root.done ? Theme.mute : Theme.faint;
+        color: root.current ? Theme.text : Theme.mute;
         font-size: Theme.text-xs;
         font-weight: Theme.weight-medium;
     }
@@ -120,7 +120,7 @@ component OrDivider inherits HorizontalLayout {
 
     Text {
         text: "or";
-        color: Theme.faint;
+        color: Theme.mute;
         font-size: Theme.text-xs;
     }
 
@@ -981,7 +981,7 @@ export component AuthScreen inherits Rectangle {
                 x: parent.width - self.width - 8px;
                 y: parent.height - self.height - 4px;
                 text: "Version " + AppInfo.version;
-                color: Theme.faint;
+                color: Theme.mute;
                 font-size: Theme.text-xs;
             }
 

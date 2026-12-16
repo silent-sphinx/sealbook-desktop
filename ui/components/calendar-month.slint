@@ -69,7 +69,7 @@ export component CalendarMonth inherits Rectangle {
         width: root.cell-width;
         height: root.head;
         text: label.to-uppercase();
-        color: label == "Sat" || label == "Sun" ? Theme.faint : Theme.mute;
+        color: Theme.mute;
         font-size: Theme.text-2xs;
         font-weight: Theme.weight-semibold;
         letter-spacing: Theme.label-tracking;
@@ -113,7 +113,7 @@ export component CalendarMonth inherits Rectangle {
             background: cell.today ? Theme.accent : transparent;
             Text {
                 text: cell.day;
-                color: cell.today ? Theme.on-accent : cell.in-month ? Theme.text : Theme.faint;
+                color: cell.today ? Theme.on-accent : cell.in-month ? Theme.text : Theme.mute;
                 font-size: Theme.text-xs;
                 font-weight: cell.today ? Theme.weight-semibold : 400;
                 horizontal-alignment: center;

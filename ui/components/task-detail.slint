@@ -296,13 +296,13 @@ export component TaskDetail inherits Rectangle {
                     HDivider { }
                     if TasksBridge.detail.added != "": Text {
                         text: "Added " + TasksBridge.detail.added;
-                        color: Theme.faint;
+                        color: Theme.mute;
                         font-size: Theme.text-xs;
                         wrap: word-wrap;
                     }
                     if TasksBridge.detail.changed-at != "": Text {
                         text: "Last changed " + TasksBridge.detail.changed-at;
-                        color: Theme.faint;
+                        color: Theme.mute;
                         font-size: Theme.text-xs;
                         wrap: word-wrap;
                     }

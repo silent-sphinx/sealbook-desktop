@@ -100,7 +100,7 @@ export component ArchivedHeading inherits Rectangle {
         }
         Text {
             text: root.count;
-            color: Theme.faint;
+            color: Theme.mute;
             font-size: Theme.text-2xs;
             vertical-alignment: center;
         }
@@ -154,7 +154,7 @@ export component NameInput inherits Rectangle {
         width: parent.width - 16px;
         visible: input.text == "";
         text: root.placeholder;
-        color: Theme.faint;
+        color: Theme.mute;
         font-size: Theme.text-sm;
         vertical-alignment: center;
     }

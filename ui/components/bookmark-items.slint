@@ -88,7 +88,7 @@ export component BookmarkListRow inherits Rectangle {
             }
             if root.bookmark.snippet != "": Text {
                 text: root.bookmark.snippet;
-                color: Theme.faint;
+                color: Theme.mute;
                 font-size: Theme.text-xs;
                 overflow: elide;
             }
@@ -223,7 +223,7 @@ export component CollectionCard inherits Rectangle {
         }
         Text {
             text: root.collection.count;
-            color: Theme.faint;
+            color: Theme.mute;
             font-size: Theme.text-xs;
             vertical-alignment: center;
         }

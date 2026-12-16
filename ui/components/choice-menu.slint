@@ -44,7 +44,7 @@ component MenuInput inherits Rectangle {
                 height: 100%;
                 visible: input.text == "";
                 text: root.placeholder;
-                color: Theme.faint;
+                color: Theme.mute;
                 font-size: Theme.text-sm;
                 vertical-alignment: center;
             }
@@ -219,7 +219,7 @@ component MenuBody inherits Rectangle {
                     }
                     if choice.detail != "": Text {
                         text: choice.detail;
-                        color: Theme.faint;
+                        color: Theme.mute;
                         font-size: Theme.text-2xs;
                         vertical-alignment: center;
                     }
@@ -244,7 +244,7 @@ component MenuBody inherits Rectangle {
         if root.shown.length == 0 && !root.offers-create && root.typed != "": Text {
             height: root.row-height;
             text: "No matches";
-            color: Theme.faint;
+            color: Theme.mute;
             font-size: Theme.text-sm;
             horizontal-alignment: center;
             vertical-alignment: center;

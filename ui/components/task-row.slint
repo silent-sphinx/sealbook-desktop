@@ -230,7 +230,7 @@ component EntryRow inherits Rectangle {
                 }
                 if root.task.tags != "": Detail {
                     text: root.task.tags;
-                    color: Theme.faint;
+                    color: Theme.mute;
                 }
             }
         }
@@ -294,7 +294,7 @@ export component TaskListRow inherits VerticalLayout {
             x: Theme.gutter;
             width: parent.width - Theme.gutter * 2;
             text: root.task.title;
-            color: Theme.faint;
+            color: Theme.mute;
             font-size: Theme.text-sm;
             vertical-alignment: center;
         }

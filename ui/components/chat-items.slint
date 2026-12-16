@@ -118,7 +118,7 @@ export component ChatListRow inherits Rectangle {
                 }
                 Text {
                     text: root.entry.when;
-                    color: Theme.faint;
+                    color: Theme.mute;
                     font-size: Theme.text-2xs;
                 }
             }
@@ -134,7 +134,7 @@ export component ChatListRow inherits Rectangle {
                 }
                 if root.entry.platform != "": Text {
                     text: root.entry.platform;
-                    color: Theme.faint;
+                    color: Theme.mute;
                     font-size: Theme.text-2xs;
                     vertical-alignment: center;
                 }
@@ -253,7 +253,7 @@ export component ChatBubble inherits VerticalLayout {
 
     if root.message.day != "": Text {
         text: root.message.day;
-        color: Theme.faint;
+        color: Theme.mute;
         font-size: Theme.text-2xs;
         font-weight: Theme.weight-semibold;
         horizontal-alignment: center;
@@ -393,7 +393,7 @@ export component ChatBubble inherits VerticalLayout {
                 }
                 Text {
                     text: root.message.time;
-                    color: Theme.faint;
+                    color: Theme.mute;
                     font-size: Theme.text-2xs;
                     horizontal-alignment: right;
                 }
