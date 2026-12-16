@@ -67,12 +67,12 @@ component SeekBar inherits Rectangle {
 
     Rectangle {
         height: 4px;
-        border-radius: 2px;
+        border-radius: self.height / 2;
         background: root.track;
         Rectangle {
             x: 0px;
             width: parent.width * clamp(root.progress, 0, 1);
-            border-radius: 2px;
+            border-radius: self.height / 2;
             background: root.fill;
         }
     }

@@ -30,6 +30,8 @@ export global Theme {
     out property <color> hover: text.with-alpha(0.05);
     out property <color> pressed: text.with-alpha(0.08);
     out property <color> accent-soft: accent.with-alpha(0.14);
+    // A selected row or sidebar entry. Weaker than `accent-soft`, so `mute` text on it stays readable.
+    out property <color> selected-row: accent.with-alpha(0.1);
     // Behind selected text, which has to stand out more than a tinted row.
     out property <color> selection: accent.with-alpha(dark ? 0.36 : 0.26);
     out property <color> accent-faint: accent.with-alpha(0.07);
@@ -45,7 +47,6 @@ export global Theme {
     out property <color> divider-soft: divider-tone.with-alpha(dark ? 0.06 : 0.05);
     out property <color> panel-tint: panel.with-alpha(0.3);
     out property <color> section-bg: surface.with-alpha(0.4);
-    out property <color> selected-row: surface.with-alpha(0.7);
 
     out property <string> font-family: "Inter";
     // Inter with taller lines, as styled text has no line height to set. Both
@@ -64,8 +65,12 @@ export global Theme {
     out property <int> weight-semibold: 600;
     out property <length> label-tracking: 0.9px;
 
+    // Circles and pills take half their own size instead of one of these.
+    out property <length> radius-sm: 4px;
     out property <length> radius-md: 6px;
     out property <length> radius-lg: 8px;
+    out property <length> radius-xl: 12px;
+    out property <length> radius-2xl: 16px;
 
     // Drop shadows for floating surfaces, after the web's --shadow-popover and --shadow-dialog.
     out property <color> shadow-popover-color: dark ? #0000008c : #0000002e;

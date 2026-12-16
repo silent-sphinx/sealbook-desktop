@@ -35,7 +35,7 @@ component MiniMonth inherits Rectangle {
         width: 24px;
         height: 24px;
         visible: day.day > 0;
-        border-radius: 12px;
+        border-radius: self.height / 2;
         background: day.today ? Theme.accent : day.selected || touch.has-hover ? Theme.surface : transparent;
         Text {
             text: day.day;
@@ -49,7 +49,7 @@ component MiniMonth inherits Rectangle {
             y: parent.height - 4px;
             width: 4px;
             height: 4px;
-            border-radius: 2px;
+            border-radius: self.height / 2;
             background: Theme.accent;
         }
         touch := TouchArea {

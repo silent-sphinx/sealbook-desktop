@@ -10,7 +10,7 @@ component StepButton inherits Rectangle {
 
     width: 40px;
     height: 40px;
-    border-radius: 20px;
+    border-radius: self.height / 2;
     background: touch.has-hover ? #00000099 : #00000066;
     Icon {
         source: @image-url("../../assets/icons/chevron.svg");
@@ -200,7 +200,7 @@ export component MediaViewer inherits Rectangle {
                 y: 0;
                 width: dot == root.index ? 16px : 6px;
                 height: 6px;
-                border-radius: 3px;
+                border-radius: self.height / 2;
                 background: dot == root.index ? #ffffff : #ffffff66;
                 TouchArea {
                     mouse-cursor: pointer;

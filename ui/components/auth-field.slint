@@ -25,7 +25,7 @@ export component AuthField inherits VerticalLayout {
 
     Rectangle {
         height: 44px;
-        border-radius: 11px;
+        border-radius: Theme.radius-xl;
         background: Theme.surface;
         border-width: 1px;
         border-color: input.has-focus ? Theme.accent : area.has-hover ? Theme.line-light.mix(Theme.mute, 0.6) : Theme.line-light;
@@ -37,7 +37,7 @@ export component AuthField inherits VerticalLayout {
             y: -4px;
             width: parent.width + 8px;
             height: parent.height + 8px;
-            border-radius: 15px;
+            border-radius: Theme.radius-xl + 4px;
             border-width: 4px;
             border-color: Theme.accent.with-alpha(input.has-focus ? 0.2 : 0);
             animate border-color { duration: 200ms; }
@@ -108,7 +108,7 @@ export component AuthField inherits VerticalLayout {
                 Rectangle {
                     width: 30px;
                     height: 30px;
-                    border-radius: 8px;
+                    border-radius: Theme.radius-lg;
                     background: eye.has-hover ? Theme.hover : transparent;
                     animate background { duration: 120ms; }
                 }

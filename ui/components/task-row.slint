@@ -9,6 +9,7 @@ import { ContextMenu } from "context-menu.slint";
 import { HDivider } from "divider.slint";
 import { Centred } from "centred.slint";
 import { DragTouch, DropProbe } from "list-drag.slint";
+import { SelectionBar } from "selection-bar.slint";
 
 export global PriorityStyle {
     out property <[string]> labels: ["None", "Low", "Medium", "High"];
@@ -31,7 +32,7 @@ export component ListPill inherits Rectangle {
 
     height: 20px;
     width: min(label.preferred-width, 120px) + 24px;
-    border-radius: 10px;
+    border-radius: self.height / 2;
     background: root.tone.with-alpha(0.14);
 
     Rectangle {
@@ -39,7 +40,7 @@ export component ListPill inherits Rectangle {
         y: 7px;
         width: 6px;
         height: 6px;
-        border-radius: 3px;
+        border-radius: self.height / 2;
         background: root.tone;
     }
     label := Text {
@@ -110,7 +111,7 @@ component EntryRow inherits Rectangle {
     property <bool> hovered: touch.has-hover || expander.has-hover || sub.hovered || bin.hovered;
 
     height: 52px;
-    background: root.task.picked ? Theme.accent-faint : root.open ? Theme.accent-soft : root.hovered ? Theme.hover : transparent;
+    background: root.task.picked || root.open ? Theme.selected-row : root.hovered ? Theme.hover : transparent;
 
     DropProbe {
         source: DragSource.tasks;
@@ -138,6 +139,8 @@ component EntryRow inherits Rectangle {
             TasksBridge.row-menu-chosen(root.task.id, index);
         }
     }
+
+    if root.open: SelectionBar { }
 
     // A guide down the left of a subtask, one for each level.
     for level in root.task.depth: Rectangle {

@@ -10,6 +10,7 @@ import { ContextMenu } from "context-menu.slint";
 import { ChoiceMenu } from "choice-menu.slint";
 import { PickDot } from "pick-dot.slint";
 import { DragTouch, DropProbe } from "list-drag.slint";
+import { SelectionBar } from "selection-bar.slint";
 
 export component BookmarkListRow inherits Rectangle {
     in property <BookmarkRow> bookmark;
@@ -30,9 +31,11 @@ export component BookmarkListRow inherits Rectangle {
         || move-button.hovered
         || edit-button.hovered || trash-button.hovered;
 
+    // The one in the pane, or with the pane shut the one the keyboard is on.
+    property <bool> marked: BookmarksBridge.pane-open ? BookmarksBridge.open-id == root.bookmark.id : root.current;
+
     height: root.bookmark.snippet == "" ? 60px : 78px;
-    background: root.bookmark.picked ? Theme.accent.with-alpha(0.12)
-        : BookmarksBridge.pane-open && BookmarksBridge.open-id == root.bookmark.id ? Theme.accent-soft
+    background: root.bookmark.picked || root.marked ? Theme.selected-row
         : root.hovered || root.current ? Theme.hover : transparent;
 
     touch := DragTouch {
@@ -173,6 +176,8 @@ export component BookmarkListRow inherits Rectangle {
         background: Theme.accent;
     }
 
+    if root.marked: SelectionBar { }
+
     HDivider {
         y: parent.height - 1px;
     }
@@ -203,7 +208,7 @@ export component CollectionCard inherits Rectangle {
             Rectangle {
                 width: 12px;
                 height: 12px;
-                border-radius: 6px;
+                border-radius: self.height / 2;
                 background: root.collection.tone;
             }
         }

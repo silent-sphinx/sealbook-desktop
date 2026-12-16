@@ -16,7 +16,7 @@ export component Checkbox inherits Rectangle {
 
     width: 20px;
     height: 20px;
-    border-radius: 10px;
+    border-radius: self.height / 2;
     accessible-role: checkbox;
     accessible-label: root.label;
     accessible-checkable: true;
@@ -44,7 +44,7 @@ export component Checkbox inherits Rectangle {
     }
 
     if root.enabled: Activate {
-        radius: 10px;
+        radius: root.height / 2;
         activated => {
             root.toggled();
         }

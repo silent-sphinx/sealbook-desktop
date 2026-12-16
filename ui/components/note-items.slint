@@ -8,6 +8,7 @@ import { Icon } from "icon.slint";
 import { PickDot } from "pick-dot.slint";
 import { DropProbe } from "list-drag.slint";
 import { NoteTouch } from "note-touch.slint";
+import { SelectionBar } from "selection-bar.slint";
 
 // A press that opens, selects, drags or asks for the note's menu, shared by the row and the card.
 component NotePress inherits NoteTouch {
@@ -36,8 +37,7 @@ export component NoteListRow inherits Rectangle {
     property <bool> current: NotesBridge.open-id != "" && NotesBridge.open-id == root.note.id;
 
     height: 60px;
-    background: root.note.picked ? Theme.accent.with-alpha(0.12)
-        : root.current ? Theme.accent-soft
+    background: root.note.picked || root.current ? Theme.selected-row
         : press.has-hover || dot.hovered ? Theme.hover : transparent;
 
     press := NotePress {
@@ -84,11 +84,7 @@ export component NoteListRow inherits Rectangle {
         }
     }
 
-    if root.current: Rectangle {
-        x: 0px;
-        width: 3px;
-        background: Theme.accent;
-    }
+    if root.current: SelectionBar { }
 
     HDivider {
         y: parent.height - 1px;
@@ -103,7 +99,7 @@ export component NoteCard inherits Rectangle {
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: root.note.picked ? Theme.accent : root.hovered ? Theme.accent-line : Theme.divider;
-    background: root.note.picked ? Theme.accent.with-alpha(0.12) : root.hovered ? Theme.hover : Theme.panel-tint;
+    background: root.note.picked ? Theme.selected-row : root.hovered ? Theme.hover : Theme.panel-tint;
 
     press := NotePress {
         key: root.note.id;

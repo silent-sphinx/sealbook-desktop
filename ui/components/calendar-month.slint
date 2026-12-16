@@ -109,7 +109,7 @@ export component CalendarMonth inherits Rectangle {
             y: 4px;
             width: 20px;
             height: 20px;
-            border-radius: 10px;
+            border-radius: self.height / 2;
             background: cell.today ? Theme.accent : transparent;
             Text {
                 text: cell.day;

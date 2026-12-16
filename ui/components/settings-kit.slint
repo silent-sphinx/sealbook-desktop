@@ -57,7 +57,7 @@ export component SettingsGroup inherits VerticalLayout {
 
 // The bordered box a group's rows sit in.
 export component SettingsList inherits Rectangle {
-    border-radius: 12px;
+    border-radius: Theme.radius-xl;
     border-width: 1px;
     border-color: Theme.divider;
     background: Theme.panel-tint;
@@ -166,14 +166,14 @@ export component SettingsOption inherits Rectangle {
             Rectangle {
                 width: 16px;
                 height: 16px;
-                border-radius: 8px;
+                border-radius: self.height / 2;
                 border-width: 1px;
                 border-color: root.checked ? Theme.accent : Theme.divider-strong;
                 background: root.checked ? Theme.accent : transparent;
                 if root.checked: Rectangle {
                     width: 6px;
                     height: 6px;
-                    border-radius: 3px;
+                    border-radius: self.height / 2;
                     background: Theme.bg;
                 }
             }
@@ -196,7 +196,7 @@ export component Switch inherits Rectangle {
 
     width: 36px;
     height: 20px;
-    border-radius: 10px;
+    border-radius: self.height / 2;
     opacity: root.enabled ? 1.0 : 0.5;
     background: root.checked ? Theme.accent : Theme.divider-strong;
     accessible-role: switch;
@@ -212,7 +212,7 @@ export component Switch inherits Rectangle {
         x: root.checked ? parent.width - self.width - 3px : 3px;
         width: 14px;
         height: 14px;
-        border-radius: 7px;
+        border-radius: self.height / 2;
         background: root.checked ? Theme.on-accent : Theme.text;
         animate x { duration: 120ms; }
     }
@@ -317,7 +317,7 @@ export component NoticeLine inherits Rectangle {
             Rectangle {
                 width: 22px;
                 height: 22px;
-                border-radius: 11px;
+                border-radius: self.height / 2;
                 background: root.tone.with-alpha(0.18);
                 Icon {
                     size: 13px;

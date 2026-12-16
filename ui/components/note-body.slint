@@ -569,7 +569,7 @@ component TableGrip inherits Rectangle {
         y: root.rows ? 2px : 3px;
         width: root.rows ? 6px : parent.width - 4px;
         height: root.rows ? parent.height - 4px : 6px;
-        border-radius: 3px;
+        border-radius: min(self.width, self.height) / 2;
         background: root.selected ? Theme.accent : touch.has-hover ? Theme.accent-dim : Theme.divider-strong;
         opacity: root.selected || touch.has-hover || root.block.editing ? 1 : 0.5;
     }
@@ -616,7 +616,7 @@ component PhotoView inherits HorizontalLayout {
             y: parent.height - self.height - 4px;
             width: 14px;
             height: 14px;
-            border-radius: 4px;
+            border-radius: Theme.radius-sm;
             background: Theme.accent;
             opacity: corner.has-hover || corner.pressed ? 1 : 0.55;
             corner := TouchArea {
@@ -1031,7 +1031,7 @@ export component NoteBlockView inherits Rectangle {
         y: root.drop-above ? max(0px, root.gap / 2 - 1px) : root.height - self.height;
         width: root.width - self.x;
         height: 2px;
-        border-radius: 1px;
+        border-radius: self.height / 2;
         background: Theme.accent;
     }
 

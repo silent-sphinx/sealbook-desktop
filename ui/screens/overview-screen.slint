@@ -216,7 +216,7 @@ export component OverviewScreen inherits Rectangle {
                                     Rectangle {
                                         width: 4px;
                                         height: 16px;
-                                        border-radius: 2px;
+                                        border-radius: self.width / 2;
                                         background: event.has-color ? event.color : Theme.accent;
                                     }
                                 }
@@ -271,7 +271,7 @@ export component OverviewScreen inherits Rectangle {
                                     Rectangle {
                                         width: 14px;
                                         height: 14px;
-                                        border-radius: 7px;
+                                        border-radius: self.height / 2;
                                         border-width: 1px;
                                         border-color: group.overdue ? Theme.danger : Theme.divider-strong;
                                     }

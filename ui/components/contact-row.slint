@@ -6,6 +6,7 @@ import { Icon } from "icon.slint";
 import { Pill } from "pill.slint";
 import { ContextMenu } from "context-menu.slint";
 import { MenuItem } from "../models.slint";
+import { SelectionBar } from "selection-bar.slint";
 
 export component ContactListRow inherits Rectangle {
     in property <ContactRow> contact;
@@ -27,7 +28,7 @@ export component ContactListRow inherits Rectangle {
     accessible-action-default => {
         root.clicked(false);
     }
-    background: root.contact.checked ? Theme.accent.with-alpha(0.12) : root.contact.selected ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
+    background: root.contact.checked ? Theme.selected-row : root.contact.selected ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
 
     // Under the row's content, so the avatar's own touch area, drawn later, takes its clicks.
     touch := TouchArea {
@@ -60,7 +61,7 @@ export component ContactListRow inherits Rectangle {
                     size: 36px;
                 }
                 if root.contact.checked: Rectangle {
-                    border-radius: 18px;
+                    border-radius: self.height / 2;
                     background: Theme.accent;
                     Icon {
                         source: @image-url("../../assets/icons/check.svg");
@@ -123,11 +124,7 @@ export component ContactListRow inherits Rectangle {
     }
 
     // Slint borders are all-sides, so the accent edge and row rule are their own rectangles.
-    if root.contact.selected: Rectangle {
-        x: 0;
-        width: 2px;
-        background: Theme.accent;
-    }
+    if root.contact.selected: SelectionBar { }
     Rectangle {
         y: parent.height - 1px;
         height: 1px;

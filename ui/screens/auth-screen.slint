@@ -52,14 +52,14 @@ component ProgressSegment inherits VerticalLayout {
 
     Rectangle {
         height: 4px;
-        border-radius: 2px;
+        border-radius: self.height / 2;
         background: Theme.line;
 
         Rectangle {
             x: 0;
             width: root.done ? parent.width : root.current ? parent.width * root.fill : 0;
             height: parent.height;
-            border-radius: 2px;
+            border-radius: self.height / 2;
             background: @linear-gradient(90deg, Theme.accent 0%, Theme.accent-alt 100%);
         }
     }
@@ -81,7 +81,7 @@ component Notice inherits Rectangle {
     animate shown { duration: 260ms; }
 
     opacity: root.shown;
-    border-radius: 11px;
+    border-radius: Theme.radius-xl;
     background: Theme.danger.with-alpha(0.1);
     border-width: 1px;
     border-color: Theme.danger.with-alpha(0.3);
@@ -309,7 +309,7 @@ export component AuthScreen inherits Rectangle {
                                 Rectangle {
                                     width: 52px;
                                     height: 52px;
-                                    border-radius: 15px;
+                                    border-radius: Theme.radius-2xl;
                                     background: root.warning ? @linear-gradient(135deg, Theme.danger 0%, Theme.danger.mix(Theme.accent-warm, 0.6) 100%) : @linear-gradient(135deg, Theme.accent 0%, Theme.accent-alt 100%);
                                     drop-shadow-blur: 20px;
                                     drop-shadow-offset-y: 6px;
@@ -356,7 +356,7 @@ export component AuthScreen inherits Rectangle {
 
                         if step == AuthStep.unlock: Rectangle {
                             height: 64px;
-                            border-radius: 14px;
+                            border-radius: Theme.radius-xl;
                             background: Theme.surface;
                             border-width: 1px;
                             border-color: Theme.line;
@@ -370,7 +370,7 @@ export component AuthScreen inherits Rectangle {
                                     Rectangle {
                                         width: 40px;
                                         height: 40px;
-                                        border-radius: 20px;
+                                        border-radius: self.height / 2;
                                         background: @linear-gradient(135deg, Theme.accent 0%, Theme.accent-alt 100%);
 
                                         Icon {
@@ -486,7 +486,7 @@ export component AuthScreen inherits Rectangle {
                         }
 
                         if step == AuthStep.trust: Rectangle {
-                            border-radius: 12px;
+                            border-radius: Theme.radius-xl;
                             background: Theme.surface;
                             border-width: 1px;
                             border-color: root.warning ? Theme.danger.with-alpha(0.4) : Theme.line;
@@ -517,7 +517,7 @@ export component AuthScreen inherits Rectangle {
                             spacing: 16px;
 
                             Rectangle {
-                                border-radius: 12px;
+                                border-radius: Theme.radius-xl;
                                 background: Theme.accent-soft;
                                 border-width: 1px;
                                 border-color: Theme.accent.with-alpha(0.3);
@@ -544,7 +544,7 @@ export component AuthScreen inherits Rectangle {
                                 Rectangle {
                                     width: qr.width + 16px;
                                     height: qr.height + 16px;
-                                    border-radius: 16px;
+                                    border-radius: Theme.radius-2xl;
                                     background: #ffffff;
                                     border-width: 1px;
                                     border-color: Theme.line;
@@ -579,7 +579,7 @@ export component AuthScreen inherits Rectangle {
                                         }
 
                                         Rectangle {
-                                            border-radius: 4px;
+                                            border-radius: Theme.radius-sm;
                                             background: Theme.accent;
                                         }
                                     }
@@ -613,7 +613,7 @@ export component AuthScreen inherits Rectangle {
                                 width: parent.cell;
                                 height: 34px;
                                 opacity: self.shown;
-                                border-radius: 9px;
+                                border-radius: Theme.radius-lg;
                                 background: Theme.surface;
                                 border-width: 1px;
                                 border-color: Theme.line;

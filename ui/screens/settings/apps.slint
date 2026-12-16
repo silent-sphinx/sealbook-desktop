@@ -379,7 +379,7 @@ component ImportFolderLine inherits Rectangle {
         if root.folder.fresh: Centred {
             Rectangle {
                 height: 18px;
-                border-radius: 9px;
+                border-radius: self.height / 2;
                 background: Theme.accent-soft;
                 HorizontalLayout {
                     padding-left: 7px;

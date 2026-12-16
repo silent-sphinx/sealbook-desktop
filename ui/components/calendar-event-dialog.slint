@@ -24,7 +24,7 @@ component Chip inherits Rectangle {
     callback remove();
 
     height: 24px;
-    border-radius: 12px;
+    border-radius: self.height / 2;
     background: Theme.surface;
     HorizontalLayout {
         padding-left: 10px;
@@ -119,7 +119,7 @@ export component CalendarEventDialog inherits Modal {
                     spacing: 10px;
                     Rectangle {
                         width: 4px;
-                        border-radius: 2px;
+                        border-radius: self.width / 2;
                         background: CalendarBridge.form-color;
                     }
                     title-field := TextField {

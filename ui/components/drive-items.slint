@@ -9,6 +9,7 @@ import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
 import { NameInput } from "sidebar-parts.slint";
 import { DragTouch, DropProbe } from "list-drag.slint";
+import { SelectionBar } from "selection-bar.slint";
 
 // The tick that takes the icon's place on hover or while anything is ticked.
 component PickBox inherits Rectangle {
@@ -30,7 +31,7 @@ component PickBox inherits Rectangle {
         y: 5px;
         width: 18px;
         height: 18px;
-        border-radius: 9px;
+        border-radius: self.height / 2;
         border-width: root.entry.picked ? 0px : 1.5px;
         border-color: touch.has-hover ? Theme.accent : Theme.divider-strong;
         background: root.entry.picked ? Theme.accent : Theme.bg;
@@ -128,7 +129,7 @@ export component DriveListRow inherits Rectangle {
     property <bool> narrow: self.width < 620px;
 
     height: 48px;
-    background: root.entry.picked ? Theme.accent.with-alpha(0.12) : root.hovered || root.current ? Theme.hover : transparent;
+    background: root.entry.picked || root.current ? Theme.selected-row : root.hovered ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.entry.name + ", " + root.entry.kind + (root.entry.is-folder ? "" : ", " + root.entry.size);
     accessible-action-default => {
@@ -254,11 +255,7 @@ export component DriveListRow inherits Rectangle {
             }
         }
     }
-    if root.current: Rectangle {
-        x: 0px;
-        width: 3px;
-        background: Theme.accent;
-    }
+    if root.current: SelectionBar { }
     HDivider {
         y: parent.height - 1px;
     }
@@ -287,7 +284,7 @@ export component DriveTile inherits Rectangle {
 
     height: 150px;
     border-radius: Theme.radius-lg;
-    background: root.entry.picked ? Theme.accent.with-alpha(0.12) : root.hovered ? Theme.hover : transparent;
+    background: root.entry.picked || root.current ? Theme.selected-row : root.hovered ? Theme.hover : transparent;
     border-width: root.current ? 1px : 0px;
     border-color: Theme.accent;
     accessible-role: button;
@@ -395,12 +392,12 @@ export component TransferRow inherits Rectangle {
             }
             if !root.transfer.failed: Rectangle {
                 height: 4px;
-                border-radius: 2px;
+                border-radius: self.height / 2;
                 background: Theme.hover;
                 Rectangle {
                     x: 0px;
                     width: parent.width * clamp(root.transfer.fraction, 0, 1);
-                    border-radius: 2px;
+                    border-radius: self.height / 2;
                     background: Theme.accent;
                 }
             }

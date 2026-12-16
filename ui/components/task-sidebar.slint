@@ -17,7 +17,7 @@ component ListEntry inherits TreeRow {
     icon: root.archived ? @image-url("../../assets/icons/archive.svg") : @image-url("../../assets/icons/tasks.svg");
     tone: root.list.tone;
     count: root.list.open-count > 0 ? root.list.open-count : -1;
-    content-indent: root.list.depth * 16px;
+    indent: root.list.depth * 16px;
     active: TasksBridge.view-key == root.list.id;
     hidden: root.list.hidden-from-all;
     strength: root.list.hidden-from-all ? 0.6 : 1;

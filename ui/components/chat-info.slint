@@ -59,7 +59,7 @@ component Segment inherits VerticalLayout {
 
 // The bordered box a segment's rows sit in.
 component Card inherits Rectangle {
-    border-radius: 10px;
+    border-radius: Theme.radius-xl;
     border-width: 1px;
     border-color: Theme.divider;
     background: Theme.section-bg;
@@ -115,7 +115,7 @@ component PickRow inherits Rectangle {
             Rectangle {
                 width: 12px;
                 height: 12px;
-                border-radius: 6px;
+                border-radius: self.height / 2;
                 background: root.swatch;
             }
         }
@@ -231,7 +231,7 @@ component PersonRow inherits Rectangle {
                     Rectangle {
                         height: 18px;
                         width: you.preferred-width + 12px;
-                        border-radius: 9px;
+                        border-radius: self.height / 2;
                         background: Theme.accent-soft;
                         you := Text {
                             text: "You";

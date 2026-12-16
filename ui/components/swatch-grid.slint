@@ -15,7 +15,7 @@ export component SwatchGrid inherits VerticalLayout {
         for option in shade: Rectangle {
             width: 26px;
             height: 26px;
-            border-radius: 13px;
+            border-radius: self.height / 2;
             border-width: 2px;
             border-color: option.key == root.chosen ? Theme.text : transparent;
             accessible-role: button;
@@ -26,7 +26,7 @@ export component SwatchGrid inherits VerticalLayout {
             Rectangle {
                 width: 18px;
                 height: 18px;
-                border-radius: 9px;
+                border-radius: self.height / 2;
                 background: option.color;
             }
             TouchArea {

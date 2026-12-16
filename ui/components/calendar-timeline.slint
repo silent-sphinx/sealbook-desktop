@@ -99,7 +99,7 @@ export component CalendarTimeline inherits Rectangle {
                         Rectangle {
                             width: 26px;
                             height: 26px;
-                            border-radius: 13px;
+                            border-radius: self.height / 2;
                             background: column.today ? Theme.accent : column.selected ? Theme.surface : transparent;
                             Text {
                                 text: column.day;
@@ -221,7 +221,7 @@ export component CalendarTimeline inherits Rectangle {
                         y: -3px;
                         width: 7px;
                         height: 7px;
-                        border-radius: 4px;
+                        border-radius: self.height / 2;
                         background: Theme.danger;
                     }
                 }

@@ -118,6 +118,30 @@ fn slint_defaults_are_the_default_dark_accent() {
     assert!(source.contains(&format!("accent-dim: #{:06x};", pair.dim)));
 }
 
+fn channels(hex: u32) -> [f64; 3] {
+    [16, 8, 0].map(|shift| f64::from((hex >> shift) & 0xff))
+}
+
+fn over(tint: [f64; 3], alpha: f64, base: [f64; 3]) -> [f64; 3] {
+    [0, 1, 2].map(|i| base[i] * (1.0 - alpha) + tint[i] * alpha)
+}
+
+fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let luminance = |channels: [f64; 3]| {
+        let [r, g, b] = channels.map(|channel| {
+            let value = channel / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
 /// Secondary text sits straight on the backdrop, so `mute` has to stay readable
 /// where the glow is strongest: the top gradient under the first disc.
 #[test]
@@ -136,19 +160,6 @@ fn mute_is_readable_where_the_backdrop_glow_is_strongest() {
     assert_eq!(alphas.len(), 4, "the top gradient and three discs");
     let peak = 1.0 - (1.0 - alphas[0]) * (1.0 - alphas[1]);
 
-    let luminance = |channels: [f64; 3]| {
-        let [r, g, b] = channels.map(|channel| {
-            let value = channel / 255.0;
-            if value <= 0.04045 {
-                value / 12.92
-            } else {
-                ((value + 0.055) / 1.055).powf(2.4)
-            }
-        });
-        0.2126 * r + 0.7152 * g + 0.0722 * b
-    };
-    let channels = |hex: u32| [16, 8, 0].map(|shift| f64::from((hex >> shift) & 0xff));
-
     let palette = theme_palette();
     for (dark, table) in [
         (true, &accents::ACCENTS_DARK),
@@ -160,13 +171,74 @@ fn mute_is_readable_where_the_backdrop_glow_is_strongest() {
         };
         for (name, pair) in table {
             let (bg, tint) = (pick("bg"), channels(pair.base));
-            let washed = [0, 1, 2].map(|i| bg[i] * (1.0 - peak) + tint[i] * peak);
-            let (a, b) = (luminance(pick("mute")), luminance(washed));
-            let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+            let washed = over(tint, peak, bg);
+            let ratio = contrast(pick("mute"), washed);
             assert!(
                 ratio >= 4.5,
                 "{name} (dark: {dark}) leaves mute at {ratio:.2}:1"
             );
         }
     }
+}
+
+#[test]
+fn mute_is_readable_on_a_selected_row() {
+    let source =
+        fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/theme.slint")).unwrap();
+    let alpha: f64 = source
+        .split_once("selected-row: accent.with-alpha(")
+        .and_then(|(_, rest)| rest.split_once(')')?.0.parse().ok())
+        .expect("selected-row is a tint of the accent");
+
+    let palette = theme_palette();
+    for (dark, table) in [
+        (true, &accents::ACCENTS_DARK),
+        (false, &accents::ACCENTS_LIGHT),
+    ] {
+        let pick = |name: &str| {
+            let (on_dark, on_light) = palette[name];
+            channels(if dark { on_dark } else { on_light })
+        };
+        for (name, pair) in table {
+            let row = over(channels(pair.base), alpha, pick("bg"));
+            let ratio = contrast(pick("mute"), row);
+            assert!(
+                ratio >= 4.5,
+                "{name} (dark: {dark}) leaves mute at {ratio:.2}:1"
+            );
+        }
+    }
+}
+
+fn slint_files(dir: &std::path::Path, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir).expect("the ui folder is readable") {
+        let path = entry.expect("a folder entry").path();
+        if path.is_dir() {
+            slint_files(&path, found);
+        } else if path.extension().is_some_and(|ext| ext == "slint") {
+            found.push(path);
+        }
+    }
+}
+
+/// Corners come from the `radius-*` tokens, or from the element's own size for circles and pills.
+#[test]
+fn no_corner_radius_is_typed_in_as_a_number() {
+    let ui = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
+    let mut files = Vec::new();
+    slint_files(&ui, &mut files);
+    let theme = ui.join("theme.slint");
+    let mut typed = Vec::new();
+    for path in files.iter().filter(|path| **path != theme) {
+        let source = fs::read_to_string(path).expect("a readable .slint file");
+        for (number, line) in source.lines().enumerate() {
+            let value = line
+                .split_once("radius:")
+                .map(|(_, value)| value.trim_start());
+            if value.is_some_and(|value| value.starts_with(|c: char| c.is_ascii_digit())) {
+                typed.push(format!("{}:{}", path.display(), number + 1));
+            }
+        }
+    }
+    assert!(typed.is_empty(), "use a radius token: {typed:#?}");
 }

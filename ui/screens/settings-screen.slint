@@ -23,7 +23,7 @@ component NavRow inherits Rectangle {
 
     height: 30px;
     border-radius: Theme.radius-lg;
-    background: root.active ? Theme.surface : touch.has-hover ? Theme.hover : transparent;
+    background: root.active ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => {

@@ -16,7 +16,7 @@ component Step inherits HorizontalLayout {
         Rectangle {
             width: 20px;
             height: 20px;
-            border-radius: 10px;
+            border-radius: self.height / 2;
             background: Theme.accent-soft;
             Text {
                 text: root.number;

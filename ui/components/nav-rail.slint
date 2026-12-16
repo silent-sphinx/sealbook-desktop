@@ -67,7 +67,7 @@ component RailButton inherits Rectangle {
         x: -10px;
         width: 3px;
         height: 20px;
-        border-radius: 1.5px;
+        border-radius: self.width / 2;
         background: Theme.accent;
     }
 
@@ -303,7 +303,7 @@ export component NavRail inherits Rectangle {
             Rectangle {
                 width: 32px;
                 height: 32px;
-                border-radius: 16px;
+                border-radius: self.height / 2;
                 background: Theme.accent-soft;
                 Text {
                     text: root.account-initial;
@@ -345,7 +345,7 @@ export component NavRail inherits Rectangle {
                     Rectangle {
                         width: 32px;
                         height: 32px;
-                        border-radius: 16px;
+                        border-radius: self.height / 2;
                         background: Theme.accent-soft;
                         Text {
                             text: root.account-initial;
@@ -391,7 +391,7 @@ export component NavRail inherits Rectangle {
                         }
                         if ShellBridge.storage-limited: Rectangle {
                             height: 6px;
-                            border-radius: 3px;
+                            border-radius: self.height / 2;
                             background: Theme.divider;
                             Rectangle {
                                 x: 0;
@@ -411,7 +411,7 @@ export component NavRail inherits Rectangle {
                             Rectangle {
                                 width: 8px;
                                 height: 8px;
-                                border-radius: 4px;
+                                border-radius: self.height / 2;
                                 background: ShellBridge.outbox-failed > 0 ? Theme.danger
                                     : ShellBridge.syncing ? Theme.accent : Theme.success;
                             }

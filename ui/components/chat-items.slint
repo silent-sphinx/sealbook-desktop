@@ -11,6 +11,7 @@ import { DragTouch } from "list-drag.slint";
 import { VideoPlayer, AudioPlayer } from "media-player.slint";
 import { SectionHeader } from "section-header.slint";
 import { Avatar, ThreadFace } from "avatar.slint";
+import { SelectionBar } from "selection-bar.slint";
 
 export component ChatListRow inherits Rectangle {
     in property <ChatRow> entry;
@@ -21,7 +22,7 @@ export component ChatListRow inherits Rectangle {
     property <bool> selecting: root.selectable && ChatsBridge.selected-count > 0;
 
     height: 60px;
-    background: root.entry.picked ? Theme.accent.with-alpha(0.12) : root.entry.selected ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
+    background: root.entry.picked ? Theme.selected-row : root.entry.selected ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.entry.title;
     accessible-action-default => {
@@ -55,7 +56,7 @@ export component ChatListRow inherits Rectangle {
             Rectangle {
                 width: 36px;
                 height: 36px;
-                border-radius: 18px;
+                border-radius: self.height / 2;
                 background: root.entry.picked ? Theme.accent : root.entry.face-count > 0 ? transparent : root.entry.background;
                 accessible-role: checkbox;
                 accessible-label: "Select " + root.entry.title;
@@ -77,11 +78,11 @@ export component ChatListRow inherits Rectangle {
                     second-face: root.entry.second-face;
                     size: 36px;
                     // The row's colour as it shows on the window.
-                    ring: root.entry.selected ? Theme.surface.mix(Theme.bg, 0.7) : touch.has-hover ? Theme.text.mix(Theme.bg, 0.05) : Theme.bg;
+                    ring: root.entry.selected ? Theme.accent.mix(Theme.bg, 0.1) : touch.has-hover ? Theme.text.mix(Theme.bg, 0.05) : Theme.bg;
                 }
                 // Over the faces, so a photo cannot hide it.
                 Rectangle {
-                    border-radius: 18px;
+                    border-radius: self.height / 2;
                     border-width: root.selectable && !root.entry.picked && (root.selecting || tick.has-hover) ? 2px : 0px;
                     border-color: Theme.accent;
                 }
@@ -141,6 +142,7 @@ export component ChatListRow inherits Rectangle {
             }
         }
     }
+    if root.entry.selected: SelectionBar { }
 }
 
 component FileTile inherits Rectangle {
@@ -422,12 +424,12 @@ export component ImportRow inherits Rectangle {
             }
             if !root.transfer.failed: Rectangle {
                 height: 4px;
-                border-radius: 2px;
+                border-radius: self.height / 2;
                 background: Theme.hover;
                 Rectangle {
                     x: 0px;
                     width: parent.width * clamp(root.transfer.fraction, 0, 1);
-                    border-radius: 2px;
+                    border-radius: self.height / 2;
                     background: Theme.accent;
                 }
             }
