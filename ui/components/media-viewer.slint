@@ -122,7 +122,7 @@ export component MediaViewer inherits Rectangle {
             if root.can-delete: IconButton {
                 icon: @image-url("../../assets/icons/trash.svg");
                 label: "Delete file";
-                tint: Theme.danger;
+                tint: #ffffffb0;
                 hover-tint: Theme.danger.brighter(0.2);
                 clicked => {
                     root.delete-file();
