@@ -13,6 +13,7 @@ if [[ $# -ne 1 ]]; then
   exit 2
 fi
 DEST="$1"
+MANIFEST="$(cd "$(dirname "$0")/.." && pwd)/Cargo.toml"
 
 DEMUXERS="mov,matroska,ogg,mp3,wav,flac,aac,amr,avi,caf"
 DECODERS="aac,aac_latm,alac,amrnb,amrwb,flac,mp3,mp3float,opus,vorbis,\
@@ -74,4 +75,9 @@ rm -rf "$DEST"
 mkdir -p "$DEST"
 cp -R "$WORK/dist/include" "$WORK/dist/lib" "$DEST/"
 cp COPYING.LGPLv2.1 "$DEST/"
+# Cargo copies the libraries into ffmpeg-sys-next, and does not notice when the
+# files at FFMPEG_DIR change, so a later build would keep the old ones.
+cargo clean --manifest-path "$MANIFEST" -p ffmpeg-sys-next
+cargo clean --manifest-path "$MANIFEST" -p ffmpeg-sys-next --release
+# Written last, so that a failure above is retried.
 echo "$STAMP_TEXT" > "$DEST/.stamp"
