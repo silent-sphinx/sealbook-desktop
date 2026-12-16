@@ -1161,7 +1161,7 @@ impl Controller {
             self.select_drive_view(&id);
             return;
         };
-        let risky = model::runs_programs(&file.name);
+        let risky = model::opens_as_program(&file.name);
         drop(data);
         if risky {
             self.drive_state.pending = Some(Pending::Open(id));
@@ -1176,7 +1176,7 @@ impl Controller {
                 file.file.as_ref().map_or(0, |f| f.byte_size),
             );
             match model::preview_kind(&name, size) {
-                model::PreviewKind::External => self.open_drive_file(&id),
+                model::PreviewKind::External => self.open_drive_file(&id, false),
                 kind => self.view_drive_file(id, name, kind),
             }
         }
@@ -1311,8 +1311,9 @@ impl Controller {
         }
     }
 
-    /// Decrypts a copy into a private folder and hands it to the system.
-    fn open_drive_file(&self, id: &str) {
+    /// Decrypts a copy into a private folder and hands it to the system. A copy
+    /// that can run programs is only opened when the person has `confirmed` it.
+    fn open_drive_file(&self, id: &str, confirmed: bool) {
         let Some(vault) = self.vault.clone() else {
             return;
         };
@@ -1336,6 +1337,21 @@ impl Controller {
                 .await
             {
                 Ok(Ok(path)) => {
+                    // The name can have changed since the caller looked at it.
+                    let risky = path
+                        .file_name()
+                        .is_some_and(|name| model::runs_programs(&name.to_string_lossy()));
+                    if risky && !confirmed {
+                        if let Err(error) = std::fs::remove_file(&path) {
+                            eprintln!("could not remove the unopened copy: {error}");
+                        }
+                        toast(
+                            &ui,
+                            "This file can run programs. Open it from the file list to confirm, or download it.",
+                            true,
+                        );
+                        return;
+                    }
                     crate::files::quarantine(&path);
                     if let Err(error) = open::that_detached(&path) {
                         toast(&ui, &format!("Could not open the file: {error}"), true);
@@ -1705,7 +1721,7 @@ impl Controller {
                     report(&self.ui, "delete it"),
                 );
             }
-            Pending::Open(id) => self.open_drive_file(&id),
+            Pending::Open(id) => self.open_drive_file(&id, true),
             Pending::CancelUploads => {
                 if let Some(vault) = &self.vault {
                     vault.drive_cancel_uploads();
@@ -2148,7 +2164,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     });
     on!(on_open_viewer_external, |c| {
         let id = c.drive_state.viewer_id.clone();
-        c.open_drive_file(&id)
+        c.open_drive_file(&id, false)
     });
     on!(on_cancel_transfer, |c, id| c.cancel_drive_transfer(&id));
     on!(on_retry_transfer, |c, id| c.retry_drive_transfer(&id));

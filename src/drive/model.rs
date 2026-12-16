@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use sealbook_core::{
     ancestor_ids, default_drive_folder_id, resolved_parents, CoreDriveFile, CoreDriveFolder,
 };
+use sealbook_vault::transfers::safe_file_name;
 
 use crate::app::tree::{self, inherited_colours, Forest};
 use crate::contacts::books::PALETTE;
@@ -301,7 +302,36 @@ pub fn runs_programs(name: &str) -> bool {
             | "desktop"
             | "url"
             | "webloc"
+            | "tool"
+            | "mpkg"
+            | "prefpane"
+            | "fileloc"
+            | "inetloc"
+            | "js"
+            | "jse"
+            | "vbe"
+            | "wsf"
+            | "wsh"
+            | "hta"
+            | "reg"
+            | "cpl"
+            | "pif"
+            | "msp"
+            | "msix"
+            | "msixbundle"
+            | "appx"
+            | "appxbundle"
+            | "application"
+            | "scf"
+            | "jnlp"
+            | "psm1"
     )
+}
+
+/// `runs_programs` for the name the copy on disk will have, which loses trailing
+/// dots and spaces and is cut when long.
+pub fn opens_as_program(name: &str) -> bool {
+    runs_programs(&safe_file_name(name))
 }
 
 fn seconds(stamp: Option<&str>) -> i64 {
