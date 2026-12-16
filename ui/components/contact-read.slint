@@ -5,11 +5,13 @@ import { VDivider } from "divider.slint";
 import { ReachSection, DatesSection, WorkSection, AddressSection, NotesSection } from "contact-fields.slint";
 import { AboutSections } from "contact-profile.slint";
 import { PersonColumn } from "person-column.slint";
+import { ActionRow } from "field-row.slint";
+import { Menu } from "menu.slint";
 import { ContactChats } from "chat-items.slint";
 import { ChatsBridge } from "../globals/chats.slint";
 
-// Family, friends and colleagues, side by side or stacked. A list shows when it has
-// someone in it or when someone can be linked, as on the web.
+// Family, friends and colleagues, side by side or stacked. Only lists with someone in them
+// show; one action stands in for the empty ones.
 component PeopleSections inherits Rectangle {
     in property <ContactDetail> detail;
     in property <bool> columns;
@@ -20,21 +22,49 @@ component PeopleSections inherits Rectangle {
     callback open-person(string);
     callback link(string);
 
-    property <bool> family: root.can-link || root.detail.family.length > 0;
-    property <bool> friends: root.can-link || root.detail.friends.length > 0;
-    property <bool> colleagues: root.can-link || root.detail.colleagues.length > 0;
+    property <bool> family: root.detail.family.length > 0;
+    property <bool> friends: root.detail.friends.length > 0;
+    property <bool> colleagues: root.detail.colleagues.length > 0;
     property <int> shown: (root.family ? 1 : 0) + (root.friends ? 1 : 0) + (root.colleagues ? 1 : 0);
     // Even columns whatever their content, as the web's grid of equal fractions.
-    property <length> column-width: root.columns && root.shown > 0 ? (root.available-width - (root.shown - 1) * 1px) / root.shown : root.available-width;
+    property <length> column-width: root.columns && root.shown > 0 ? root.available-width / root.shown : root.available-width;
 
     min-height: lists.min-height;
     preferred-height: lists.preferred-height;
 
-    lists := HorizontalLayout {
-        if !root.columns: VerticalLayout {
-            width: root.available-width;
-            alignment: start;
-            if root.family: PersonColumn {
+    lists := VerticalLayout {
+        alignment: start;
+        HorizontalLayout {
+            if !root.columns: VerticalLayout {
+                width: root.available-width;
+                alignment: start;
+                if root.family: PersonColumn {
+                    title: "Family";
+                    people: root.detail.family;
+                    can-link: root.can-link;
+                    unlink(id) => { root.unlink("family", id); }
+                    open(id) => { root.open-person(id); }
+                    link => { root.link("family"); }
+                }
+                if root.friends: PersonColumn {
+                    title: "Friends";
+                    people: root.detail.friends;
+                    can-link: root.can-link;
+                    unlink(id) => { root.unlink("friends", id); }
+                    open(id) => { root.open-person(id); }
+                    link => { root.link("friends"); }
+                }
+                if root.colleagues: PersonColumn {
+                    title: "Colleagues";
+                    people: root.detail.colleagues;
+                    can-link: root.can-link;
+                    unlink(id) => { root.unlink("colleagues", id); }
+                    open(id) => { root.open-person(id); }
+                    link => { root.link("colleagues"); }
+                }
+            }
+            if root.columns && root.family: PersonColumn {
+                width: root.column-width;
                 title: "Family";
                 people: root.detail.family;
                 can-link: root.can-link;
@@ -42,7 +72,8 @@ component PeopleSections inherits Rectangle {
                 open(id) => { root.open-person(id); }
                 link => { root.link("family"); }
             }
-            if root.friends: PersonColumn {
+            if root.columns && root.friends: PersonColumn {
+                width: root.column-width;
                 title: "Friends";
                 people: root.detail.friends;
                 can-link: root.can-link;
@@ -50,7 +81,8 @@ component PeopleSections inherits Rectangle {
                 open(id) => { root.open-person(id); }
                 link => { root.link("friends"); }
             }
-            if root.colleagues: PersonColumn {
+            if root.columns && root.colleagues: PersonColumn {
+                width: root.column-width;
                 title: "Colleagues";
                 people: root.detail.colleagues;
                 can-link: root.can-link;
@@ -59,34 +91,28 @@ component PeopleSections inherits Rectangle {
                 link => { root.link("colleagues"); }
             }
         }
-        if root.columns && root.family: PersonColumn {
-            width: root.column-width;
-            title: "Family";
-            people: root.detail.family;
-            can-link: root.can-link;
-            unlink(id) => { root.unlink("family", id); }
-            open(id) => { root.open-person(id); }
-            link => { root.link("family"); }
-        }
-        if root.columns && root.family && root.friends: VDivider { }
-        if root.columns && root.friends: PersonColumn {
-            width: root.column-width;
-            title: "Friends";
-            people: root.detail.friends;
-            can-link: root.can-link;
-            unlink(id) => { root.unlink("friends", id); }
-            open(id) => { root.open-person(id); }
-            link => { root.link("friends"); }
-        }
-        if root.columns && root.colleagues && (root.family || root.friends): VDivider { }
-        if root.columns && root.colleagues: PersonColumn {
-            width: root.column-width;
-            title: "Colleagues";
-            people: root.detail.colleagues;
-            can-link: root.can-link;
-            unlink(id) => { root.unlink("colleagues", id); }
-            open(id) => { root.open-person(id); }
-            link => { root.link("colleagues"); }
+        if root.can-link && root.shown < 3: VerticalLayout {
+            padding-top: 8px;
+            Rectangle {
+                height: add.height;
+                add := ActionRow {
+                    width: parent.width;
+                    icon: @image-url("../../assets/icons/plus.svg");
+                    text: "Add relationship";
+                    clicked => {
+                        kinds.open();
+                    }
+                }
+                kinds := Menu {
+                    x: Theme.gutter;
+                    width: 1px;
+                    height: parent.height;
+                    items: [{ label: "Family" }, { label: "Friends" }, { label: "Colleagues" }];
+                    chosen(index) => {
+                        root.link(index == 0 ? "family" : index == 1 ? "friends" : "colleagues");
+                    }
+                }
+            }
         }
     }
 }

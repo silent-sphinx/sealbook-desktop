@@ -1,7 +1,7 @@
 import { Theme } from "../theme.slint";
 import { ContactsBridge } from "../globals/contacts.slint";
 import { ChannelRow } from "../models.slint";
-import { Block, EntryRow, ProseBlock, ReadText, RowRule } from "contact-fields.slint";
+import { Block, EntryRow, ProseBlock, ReadText } from "contact-fields.slint";
 
 component Chip inherits Rectangle {
     in property <string> text;
@@ -42,23 +42,22 @@ component ChipList inherits VerticalLayout {
     FlexboxLayout {
         padding-left: Theme.gutter;
         padding-right: Theme.gutter;
-        padding-top: 12px;
-        padding-bottom: 12px;
+        padding-top: 6px;
+        padding-bottom: 6px;
         spacing: 6px;
         for row in root.rows: Chip {
             text: row.value;
             tone: !root.kinds ? "neutral" : row.kind == "dislike" ? "dislike" : "like";
         }
     }
-    RowRule { }
 }
 
 // Life events down a line, oldest first.
 component Timeline inherits VerticalLayout {
     padding-left: Theme.gutter;
     padding-right: Theme.gutter;
-    padding-top: 12px;
-    padding-bottom: 12px;
+    padding-top: 6px;
+    padding-bottom: 6px;
 
     Rectangle {
         height: events.preferred-height;

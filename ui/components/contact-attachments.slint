@@ -45,7 +45,7 @@ export component ContactAttachments inherits VerticalLayout {
     }
 
     if root.tiles == 0: Rectangle {
-        height: 56px;
+        height: 36px;
         HorizontalLayout {
             padding-left: Theme.gutter;
             Text {
@@ -65,11 +65,11 @@ export component ContactAttachments inherits VerticalLayout {
     }
 
     if root.tiles > 0: Rectangle {
-        height: root.rows * (root.tile + root.gap) - root.gap + 24px;
+        height: root.rows * (root.tile + root.gap) - root.gap + 16px;
 
         for file[index] in ContactsBridge.attachments: Rectangle {
             x: Theme.gutter + mod(index, root.columns) * (root.tile + root.gap);
-            y: 12px + floor(index / root.columns) * (root.tile + root.gap);
+            y: 8px + floor(index / root.columns) * (root.tile + root.gap);
             width: root.tile;
             height: root.tile;
             border-radius: Theme.radius-lg;
@@ -119,7 +119,7 @@ export component ContactAttachments inherits VerticalLayout {
 
         if ContactsBridge.attachments-busy: Rectangle {
             x: Theme.gutter + mod(ContactsBridge.attachments.length, root.columns) * (root.tile + root.gap);
-            y: 12px + floor(ContactsBridge.attachments.length / root.columns) * (root.tile + root.gap);
+            y: 8px + floor(ContactsBridge.attachments.length / root.columns) * (root.tile + root.gap);
             width: root.tile;
             height: root.tile;
             border-radius: Theme.radius-lg;
@@ -131,12 +131,6 @@ export component ContactAttachments inherits VerticalLayout {
                 color: Theme.mute;
                 font-size: Theme.text-2xs;
             }
-        }
-
-        Rectangle {
-            y: parent.height - 1px;
-            height: 1px;
-            background: Theme.divider-soft;
         }
     }
 }

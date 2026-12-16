@@ -29,12 +29,6 @@ export component ReadText inherits Rectangle {
     }
 }
 
-// The hairline under every row of the read view.
-export component RowRule inherits Rectangle {
-    height: 1px;
-    background: Theme.divider-soft;
-}
-
 // A small uppercase tag on the right of a row: an entry's kind or when it ran.
 component TrailingMeta inherits Text {
     color: Theme.mute;
@@ -55,7 +49,7 @@ export component FieldRow inherits Rectangle {
 
     property <bool> lit: root.href != "" && touch.has-hover;
 
-    height: 40px;
+    height: 32px;
     background: root.lit ? Theme.surface.with-alpha(0.4) : transparent;
 
     touch := TouchArea {
@@ -88,9 +82,6 @@ export component FieldRow inherits Rectangle {
             text: root.label.to-uppercase();
         }
     }
-    RowRule {
-        y: parent.height - 1px;
-    }
 }
 
 // A record of several fields, as the web's EntryRow: a title with a muted tag beside it, an optional
@@ -108,8 +99,8 @@ export component EntryRow inherits Rectangle {
         HorizontalLayout {
             padding-left: Theme.gutter;
             padding-right: Theme.gutter;
-            padding-top: 12px;
-            padding-bottom: 12px;
+            padding-top: 6px;
+            padding-bottom: 6px;
             spacing: 12px;
             if root.has-icon: VerticalLayout {
                 alignment: start;
@@ -163,7 +154,6 @@ export component EntryRow inherits Rectangle {
                 }
             }
         }
-        RowRule { }
     }
 }
 
@@ -174,13 +164,12 @@ export component ProseBlock inherits VerticalLayout {
     VerticalLayout {
         padding-left: Theme.gutter;
         padding-right: Theme.gutter;
-        padding-top: 12px;
-        padding-bottom: 12px;
+        padding-top: 6px;
+        padding-bottom: 6px;
         ReadText {
             value: root.value;
         }
     }
-    RowRule { }
 }
 
 export component Block inherits VerticalLayout {

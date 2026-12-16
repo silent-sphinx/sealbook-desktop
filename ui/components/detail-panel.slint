@@ -10,7 +10,6 @@ import { Centred } from "centred.slint";
 import { EmptyState } from "empty-state.slint";
 import { FormButton } from "form-button.slint";
 import { ContactForm } from "contact-form.slint";
-import { SectionHeader } from "section-header.slint";
 import { ContactRead } from "contact-read.slint";
 import { ContactsBridge } from "../globals/contacts.slint";
 import { ContactAttachments } from "contact-attachments.slint";
@@ -36,11 +35,10 @@ component FooterStamp inherits HorizontalLayout {
     }
 }
 
-// The card's created and modified dates in a band pinned under the scrolling card, styled like a section header. Stacked when the panel is narrow.
+// The card's created and modified dates, pinned under the scrolling card. Stacked when the panel is narrow.
 component DatesFooter inherits Rectangle {
     in property <string> created;
     in property <string> modified;
-    background: Theme.section-bg;
     height: max(36px, content.preferred-height);
 
     content := VerticalLayout {
