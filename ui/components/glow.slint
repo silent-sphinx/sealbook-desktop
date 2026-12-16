@@ -15,6 +15,7 @@ export component Orb inherits Rectangle {
 }
 
 // The signed-in backdrop, after the web's .app-ambient. Slint has no blur, so larger discs stand in for it.
+// Kept faint so that `mute` text stays readable on it (tests/tokens.rs).
 export component AmbientGlow inherits Rectangle {
     clip: true;
 
@@ -22,25 +23,25 @@ export component AmbientGlow inherits Rectangle {
     Rectangle {
         y: 0;
         height: Theme.bar-height * 3;
-        background: @linear-gradient(180deg, Theme.accent.with-alpha(0.14) 0%, Theme.accent.with-alpha(0) 100%);
+        background: @linear-gradient(180deg, Theme.accent.with-alpha(0.045) 0%, Theme.accent.with-alpha(0) 100%);
     }
 
     Orb {
-        tint: Theme.accent.with-alpha(0.18);
+        tint: Theme.accent.with-alpha(0.055);
         size: root.width * 0.7;
         cx: root.width * 0.12;
         cy: 0px;
     }
 
     Orb {
-        tint: Theme.accent-dim.with-alpha(0.12);
+        tint: Theme.accent-dim.with-alpha(0.04);
         size: root.width * 0.6;
         cx: root.width * 0.92;
         cy: root.height * 0.08;
     }
 
     Orb {
-        tint: Theme.accent.with-alpha(0.1);
+        tint: Theme.accent.with-alpha(0.035);
         size: root.width * 0.7;
         cx: root.width * 0.5;
         cy: root.height * 1.05;

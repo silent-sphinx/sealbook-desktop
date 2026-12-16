@@ -117,3 +117,56 @@ fn slint_defaults_are_the_default_dark_accent() {
     assert!(source.contains(&format!("accent: #{:06x};", pair.base)));
     assert!(source.contains(&format!("accent-dim: #{:06x};", pair.dim)));
 }
+
+/// Secondary text sits straight on the backdrop, so `mute` has to stay readable
+/// where the glow is strongest: the top gradient under the first disc.
+#[test]
+fn mute_is_readable_where_the_backdrop_glow_is_strongest() {
+    let source = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/ui/components/glow.slint"
+    ))
+    .expect("glow.slint is readable");
+    let alphas: Vec<f64> = source
+        .split("with-alpha(")
+        .skip(1)
+        .filter_map(|rest| rest.split_once(')')?.0.parse().ok())
+        .filter(|alpha| *alpha > 0.0)
+        .collect();
+    assert_eq!(alphas.len(), 4, "the top gradient and three discs");
+    let peak = 1.0 - (1.0 - alphas[0]) * (1.0 - alphas[1]);
+
+    let luminance = |channels: [f64; 3]| {
+        let [r, g, b] = channels.map(|channel| {
+            let value = channel / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    };
+    let channels = |hex: u32| [16, 8, 0].map(|shift| f64::from((hex >> shift) & 0xff));
+
+    let palette = theme_palette();
+    for (dark, table) in [
+        (true, &accents::ACCENTS_DARK),
+        (false, &accents::ACCENTS_LIGHT),
+    ] {
+        let pick = |name: &str| {
+            let (on_dark, on_light) = palette[name];
+            channels(if dark { on_dark } else { on_light })
+        };
+        for (name, pair) in table {
+            let (bg, tint) = (pick("bg"), channels(pair.base));
+            let washed = [0, 1, 2].map(|i| bg[i] * (1.0 - peak) + tint[i] * peak);
+            let (a, b) = (luminance(pick("mute")), luminance(washed));
+            let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+            assert!(
+                ratio >= 4.5,
+                "{name} (dark: {dark}) leaves mute at {ratio:.2}:1"
+            );
+        }
+    }
+}
