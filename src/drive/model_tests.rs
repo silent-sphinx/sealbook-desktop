@@ -309,6 +309,17 @@ fn sizes_read_as_decimal_units_and_names_are_judged_by_extension() {
     assert!(!runs_programs("photo.png"));
     // A name cannot pass as one type by looking like it.
     assert!(runs_programs("photo.png.command"));
+    assert!(runs_programs("x.tool") && runs_programs("setup.JS"));
+}
+
+#[test]
+fn a_name_that_changes_on_disk_is_judged_by_what_it_becomes() {
+    let long = format!("{}.command.{}", "a".repeat(112), "x".repeat(20));
+    for name in ["run.command.", "run.command  ", long.as_str()] {
+        assert!(!runs_programs(name));
+        assert!(opens_as_program(name), "{name}");
+    }
+    assert!(!opens_as_program("photo.png."));
 }
 
 #[test]

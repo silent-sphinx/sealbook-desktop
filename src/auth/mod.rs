@@ -6,7 +6,6 @@ pub mod flows;
 pub mod qr;
 pub mod screen;
 pub mod touch_id;
-pub mod trust;
 
 use zeroize::Zeroizing;
 

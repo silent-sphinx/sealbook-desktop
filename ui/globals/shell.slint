@@ -29,8 +29,6 @@ export global ShellBridge {
     in property <string> dialog-error;
     // The recovery phrase a key rotation issued, one "n. word" per entry.
     in property <[string]> new-phrase-words;
-    // The same words on one line. A new one resets the Copy button.
-    in property <string> new-phrase-plain;
     // False while the words are shown; true once the person is typing some back.
     in property <bool> phrase-checking;
     // "Word 7" and so on, one for each word the person types back.

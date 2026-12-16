@@ -1,9 +1,14 @@
 //! Playing voice notes, audio and video inside the app.
 
+mod helper;
 mod player;
 mod reader;
+mod remote;
+mod wire;
 
+pub use helper::run as decode_helper;
 pub use player::Player;
+pub use wire::HELPER_FLAG;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaKind {

@@ -14,7 +14,7 @@ use sealbook_core::{
 };
 use sealbook_vault::store::{self, Store, StoreError};
 use sealbook_vault::{AccountEntry, ServerTrust, VaultError, VaultHandle};
-use slint::{ComponentHandle, ModelRc};
+use slint::{ComponentHandle, ModelRc, SharedString};
 use zeroize::Zeroizing;
 
 use super::flows::{
@@ -22,7 +22,6 @@ use super::flows::{
 };
 use super::qr;
 use super::touch_id;
-use super::trust::{self, Standing};
 use super::{hand_over, secret};
 use crate::app::models::strings;
 use crate::recovery::print::Printed;
@@ -84,6 +83,8 @@ pub struct Auth {
     trust: ServerTrust,
     /// A certificate given on the command line, trusted for every server.
     flag_pin: Option<CertificateDer<'static>>,
+    /// The server and pin of a yes that no account has saved yet.
+    accepted: Option<(String, Option<CertificateDer<'static>>)>,
     prompt: Option<TrustPrompt>,
     cleartext_prompt: Option<CleartextPrompt>,
     /// The plain http server accepted since launch.
@@ -95,20 +96,12 @@ pub struct Auth {
 pub type Shared = Rc<RefCell<Auth>>;
 
 /// Deletes the saved copy of an account and drops it from the list. Its data
-/// stays on the server, so it can be added again by pairing or recovery. The
-/// server's pin goes too, unless another saved account uses it.
+/// stays on the server, so it can be added again by pairing or recovery.
 pub fn remove_saved_account(root: &Path, account: &AccountEntry) -> Result<(), String> {
     match std::fs::remove_dir_all(Store::account_dir(root, account.account_id)) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.to_string()),
         _ => store::forget_account(root, account.account_id).map_err(|error| error.to_string()),
-    }?;
-    let in_use = store::read_accounts(root)
-        .iter()
-        .any(|other| other.server == account.server);
-    if in_use {
-        return Ok(());
     }
-    trust::forget(root, &account.server)
 }
 
 /// The first screen: unlocking the account already on this device, or adding
@@ -153,6 +146,7 @@ impl Auth {
             data_root,
             trust,
             flag_pin,
+            accepted: None,
             prompt: None,
             cleartext_prompt: None,
             cleartext_accepted: None,
@@ -181,14 +175,14 @@ impl Auth {
         });
     }
 
-    /// Points the network flows and the vault at the certificate saved for
-    /// `server`, or at the command-line one when none is saved.
+    /// Points the network flows and the vault at the certificate the person
+    /// just accepted for `server`, or else at the command-line one. A pin saved
+    /// with an account is sealed, so the vault takes that up itself at unlock.
     fn use_server(&self, server: &str) {
-        self.trust
-            .set(match trust::standing(&self.data_root, server) {
-                Standing::Pinned(cert) => Some(cert),
-                Standing::Unknown => self.flag_pin.clone(),
-            });
+        match &self.accepted {
+            Some((accepted_for, pin)) if accepted_for == server => self.trust.accept(pin.clone()),
+            _ => self.trust.set(self.flag_pin.clone()),
+        }
     }
 
     /// Asks before an unencrypted connection leaves this computer. True while
@@ -256,6 +250,8 @@ impl Auth {
     fn enter_app(&mut self, entry: AccountEntry) {
         crate::app::controller::signed_in(entry);
         self.pending = None;
+        // The account holds it now.
+        self.accepted = None;
         self.with_bridge(|bridge| {
             bridge.set_busy(false);
             bridge.set_error("".into());
@@ -277,12 +273,7 @@ impl Auth {
             PhraseFor::Recovery => RECOVER_INTRO,
         };
         let positions = phrase_check_positions(registered.phrase.split_whitespace().count());
-        let words = registered
-            .phrase
-            .split_whitespace()
-            .enumerate()
-            .map(|(index, word)| format!("{}. {word}", index + 1))
-            .collect::<Vec<_>>();
+        let words = crate::recovery::numbered_words(&registered.phrase);
         self.pending = Some(Pending {
             state: registered.state,
             password,
@@ -770,10 +761,13 @@ fn offer_trust(auth: &Shared, server: &str, retry: Retry) {
     let _ = slint::spawn_local(async move {
         match probe.await {
             Ok(Ok(presented)) => {
-                let changed = matches!(
-                    trust::standing(&auth.borrow().data_root, &server),
-                    Standing::Pinned(_)
-                );
+                // A pin was in force and the server presented something else.
+                let changed = {
+                    let auth = auth.borrow();
+                    auth.trust
+                        .get()
+                        .is_some_and(|pin| auth.flag_pin.as_ref() != Some(&pin))
+                };
                 let print = certificate_fingerprint(&presented.certificate);
                 let public = presented.publicly_trusted;
                 auth.borrow_mut().prompt = Some(TrustPrompt {
@@ -807,23 +801,10 @@ fn trust_server(auth: &Shared) {
     let Some(prompt) = auth.borrow_mut().prompt.take() else {
         return;
     };
-    let saved = trust::accept(
-        &auth.borrow().data_root,
-        &prompt.server,
-        prompt.cert,
-        prompt.public,
-    );
-    let pinned = match saved {
-        Ok(pinned) => pinned,
-        Err(message) => {
-            auth.borrow().with_bridge(|bridge| {
-                bridge.set_step(prompt.back);
-                bridge.set_error(format!("Could not save that choice: {message}").into());
-            });
-            return;
-        }
-    };
-    auth.borrow().trust.set(pinned);
+    // One that chains to a public root was refused only because a pin stood in
+    // its way. Pinning its leaf would refuse it again at every renewal.
+    let pin = (!prompt.public).then_some(prompt.cert);
+    auth.borrow_mut().accepted = Some((prompt.server, pin));
     auth.borrow().with_bridge(|bridge| {
         bridge.set_error("".into());
         bridge.set_step(prompt.back);
@@ -843,7 +824,7 @@ fn cancel_join(auth: &Shared) {
     auth.borrow_mut().end_join("");
 }
 
-fn confirm_words(auth: &Shared, typed: [String; 3]) {
+fn confirm_words(auth: &Shared, typed: [SharedString; 3]) {
     let adoption = {
         let mut guard = auth.borrow_mut();
         let Some(pending) = &mut guard.pending else {
@@ -1011,7 +992,7 @@ pub fn wire(ui: &AppWindow, auth: &Shared) {
     bridge.on_phrase_saved(move || shared.borrow_mut().ask_for_words());
     let shared = Rc::clone(auth);
     bridge.on_confirm_words(move |a, b, c| {
-        confirm_words(&shared, [a.into(), b.into(), c.into()]);
+        confirm_words(&shared, [a, b, c]);
     });
     let shared = Rc::clone(auth);
     bridge.on_show_phrase_again(move || shared.borrow_mut().look_again(""));
@@ -1038,34 +1019,6 @@ mod tests {
             "username": username,
         }))
         .unwrap()
-    }
-
-    #[test]
-    fn the_last_account_on_a_server_takes_its_pin_with_it() {
-        let root = std::env::temp_dir().join(format!("sealbook-unpin-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let first = entry("6f1c2b7e-3a4d-4e5f-8a9b-0c1d2e3f4a5b", "ada");
-        let second = entry("0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", "grace");
-        for account in [&first, &second] {
-            store::remember_account(&root, account.clone()).unwrap();
-        }
-        let cert = rustls_pki_types::CertificateDer::from(vec![1]);
-        trust::save(&root, &first.server, &cert).unwrap();
-        trust::save(&root, "https://other.example", &cert).unwrap();
-
-        remove_saved_account(&root, &first).unwrap();
-        assert_eq!(
-            trust::standing(&root, &second.server),
-            Standing::Pinned(cert.clone())
-        );
-
-        remove_saved_account(&root, &second).unwrap();
-        assert_eq!(trust::standing(&root, &second.server), Standing::Unknown);
-        assert_eq!(
-            trust::standing(&root, "https://other.example"),
-            Standing::Pinned(cert)
-        );
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

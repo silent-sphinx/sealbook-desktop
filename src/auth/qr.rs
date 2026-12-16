@@ -2,24 +2,20 @@
 //! back from a picture of one. Scanners want dark modules on white whatever the
 //! app's theme is, so the colours are fixed.
 
-use std::io::Cursor;
 use std::path::Path;
 
-use image::{GrayImage, ImageReader, Limits};
+use image::GrayImage;
 use qrcode::{Color, QrCode};
 use sealbook_core::PAIR_QR_PREFIX;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
-use crate::files;
+use crate::{files, images};
 
 const QUIET_MODULES: usize = 4;
 const PIXELS_PER_MODULE: usize = 6;
 
-/// A picture is refused past these before it is decoded, because a small file
-/// can claim huge dimensions.
+/// A larger file is refused before it is read.
 const MAX_BYTES: u64 = 25 * 1024 * 1024;
-const MAX_SIDE: u32 = 12_000;
-const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
 /// A noisy photo often reads better once shrunk to this.
 const SHRUNK_SIDE: u32 = 1600;
 
@@ -52,15 +48,7 @@ fn read(bytes: &[u8]) -> Result<String, String> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err(TOO_LARGE.into());
     }
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|_| UNREADABLE.to_string())?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_SIDE);
-    limits.max_image_height = Some(MAX_SIDE);
-    limits.max_alloc = Some(MAX_DECODED_BYTES);
-    reader.limits(limits);
-    let picture = reader.decode().map_err(|_| UNREADABLE.to_string())?;
+    let picture = images::decode(bytes, images::CODE_PHOTO).map_err(|_| UNREADABLE.to_string())?;
     if let Some(text) = in_frame(&picture.to_luma8()) {
         return Ok(text);
     }
@@ -123,6 +111,8 @@ pub fn test_picture(text: &str, page: u32) -> GrayImage {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use super::*;
 
     #[test]
@@ -167,7 +157,7 @@ mod tests {
             read(&vec![0; MAX_BYTES as usize + 1]).unwrap_err(),
             TOO_LARGE
         );
-        let wide = GrayImage::new(MAX_SIDE + 1, 1);
+        let wide = GrayImage::new(images::CODE_PHOTO.max_side + 1, 1);
         let mut bytes = Vec::new();
         wide.write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
             .unwrap();

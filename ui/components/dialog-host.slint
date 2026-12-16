@@ -12,8 +12,8 @@ export component DialogHost inherits Rectangle {
     in-out property <string> password;
     in-out property <bool> copied;
     // Forgets that the last phrase was copied once a new one is shown.
-    property <string> shown-phrase: ShellBridge.new-phrase-plain;
-    changed shown-phrase => {
+    property <string> first-word: ShellBridge.new-phrase-words.length > 0 ? ShellBridge.new-phrase-words[0] : "";
+    changed first-word => {
         root.copied = false;
     }
     in-out property <string> check-a;

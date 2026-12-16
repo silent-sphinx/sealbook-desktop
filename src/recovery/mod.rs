@@ -8,6 +8,7 @@ pub mod sheet;
 use std::io::Write;
 use std::path::Path;
 
+use slint::SharedString;
 use zeroize::Zeroizing;
 
 /// For printing through another app, where the file waits on disk.
@@ -86,6 +87,16 @@ fn write_replacing(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
     file.write_all(bytes)?;
     file.sync_all()
+}
+
+/// The phrase as "1. word" entries for the screen. Built straight into Slint's
+/// strings, which cannot be wiped, so no further copy is made on the way.
+pub fn numbered_words(phrase: &str) -> Vec<SharedString> {
+    phrase
+        .split_whitespace()
+        .enumerate()
+        .map(|(index, word)| slint::format!("{}. {word}", index + 1))
+        .collect()
 }
 
 /// The words of a phrase, for handing to `save` on another task.

@@ -1,9 +1,10 @@
-//! Plays one file: a thread decodes ahead and feeds the sound device, and the
-//! window asks for the frame that is due. The sound drives the clock, so the
-//! picture follows what is heard.
+//! Plays one file: a thread has the decode helper read ahead and feeds the sound
+//! device, and the window asks for the frame that is due. The sound drives the
+//! clock, so the picture follows what is heard.
 
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, Thread};
 use std::time::{Duration, Instant};
@@ -12,7 +13,9 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
-use super::reader::{Chunk, Reader};
+use super::remote::Decoder;
+use super::wire::{Chunk, HELPER_FLAG};
+use crate::isolate::{self, Helper, Pipes};
 
 /// How far ahead to decode, and the most to hold when the file keeps its sound
 /// and picture far apart.
@@ -117,6 +120,7 @@ pub struct Player {
     shared: Shared,
     thread: Thread,
     polled: Instant,
+    helper: Option<Helper>,
 }
 
 impl Player {
@@ -128,8 +132,19 @@ impl Player {
             ..State::default()
         })));
         let theirs = shared.clone();
+        // Held here, not by the thread, so that stopping can end a helper that
+        // the thread is waiting on.
+        let (helper, pipes) = match std::env::current_exe()
+            .and_then(|program| isolate::spawn(&program, HELPER_FLAG))
+        {
+            Ok((helper, pipes)) => (Some(helper), Some(pipes)),
+            Err(error) => {
+                eprintln!("start the decoder: {error}");
+                (None, None)
+            }
+        };
         let thread = thread::spawn(move || {
-            if run(&path, &theirs).is_none() {
+            if pipes.and_then(|pipes| run(pipes, &path, &theirs)).is_none() {
                 theirs.lock().failed = true;
             }
             if let Err(error) = std::fs::remove_file(&path) {
@@ -145,6 +160,7 @@ impl Player {
             shared,
             thread,
             polled: Instant::now(),
+            helper,
         }
     }
 
@@ -213,7 +229,15 @@ impl Drop for Player {
         state.stop = true;
         state.playing = false;
         drop(state);
+        self.helper = None;
         self.thread.unpark();
+    }
+}
+
+/// Stopping kills the helper, so a broken pipe then is expected.
+fn report(shared: &Shared, error: &io::Error) {
+    if !shared.lock().stop {
+        eprintln!("play media: {error}");
     }
 }
 
@@ -274,28 +298,27 @@ fn open_output(shared: &Shared) -> Option<(cpal::Device, cpal::SupportedStreamCo
     }
 }
 
-/// Decodes until told to stop. `None` when the file cannot be played.
-fn run(path: &std::path::Path, shared: &Shared) -> Option<()> {
+/// Reads ahead until told to stop. `None` when the file cannot be played.
+fn run(pipes: Pipes, path: &Path, shared: &Shared) -> Option<()> {
     let output = open_output(shared);
     let (rate, channels) = output.as_ref().map_or((48_000, 2), |(_, supported, _)| {
         let config = supported.config();
         (config.sample_rate, config.channels.min(2))
     });
-    let mut reader = Reader::open(path, rate, channels)
-        .map_err(|error| eprintln!("play media: {error}"))
+    let mut decoder = Decoder::open(pipes, path, rate, channels)
+        .map_err(|error| report(shared, &error))
         .ok()?;
-    let stream = output
-        .map(|(.., stream)| stream)
-        .filter(|_| reader.has_audio());
-    if stream.is_none() && !reader.has_video() {
+    let info = decoder.info;
+    let stream = output.map(|(.., stream)| stream).filter(|_| info.has_audio);
+    if stream.is_none() && !info.has_video {
         return None;
     }
     {
         let mut state = shared.lock();
         state.rate = rate;
         state.channels = usize::from(channels);
-        state.duration = reader.duration;
-        state.has_video = reader.has_video();
+        state.duration = info.duration;
+        state.has_video = info.has_video;
         state.audible = stream.is_some();
         state.ready = true;
     }
@@ -322,15 +345,21 @@ fn run(path: &std::path::Path, shared: &Shared) -> Option<()> {
             }
         }
         if let Some(to) = to {
-            let found = reader.seek(to);
+            let found = decoder
+                .seek(to)
+                .map_err(|error| report(shared, &error))
+                .ok()?;
             let mut state = shared.lock();
             // A newer seek may have arrived meanwhile.
             if state.seek == Some(to) {
                 state.seek = None;
-                state.drained = found.is_err();
+                state.drained = !found;
             }
         } else if wanted {
-            let chunk = reader.next();
+            let chunk = decoder
+                .next()
+                .map_err(|error| report(shared, &error))
+                .ok()?;
             let mut state = shared.lock();
             if state.seek.is_some() {
                 continue;

@@ -37,7 +37,7 @@ idna = "1"
 unicode-security = "0.1"
 unicode-script = "0.5"
 # Wipes the app's copies of passwords. sealbook-vault already depends on it.
-zeroize = "1"
+zeroize = "1.9"
 # Copies the recovery phrase out of clipboard history and clears it again. Slint's winit backend already depends on it.
 arboard = { version = "3.7", default-features = false }
 open = "5"
@@ -48,6 +48,10 @@ syntect = { version = "5.3", default-features = false, features = ["default-synt
 ffmpeg-next = { version = "9.1", default-features = false, features = ["codec", "format", "software-resampling", "software-scaling"] }
 # Plays decoded sound: Slint has no audio output.
 cpal = "0.18"
+
+# Closes inherited files in the decode helper. Already in the tree, under std's users.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Closing to the Dock, saving on Quit and locking with the Mac. Slint's backend already builds all four.

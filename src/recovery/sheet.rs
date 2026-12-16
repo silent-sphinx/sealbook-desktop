@@ -2,6 +2,8 @@
 //! reading the words back out of it. The sheet never names the account: a lost
 //! copy should not tell its finder whose it is.
 
+use std::fmt::Write;
+
 use zeroize::Zeroizing;
 
 pub const WORD_COUNT: usize = 24;
@@ -43,7 +45,7 @@ pub fn created_line(date: jiff::civil::Date) -> String {
 
 /// The recovery file: plain text that reads well in any editor and imports back.
 pub fn text(words: &[&str], date: jiff::civil::Date) -> Zeroizing<String> {
-    let mut out = Zeroizing::new(String::with_capacity(4096));
+    let mut out = Zeroizing::new(String::with_capacity(TEXT_CAPACITY));
     let rule = |out: &mut String, title: &str, mark: char| {
         out.push_str(title);
         out.push('\n');
@@ -65,12 +67,9 @@ pub fn text(words: &[&str], date: jiff::civil::Date) -> Zeroizing<String> {
         out.push_str("  ");
         for (column, word) in chunk.iter().enumerate() {
             let number = row * COLUMNS + column + 1;
-            let cell = format!("{number:>2}. {word:<width$}");
-            out.push_str(if column + 1 == chunk.len() {
-                cell.trim_end()
-            } else {
-                &cell
-            });
+            // Written into the wiped buffer, not through a string of its own.
+            let pad = if column + 1 == chunk.len() { 0 } else { width };
+            let _ = write!(*out, "{number:>2}. {word:<pad$}");
         }
         out.push('\n');
     }
@@ -86,6 +85,9 @@ pub fn text(words: &[&str], date: jiff::civil::Date) -> Zeroizing<String> {
     }
     out
 }
+
+/// More than the file comes to, so that it never grows and leaves the words behind.
+const TEXT_CAPACITY: usize = 4096;
 
 const WRAP: usize = 72;
 
@@ -161,7 +163,9 @@ pub fn words_from(text: &str) -> Result<Zeroizing<String>, ImportError> {
     } else {
         return Err(ImportError::NoPhrase);
     };
-    Ok(Zeroizing::new(words.join(" ").to_lowercase()))
+    let mut phrase = Zeroizing::new(words.join(" "));
+    phrase.make_ascii_lowercase();
+    Ok(phrase)
 }
 
 fn number(text: &str) -> Option<usize> {

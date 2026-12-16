@@ -1,6 +1,6 @@
 //! Trusting a server's new certificate while unlocked. The vault stops syncing
 //! when the server presents one this device does not trust; the banner's Review
-//! fetches what it presents, and a yes saves it and lets the vault carry on with
+//! fetches what it presents, and a yes has the vault save it and carry on with
 //! the same session.
 
 use std::rc::Rc;
@@ -11,24 +11,21 @@ use slint::ComponentHandle;
 
 use super::{toast, Shared};
 use crate::auth::flows;
-use crate::auth::trust::{self, Standing};
 use crate::{AppWindow, DialogKind, ShellBridge};
 
 /// The certificate the dialog is asking about.
 pub(super) struct Presented {
-    server: String,
     cert: CertificateDer<'static>,
     public: bool,
 }
 
 fn review(controller: &Shared) {
-    let Some(server) = controller
-        .borrow()
-        .account
-        .as_ref()
-        .map(|account| account.server.clone())
-    else {
-        return;
+    let (server, was_pinned) = {
+        let this = controller.borrow();
+        let (Some(account), Some(vault)) = (&this.account, &this.vault) else {
+            return;
+        };
+        (account.server.clone(), vault.certificate_pinned())
     };
     let probe = flows::run({
         let server = server.clone();
@@ -37,6 +34,7 @@ fn review(controller: &Shared) {
     let controller = Rc::clone(controller);
     let _ = slint::spawn_local(async move {
         let probed = probe.await;
+        let was_pinned = was_pinned.await.unwrap_or(false);
         let mut this = controller.borrow_mut();
         let presented = match probed {
             Ok(Ok(presented)) => presented,
@@ -49,10 +47,6 @@ fn review(controller: &Shared) {
             }
             Err(_) => return toast(&this.ui, "Checking the server stopped unexpectedly.", true),
         };
-        let was_pinned = this
-            .data_root
-            .as_deref()
-            .is_some_and(|root| matches!(trust::standing(root, &server), Standing::Pinned(_)));
         let print = certificate_fingerprint(&presented.certificate);
         this.with_shell(|shell| {
             shell.set_certificate_server(server.as_str().into());
@@ -61,7 +55,6 @@ fn review(controller: &Shared) {
             shell.set_certificate_was_pinned(was_pinned);
         });
         this.certificate = Some(Presented {
-            server,
             cert: presented.certificate,
             public: presented.publicly_trusted,
         });
@@ -72,27 +65,13 @@ fn review(controller: &Shared) {
 fn accept(controller: &Shared) {
     let reply = {
         let this = controller.borrow();
-        let (Some(vault), Some(root)) = (this.vault.clone(), this.data_root.clone()) else {
+        let (Some(vault), Some(presented)) = (&this.vault, &this.certificate) else {
             return;
         };
-        let Some(presented) = &this.certificate else {
-            return;
-        };
-        let saved = trust::accept(
-            &root,
-            &presented.server,
-            presented.cert.clone(),
-            presented.public,
-        );
-        match saved {
-            Ok(pinned) => {
-                this.dialog_working();
-                vault.trust_certificate(pinned)
-            }
-            Err(message) => {
-                return this.dialog_failed(&format!("Could not save that choice: {message}"));
-            }
-        }
+        this.dialog_working();
+        // A publicly trusted one needs no pin, and pinning its leaf would
+        // refuse it again at every renewal.
+        vault.trust_certificate((!presented.public).then(|| presented.cert.clone()))
     };
     let controller = Rc::clone(controller);
     let _ = slint::spawn_local(async move {

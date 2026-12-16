@@ -16,7 +16,9 @@ mod drive;
 mod external_links;
 mod files;
 mod images;
+mod isolate;
 mod media;
+mod memory;
 mod notes;
 mod onboarding;
 mod overview;
@@ -41,6 +43,9 @@ use sealbook_vault::{store, Timing, VaultConfig, VaultHandle};
 
 slint::include_modules!();
 
+#[global_allocator]
+static ALLOCATOR: memory::WipeOnFree = memory::WipeOnFree(std::alloc::System);
+
 const ACCOUNT_INITIAL: &str = "A";
 
 fn flag(name: &str) -> bool {
@@ -57,6 +62,17 @@ fn flag_value(name: &str) -> Option<PathBuf> {
     None
 }
 
+/// The exit code, if the app was started to decode for another copy of itself.
+fn run_as_helper() -> Option<i32> {
+    let flag = std::env::args_os().nth(1)?;
+    match flag.to_str()? {
+        media::HELPER_FLAG => Some(media::decode_helper()),
+        images::HELPER_FLAG => Some(images::decode_helper(false)),
+        images::RAW_HELPER_FLAG => Some(images::decode_helper(true)),
+        _ => None,
+    }
+}
+
 fn platform_name() -> &'static str {
     match std::env::consts::OS {
         "macos" => "macOS",
@@ -67,6 +83,10 @@ fn platform_name() -> &'static str {
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    // First, so that a helper reads no settings and starts no window.
+    if let Some(code) = run_as_helper() {
+        std::process::exit(code);
+    }
     // Idle detection reads winit's events, so the backend is chosen explicitly.
     slint::BackendSelector::new()
         .backend_name("winit".into())
