@@ -313,13 +313,13 @@ fn the_stats_count_what_changed_lately_and_dates_are_worded() {
     assert_eq!(
         details,
         [
-            "0 events in 7 days",
-            "0 due today",
+            "",
+            "",
             "1 date this week",
             "1 edited today",
             "1 saved this week",
-            "0 added this week",
-            "0 messages archived",
+            "",
+            "",
         ]
     );
     let dates: Vec<(&str, &str, bool)> = overview

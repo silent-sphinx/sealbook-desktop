@@ -7,6 +7,7 @@ import { Icon } from "icon.slint";
 import { IconButton } from "icon-button.slint";
 import { Pill } from "pill.slint";
 import { Centred } from "centred.slint";
+import { EmptyState } from "empty-state.slint";
 import { FormButton } from "form-button.slint";
 import { ContactForm } from "contact-form.slint";
 import { SectionHeader } from "section-header.slint";
@@ -310,16 +311,11 @@ export component DetailPanel inherits Rectangle {
         height: root.height;
     }
 
-    if !root.has-detail && !ContactsBridge.network-shown: VerticalLayout {
-        padding: 24px;
-        alignment: center;
-        Text {
-            text: "Select a contact to view their details.";
-            color: Theme.mute;
-            font-size: Theme.text-sm;
-            horizontal-alignment: center;
-            wrap: word-wrap;
-        }
+    // Not beside an empty list, which says its own piece.
+    if !root.has-detail && !ContactsBridge.network-shown && ContactsBridge.contacts.length > 0: EmptyState {
+        icon: @image-url("../../assets/icons/user.svg");
+        title: "No contact selected";
+        detail: "Pick one from the list to see their details.";
     }
 
     // Not repeated over the draft's id: that model is rebuilt whenever `detail` changes, which would

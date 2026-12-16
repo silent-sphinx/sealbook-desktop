@@ -490,6 +490,15 @@ fn short_date(value: Option<&str>, zone: &TimeZone) -> String {
         .unwrap_or_default()
 }
 
+/// A tile's subline, blank when there is nothing to report: a row of zeros is only noise.
+fn unless_none(count: usize, line: impl FnOnce() -> String) -> String {
+    if count > 0 {
+        line()
+    } else {
+        String::new()
+    }
+}
+
 /// `now` is in the device's zone, which says what day it is. Events are placed
 /// in `calendar_zone`, as the calendar screen places them. The card of a feature
 /// that is off is left empty.
@@ -531,7 +540,9 @@ pub fn build(
             key: "calendar",
             label: "Today",
             value: on_today,
-            detail: format!("{} in {AGENDA_DAYS} days", counted(in_week.len(), "event")),
+            detail: unless_none(in_week.len(), || {
+                format!("{} in {AGENDA_DAYS} days", counted(in_week.len(), "event"))
+            }),
             warn: false,
         });
         (overview.days, overview.more_events) = agenda_card(&agenda, today);
@@ -547,7 +558,7 @@ pub fn build(
             detail: if due.overdue > 0 {
                 format!("{} overdue", due.overdue)
             } else {
-                format!("{} due today", due.today)
+                unless_none(due.today, || format!("{} due today", due.today))
             },
             warn: due.overdue > 0,
         });
@@ -566,11 +577,9 @@ pub fn build(
                 .iter()
                 .filter(|contact| !contact.archived)
                 .count(),
-            detail: if this_week > 0 {
+            detail: unless_none(this_week, || {
                 format!("{} this week", counted(this_week, "date"))
-            } else {
-                "No dates this week".into()
-            },
+            }),
             warn: false,
         });
         overview.more_dates = dates.len().saturating_sub(DATES_LIMIT);
@@ -598,7 +607,7 @@ pub fn build(
             key: "notes",
             label: "Notes",
             value: inputs.notes.len(),
-            detail: format!("{edited_today} edited today"),
+            detail: unless_none(edited_today, || format!("{edited_today} edited today")),
             warn: false,
         });
         overview.notes = recent_notes(&inputs.notes, RECENT_LIMIT)
@@ -642,7 +651,7 @@ pub fn build(
             key: "bookmarks",
             label: "Bookmarks",
             value: inputs.bookmarks.len(),
-            detail: format!("{this_week} saved this week"),
+            detail: unless_none(this_week, || format!("{this_week} saved this week")),
             warn: false,
         });
         overview.bookmarks = recent_bookmarks(&inputs.bookmarks, RECENT_LIMIT)
@@ -676,7 +685,7 @@ pub fn build(
             key: "drive",
             label: "Files",
             value: inputs.drive_files.len(),
-            detail: format!("{this_week} added this week"),
+            detail: unless_none(this_week, || format!("{this_week} added this week")),
             warn: false,
         });
         overview.files = recent_files(&inputs.drive_files, RECENT_LIMIT)
@@ -705,7 +714,11 @@ pub fn build(
             key: "chats",
             label: "Conversations",
             value: inputs.chats.len(),
-            detail: format!("{messages} messages archived"),
+            detail: if messages > 0 {
+                format!("{messages} messages archived")
+            } else {
+                String::new()
+            },
             warn: false,
         });
     }

@@ -8,6 +8,8 @@ export component EmptyState inherits Rectangle {
     in property <string> detail;
 
     VerticalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
         alignment: center;
         spacing: 8px;
 
@@ -25,6 +27,7 @@ export component EmptyState inherits Rectangle {
             font-size: Theme.text-base;
             font-weight: Theme.weight-semibold;
             horizontal-alignment: center;
+            wrap: word-wrap;
         }
         if root.detail != "": Text {
             text: root.detail;

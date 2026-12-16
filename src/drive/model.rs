@@ -108,6 +108,7 @@ pub struct Snapshot {
     pub trash: Vec<TrashData>,
     pub root_file_count: i32,
     pub empty_text: String,
+    pub empty_detail: String,
 }
 
 pub struct Inputs<'a> {
@@ -550,7 +551,8 @@ pub fn build(inputs: &Inputs) -> Snapshot {
     for file in sorted_files(here, inputs.sort) {
         snapshot.rows.push(file_row(file, String::new()));
     }
-    snapshot.empty_text = "This folder is empty. Upload files or drop them here.".into();
+    snapshot.empty_text = "This folder is empty".into();
+    snapshot.empty_detail = "Upload files or drop them here.".into();
     snapshot
 }
 

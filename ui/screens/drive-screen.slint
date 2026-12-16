@@ -233,6 +233,7 @@ component ListPane inherits Rectangle {
     if DriveBridge.rows.length == 0: EmptyState {
         icon: @image-url("../../assets/icons/folder.svg");
         title: DriveBridge.empty-text;
+        detail: DriveBridge.empty-detail;
     }
 }
 
