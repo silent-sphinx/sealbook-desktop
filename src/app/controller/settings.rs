@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 use super::tasks::{read_import, MAX_IMPORT_BYTES};
 use super::{sign_out, toast, with_controller, Controller, Shared, Source, CURRENT};
 use crate::app::menu::plain;
-use crate::auth::{flows, hand_over, secret, touch_id, trust};
+use crate::auth::{flows, hand_over, secret, touch_id};
 use crate::contacts::books;
 use crate::display::counted;
 use crate::files;
@@ -393,42 +393,53 @@ impl Controller {
     }
 
     fn show_server_trust(&self) {
-        let (address, pinned) = match (&self.data_root, &self.account) {
-            (Some(root), Some(account)) => (
-                account.server.clone(),
-                matches!(
-                    trust::standing(root, &account.server),
-                    trust::Standing::Pinned(_)
-                ),
-            ),
-            _ => (String::new(), false),
+        let address = self
+            .account
+            .as_ref()
+            .map(|account| account.server.clone())
+            .unwrap_or_default();
+        self.with_settings(|bridge| bridge.set_server_address(address.into()));
+        let Some(vault) = &self.vault else {
+            return self.with_settings(|bridge| bridge.set_server_pinned(false));
         };
-        self.with_settings(|bridge| {
-            bridge.set_server_address(address.into());
-            bridge.set_server_pinned(pinned);
+        let pinned = vault.certificate_pinned();
+        let _ = slint::spawn_local(async move {
+            let pinned = pinned.await.unwrap_or(false);
+            with_controller(|c| c.with_settings(|bridge| bridge.set_server_pinned(pinned)));
         });
     }
 
     /// Only the saved pin goes: the running session keeps the certificate it
     /// connected with, and the next unlock uses the public roots.
     fn forget_pinned_certificate(&mut self) {
-        let page = SettingsPage::About;
-        let (Some(root), Some(account)) = (&self.data_root, &self.account) else {
+        let Some(vault) = &self.vault else {
             return;
         };
-        match trust::forget(root, &account.server) {
-            Ok(()) => self.settings_notice(
-                page,
-                NoticeTone::Success,
-                "Forgotten. It takes effect the next time Sealbook unlocks this account.",
-            ),
-            Err(error) => self.settings_notice(
-                page,
-                NoticeTone::Error,
-                &format!("Could not forget the certificate: {error}"),
-            ),
-        }
-        self.show_server_trust();
+        let reply = vault.forget_certificate();
+        let _ = slint::spawn_local(async move {
+            let result = reply.await;
+            with_controller(|c| {
+                let page = SettingsPage::About;
+                let failed = match result {
+                    Ok(Ok(())) => None,
+                    Ok(Err(error)) => Some(error.to_string()),
+                    Err(_) => Some("The vault stopped before it could.".into()),
+                };
+                match failed {
+                    None => c.settings_notice(
+                        page,
+                        NoticeTone::Success,
+                        "Forgotten. It takes effect the next time Sealbook unlocks this account.",
+                    ),
+                    Some(error) => c.settings_notice(
+                        page,
+                        NoticeTone::Error,
+                        &format!("Could not forget the certificate: {error}"),
+                    ),
+                }
+                c.show_server_trust();
+            });
+        });
     }
 
     fn turn_on_touch_id(&mut self, password: Zeroizing<String>) {
