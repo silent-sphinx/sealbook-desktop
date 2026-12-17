@@ -1,3 +1,4 @@
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { AuthBridge, AuthStep } from "../globals/auth.slint";
 import { AppInfo } from "../globals/app-info.slint";
@@ -48,7 +49,6 @@ component ProgressSegment inherits VerticalLayout {
     }
 
     spacing: 7px;
-    horizontal-stretch: 1;
 
     Rectangle {
         height: 4px;
@@ -288,182 +288,132 @@ export component AuthScreen inherits Rectangle {
                 background: @radial-gradient(circle, Theme.accent.with-alpha(Theme.dark ? 0.1 : 0.08) 0%, Theme.accent.with-alpha(0) 70%);
             }
 
-            VerticalLayout {
-                alignment: center;
-                padding-top: 56px;
-                padding-bottom: 32px;
+            // Centred when the step fits, scrolled when a long one (the phrase) meets a short window.
+            ScrollView {
+                content-width: self.visible-width;
+                content-height: max(self.visible-height, form.preferred-height);
 
-                HorizontalLayout {
+                form := VerticalLayout {
+                    width: parent.content-width;
+                    height: parent.content-height;
                     alignment: center;
+                    padding-top: 56px;
+                    padding-bottom: 32px;
 
-                    for step in [AuthBridge.step]: Stage {
-                        width: 396px;
+                    HorizontalLayout {
+                        alignment: center;
 
-                        // Header: a tile for the step, then what it is for.
-                        VerticalLayout {
-                            spacing: 18px;
+                        for step in [AuthBridge.step]: Stage {
+                            width: 396px;
 
-                            HorizontalLayout {
-                                alignment: start;
-
-                                Rectangle {
-                                    width: 52px;
-                                    height: 52px;
-                                    border-radius: Theme.radius-2xl;
-                                    background: root.warning ? @linear-gradient(135deg, Theme.danger 0%, Theme.danger.mix(Theme.accent-warm, 0.6) 100%) : @linear-gradient(135deg, Theme.accent 0%, Theme.accent-alt 100%);
-                                    drop-shadow-blur: 20px;
-                                    drop-shadow-offset-y: 6px;
-                                    drop-shadow-color: (root.warning ? Theme.danger : Theme.accent).with-alpha(0.35);
-
-                                    Icon {
-                                        source: root.glyph(step);
-                                        size: 22px;
-                                        tint: Theme.on-accent;
-                                    }
-                                }
-                            }
-
+                            // Header: a tile for the step, then what it is for.
                             VerticalLayout {
-                                spacing: 8px;
+                                spacing: 18px;
 
-                                Text {
-                                    text: root.heading(step);
-                                    color: root.warning ? Theme.danger-ink : Theme.text;
-                                    font-size: Theme.text-2xl;
-                                    font-weight: Theme.weight-semibold;
-                                    letter-spacing: -0.4px;
-                                    wrap: word-wrap;
-                                }
+                                HorizontalLayout {
+                                    alignment: start;
 
-                                Text {
-                                    text: root.blurb(step);
-                                    color: Theme.mute;
-                                    font-size: Theme.text-sm;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-
-                        if root.progress >= 0: HorizontalLayout {
-                            spacing: 8px;
-
-                            for label[i] in ["Account", "Recovery phrase", "Check"]: ProgressSegment {
-                                label: label;
-                                done: i < root.progress;
-                                current: i == root.progress;
-                            }
-                        }
-
-                        if step == AuthStep.unlock: Rectangle {
-                            height: 64px;
-                            border-radius: Theme.radius-xl;
-                            background: Theme.surface;
-                            border-width: 1px;
-                            border-color: Theme.line;
-
-                            HorizontalLayout {
-                                padding-left: 12px;
-                                padding-right: 14px;
-                                spacing: 12px;
-
-                                Centred {
                                     Rectangle {
-                                        width: 40px;
-                                        height: 40px;
-                                        border-radius: self.height / 2;
-                                        background: @linear-gradient(135deg, Theme.accent 0%, Theme.accent-alt 100%);
+                                        width: 52px;
+                                        height: 52px;
+                                        border-radius: Theme.radius-2xl;
+                                        background: root.warning ? @linear-gradient(135deg, Theme.danger 0%, Theme.danger.mix(Theme.warning, 0.55) 100%) :@linear-gradient(135deg, Theme.accent 0%, Theme.accent-alt 100%);
+                                        drop-shadow-blur: 20px;
+                                        drop-shadow-offset-y: 6px;
+                                        drop-shadow-color: (root.warning ? Theme.danger : Theme.accent).with-alpha(0.35);
 
                                         Icon {
-                                            source: @image-url("../../assets/icons/user.svg");
-                                            size: 18px;
+                                            source: root.glyph(step);
+                                            size: 22px;
                                             tint: Theme.on-accent;
                                         }
                                     }
                                 }
 
                                 VerticalLayout {
-                                    alignment: center;
-                                    spacing: 2px;
+                                    spacing: 8px;
 
                                     Text {
-                                        text: AuthBridge.username-hint;
-                                        color: Theme.text;
-                                        font-size: Theme.text-base;
+                                        text: root.heading(step);
+                                        color: root.warning ? Theme.danger-ink : Theme.text;
+                                        font-size: Theme.text-2xl;
                                         font-weight: Theme.weight-semibold;
-                                        overflow: elide;
+                                        letter-spacing: -0.4px;
+                                        wrap: word-wrap;
                                     }
 
                                     Text {
-                                        text: AuthBridge.server-hint;
+                                        text: root.blurb(step);
                                         color: Theme.mute;
-                                        font-size: Theme.text-xs;
-                                        overflow: elide;
-                                    }
-                                }
-                            }
-                        }
-
-                        if step == AuthStep.unlock || step == AuthStep.joinpassword: AuthField {
-                            label: "Password";
-                            icon: @image-url("../../assets/icons/lock.svg");
-                            password: true;
-                            text <=> root.password;
-                            enabled: !AuthBridge.busy;
-                            accepted => {
-                                root.submit();
-                            }
-                        }
-
-                        if step == AuthStep.signin || step == AuthStep.register || step == AuthStep.recover: VerticalLayout {
-                            spacing: 14px;
-
-                            AuthField {
-                                label: "Server";
-                                placeholder: "https://sealbook.example.com";
-                                icon: @image-url("../../assets/icons/server.svg");
-                                text <=> root.server;
-                                enabled: !AuthBridge.busy;
-                            }
-
-                            AuthField {
-                                label: "Username";
-                                icon: @image-url("../../assets/icons/user.svg");
-                                text <=> root.username;
-                                enabled: !AuthBridge.busy;
-                                accepted => {
-                                    if AuthBridge.step == AuthStep.signin {
-                                        root.submit();
+                                        font-size: Theme.text-sm;
+                                        wrap: word-wrap;
                                     }
                                 }
                             }
 
-                            if step == AuthStep.recover: VerticalLayout {
-                                spacing: 4px;
+                            if root.progress >= 0: HorizontalLayout {
+                                spacing: 8px;
 
-                                AuthField {
-                                    label: "Recovery phrase";
-                                    placeholder: "word word word ...";
-                                    icon: @image-url("../../assets/icons/key.svg");
-                                    text <=> root.phrase;
-                                    enabled: !AuthBridge.busy;
+                                // Fixed thirds, so the labels' lengths do not make the segments uneven.
+                                for label[i] in ["Account", "Recovery phrase", "Check"]: ProgressSegment {
+                                    width: (parent.width - 16px) / 3;
+                                    label: label;
+                                    done: i < root.progress;
+                                    current: i == root.progress;
                                 }
+                            }
+
+                            if step == AuthStep.unlock: Rectangle {
+                                height: 64px;
+                                border-radius: Theme.radius-xl;
+                                background: Theme.surface;
+                                border-width: 1px;
+                                border-color: Theme.line;
 
                                 HorizontalLayout {
-                                    alignment: end;
+                                    padding-left: 12px;
+                                    padding-right: 14px;
+                                    spacing: 12px;
 
-                                    AuthButton {
-                                        kind: AuthButtonKind.link;
-                                        text: "Import recovery file";
-                                        enabled: !AuthBridge.busy;
-                                        clicked => {
-                                            AuthBridge.import-phrase();
+                                    Centred {
+                                        Rectangle {
+                                            width: 40px;
+                                            height: 40px;
+                                            border-radius: self.height / 2;
+                                            background: @linear-gradient(135deg, Theme.accent 0%, Theme.accent-alt 100%);
+
+                                            Icon {
+                                                source: @image-url("../../assets/icons/user.svg");
+                                                size: 18px;
+                                                tint: Theme.on-accent;
+                                            }
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: AuthBridge.username-hint;
+                                            color: Theme.text;
+                                            font-size: Theme.text-base;
+                                            font-weight: Theme.weight-semibold;
+                                            overflow: elide;
+                                        }
+
+                                        Text {
+                                            text: AuthBridge.server-hint;
+                                            color: Theme.mute;
+                                            font-size: Theme.text-xs;
+                                            overflow: elide;
                                         }
                                     }
                                 }
                             }
 
-                            if step != AuthStep.signin: AuthField {
-                                label: step == AuthStep.recover ? "New password" : "Password";
+                            if step == AuthStep.unlock || step == AuthStep.joinpassword: AuthField {
+                                label: "Password";
                                 icon: @image-url("../../assets/icons/lock.svg");
                                 password: true;
                                 text <=> root.password;
@@ -473,502 +423,568 @@ export component AuthScreen inherits Rectangle {
                                 }
                             }
 
-                            if step != AuthStep.signin: AuthField {
-                                label: "Confirm password";
-                                icon: @image-url("../../assets/icons/lock.svg");
-                                password: true;
-                                text <=> root.confirm;
-                                enabled: !AuthBridge.busy;
-                                accepted => {
-                                    root.submit();
+                            if step == AuthStep.signin || step == AuthStep.register || step == AuthStep.recover: VerticalLayout {
+                                spacing: 14px;
+
+                                AuthField {
+                                    label: "Server";
+                                    placeholder: "https://sealbook.example.com";
+                                    icon: @image-url("../../assets/icons/server.svg");
+                                    text <=> root.server;
+                                    enabled: !AuthBridge.busy;
+                                }
+
+                                AuthField {
+                                    label: "Username";
+                                    icon: @image-url("../../assets/icons/user.svg");
+                                    text <=> root.username;
+                                    enabled: !AuthBridge.busy;
+                                    accepted => {
+                                        if AuthBridge.step == AuthStep.signin {
+                                            root.submit();
+                                        }
+                                    }
+                                }
+
+                                if step == AuthStep.recover: VerticalLayout {
+                                    spacing: 4px;
+
+                                    AuthField {
+                                        label: "Recovery phrase";
+                                        placeholder: "word word word ...";
+                                        icon: @image-url("../../assets/icons/key.svg");
+                                        text <=> root.phrase;
+                                        enabled: !AuthBridge.busy;
+                                    }
+
+                                    HorizontalLayout {
+                                        alignment: end;
+
+                                        AuthButton {
+                                            kind: AuthButtonKind.link;
+                                            text: "Import recovery file";
+                                            enabled: !AuthBridge.busy;
+                                            clicked => {
+                                                AuthBridge.import-phrase();
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if step != AuthStep.signin: AuthField {
+                                    label: step == AuthStep.recover ? "New password" : "Password";
+                                    icon: @image-url("../../assets/icons/lock.svg");
+                                    password: true;
+                                    text <=> root.password;
+                                    enabled: !AuthBridge.busy;
+                                    accepted => {
+                                        root.submit();
+                                    }
+                                }
+
+                                if step != AuthStep.signin: AuthField {
+                                    label: "Confirm password";
+                                    icon: @image-url("../../assets/icons/lock.svg");
+                                    password: true;
+                                    text <=> root.confirm;
+                                    enabled: !AuthBridge.busy;
+                                    accepted => {
+                                        root.submit();
+                                    }
                                 }
                             }
-                        }
 
-                        if step == AuthStep.trust: Rectangle {
-                            border-radius: Theme.radius-xl;
-                            background: Theme.surface;
-                            border-width: 1px;
-                            border-color: root.warning ? Theme.danger.with-alpha(0.4) : Theme.line;
-
-                            VerticalLayout {
-                                padding: 14px;
-                                spacing: 6px;
-
-                                Text {
-                                    text: "SHA-256 FINGERPRINT";
-                                    color: Theme.mute;
-                                    font-size: Theme.text-2xs;
-                                    font-weight: Theme.weight-semibold;
-                                    letter-spacing: Theme.label-tracking;
-                                }
-
-                                Text {
-                                    text: AuthBridge.trust-fingerprint;
-                                    color: Theme.text;
-                                    font-size: Theme.text-sm;
-                                    letter-spacing: 0.4px;
-                                    wrap: word-wrap;
-                                }
-                            }
-                        }
-
-                        if step == AuthStep.joinwait: VerticalLayout {
-                            spacing: 16px;
-
-                            Rectangle {
+                            if step == AuthStep.trust: Rectangle {
                                 border-radius: Theme.radius-xl;
-                                background: Theme.accent-soft;
+                                background: Theme.surface;
                                 border-width: 1px;
-                                border-color: Theme.accent.with-alpha(0.3);
+                                border-color: root.warning ? Theme.danger.with-alpha(0.4) : Theme.line;
 
                                 VerticalLayout {
                                     padding: 14px;
+                                    spacing: 6px;
 
                                     Text {
-                                        text: AuthBridge.join-code;
-                                        color: Theme.text;
-                                        font-size: Theme.text-xl;
+                                        text: "SHA-256 FINGERPRINT";
+                                        color: Theme.mute;
+                                        font-size: Theme.text-2xs;
                                         font-weight: Theme.weight-semibold;
-                                        letter-spacing: 0.6px;
-                                        horizontal-alignment: center;
+                                        letter-spacing: Theme.label-tracking;
+                                    }
+
+                                    Text {
+                                        text: AuthBridge.trust-fingerprint;
+                                        color: Theme.text;
+                                        font-family: Theme.mono-font;
+                                        font-size: Theme.text-xs;
                                         wrap: word-wrap;
                                     }
                                 }
                             }
 
-                            HorizontalLayout {
-                                alignment: center;
+                            if step == AuthStep.joinwait: VerticalLayout {
+                                spacing: 16px;
 
-                                // Scanners want dark on white whatever the theme.
                                 Rectangle {
-                                    width: qr.width + 16px;
-                                    height: qr.height + 16px;
-                                    border-radius: Theme.radius-2xl;
-                                    background: #ffffff;
+                                    border-radius: Theme.radius-xl;
+                                    background: Theme.accent-soft;
+                                    border-width: 1px;
+                                    border-color: Theme.accent.with-alpha(0.3);
+
+                                    VerticalLayout {
+                                        padding: 14px;
+
+                                        Text {
+                                            text: AuthBridge.join-code;
+                                            color: Theme.text;
+                                            font-size: Theme.text-xl;
+                                            font-weight: Theme.weight-semibold;
+                                            letter-spacing: 0.6px;
+                                            horizontal-alignment: center;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+
+                                    // Scanners want dark on white whatever the theme.
+                                    Rectangle {
+                                        width: qr.width + 16px;
+                                        height: qr.height + 16px;
+                                        border-radius: Theme.radius-2xl;
+                                        background: #ffffff;
+                                        border-width: 1px;
+                                        border-color: Theme.line;
+                                        drop-shadow-blur: 24px;
+                                        drop-shadow-offset-y: 6px;
+                                        drop-shadow-color: #000000.with-alpha(Theme.dark ? 0.4 : 0.1);
+
+                                        qr := Image {
+                                            source: AuthBridge.join-qr;
+                                            image-rendering: pixelated;
+                                            width: min(180px, self.source.width * 1px);
+                                            height: self.width;
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 10px;
+
+                                    Centred {
+                                        Rectangle {
+                                            property <float> p: mod(animation-tick() / 1ms, 1400) / 1400;
+                                            width: 8px;
+                                            height: 8px;
+
+                                            Rectangle {
+                                                width: 8px + parent.p * 14px;
+                                                height: self.width;
+                                                border-radius: self.width / 2;
+                                                background: Theme.accent.with-alpha((1 - parent.p) * 0.5);
+                                            }
+
+                                            Rectangle {
+                                                border-radius: Theme.radius-sm;
+                                                background: Theme.accent;
+                                            }
+                                        }
+                                    }
+
+                                    Text {
+                                        text: "Waiting for approval";
+                                        color: Theme.mute;
+                                        font-size: Theme.text-sm;
+                                    }
+                                }
+                            }
+
+                            // Three columns, as four leave too little room for a numbered eight-letter word.
+                            if step == AuthStep.phrase: Rectangle {
+                                property <length> gap: 6px;
+                                property <length> row-height: 30px;
+                                property <int> columns: 3;
+                                property <length> cell: (self.width - (self.columns - 1) * self.gap) / self.columns;
+                                height: ceil(AuthBridge.phrase-words.length / self.columns) * (self.row-height + self.gap) - self.gap;
+
+                                for word[index] in AuthBridge.phrase-words: Rectangle {
+                                    property <float> shown: 0;
+                                    init => {
+                                        self.shown = 1;
+                                    }
+                                    animate shown {
+                                        duration: 300ms;
+                                        delay: 120ms + index * 18ms;
+                                    }
+
+                                    x: mod(index, parent.columns) * (parent.cell + parent.gap);
+                                    y: floor(index / parent.columns) * (parent.row-height + parent.gap);
+                                    width: parent.cell;
+                                    height: parent.row-height;
+                                    opacity: self.shown;
+                                    border-radius: Theme.radius-lg;
+                                    background: Theme.surface;
                                     border-width: 1px;
                                     border-color: Theme.line;
-                                    drop-shadow-blur: 24px;
-                                    drop-shadow-offset-y: 6px;
-                                    drop-shadow-color: #000000.with-alpha(Theme.dark ? 0.4 : 0.1);
 
-                                    qr := Image {
-                                        source: AuthBridge.join-qr;
-                                        image-rendering: pixelated;
-                                        width: min(180px, self.source.width * 1px);
-                                        height: self.width;
+                                    Text {
+                                        x: 10px;
+                                        width: parent.width - 20px;
+                                        height: parent.height;
+                                        text: word;
+                                        color: Theme.text;
+                                        font-size: Theme.text-sm;
+                                        font-weight: Theme.weight-medium;
+                                        vertical-alignment: center;
+                                        overflow: elide;
                                     }
                                 }
                             }
 
-                            HorizontalLayout {
-                                alignment: center;
-                                spacing: 10px;
+                            if step == AuthStep.phrase: VerticalLayout {
+                                spacing: 8px;
 
-                                Centred {
-                                    Rectangle {
-                                        property <float> p: mod(animation-tick() / 1ms, 1400) / 1400;
-                                        width: 8px;
-                                        height: 8px;
+                                HorizontalLayout {
+                                    spacing: 8px;
 
-                                        Rectangle {
-                                            width: 8px + parent.p * 14px;
-                                            height: self.width;
-                                            border-radius: self.width / 2;
-                                            background: Theme.accent.with-alpha((1 - parent.p) * 0.5);
+                                    AuthButton {
+                                        width: (parent.width - 16px) / 3;
+                                        kind: AuthButtonKind.secondary;
+                                        text: root.copied ? "Copied" : "Copy";
+                                        leading: root.copied ? @image-url("../../assets/icons/check.svg") : @image-url("../../assets/icons/copy.svg");
+                                        clicked => {
+                                            root.copied = AuthBridge.copy-phrase();
                                         }
+                                    }
 
-                                        Rectangle {
-                                            border-radius: Theme.radius-sm;
-                                            background: Theme.accent;
+                                    AuthButton {
+                                        width: (parent.width - 16px) / 3;
+                                        kind: AuthButtonKind.secondary;
+                                        text: "Save file";
+                                        leading: @image-url("../../assets/icons/download.svg");
+                                        clicked => {
+                                            AuthBridge.save-phrase();
+                                        }
+                                    }
+
+                                    AuthButton {
+                                        width: (parent.width - 16px) / 3;
+                                        kind: AuthButtonKind.secondary;
+                                        text: "Print";
+                                        leading: @image-url("../../assets/icons/printer.svg");
+                                        clicked => {
+                                            AuthBridge.print-phrase();
                                         }
                                     }
                                 }
 
-                                Text {
-                                    text: "Waiting for approval";
+                                if AuthBridge.phrase-note != "": Text {
+                                    text: AuthBridge.phrase-note;
                                     color: Theme.mute;
                                     font-size: Theme.text-sm;
+                                    wrap: word-wrap;
                                 }
                             }
-                        }
 
-                        if step == AuthStep.phrase: Rectangle {
-                            property <length> gap: 8px;
-                            property <length> cell: (self.width - 3 * self.gap) / 4;
-                            height: 6 * 34px + 5 * self.gap;
+                            if step == AuthStep.check: VerticalLayout {
+                                spacing: 14px;
 
-                            for word[index] in AuthBridge.phrase-words: Rectangle {
-                                property <float> shown: 0;
-                                init => {
-                                    self.shown = 1;
-                                }
-                                animate shown {
-                                    duration: 300ms;
-                                    delay: 120ms + index * 18ms;
+                                AuthField {
+                                    label: AuthBridge.check-labels[0];
+                                    icon: @image-url("../../assets/icons/key.svg");
+                                    text <=> root.word-a;
+                                    enabled: !AuthBridge.busy;
                                 }
 
-                                x: mod(index, 4) * (parent.cell + parent.gap);
-                                y: floor(index / 4) * (34px + parent.gap);
-                                width: parent.cell;
-                                height: 34px;
-                                opacity: self.shown;
-                                border-radius: Theme.radius-lg;
-                                background: Theme.surface;
-                                border-width: 1px;
-                                border-color: Theme.line;
+                                AuthField {
+                                    label: AuthBridge.check-labels[1];
+                                    icon: @image-url("../../assets/icons/key.svg");
+                                    text <=> root.word-b;
+                                    enabled: !AuthBridge.busy;
+                                }
+
+                                AuthField {
+                                    label: AuthBridge.check-labels[2];
+                                    icon: @image-url("../../assets/icons/key.svg");
+                                    text <=> root.word-c;
+                                    enabled: !AuthBridge.busy;
+                                    accepted => {
+                                        root.submit();
+                                    }
+                                }
+                            }
+
+                            if AuthBridge.error != "": Notice {
+                                text: AuthBridge.error;
+                            }
+
+                            // Actions.
+                            if step == AuthStep.unlock && root.confirming-sign-out: VerticalLayout {
+                                spacing: 12px;
 
                                 Text {
-                                    x: 10px;
-                                    width: parent.width - 20px;
-                                    height: parent.height;
-                                    text: word;
-                                    color: Theme.text;
+                                    text: "Sign out of " + AuthBridge.username-hint + "? This removes the saved copy of the account from this device, including changes that have not synced yet. Your data stays on the server, and you can add the account again by pairing with another device or with your recovery phrase.";
+                                    color: Theme.mute;
                                     font-size: Theme.text-sm;
-                                    font-weight: Theme.weight-medium;
-                                    vertical-alignment: center;
-                                    overflow: elide;
+                                    wrap: word-wrap;
+                                }
+
+                                AuthButton {
+                                    kind: AuthButtonKind.secondary;
+                                    text: "Sign out";
+                                    clicked => {
+                                        root.confirming-sign-out = false;
+                                        root.password = "";
+                                        AuthBridge.sign-out();
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+
+                                    AuthButton {
+                                        kind: AuthButtonKind.link;
+                                        text: "Cancel";
+                                        enabled: !AuthBridge.busy;
+                                        clicked => {
+                                            root.confirming-sign-out = false;
+                                        }
+                                    }
                                 }
                             }
-                        }
 
-                        if step == AuthStep.phrase: VerticalLayout {
-                            spacing: 8px;
-
-                            HorizontalLayout {
+                            if step == AuthStep.unlock && !root.confirming-sign-out: VerticalLayout {
                                 spacing: 8px;
 
                                 AuthButton {
-                                    width: (parent.width - 16px) / 3;
+                                    text: AuthBridge.busy ? "Unlocking..." : "Unlock";
+                                    trailing: @image-url("../../assets/icons/arrow-right.svg");
+                                    busy: AuthBridge.busy;
+                                    clicked => {
+                                        root.submit();
+                                    }
+                                }
+
+                                if AuthBridge.touch-id-ready: AuthButton {
                                     kind: AuthButtonKind.secondary;
-                                    text: root.copied ? "Copied" : "Copy";
-                                    clicked => {
-                                        root.copied = AuthBridge.copy-phrase();
-                                    }
-                                }
-
-                                AuthButton {
-                                    width: (parent.width - 16px) / 3;
-                                    kind: AuthButtonKind.secondary;
-                                    text: "Save file";
-                                    clicked => {
-                                        AuthBridge.save-phrase();
-                                    }
-                                }
-
-                                AuthButton {
-                                    width: (parent.width - 16px) / 3;
-                                    kind: AuthButtonKind.secondary;
-                                    text: "Print";
-                                    clicked => {
-                                        AuthBridge.print-phrase();
-                                    }
-                                }
-                            }
-
-                            if AuthBridge.phrase-note != "": Text {
-                                text: AuthBridge.phrase-note;
-                                color: Theme.mute;
-                                font-size: Theme.text-sm;
-                                wrap: word-wrap;
-                            }
-                        }
-
-                        if step == AuthStep.check: VerticalLayout {
-                            spacing: 14px;
-
-                            AuthField {
-                                label: AuthBridge.check-labels[0];
-                                icon: @image-url("../../assets/icons/key.svg");
-                                text <=> root.word-a;
-                                enabled: !AuthBridge.busy;
-                            }
-
-                            AuthField {
-                                label: AuthBridge.check-labels[1];
-                                icon: @image-url("../../assets/icons/key.svg");
-                                text <=> root.word-b;
-                                enabled: !AuthBridge.busy;
-                            }
-
-                            AuthField {
-                                label: AuthBridge.check-labels[2];
-                                icon: @image-url("../../assets/icons/key.svg");
-                                text <=> root.word-c;
-                                enabled: !AuthBridge.busy;
-                                accepted => {
-                                    root.submit();
-                                }
-                            }
-                        }
-
-                        if AuthBridge.error != "": Notice {
-                            text: AuthBridge.error;
-                        }
-
-                        // Actions.
-                        if step == AuthStep.unlock && root.confirming-sign-out: VerticalLayout {
-                            spacing: 12px;
-
-                            Text {
-                                text: "Sign out of " + AuthBridge.username-hint + "? This removes the saved copy of the account from this device, including changes that have not synced yet. Your data stays on the server, and you can add the account again by pairing with another device or with your recovery phrase.";
-                                color: Theme.mute;
-                                font-size: Theme.text-sm;
-                                wrap: word-wrap;
-                            }
-
-                            AuthButton {
-                                kind: AuthButtonKind.secondary;
-                                text: "Sign out";
-                                clicked => {
-                                    root.confirming-sign-out = false;
-                                    root.password = "";
-                                    AuthBridge.sign-out();
-                                }
-                            }
-
-                            HorizontalLayout {
-                                alignment: center;
-
-                                AuthButton {
-                                    kind: AuthButtonKind.link;
-                                    text: "Cancel";
-                                    enabled: !AuthBridge.busy;
-                                    clicked => {
-                                        root.confirming-sign-out = false;
-                                    }
-                                }
-                            }
-                        }
-
-                        if step == AuthStep.unlock && !root.confirming-sign-out: VerticalLayout {
-                            spacing: 8px;
-
-                            AuthButton {
-                                text: AuthBridge.busy ? "Unlocking..." : "Unlock";
-                                trailing: @image-url("../../assets/icons/arrow-right.svg");
-                                busy: AuthBridge.busy;
-                                clicked => {
-                                    root.submit();
-                                }
-                            }
-
-                            if AuthBridge.touch-id-ready: AuthButton {
-                                kind: AuthButtonKind.secondary;
-                                text: "Unlock with Touch ID";
-                                leading: @image-url("../../assets/icons/fingerprint.svg");
-                                enabled: !AuthBridge.busy;
-                                clicked => {
-                                    root.password = "";
-                                    root.by-touch-id = true;
-                                    AuthBridge.unlock-with-touch-id(AuthBridge.server-hint, AuthBridge.username-hint);
-                                }
-                            }
-
-                            HorizontalLayout {
-                                alignment: center;
-                                spacing: 16px;
-
-                                AuthButton {
-                                    kind: AuthButtonKind.link;
-                                    text: "Forgot your password?";
+                                    text: "Unlock with Touch ID";
+                                    leading: @image-url("../../assets/icons/fingerprint.svg");
                                     enabled: !AuthBridge.busy;
                                     clicked => {
                                         root.password = "";
-                                        root.server = AuthBridge.server-hint;
-                                        root.username = AuthBridge.username-hint;
-                                        AuthBridge.show-step(AuthStep.recover);
+                                        root.by-touch-id = true;
+                                        AuthBridge.unlock-with-touch-id(AuthBridge.server-hint, AuthBridge.username-hint);
                                     }
                                 }
+
+                                HorizontalLayout {
+                                    alignment: center;
+                                    spacing: 16px;
+
+                                    AuthButton {
+                                        kind: AuthButtonKind.link;
+                                        text: "Forgot your password?";
+                                        enabled: !AuthBridge.busy;
+                                        clicked => {
+                                            root.password = "";
+                                            root.server = AuthBridge.server-hint;
+                                            root.username = AuthBridge.username-hint;
+                                            AuthBridge.show-step(AuthStep.recover);
+                                        }
+                                    }
+
+                                    AuthButton {
+                                        kind: AuthButtonKind.link;
+                                        text: "Sign out";
+                                        enabled: !AuthBridge.busy;
+                                        clicked => {
+                                            root.confirming-sign-out = true;
+                                        }
+                                    }
+                                }
+                            }
+
+                            if step == AuthStep.signin: VerticalLayout {
+                                spacing: 16px;
 
                                 AuthButton {
-                                    kind: AuthButtonKind.link;
-                                    text: "Sign out";
-                                    enabled: !AuthBridge.busy;
+                                    text: AuthBridge.busy ? "Asking..." : "Continue";
+                                    trailing: @image-url("../../assets/icons/arrow-right.svg");
+                                    busy: AuthBridge.busy;
                                     clicked => {
-                                        root.confirming-sign-out = true;
+                                        root.submit();
+                                    }
+                                }
+
+                                OrDivider { }
+
+                                HorizontalLayout {
+                                    spacing: 10px;
+
+                                    AuthButton {
+                                        horizontal-stretch: 1;
+                                        kind: AuthButtonKind.secondary;
+                                        text: "Create an account";
+                                        leading: @image-url("../../assets/icons/plus.svg");
+                                        enabled: !AuthBridge.busy;
+                                        clicked => {
+                                            AuthBridge.show-step(AuthStep.register);
+                                        }
+                                    }
+
+                                    AuthButton {
+                                        horizontal-stretch: 1;
+                                        kind: AuthButtonKind.secondary;
+                                        text: "Recover with phrase";
+                                        leading: @image-url("../../assets/icons/key.svg");
+                                        enabled: !AuthBridge.busy;
+                                        clicked => {
+                                            AuthBridge.show-step(AuthStep.recover);
+                                        }
+                                    }
+                                }
+
+                            }
+
+                            if step == AuthStep.register || step == AuthStep.recover: VerticalLayout {
+                                spacing: 8px;
+
+                                AuthButton {
+                                    text: step == AuthStep.register ? (AuthBridge.busy ? "Creating..." : "Create account") : (AuthBridge.busy ? "Recovering..." : "Recover account");
+                                    trailing: @image-url("../../assets/icons/arrow-right.svg");
+                                    busy: AuthBridge.busy;
+                                    clicked => {
+                                        root.submit();
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    alignment: center;
+
+                                    AuthButton {
+                                        kind: AuthButtonKind.link;
+                                        text: AuthBridge.has-accounts ? "Back to unlock" : "Back to sign in";
+                                        leading: @image-url("../../assets/icons/arrow-left.svg");
+                                        enabled: !AuthBridge.busy;
+                                        clicked => {
+                                            AuthBridge.show-step(AuthBridge.has-accounts ? AuthStep.unlock : AuthStep.signin);
+                                        }
                                     }
                                 }
                             }
-                        }
 
-                        if step == AuthStep.signin: VerticalLayout {
-                            spacing: 16px;
-
-                            AuthButton {
-                                text: AuthBridge.busy ? "Asking..." : "Continue";
-                                trailing: @image-url("../../assets/icons/arrow-right.svg");
-                                busy: AuthBridge.busy;
-                                clicked => {
-                                    root.submit();
-                                }
-                            }
-
-                            OrDivider { }
-
-                            HorizontalLayout {
+                            if step == AuthStep.joinpassword: HorizontalLayout {
                                 spacing: 10px;
 
                                 AuthButton {
                                     horizontal-stretch: 1;
                                     kind: AuthButtonKind.secondary;
-                                    text: "Create an account";
-                                    leading: @image-url("../../assets/icons/plus.svg");
+                                    text: "Cancel";
                                     enabled: !AuthBridge.busy;
                                     clicked => {
-                                        AuthBridge.show-step(AuthStep.register);
+                                        AuthBridge.cancel-join();
                                     }
                                 }
+
+                                AuthButton {
+                                    horizontal-stretch: 2;
+                                    text: AuthBridge.busy ? "Opening..." : "Finish";
+                                    busy: AuthBridge.busy;
+                                    clicked => {
+                                        root.submit();
+                                    }
+                                }
+                            }
+
+                            if step == AuthStep.trust: HorizontalLayout {
+                                spacing: 10px;
 
                                 AuthButton {
                                     horizontal-stretch: 1;
                                     kind: AuthButtonKind.secondary;
-                                    text: "Recover with phrase";
-                                    leading: @image-url("../../assets/icons/key.svg");
-                                    enabled: !AuthBridge.busy;
+                                    text: "Cancel";
                                     clicked => {
-                                        AuthBridge.show-step(AuthStep.recover);
+                                        AuthBridge.cancel-trust();
                                     }
                                 }
-                            }
-
-                        }
-
-                        if step == AuthStep.register || step == AuthStep.recover: VerticalLayout {
-                            spacing: 8px;
-
-                            AuthButton {
-                                text: step == AuthStep.register ? (AuthBridge.busy ? "Creating..." : "Create account") : (AuthBridge.busy ? "Recovering..." : "Recover account");
-                                trailing: @image-url("../../assets/icons/arrow-right.svg");
-                                busy: AuthBridge.busy;
-                                clicked => {
-                                    root.submit();
-                                }
-                            }
-
-                            HorizontalLayout {
-                                alignment: center;
 
                                 AuthButton {
-                                    kind: AuthButtonKind.link;
-                                    text: AuthBridge.has-accounts ? "Back to unlock" : "Back to sign in";
-                                    leading: @image-url("../../assets/icons/arrow-left.svg");
-                                    enabled: !AuthBridge.busy;
+                                    horizontal-stretch: 2;
+                                    text: AuthBridge.trust-changed ? "Trust the new certificate" : "Trust this server";
                                     clicked => {
-                                        AuthBridge.show-step(AuthBridge.has-accounts ? AuthStep.unlock : AuthStep.signin);
+                                        AuthBridge.accept-trust();
                                     }
                                 }
                             }
-                        }
 
-                        if step == AuthStep.joinpassword: HorizontalLayout {
-                            spacing: 10px;
+                            if step == AuthStep.cleartext: HorizontalLayout {
+                                spacing: 10px;
 
-                            AuthButton {
-                                horizontal-stretch: 1;
+                                AuthButton {
+                                    horizontal-stretch: 1;
+                                    kind: AuthButtonKind.secondary;
+                                    text: "Cancel";
+                                    clicked => {
+                                        AuthBridge.answer-cleartext(false);
+                                    }
+                                }
+
+                                AuthButton {
+                                    horizontal-stretch: 2;
+                                    text: "Connect without encryption";
+                                    clicked => {
+                                        AuthBridge.answer-cleartext(true);
+                                        if root.by-touch-id {
+                                            AuthBridge.unlock-with-touch-id(AuthBridge.server-hint, AuthBridge.username-hint);
+                                        } else {
+                                            root.submit();
+                                        }
+                                    }
+                                }
+                            }
+
+                            if step == AuthStep.joinwait: AuthButton {
                                 kind: AuthButtonKind.secondary;
                                 text: "Cancel";
-                                enabled: !AuthBridge.busy;
                                 clicked => {
                                     AuthBridge.cancel-join();
                                 }
                             }
 
-                            AuthButton {
-                                horizontal-stretch: 2;
-                                text: AuthBridge.busy ? "Opening..." : "Finish";
-                                busy: AuthBridge.busy;
+                            if step == AuthStep.phrase: AuthButton {
+                                text: "I have written it down";
+                                trailing: @image-url("../../assets/icons/arrow-right.svg");
                                 clicked => {
-                                    root.submit();
-                                }
-                            }
-                        }
-
-                        if step == AuthStep.trust: HorizontalLayout {
-                            spacing: 10px;
-
-                            AuthButton {
-                                horizontal-stretch: 1;
-                                kind: AuthButtonKind.secondary;
-                                text: "Cancel";
-                                clicked => {
-                                    AuthBridge.cancel-trust();
+                                    AuthBridge.phrase-saved();
                                 }
                             }
 
-                            AuthButton {
-                                horizontal-stretch: 2;
-                                text: AuthBridge.trust-changed ? "Trust the new certificate" : "Trust this server";
-                                clicked => {
-                                    AuthBridge.accept-trust();
-                                }
-                            }
-                        }
+                            if step == AuthStep.check: VerticalLayout {
+                                spacing: 8px;
 
-                        if step == AuthStep.cleartext: HorizontalLayout {
-                            spacing: 10px;
-
-                            AuthButton {
-                                horizontal-stretch: 1;
-                                kind: AuthButtonKind.secondary;
-                                text: "Cancel";
-                                clicked => {
-                                    AuthBridge.answer-cleartext(false);
-                                }
-                            }
-
-                            AuthButton {
-                                horizontal-stretch: 2;
-                                text: "Connect without encryption";
-                                clicked => {
-                                    AuthBridge.answer-cleartext(true);
-                                    if root.by-touch-id {
-                                        AuthBridge.unlock-with-touch-id(AuthBridge.server-hint, AuthBridge.username-hint);
-                                    } else {
+                                AuthButton {
+                                    text: AuthBridge.busy ? "Checking..." : "Continue";
+                                    trailing: @image-url("../../assets/icons/arrow-right.svg");
+                                    busy: AuthBridge.busy;
+                                    clicked => {
                                         root.submit();
                                     }
                                 }
-                            }
-                        }
 
-                        if step == AuthStep.joinwait: AuthButton {
-                            kind: AuthButtonKind.secondary;
-                            text: "Cancel";
-                            clicked => {
-                                AuthBridge.cancel-join();
-                            }
-                        }
+                                HorizontalLayout {
+                                    alignment: center;
 
-                        if step == AuthStep.phrase: AuthButton {
-                            text: "I have written it down";
-                            trailing: @image-url("../../assets/icons/arrow-right.svg");
-                            clicked => {
-                                AuthBridge.phrase-saved();
-                            }
-                        }
-
-                        if step == AuthStep.check: VerticalLayout {
-                            spacing: 8px;
-
-                            AuthButton {
-                                text: AuthBridge.busy ? "Checking..." : "Continue";
-                                trailing: @image-url("../../assets/icons/arrow-right.svg");
-                                busy: AuthBridge.busy;
-                                clicked => {
-                                    root.submit();
-                                }
-                            }
-
-                            HorizontalLayout {
-                                alignment: center;
-
-                                AuthButton {
-                                    kind: AuthButtonKind.link;
-                                    text: "Show the phrase again";
-                                    leading: @image-url("../../assets/icons/arrow-left.svg");
-                                    enabled: !AuthBridge.busy;
-                                    clicked => {
-                                        AuthBridge.show-phrase-again();
+                                    AuthButton {
+                                        kind: AuthButtonKind.link;
+                                        text: "Show the phrase again";
+                                        leading: @image-url("../../assets/icons/arrow-left.svg");
+                                        enabled: !AuthBridge.busy;
+                                        clicked => {
+                                            AuthBridge.show-phrase-again();
+                                        }
                                     }
                                 }
                             }
