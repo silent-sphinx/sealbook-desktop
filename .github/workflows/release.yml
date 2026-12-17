@@ -21,7 +21,7 @@ permissions:
 # to code that would run in a release.
 
 env:
-  RUSTUP_TOOLCHAIN: "1.100.0"
+  RUSTUP_TOOLCHAIN: "1.100.1"
   CARGO_TERM_COLOR: always
   # Lets the TLS library build on Windows without NASM installed.
   AWS_LC_SYS_PREBUILT_NASM: "1"
@@ -121,6 +121,13 @@ jobs:
           ref: ${{ needs.prepare.outputs.sealbook-ref }}
           path: sealbook
           persist-credentials: false
+          # The whole history, to check the pin is on main.
+          fetch-depth: 0
+
+      - name: The sealbook pin is on main
+        working-directory: sealbook
+        shell: bash
+        run: git merge-base --is-ancestor HEAD origin/main || { echo "::error::the sealbook pin is not on main"; exit 1; }
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'

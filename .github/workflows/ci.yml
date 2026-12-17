@@ -16,7 +16,7 @@ concurrency:
 # Actions are pinned to a commit, as in release.yml.
 
 env:
-  RUSTUP_TOOLCHAIN: "1.100.0"
+  RUSTUP_TOOLCHAIN: "1.100.1"
   CARGO_TERM_COLOR: always
   # The Windows runner ran out of memory building the app with debug info.
   CARGO_PROFILE_DEV_DEBUG: "0"
@@ -67,6 +67,13 @@ jobs:
           ref: ${{ steps.sealbook.outputs.ref }}
           path: sealbook
           persist-credentials: false
+          # The whole history, to check the pin is on main.
+          fetch-depth: 0
+
+      - name: The sealbook pin is on main
+        working-directory: sealbook
+        shell: bash
+        run: git merge-base --is-ancestor HEAD origin/main || { echo "::error::the sealbook pin is not on main"; exit 1; }
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
