@@ -239,12 +239,13 @@ export component SettingsButton inherits Rectangle {
     width: caption.preferred-width + (root.small ? 24px : 32px);
     height: root.small ? 28px : 34px;
     border-radius: Theme.radius-lg;
-    border-width: root.kind == ButtonKind.secondary ? 1px : 0px;
+    border-width: root.kind == ButtonKind.secondary && root.enabled ? 1px : 0px;
     border-color: Theme.divider-strong;
-    opacity: root.enabled ? 1.0 : 0.5;
-    background: root.kind == ButtonKind.primary ? (touch.has-hover && root.enabled ? Theme.accent.brighter(0.08) : Theme.accent)
-        : root.kind == ButtonKind.danger ? (touch.has-hover && root.enabled ? Theme.danger.brighter(0.1) : Theme.danger)
-        : (touch.has-hover && root.enabled ? Theme.hover : Theme.surface);
+    // Disabled is a flat grey whatever the kind: a faded button still reads as one to press.
+    background: !root.enabled ? Theme.pressed
+        : root.kind == ButtonKind.primary ? (touch.has-hover ? Theme.accent.brighter(0.08) : Theme.accent)
+        : root.kind == ButtonKind.danger ? (touch.has-hover ? Theme.danger.brighter(0.1) : Theme.danger)
+        : (touch.has-hover ? Theme.hover : Theme.surface);
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => {
@@ -255,7 +256,7 @@ export component SettingsButton inherits Rectangle {
 
     caption := Text {
         text: root.text;
-        color: root.kind == ButtonKind.secondary ? Theme.text : Theme.on-accent;
+        color: !root.enabled ? Theme.mute.with-alpha(0.7) : root.kind == ButtonKind.secondary ? Theme.text : Theme.on-accent;
         font-size: root.small ? Theme.text-xs : Theme.text-sm;
         font-weight: Theme.weight-semibold;
         horizontal-alignment: center;
