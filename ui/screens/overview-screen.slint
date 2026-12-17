@@ -61,6 +61,14 @@ component StatTile inherits Rectangle {
         }
     }
 
+    // Level with the number, so it takes no room from the label.
+    Icon {
+        x: parent.width - self.width - 12px;
+        source: @image-url("../../assets/icons/chevron.svg");
+        size: 12px;
+        tint: touch.has-hover ? Theme.text : Theme.mute;
+    }
+
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => {

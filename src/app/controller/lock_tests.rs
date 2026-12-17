@@ -417,6 +417,86 @@ fn the_link_picker_shows_several_contacts_at_once() {
 }
 
 #[test]
+fn a_long_contact_name_is_shown_whole_in_the_smallest_window() {
+    use crate::{ContactDetail, ContactsBridge};
+
+    const WIDTH: usize = 1100;
+    const HEIGHT: usize = 640;
+    let (screen, ui) = headless_window();
+    ui.show().unwrap();
+    screen.set_size(slint::PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
+    ui.global::<AuthBridge>().set_step(AuthStep::Main);
+    ui.global::<ShellBridge>().set_route(Route::Contacts);
+    let bridge = ui.global::<ContactsBridge>();
+    bridge.set_has_detail(true);
+
+    let mut pixels = vec![Rgb8Pixel::default(); WIDTH * HEIGHT];
+    let mut picture = |name: &str| {
+        bridge.set_detail(ContactDetail {
+            id: "one".into(),
+            name: name.into(),
+            ..Default::default()
+        });
+        for _ in 0..3 {
+            slint::platform::update_timers_and_animations();
+            screen.request_redraw();
+            screen.draw_if_needed(|renderer| {
+                renderer.render(&mut pixels, WIDTH);
+            });
+        }
+        pixels.clone()
+    };
+
+    // Cut short, the two would look the same.
+    assert!(
+        picture("Alexandra Marshall-Reed") != picture("Alexandra Marshall-Reef"),
+        "the end of the name is cut off"
+    );
+}
+
+#[test]
+fn the_two_row_edit_header_stays_at_the_top_of_the_pane() {
+    use crate::{ContactDetail, ContactsBridge};
+    use slint::platform::{PointerEventButton, WindowEvent};
+
+    const WIDTH: usize = 1100;
+    const HEIGHT: usize = 640;
+    let (screen, ui) = headless_window();
+    ui.show().unwrap();
+    screen.set_size(slint::PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
+    ui.global::<AuthBridge>().set_step(AuthStep::Main);
+    ui.global::<ShellBridge>().set_route(Route::Contacts);
+    let bridge = ui.global::<ContactsBridge>();
+    bridge.set_has_detail(true);
+    bridge.set_editing(true);
+    bridge.set_detail(ContactDetail {
+        id: "one".into(),
+        name: "Alexandra Marshall-Reed".into(),
+        ..Default::default()
+    });
+    let cancelled = Rc::new(std::cell::Cell::new(false));
+    let seen = cancelled.clone();
+    bridge.on_cancel_edit(move || seen.set(true));
+
+    let mut pixels = vec![Rgb8Pixel::default(); WIDTH * HEIGHT];
+    screen.request_redraw();
+    screen.draw_if_needed(|renderer| {
+        renderer.render(&mut pixels, WIDTH);
+    });
+
+    let position = slint::LogicalPosition::new(974.0, 72.0);
+    let button = PointerEventButton::Left;
+    for event in [
+        WindowEvent::PointerMoved { position },
+        WindowEvent::PointerPressed { position, button },
+        WindowEvent::PointerReleased { position, button },
+    ] {
+        ui.window().dispatch_event(event);
+    }
+    assert!(cancelled.get(), "Cancel is not at the top of the pane");
+}
+
+#[test]
 fn dragging_near_the_bottom_edge_scrolls_the_bookmark_list() {
     use crate::BookmarkRow;
 
