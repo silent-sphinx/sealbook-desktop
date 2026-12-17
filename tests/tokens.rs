@@ -210,6 +210,53 @@ fn mute_is_readable_on_a_selected_row() {
     }
 }
 
+/// A sent message has to stand off the page, and its time and link have to stay
+/// readable on the tint that does it.
+#[test]
+fn a_sent_bubble_is_visible_and_its_text_readable() {
+    let theme = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/theme.slint")).unwrap();
+    let chat = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/ui/components/chat-items.slint"
+    ))
+    .unwrap();
+    let number = |source: &str, marker: &str| -> f64 {
+        source
+            .split_once(marker)
+            .and_then(|(_, rest)| rest.split_once(')')?.0.parse().ok())
+            .unwrap_or_else(|| panic!("a number follows {marker}"))
+    };
+    let (dark_alpha, light_alpha) = theme
+        .split_once("bubble-own: accent.with-alpha(dark ? ")
+        .and_then(|(_, rest)| rest.split_once(')')?.0.split_once(" : "))
+        .expect("bubble-own is a tint of the accent in each theme");
+    let time_alpha = number(&chat, "root.message.own ? Theme.text.with-alpha(");
+    assert!(chat.contains("root.message.own && !Theme.dark ? Theme.accent-dim : Theme.accent"));
+
+    let palette = theme_palette();
+    for (dark, alpha, table) in [
+        (true, dark_alpha, &accents::ACCENTS_DARK),
+        (false, light_alpha, &accents::ACCENTS_LIGHT),
+    ] {
+        let alpha: f64 = alpha.parse().expect("an alpha");
+        let pick = |name: &str| {
+            let (on_dark, on_light) = palette[name];
+            channels(if dark { on_dark } else { on_light })
+        };
+        for (name, pair) in table {
+            let bubble = over(channels(pair.base), alpha, pick("bg"));
+            let time = contrast(over(pick("text"), time_alpha, bubble), bubble);
+            let link = contrast(channels(if dark { pair.base } else { pair.dim }), bubble);
+            assert!(time >= 4.5, "{name} (dark: {dark}) time at {time:.2}:1");
+            assert!(link >= 4.5, "{name} (dark: {dark}) link at {link:.2}:1");
+            if !dark {
+                let edge = contrast(bubble, pick("bg"));
+                assert!(edge >= 1.3, "{name} bubble at {edge:.2}:1 on the page");
+            }
+        }
+    }
+}
+
 fn slint_files(dir: &std::path::Path, found: &mut Vec<PathBuf>) {
     for entry in fs::read_dir(dir).expect("the ui folder is readable") {
         let path = entry.expect("a folder entry").path();

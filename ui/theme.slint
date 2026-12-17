@@ -32,6 +32,8 @@ export global Theme {
     out property <color> accent-soft: accent.with-alpha(0.14);
     // A selected row or sidebar entry. Weaker than `accent-soft`, so `mute` text on it stays readable.
     out property <color> selected-row: accent.with-alpha(0.1);
+    // A sent message. Stronger in light mode, where `accent-soft` is lost in the background.
+    out property <color> bubble-own: accent.with-alpha(dark ? 0.14 : 0.22);
     // Behind selected text, which has to stand out more than a tinted row.
     out property <color> selection: accent.with-alpha(dark ? 0.36 : 0.26);
     out property <color> accent-faint: accent.with-alpha(0.07);

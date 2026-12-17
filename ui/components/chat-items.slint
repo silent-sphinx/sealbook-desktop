@@ -291,8 +291,10 @@ export component ChatBubble inherits VerticalLayout {
             width: root.bubble-width;
             border-radius: Theme.radius-lg;
             border-width: root.message.highlighted ? 2px : 1px;
-            border-color: root.message.highlighted ? Theme.accent : Theme.divider;
-            background: root.message.own ? Theme.accent-soft : Theme.surface;
+            border-color: root.message.highlighted ? Theme.accent
+                : root.message.own && !Theme.dark ? Theme.accent-ring
+                : Theme.divider;
+            background: root.message.own ? Theme.bubble-own : Theme.surface;
             VerticalLayout {
                 padding: 10px;
                 padding-top: 7px;
@@ -378,12 +380,12 @@ export component ChatBubble inherits VerticalLayout {
                     wrap: word-wrap;
                     color: Theme.text;
                     font-size: Theme.text-sm;
-                    selection-background-color: Theme.accent-soft;
+                    selection-background-color: Theme.selection;
                     selection-foreground-color: Theme.text;
                 }
                 if root.message.link != "": Text {
                     text: "Open link";
-                    color: Theme.accent;
+                    color: root.message.own && !Theme.dark ? Theme.accent-dim : Theme.accent;
                     font-size: Theme.text-xs;
                     horizontal-alignment: left;
                     TouchArea {
@@ -395,7 +397,8 @@ export component ChatBubble inherits VerticalLayout {
                 }
                 Text {
                     text: root.message.time;
-                    color: Theme.mute;
+                    // `mute` falls under 4.5:1 on the tint.
+                    color: root.message.own ? Theme.text.with-alpha(0.75) : Theme.mute;
                     font-size: Theme.text-2xs;
                     horizontal-alignment: right;
                 }
