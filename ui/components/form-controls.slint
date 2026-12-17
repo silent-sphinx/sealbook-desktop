@@ -144,7 +144,7 @@ export component FormInput inherits Rectangle {
         background: Theme.surface;
         pill-text := Text {
             text: root.pill.to-uppercase();
-            color: Theme.mute.with-alpha(0.8);
+            color: Theme.mute;
             font-size: 10px;
             font-weight: Theme.weight-semibold;
             letter-spacing: 0.6px;
@@ -159,7 +159,7 @@ export component FormInput inherits Rectangle {
         height: root.multiline ? self.preferred-height : parent.height;
         visible: input.text == "";
         text: root.placeholder;
-        color: Theme.faint;
+        color: Theme.mute;
         font-size: Theme.text-sm;
         vertical-alignment: root.multiline ? top : center;
         overflow: elide;
@@ -263,7 +263,7 @@ export component ValueRow inherits HorizontalLayout {
 export component EntryCard inherits Rectangle {
     callback remove();
 
-    border-radius: 12px;
+    border-radius: Theme.radius-xl;
     border-width: 1px;
     border-color: Theme.divider-soft;
     background: Theme.surface.with-alpha(0.4);

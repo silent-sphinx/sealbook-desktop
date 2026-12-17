@@ -17,7 +17,7 @@ import { Activate } from "activate.slint";
 
 export component LinkText inherits Text {
     callback clicked();
-    color: touch.has-hover ? Theme.text : Theme.accent;
+    color: touch.has-hover ? Theme.text : Theme.accent-ink;
     font-size: Theme.text-xs;
     font-weight: Theme.weight-medium;
     accessible-role: button;
@@ -48,7 +48,7 @@ component Segment inherits VerticalLayout {
         }
         if root.count != "": Text {
             text: root.count;
-            color: Theme.faint;
+            color: Theme.mute;
             font-size: Theme.text-2xs;
             font-weight: Theme.weight-semibold;
             vertical-alignment: center;
@@ -59,7 +59,7 @@ component Segment inherits VerticalLayout {
 
 // The bordered box a segment's rows sit in.
 component Card inherits Rectangle {
-    border-radius: 10px;
+    border-radius: Theme.radius-xl;
     border-width: 1px;
     border-color: Theme.divider;
     background: Theme.section-bg;
@@ -81,7 +81,7 @@ component PickRow inherits Rectangle {
     callback clicked();
 
     height: 38px;
-    background: touch.has-hover ? Theme.hover : transparent;
+    background: touch.has-hover ? Theme.row-hover : transparent;
     accessible-role: button;
     accessible-label: root.label + ": " + (root.value != "" ? root.value : root.placeholder);
     accessible-action-default => {
@@ -104,7 +104,7 @@ component PickRow inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             text: root.value != "" ? root.value : root.placeholder;
-            color: root.value != "" ? Theme.text : Theme.faint;
+            color: root.value != "" ? Theme.text : Theme.mute;
             font-size: Theme.text-sm;
             font-weight: root.value != "" ? Theme.weight-medium : 400;
             horizontal-alignment: right;
@@ -115,7 +115,7 @@ component PickRow inherits Rectangle {
             Rectangle {
                 width: 12px;
                 height: 12px;
-                border-radius: 6px;
+                border-radius: self.height / 2;
                 background: root.swatch;
             }
         }
@@ -231,11 +231,11 @@ component PersonRow inherits Rectangle {
                     Rectangle {
                         height: 18px;
                         width: you.preferred-width + 12px;
-                        border-radius: 9px;
+                        border-radius: self.height / 2;
                         background: Theme.accent-soft;
                         you := Text {
                             text: "You";
-                            color: Theme.accent;
+                            color: Theme.accent-ink;
                             font-size: Theme.text-2xs;
                             font-weight: Theme.weight-semibold;
                         }
@@ -660,7 +660,7 @@ export component ChatInfoPane inherits Rectangle {
                         }
                         Text {
                             text: "Move to trash";
-                            color: Theme.danger;
+                            color: Theme.danger-ink;
                             font-size: Theme.text-sm;
                             font-weight: Theme.weight-semibold;
                             vertical-alignment: center;

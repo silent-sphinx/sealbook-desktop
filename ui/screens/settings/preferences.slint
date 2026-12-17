@@ -59,7 +59,7 @@ export component AppearancePage inherits VerticalLayout {
                 property <bool> active: option.key == ShellBridge.accent-key;
                 horizontal-stretch: 1;
                 height: 78px;
-                border-radius: 12px;
+                border-radius: Theme.radius-xl;
                 border-width: 1px;
                 border-color: self.active ? Theme.accent-line : Theme.divider;
                 background: self.active ? Theme.accent-soft : pick.has-hover ? Theme.hover : Theme.panel-tint;
@@ -75,7 +75,7 @@ export component AppearancePage inherits VerticalLayout {
                         Rectangle {
                             width: 32px;
                             height: 32px;
-                            border-radius: 16px;
+                            border-radius: self.height / 2;
                             background: option.color;
                             if option.key == ShellBridge.accent-key: Icon {
                                 source: @image-url("../../../assets/icons/check.svg");

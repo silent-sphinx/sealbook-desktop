@@ -313,13 +313,13 @@ fn the_stats_count_what_changed_lately_and_dates_are_worded() {
     assert_eq!(
         details,
         [
-            "0 events in 7 days",
-            "0 due today",
+            "",
+            "",
             "1 date this week",
             "1 edited today",
             "1 saved this week",
-            "0 added this week",
-            "0 messages archived",
+            "",
+            "",
         ]
     );
     let dates: Vec<(&str, &str, bool)> = overview
@@ -337,6 +337,21 @@ fn the_stats_count_what_changed_lately_and_dates_are_worded() {
     assert_eq!(overview.notes[0].title, "Untitled note");
     assert_eq!(overview.notes[0].detail, "Empty note");
     assert_eq!(overview.notes[0].date, "21 Nov");
+}
+
+#[test]
+fn a_recent_notes_preview_stays_on_one_line() {
+    let mut note = note_parse("n", "{}");
+    note.body = "## Field notes\n\nA paragraph.\n\n- Oats\n- Milk".into();
+    let inputs = LiveView {
+        notes: vec![&note],
+        ..LiveView::default()
+    };
+    let overview = build(&inputs, everything(), &now(), ZONE);
+    assert_eq!(
+        overview.notes[0].detail,
+        "Field notes, A paragraph. Oats, Milk"
+    );
 }
 
 #[test]

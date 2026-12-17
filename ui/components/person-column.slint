@@ -4,7 +4,7 @@ import { Avatar } from "avatar.slint";
 import { Centred } from "centred.slint";
 import { SectionHeader } from "section-header.slint";
 import { ActionRow } from "field-row.slint";
-import { ReadText, RowRule } from "contact-fields.slint";
+import { ReadText } from "contact-fields.slint";
 
 component PersonRow inherits Rectangle {
     in property <LinkedPerson> person;
@@ -17,8 +17,8 @@ component PersonRow inherits Rectangle {
         HorizontalLayout {
             padding-left: Theme.gutter;
             padding-right: 12px;
-            padding-top: 10px;
-            padding-bottom: 10px;
+            padding-top: 6px;
+            padding-bottom: 6px;
             spacing: 12px;
             Centred {
                 Avatar {
@@ -36,7 +36,7 @@ component PersonRow inherits Rectangle {
                     Text {
                         horizontal-stretch: 0;
                         text: root.person.name;
-                        color: name-touch.has-hover && root.person.id != "" ? Theme.accent : Theme.text;
+                        color: name-touch.has-hover && root.person.id != "" ? Theme.accent-ink : Theme.text;
                         font-size: Theme.text-sm;
                         font-weight: Theme.weight-medium;
                         vertical-alignment: center;
@@ -78,7 +78,7 @@ component PersonRow inherits Rectangle {
                     background: unlink-touch.has-hover ? Theme.danger.with-alpha(0.1) : transparent;
                     unlink-text := Text {
                         text: "Unlink";
-                        color: unlink-touch.has-hover ? Theme.danger : Theme.mute;
+                        color: unlink-touch.has-hover ? Theme.danger-ink : Theme.mute;
                         font-size: Theme.text-2xs;
                         font-weight: Theme.weight-medium;
                     }
@@ -91,7 +91,6 @@ component PersonRow inherits Rectangle {
                 }
             }
         }
-        RowRule { }
     }
 }
 

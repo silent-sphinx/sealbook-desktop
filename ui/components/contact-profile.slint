@@ -1,14 +1,14 @@
 import { Theme } from "../theme.slint";
 import { ContactsBridge } from "../globals/contacts.slint";
 import { ChannelRow } from "../models.slint";
-import { Block, EntryRow, ProseBlock, ReadText, RowRule } from "contact-fields.slint";
+import { Block, EntryRow, ProseBlock, ReadText } from "contact-fields.slint";
 
 component Chip inherits Rectangle {
     in property <string> text;
     // neutral, like or dislike, as the web's chip tones.
     in property <string> tone: "neutral";
 
-    property <color> ink: root.tone == "like" ? Theme.success : root.tone == "dislike" ? Theme.danger : Theme.text;
+    property <color> ink: root.tone == "like" ? Theme.success : root.tone == "dislike" ? Theme.danger-ink : Theme.text;
 
     // No fixed width, so a value wider than the pane shrinks and wraps inside the chip.
     min-height: 26px;
@@ -42,23 +42,22 @@ component ChipList inherits VerticalLayout {
     FlexboxLayout {
         padding-left: Theme.gutter;
         padding-right: Theme.gutter;
-        padding-top: 12px;
-        padding-bottom: 12px;
+        padding-top: 6px;
+        padding-bottom: 6px;
         spacing: 6px;
         for row in root.rows: Chip {
             text: row.value;
             tone: !root.kinds ? "neutral" : row.kind == "dislike" ? "dislike" : "like";
         }
     }
-    RowRule { }
 }
 
 // Life events down a line, oldest first.
 component Timeline inherits VerticalLayout {
     padding-left: Theme.gutter;
     padding-right: Theme.gutter;
-    padding-top: 12px;
-    padding-bottom: 12px;
+    padding-top: 6px;
+    padding-bottom: 6px;
 
     Rectangle {
         height: events.preferred-height;
@@ -85,7 +84,7 @@ component Timeline inherits VerticalLayout {
                             y: (parent.height - 8px) / 2;
                             width: 8px;
                             height: 8px;
-                            border-radius: 4px;
+                            border-radius: self.height / 2;
                             border-width: 1px;
                             border-color: Theme.accent-dim;
                             background: Theme.accent.with-alpha(0.4);
@@ -105,7 +104,7 @@ component Timeline inherits VerticalLayout {
                     if row.date != "": Text {
                         horizontal-stretch: 0;
                         text: row.date.to-uppercase();
-                        color: Theme.mute.with-alpha(0.8);
+                        color: Theme.mute;
                         font-size: Theme.text-2xs;
                         letter-spacing: 0.6px;
                         vertical-alignment: center;

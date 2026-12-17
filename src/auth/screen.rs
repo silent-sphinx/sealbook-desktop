@@ -781,7 +781,7 @@ fn offer_trust(auth: &Shared, server: &str, retry: Retry) {
                     bridge.set_busy(false);
                     bridge.set_error("".into());
                     bridge.set_trust_server(server.as_str().into());
-                    bridge.set_trust_fingerprint(print.as_str().into());
+                    bridge.set_trust_fingerprint(fingerprint_lines(&print).into());
                     bridge.set_trust_changed(changed);
                     bridge.set_trust_public(public);
                     bridge.set_step(AuthStep::Trust);
@@ -795,6 +795,17 @@ fn offer_trust(auth: &Shared, server: &str, retry: Retry) {
                 .fail("Checking the server stopped unexpectedly."),
         }
     });
+}
+
+/// The fingerprint in two lines of whole bytes, so wrapping never splits a byte
+/// across lines while it is being compared with the server's.
+pub(crate) fn fingerprint_lines(print: &str) -> String {
+    let bytes: Vec<&str> = print.split(':').collect();
+    if bytes.len() < 2 {
+        return print.to_owned();
+    }
+    let half = bytes.len().div_ceil(2);
+    format!("{}\n{}", bytes[..half].join(":"), bytes[half..].join(":"))
 }
 
 fn trust_server(auth: &Shared) {
@@ -1019,6 +1030,20 @@ mod tests {
             "username": username,
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_fingerprint_breaks_between_bytes_halfway() {
+        let print = (0..32)
+            .map(|i| format!("{i:02X}"))
+            .collect::<Vec<_>>()
+            .join(":");
+        let lines = fingerprint_lines(&print);
+        let (first, second) = lines.split_once('\n').unwrap();
+        assert_eq!(first.split(':').count(), 16);
+        assert_eq!(second.split(':').count(), 16);
+        assert_eq!(lines.replace('\n', ":"), print);
+        assert_eq!(fingerprint_lines("AB"), "AB");
     }
 
     #[test]

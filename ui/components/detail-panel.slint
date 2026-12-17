@@ -7,9 +7,9 @@ import { Icon } from "icon.slint";
 import { IconButton } from "icon-button.slint";
 import { Pill } from "pill.slint";
 import { Centred } from "centred.slint";
+import { EmptyState } from "empty-state.slint";
 import { FormButton } from "form-button.slint";
 import { ContactForm } from "contact-form.slint";
-import { SectionHeader } from "section-header.slint";
 import { ContactRead } from "contact-read.slint";
 import { ContactsBridge } from "../globals/contacts.slint";
 import { ContactAttachments } from "contact-attachments.slint";
@@ -35,11 +35,10 @@ component FooterStamp inherits HorizontalLayout {
     }
 }
 
-// The card's created and modified dates in a band pinned under the scrolling card, styled like a section header. Stacked when the panel is narrow.
+// The card's created and modified dates, pinned under the scrolling card. Stacked when the panel is narrow.
 component DatesFooter inherits Rectangle {
     in property <string> created;
     in property <string> modified;
-    background: Theme.section-bg;
     height: max(36px, content.preferred-height);
 
     content := VerticalLayout {
@@ -90,11 +89,20 @@ component DetailHeader inherits Rectangle {
     callback photo();
     callback remove-photo();
 
-    height: 96px;
+    // The buttons get a row of their own rather than cut the name or the labels under it.
+    property <bool> stacked: root.width < Theme.gutter + 56px + max(title.preferred-width, labels.preferred-width)
+        + actions.preferred-width + 48px;
+
+    height: root.stacked ? 128px : 96px;
 
     HorizontalLayout {
+        // Placed by hand so what is in the header never sizes the pane, whose width it reads.
+        x: 0;
+        y: parent.height - self.height;
+        width: parent.width;
+        height: 96px;
         padding-left: Theme.gutter;
-        padding-right: 16px;
+        padding-right: root.stacked ? 16px : actions.preferred-width + 32px;
         padding-top: 16px;
         padding-bottom: 16px;
         spacing: 16px;
@@ -113,8 +121,8 @@ component DetailHeader inherits Rectangle {
                 y: parent.height - 20px;
                 width: 24px;
                 height: 24px;
-                border-radius: 12px;
-                background: camera-touch.has-hover ? Theme.surface : Theme.elevated;
+                border-radius: self.height / 2;
+                background: camera-touch.has-hover ? Theme.surface : Theme.popover;
                 border-width: 2px;
                 border-color: Theme.bg;
                 Icon {
@@ -153,7 +161,7 @@ component DetailHeader inherits Rectangle {
             alignment: center;
             spacing: 4px;
             horizontal-stretch: 1;
-            Text {
+            title := Text {
                 text: root.detail.name;
                 color: Theme.text;
                 font-size: Theme.text-xl;
@@ -161,7 +169,7 @@ component DetailHeader inherits Rectangle {
                 overflow: elide;
             }
             // Pronouns, nickname, book, archived and the editing mark, as the web header has them.
-            HorizontalLayout {
+            labels := HorizontalLayout {
                 alignment: start;
                 spacing: 10px;
                 if !root.detail.is-book && root.detail.pronouns != "": Centred {
@@ -194,100 +202,98 @@ component DetailHeader inherits Rectangle {
                 }
                 if ContactsBridge.editing: Text {
                     text: "Editing contact";
-                    color: Theme.accent;
+                    color: Theme.accent-ink;
                     font-size: Theme.text-xs;
                     font-weight: Theme.weight-semibold;
                     vertical-alignment: center;
                 }
             }
         }
+    }
 
-        Centred {
-            horizontal-stretch: 0;
-            HorizontalLayout {
-                alignment: start;
-                horizontal-stretch: 0;
-                spacing: 4px;
-                if ContactsBridge.editing: Centred {
-                    FormButton {
-                        width: 76px;
-                        height: 32px;
-                        text: "Cancel";
-                        secondary: true;
-                        clicked => {
-                            ContactsBridge.cancel-edit();
-                        }
-                    }
+    actions := HorizontalLayout {
+        x: parent.width - self.width - 16px;
+        y: root.stacked ? 8px : (parent.height - self.height) / 2;
+        width: self.preferred-width;
+        height: self.preferred-height;
+        alignment: start;
+        spacing: 4px;
+        if ContactsBridge.editing: Centred {
+            FormButton {
+                width: 76px;
+                height: 32px;
+                text: "Cancel";
+                secondary: true;
+                clicked => {
+                    ContactsBridge.cancel-edit();
                 }
-                if ContactsBridge.editing: Centred {
-                    FormButton {
-                        width: 68px;
-                        height: 32px;
-                        text: "Save";
-                        clicked => {
-                            ContactsBridge.save-edit();
-                        }
-                    }
+            }
+        }
+        if ContactsBridge.editing: Centred {
+            FormButton {
+                width: 68px;
+                height: 32px;
+                text: "Save";
+                clicked => {
+                    ContactsBridge.save-edit();
                 }
-                if !ContactsBridge.editing && !root.detail.trashed && !root.detail.is-book: IconButton {
-                    bordered: false;
-                    icon: @image-url("../../assets/icons/pencil.svg");
-                    label: "Edit contact";
-                    clicked => {
-                        ContactsBridge.begin-edit();
-                    }
-                }
-                if !ContactsBridge.editing && !root.detail.trashed: IconButton {
-                    bordered: false;
-                    icon: @image-url("../../assets/icons/archive.svg");
-                    label: "Archive";
-                    clicked => {
-                        root.archive();
-                    }
-                }
-                if !ContactsBridge.editing && !root.detail.trashed: IconButton {
-                    bordered: false;
-                    icon: @image-url("../../assets/icons/trash.svg");
-                    label: "Move to trash";
-                    tint: Theme.danger;
-                    hover-tint: Theme.danger.brighter(0.15);
-                    clicked => {
-                        root.trash();
-                    }
-                }
-                if !ContactsBridge.editing && root.detail.trashed: IconButton {
-                    bordered: false;
-                    icon: @image-url("../../assets/icons/refresh.svg");
-                    label: "Restore";
-                    clicked => {
-                        root.restore();
-                    }
-                }
-                if !ContactsBridge.editing && root.detail.trashed: IconButton {
-                    bordered: false;
-                    icon: @image-url("../../assets/icons/trash.svg");
-                    label: "Delete for good";
-                    tint: Theme.danger;
-                    hover-tint: Theme.danger.brighter(0.15);
-                    clicked => {
-                        root.purge();
-                    }
-                }
-                // Leaving an edit goes through Cancel or Save, as on the web.
-                if !ContactsBridge.editing: Rectangle {
-                    width: 9px;
-                    VDivider {
-                        height: 20px;
-                    }
-                }
-                if !ContactsBridge.editing: IconButton {
-                    bordered: false;
-                    icon: @image-url("../../assets/icons/close.svg");
-                    label: "Close";
-                    clicked => {
-                        root.close();
-                    }
-                }
+            }
+        }
+        if !ContactsBridge.editing && !root.detail.trashed && !root.detail.is-book: IconButton {
+            bordered: false;
+            icon: @image-url("../../assets/icons/pencil.svg");
+            label: "Edit contact";
+            clicked => {
+                ContactsBridge.begin-edit();
+            }
+        }
+        if !ContactsBridge.editing && !root.detail.trashed: IconButton {
+            bordered: false;
+            icon: @image-url("../../assets/icons/archive.svg");
+            label: "Archive";
+            clicked => {
+                root.archive();
+            }
+        }
+        if !ContactsBridge.editing && !root.detail.trashed: IconButton {
+            bordered: false;
+            icon: @image-url("../../assets/icons/trash.svg");
+            label: "Move to trash";
+            hover-tint: Theme.danger;
+            clicked => {
+                root.trash();
+            }
+        }
+        if !ContactsBridge.editing && root.detail.trashed: IconButton {
+            bordered: false;
+            icon: @image-url("../../assets/icons/refresh.svg");
+            label: "Restore";
+            clicked => {
+                root.restore();
+            }
+        }
+        if !ContactsBridge.editing && root.detail.trashed: IconButton {
+            bordered: false;
+            icon: @image-url("../../assets/icons/trash.svg");
+            label: "Delete for good";
+            hover-tint: Theme.danger;
+            clicked => {
+                root.purge();
+            }
+        }
+        // Leaving an edit goes through Cancel or Save, as on the web.
+        if !ContactsBridge.editing: Rectangle {
+            width: 9px;
+            VDivider {
+                height: 20px;
+            }
+        }
+        if !ContactsBridge.editing: IconButton {
+            bordered: false;
+            icon: @image-url("../../assets/icons/close.svg");
+            label: "Close";
+            clicked => {
+                root.close();
             }
         }
     }
@@ -312,24 +318,20 @@ export component DetailPanel inherits Rectangle {
         height: root.height;
     }
 
-    if !root.has-detail && !ContactsBridge.network-shown: VerticalLayout {
-        padding: 24px;
-        alignment: center;
-        Text {
-            text: "Select a contact to view their details.";
-            color: Theme.mute;
-            font-size: Theme.text-sm;
-            horizontal-alignment: center;
-            wrap: word-wrap;
-        }
+    // Not beside an empty list, which says its own piece.
+    if !root.has-detail && !ContactsBridge.network-shown && ContactsBridge.contacts.length > 0: EmptyState {
+        icon: @image-url("../../assets/icons/user.svg");
+        title: "No contact selected";
+        detail: "Pick one from the list to see their details.";
     }
 
     // Not repeated over the draft's id: that model is rebuilt whenever `detail` changes, which would
     // replace the field being typed in on every keystroke.
     if root.has-detail && ContactsBridge.editing: VerticalLayout {
         Rectangle {
+            height: header.height;
             background: Theme.accent.with-alpha(0.05);
-            DetailHeader {
+            header := DetailHeader {
                 detail: root.detail;
                 close => {
                     root.close();
@@ -353,7 +355,7 @@ export component DetailPanel inherits Rectangle {
                 x: Theme.gutter;
                 width: parent.width - Theme.gutter * 2;
                 text: ContactsBridge.form-error;
-                color: Theme.danger;
+                color: Theme.danger-ink;
                 font-size: Theme.text-xs;
                 wrap: word-wrap;
                 vertical-alignment: center;

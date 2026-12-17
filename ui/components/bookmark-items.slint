@@ -10,6 +10,7 @@ import { ContextMenu } from "context-menu.slint";
 import { ChoiceMenu } from "choice-menu.slint";
 import { PickDot } from "pick-dot.slint";
 import { DragTouch, DropProbe } from "list-drag.slint";
+import { SelectionBar } from "selection-bar.slint";
 
 export component BookmarkListRow inherits Rectangle {
     in property <BookmarkRow> bookmark;
@@ -30,10 +31,15 @@ export component BookmarkListRow inherits Rectangle {
         || move-button.hovered
         || edit-button.hovered || trash-button.hovered;
 
+    // The one in the pane, or with the pane shut the one the keyboard is on.
+    property <bool> marked: BookmarksBridge.pane-open ? BookmarksBridge.open-id == root.bookmark.id : root.current;
+
+    // Room for the tags beside the title rather than after the site.
+    property <bool> wide: self.width >= 640px;
+
     height: root.bookmark.snippet == "" ? 60px : 78px;
-    background: root.bookmark.picked ? Theme.accent.with-alpha(0.12)
-        : BookmarksBridge.pane-open && BookmarksBridge.open-id == root.bookmark.id ? Theme.accent-soft
-        : root.hovered || root.current ? Theme.hover : transparent;
+    background: root.bookmark.picked || root.marked ? Theme.selected-row
+        : root.hovered || root.current ? Theme.row-hover : transparent;
 
     touch := DragTouch {
         source: DragSource.bookmarks;
@@ -58,12 +64,14 @@ export component BookmarkListRow inherits Rectangle {
 
     HorizontalLayout {
         padding-left: Theme.gutter - 6px;
-        padding-right: 12px;
+        // The row's buttons take room only while they show.
+        padding-right: root.hovered ? actions.preferred-width + 22px : 12px;
         spacing: 10px;
 
         dot := PickDot {
             name: root.bookmark.title;
             tone: root.bookmark.tone;
+            letter: root.bookmark.letter;
             picked: root.bookmark.picked;
             selecting: root.selecting;
             pick(shift) => {
@@ -81,18 +89,35 @@ export component BookmarkListRow inherits Rectangle {
                 overflow: elide;
             }
             Text {
-                text: root.bookmark.detail;
+                text: root.wide || root.bookmark.tags == "" ? root.bookmark.detail
+                    : root.bookmark.detail + "  \u{b7}  " + root.bookmark.tags;
                 color: Theme.mute;
                 font-size: Theme.text-xs;
                 overflow: elide;
             }
             if root.bookmark.snippet != "": Text {
                 text: root.bookmark.snippet;
-                color: Theme.faint;
+                color: Theme.mute;
                 font-size: Theme.text-xs;
                 overflow: elide;
             }
         }
+        if root.wide && root.bookmark.tags != "": Text {
+            text: root.bookmark.tags;
+            max-width: 240px;
+            color: Theme.mute;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            overflow: elide;
+        }
+    }
+
+    actions := HorizontalLayout {
+        x: parent.width - self.width - 12px;
+        width: self.preferred-width;
+        height: parent.height;
+        spacing: 10px;
         Centred {
             open-button := IconButton {
                 icon: @image-url("../../assets/icons/external-link.svg");
@@ -167,11 +192,7 @@ export component BookmarkListRow inherits Rectangle {
         }
     }
 
-    if root.current: Rectangle {
-        x: 0px;
-        width: 3px;
-        background: Theme.accent;
-    }
+    if root.marked: SelectionBar { }
 
     HDivider {
         y: parent.height - 1px;
@@ -203,7 +224,7 @@ export component CollectionCard inherits Rectangle {
             Rectangle {
                 width: 12px;
                 height: 12px;
-                border-radius: 6px;
+                border-radius: self.height / 2;
                 background: root.collection.tone;
             }
         }
@@ -223,7 +244,7 @@ export component CollectionCard inherits Rectangle {
         }
         Text {
             text: root.collection.count;
-            color: Theme.faint;
+            color: Theme.mute;
             font-size: Theme.text-xs;
             vertical-alignment: center;
         }

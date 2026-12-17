@@ -26,7 +26,7 @@ export component SidebarTitleBar inherits Rectangle {
         Text {
             text: root.title;
             horizontal-stretch: 1;
-            color: title-touch.has-hover ? Theme.accent : Theme.text;
+            color: title-touch.has-hover ? Theme.accent-ink : Theme.text;
             font-size: Theme.text-base;
             font-weight: Theme.weight-semibold;
             vertical-alignment: center;
@@ -58,7 +58,7 @@ export component SidebarLink inherits Text {
     in property <string> description;
     callback clicked();
 
-    color: touch.has-hover ? Theme.accent : Theme.mute;
+    color: touch.has-hover ? Theme.accent-ink : Theme.mute;
     font-size: Theme.text-xs;
     vertical-alignment: center;
     accessible-role: button;
@@ -100,7 +100,7 @@ export component ArchivedHeading inherits Rectangle {
         }
         Text {
             text: root.count;
-            color: Theme.faint;
+            color: Theme.mute;
             font-size: Theme.text-2xs;
             vertical-alignment: center;
         }
@@ -154,7 +154,7 @@ export component NameInput inherits Rectangle {
         width: parent.width - 16px;
         visible: input.text == "";
         text: root.placeholder;
-        color: Theme.faint;
+        color: Theme.mute;
         font-size: Theme.text-sm;
         vertical-alignment: center;
     }

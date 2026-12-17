@@ -18,7 +18,7 @@ component BarButton inherits Rectangle {
     in property <bool> compact;
     callback clicked();
 
-    property <color> foreground: root.danger ? Theme.danger : root.primary || touch.has-hover ? Theme.text : Theme.mute;
+    property <color> foreground: root.danger ? Theme.danger-ink : root.primary || touch.has-hover ? Theme.text : Theme.mute-strong;
 
     height: 28px;
     accessible-role: button;

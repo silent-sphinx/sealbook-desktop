@@ -22,7 +22,7 @@ component GridCell inherits Rectangle {
         width: parent.width;
         height: parent.height;
         text: root.text;
-        color: root.selected ? Theme.accent : Theme.text;
+        color: root.selected ? Theme.accent-ink : Theme.text;
         font-size: Theme.text-sm;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -92,7 +92,7 @@ component PickSegment inherits Rectangle {
             border-radius: Theme.radius-lg;
             border-width: 1px;
             border-color: Theme.divider-strong;
-            background: Theme.elevated;
+            background: Theme.popover;
 
             GridCell {
                 x: 4px;
@@ -190,7 +190,7 @@ export component PartialDateField inherits Rectangle {
                     background: Theme.surface;
                     pill-text := Text {
                         text: root.pill.to-uppercase();
-                        color: Theme.mute.with-alpha(0.8);
+                        color: Theme.mute;
                         font-size: 10px;
                         font-weight: Theme.weight-semibold;
                         letter-spacing: 0.6px;
@@ -367,7 +367,7 @@ export component TimeField inherits Rectangle {
         width: parent.width - 20px;
         height: parent.height;
         text: root.placeholder;
-        color: Theme.faint;
+        color: Theme.mute;
         font-size: Theme.text-sm;
         vertical-alignment: center;
     }

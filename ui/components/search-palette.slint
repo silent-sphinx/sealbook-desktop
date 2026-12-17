@@ -67,7 +67,7 @@ component ResultRow inherits VerticalLayout {
                 }
                 if root.result.snippet != "": Text {
                     text: root.result.snippet;
-                    color: Theme.mute;
+                    color: root.current ? Theme.mute-strong : Theme.mute;
                     font-size: Theme.text-xs;
                     overflow: elide;
                 }
@@ -75,7 +75,7 @@ component ResultRow inherits VerticalLayout {
             if root.result.detail != "": Text {
                 max-width: 180px;
                 text: root.result.detail;
-                color: Theme.mute;
+                color: root.current ? Theme.mute-strong : Theme.mute;
                 font-size: Theme.text-2xs;
                 horizontal-alignment: right;
                 vertical-alignment: center;
@@ -123,7 +123,7 @@ export component SearchPalette inherits Modal {
                     height: 100%;
                     visible: input.text == "";
                     text: "Search contacts, events, notes, bookmarks and tasks";
-                    color: Theme.faint;
+                    color: Theme.mute;
                     font-size: Theme.text-base;
                     vertical-alignment: center;
                     overflow: elide;

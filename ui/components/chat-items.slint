@@ -11,6 +11,7 @@ import { DragTouch } from "list-drag.slint";
 import { VideoPlayer, AudioPlayer } from "media-player.slint";
 import { SectionHeader } from "section-header.slint";
 import { Avatar, ThreadFace } from "avatar.slint";
+import { SelectionBar } from "selection-bar.slint";
 
 export component ChatListRow inherits Rectangle {
     in property <ChatRow> entry;
@@ -21,7 +22,7 @@ export component ChatListRow inherits Rectangle {
     property <bool> selecting: root.selectable && ChatsBridge.selected-count > 0;
 
     height: 60px;
-    background: root.entry.picked ? Theme.accent.with-alpha(0.12) : root.entry.selected ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
+    background: root.entry.picked ? Theme.selected-row : root.entry.selected ? Theme.selected-row : touch.has-hover ? Theme.row-hover : transparent;
     accessible-role: button;
     accessible-label: root.entry.title;
     accessible-action-default => {
@@ -55,7 +56,7 @@ export component ChatListRow inherits Rectangle {
             Rectangle {
                 width: 36px;
                 height: 36px;
-                border-radius: 18px;
+                border-radius: self.height / 2;
                 background: root.entry.picked ? Theme.accent : root.entry.face-count > 0 ? transparent : root.entry.background;
                 accessible-role: checkbox;
                 accessible-label: "Select " + root.entry.title;
@@ -77,11 +78,11 @@ export component ChatListRow inherits Rectangle {
                     second-face: root.entry.second-face;
                     size: 36px;
                     // The row's colour as it shows on the window.
-                    ring: root.entry.selected ? Theme.surface.mix(Theme.bg, 0.7) : touch.has-hover ? Theme.text.mix(Theme.bg, 0.05) : Theme.bg;
+                    ring: root.entry.selected ? Theme.accent.mix(Theme.bg, 0.1) : touch.has-hover ? Theme.text.mix(Theme.bg, 0.05) : Theme.bg;
                 }
                 // Over the faces, so a photo cannot hide it.
                 Rectangle {
-                    border-radius: 18px;
+                    border-radius: self.height / 2;
                     border-width: root.selectable && !root.entry.picked && (root.selecting || tick.has-hover) ? 2px : 0px;
                     border-color: Theme.accent;
                 }
@@ -118,7 +119,7 @@ export component ChatListRow inherits Rectangle {
                 }
                 Text {
                     text: root.entry.when;
-                    color: Theme.faint;
+                    color: Theme.mute;
                     font-size: Theme.text-2xs;
                 }
             }
@@ -134,13 +135,14 @@ export component ChatListRow inherits Rectangle {
                 }
                 if root.entry.platform != "": Text {
                     text: root.entry.platform;
-                    color: Theme.faint;
+                    color: Theme.mute;
                     font-size: Theme.text-2xs;
                     vertical-alignment: center;
                 }
             }
         }
     }
+    if root.entry.selected: SelectionBar { }
 }
 
 component FileTile inherits Rectangle {
@@ -253,7 +255,7 @@ export component ChatBubble inherits VerticalLayout {
 
     if root.message.day != "": Text {
         text: root.message.day;
-        color: Theme.faint;
+        color: Theme.mute;
         font-size: Theme.text-2xs;
         font-weight: Theme.weight-semibold;
         horizontal-alignment: center;
@@ -265,7 +267,7 @@ export component ChatBubble inherits VerticalLayout {
         padding-right: Theme.gutter;
         Text {
             text: root.message.text;
-            color: root.message.highlighted ? Theme.accent : Theme.mute;
+            color: root.message.highlighted ? Theme.accent-ink : Theme.mute;
             font-size: Theme.text-2xs;
             horizontal-alignment: center;
             wrap: word-wrap;
@@ -289,8 +291,10 @@ export component ChatBubble inherits VerticalLayout {
             width: root.bubble-width;
             border-radius: Theme.radius-lg;
             border-width: root.message.highlighted ? 2px : 1px;
-            border-color: root.message.highlighted ? Theme.accent : Theme.divider;
-            background: root.message.own ? Theme.accent-soft : Theme.surface;
+            border-color: root.message.highlighted ? Theme.accent
+                : root.message.own && !Theme.dark ? Theme.accent-ring
+                : Theme.divider;
+            background: root.message.own ? Theme.bubble-own : Theme.surface;
             VerticalLayout {
                 padding: 10px;
                 padding-top: 7px;
@@ -376,12 +380,12 @@ export component ChatBubble inherits VerticalLayout {
                     wrap: word-wrap;
                     color: Theme.text;
                     font-size: Theme.text-sm;
-                    selection-background-color: Theme.accent-soft;
+                    selection-background-color: Theme.selection;
                     selection-foreground-color: Theme.text;
                 }
                 if root.message.link != "": Text {
                     text: "Open link";
-                    color: Theme.accent;
+                    color: Theme.accent-ink;
                     font-size: Theme.text-xs;
                     horizontal-alignment: left;
                     TouchArea {
@@ -393,7 +397,8 @@ export component ChatBubble inherits VerticalLayout {
                 }
                 Text {
                     text: root.message.time;
-                    color: Theme.faint;
+                    // `mute` falls under 4.5:1 on the tint.
+                    color: root.message.own ? Theme.text.with-alpha(0.75) : Theme.mute;
                     font-size: Theme.text-2xs;
                     horizontal-alignment: right;
                 }
@@ -422,18 +427,18 @@ export component ImportRow inherits Rectangle {
             }
             if !root.transfer.failed: Rectangle {
                 height: 4px;
-                border-radius: 2px;
+                border-radius: self.height / 2;
                 background: Theme.hover;
                 Rectangle {
                     x: 0px;
                     width: parent.width * clamp(root.transfer.fraction, 0, 1);
-                    border-radius: 2px;
+                    border-radius: self.height / 2;
                     background: Theme.accent;
                 }
             }
             if root.transfer.failed: Text {
                 text: root.transfer.status;
-                color: Theme.danger;
+                color: Theme.danger-ink;
                 font-size: Theme.text-2xs;
                 overflow: elide;
             }

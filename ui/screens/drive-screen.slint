@@ -68,7 +68,7 @@ component Crumbs inherits HorizontalLayout {
     Text {
         text: "Drive";
         horizontal-stretch: 0;
-        color: DriveBridge.crumbs.length == 0 ? Theme.text : Theme.accent;
+        color: DriveBridge.crumbs.length == 0 ? Theme.text : Theme.accent-ink;
         font-size: Theme.text-sm;
         vertical-alignment: center;
         TouchArea {
@@ -88,13 +88,13 @@ component Crumbs inherits HorizontalLayout {
         spacing: 6px;
         Text {
             text: "/";
-            color: Theme.faint;
+            color: Theme.mute;
             font-size: Theme.text-sm;
             vertical-alignment: center;
         }
         Text {
             text: crumb.name;
-            color: index == DriveBridge.crumbs.length - 1 ? Theme.text : Theme.accent;
+            color: index == DriveBridge.crumbs.length - 1 ? Theme.text : Theme.accent-ink;
             font-size: Theme.text-sm;
             vertical-alignment: center;
             overflow: elide;
@@ -130,21 +130,21 @@ component ColumnHeads inherits Rectangle {
         Text {
             text: "Name";
             horizontal-stretch: 1;
-            color: Theme.faint;
+            color: Theme.mute;
             font-size: Theme.text-2xs;
             vertical-alignment: center;
         }
         if !root.narrow: Text {
             width: 90px;
             text: "Kind";
-            color: Theme.faint;
+            color: Theme.mute;
             font-size: Theme.text-2xs;
             vertical-alignment: center;
         }
         Text {
             width: 80px;
             text: "Size";
-            color: Theme.faint;
+            color: Theme.mute;
             font-size: Theme.text-2xs;
             horizontal-alignment: right;
             vertical-alignment: center;
@@ -152,7 +152,7 @@ component ColumnHeads inherits Rectangle {
         if !root.narrow: Text {
             width: 120px;
             text: "Modified";
-            color: Theme.faint;
+            color: Theme.mute;
             font-size: Theme.text-2xs;
             vertical-alignment: center;
         }
@@ -165,11 +165,11 @@ component ColumnHeads inherits Rectangle {
 component TileGrid inherits Rectangle {
     callback pressed();
     callback reveal(length, length);
-    property <int> columns: max(2, floor(self.width / 160px));
+    property <int> columns: max(2, floor(self.width / 200px));
     property <int> rows: ceil(DriveBridge.rows.length / root.columns);
     property <length> cell-width: (self.width - 2 * Theme.gutter) / root.columns;
 
-    height: root.rows * 158px + 16px;
+    height: root.rows * 198px + 16px;
 
     init => {
         DriveBridge.grid-columns = root.columns;
@@ -180,7 +180,7 @@ component TileGrid inherits Rectangle {
 
     for row[index] in DriveBridge.rows: DriveTile {
         x: Theme.gutter + mod(index, root.columns) * root.cell-width;
-        y: 8px + floor(index / root.columns) * 158px;
+        y: 8px + floor(index / root.columns) * 198px;
         width: root.cell-width - 8px;
         entry: row;
         pressed => {
@@ -233,6 +233,7 @@ component ListPane inherits Rectangle {
     if DriveBridge.rows.length == 0: EmptyState {
         icon: @image-url("../../assets/icons/folder.svg");
         title: DriveBridge.empty-text;
+        detail: DriveBridge.empty-detail;
     }
 }
 

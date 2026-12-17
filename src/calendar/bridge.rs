@@ -8,14 +8,18 @@ use super::model::{
 use crate::app::keyed_model::KeyedModel;
 use crate::app::models::strings;
 use crate::app::trash_list::TrashRowData;
-use crate::display::{contrast, tone_on_surface, Rgb};
+use crate::display::{darkened_until, lightened_until, over, Rgb, LIGHT_BACKGROUND};
 use crate::{
     AppWindow, CalBlock, CalCell, CalChip, CalColumn, CalEntry, CalMiniCell, CalMiniMonth, CalTask,
     CalendarBridge, CalendarItem, TrashRow,
 };
 
 const DARK_BACKGROUND: Rgb = Rgb(0x16, 0x16, 0x16);
-const DARK_TEXT: Rgb = Rgb(0xec, 0xec, 0xec);
+/// The strongest a calendar's colour is tinted behind its own text: an event
+/// block on hover in calendar-timeline.slint. Bars and resting blocks use 0.22.
+const DEEPEST_TINT: f64 = 0.3;
+/// WCAG AA for normal text; event titles and times are small.
+const MIN_INK_CONTRAST: f64 = 4.5;
 
 pub fn rgb(hex: &str) -> Rgb {
     Rgb::parse_hex(hex).unwrap_or(Rgb::from_hex(0x7aa2f7))
@@ -29,19 +33,23 @@ pub fn hex_color(hex: &str) -> Color {
     color(rgb(hex))
 }
 
-/// Text in a calendar's colour on its own tint: the colour where it stands out
-/// from the page (as the web's `isLegibleOnDark`), darkened on the light theme.
+/// Text in a calendar's colour on its own tint, measured against that tint
+/// rather than the bare page: lightened on the dark theme and darkened on the
+/// light one until readable, so it keeps the calendar's hue.
 fn ink(hex: &str, dark: bool) -> Color {
     let tone = rgb(hex);
-    if dark {
-        if contrast(tone, DARK_BACKGROUND) >= 4.5 {
-            color(tone)
-        } else {
-            color(DARK_TEXT)
-        }
+    let page = if dark {
+        DARK_BACKGROUND
     } else {
-        color(tone_on_surface(tone, false))
-    }
+        LIGHT_BACKGROUND
+    };
+    let fill = over(page, tone, DEEPEST_TINT);
+    let ink = if dark {
+        lightened_until(tone, fill, MIN_INK_CONTRAST)
+    } else {
+        darkened_until(tone, fill, MIN_INK_CONTRAST)
+    };
+    color(ink)
 }
 
 fn chip(chip: &Chip, dark: bool) -> CalChip {
@@ -264,5 +272,48 @@ impl CalendarView {
     /// Forgets the last snapshot, so the next show redraws everything.
     pub fn reset(&mut self) {
         self.last = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contacts::books::PALETTE;
+    use crate::display::contrast;
+
+    fn rgb_of(colour: Color) -> Rgb {
+        Rgb(colour.red(), colour.green(), colour.blue())
+    }
+
+    #[test]
+    fn ink_is_readable_on_its_own_tint_in_both_themes() {
+        let extremes = ["#ffffff", "#000000", "#808080", "#ffff00", "#1a1b26"];
+        let swatches = PALETTE.iter().flatten().copied().chain(extremes);
+        for hex in swatches {
+            for dark in [false, true] {
+                let page = if dark {
+                    DARK_BACKGROUND
+                } else {
+                    LIGHT_BACKGROUND
+                };
+                let fill = over(page, rgb(hex), DEEPEST_TINT);
+                let ratio = contrast(rgb_of(ink(hex, dark)), fill);
+                assert!(
+                    ratio >= MIN_INK_CONTRAST,
+                    "{hex} (dark: {dark}) has {ratio:.2}:1 on its tint"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ink_keeps_the_calendar_hue() {
+        // Already readable on its tint: unchanged.
+        assert_eq!(rgb_of(ink("#9ece6a", true)), rgb("#9ece6a"));
+        // Lifted in the dark theme and deepened in the light one, still bluest.
+        for dark in [true, false] {
+            let Rgb(r, g, b) = rgb_of(ink("#7aa2f7", dark));
+            assert!(b > r && b > g, "dark: {dark}");
+        }
     }
 }

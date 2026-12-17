@@ -35,7 +35,7 @@ export component SettingsGroup inherits VerticalLayout {
             Text {
                 text: root.title;
                 horizontal-stretch: 1;
-                color: root.danger ? Theme.danger : Theme.text;
+                color: root.danger ? Theme.danger-ink : Theme.text;
                 font-size: Theme.text-sm;
                 font-weight: Theme.weight-semibold;
                 wrap: word-wrap;
@@ -57,7 +57,7 @@ export component SettingsGroup inherits VerticalLayout {
 
 // The bordered box a group's rows sit in.
 export component SettingsList inherits Rectangle {
-    border-radius: 12px;
+    border-radius: Theme.radius-xl;
     border-width: 1px;
     border-color: Theme.divider;
     background: Theme.panel-tint;
@@ -166,14 +166,14 @@ export component SettingsOption inherits Rectangle {
             Rectangle {
                 width: 16px;
                 height: 16px;
-                border-radius: 8px;
+                border-radius: self.height / 2;
                 border-width: 1px;
                 border-color: root.checked ? Theme.accent : Theme.divider-strong;
                 background: root.checked ? Theme.accent : transparent;
                 if root.checked: Rectangle {
                     width: 6px;
                     height: 6px;
-                    border-radius: 3px;
+                    border-radius: self.height / 2;
                     background: Theme.bg;
                 }
             }
@@ -196,7 +196,7 @@ export component Switch inherits Rectangle {
 
     width: 36px;
     height: 20px;
-    border-radius: 10px;
+    border-radius: self.height / 2;
     opacity: root.enabled ? 1.0 : 0.5;
     background: root.checked ? Theme.accent : Theme.divider-strong;
     accessible-role: switch;
@@ -212,7 +212,7 @@ export component Switch inherits Rectangle {
         x: root.checked ? parent.width - self.width - 3px : 3px;
         width: 14px;
         height: 14px;
-        border-radius: 7px;
+        border-radius: self.height / 2;
         background: root.checked ? Theme.on-accent : Theme.text;
         animate x { duration: 120ms; }
     }
@@ -239,12 +239,13 @@ export component SettingsButton inherits Rectangle {
     width: caption.preferred-width + (root.small ? 24px : 32px);
     height: root.small ? 28px : 34px;
     border-radius: Theme.radius-lg;
-    border-width: root.kind == ButtonKind.secondary ? 1px : 0px;
+    border-width: root.kind == ButtonKind.secondary && root.enabled ? 1px : 0px;
     border-color: Theme.divider-strong;
-    opacity: root.enabled ? 1.0 : 0.5;
-    background: root.kind == ButtonKind.primary ? (touch.has-hover && root.enabled ? Theme.accent.brighter(0.08) : Theme.accent)
-        : root.kind == ButtonKind.danger ? (touch.has-hover && root.enabled ? Theme.danger.brighter(0.1) : Theme.danger)
-        : (touch.has-hover && root.enabled ? Theme.hover : Theme.surface);
+    // Disabled is a flat grey whatever the kind: a faded button still reads as one to press.
+    background: !root.enabled ? Theme.pressed
+        : root.kind == ButtonKind.primary ? (touch.has-hover ? Theme.accent-hover : Theme.accent)
+        : root.kind == ButtonKind.danger ? (touch.has-hover ? Theme.danger.brighter(0.1) : Theme.danger)
+        : (touch.has-hover ? Theme.hover : Theme.surface);
     accessible-role: button;
     accessible-label: root.text;
     accessible-action-default => {
@@ -255,7 +256,7 @@ export component SettingsButton inherits Rectangle {
 
     caption := Text {
         text: root.text;
-        color: root.kind == ButtonKind.secondary ? Theme.text : Theme.on-accent;
+        color: !root.enabled ? Theme.mute.with-alpha(0.7) : root.kind == ButtonKind.secondary ? Theme.text : Theme.on-accent;
         font-size: root.small ? Theme.text-xs : Theme.text-sm;
         font-weight: Theme.weight-semibold;
         horizontal-alignment: center;
@@ -282,7 +283,7 @@ export component Callout inherits Rectangle {
     in property <string> text;
     in property <bool> danger;
 
-    property <color> tone: root.danger ? Theme.danger : Theme.dark ? #e0af68 : #8a5d12;
+    property <color> tone: root.danger ? Theme.danger-ink : Theme.dark ? #e0af68 : #8a5d12;
 
     border-radius: Theme.radius-lg;
     border-width: 1px;
@@ -301,7 +302,7 @@ export component Callout inherits Rectangle {
 // The outcome of the last thing done on this page.
 export component NoticeLine inherits Rectangle {
     property <bool> success: SettingsBridge.notice-tone == NoticeTone.success;
-    property <color> tone: SettingsBridge.notice-tone == NoticeTone.error ? Theme.danger : root.success ? Theme.success : Theme.warning;
+    property <color> tone: SettingsBridge.notice-tone == NoticeTone.error ? Theme.danger-ink : root.success ? Theme.success : Theme.warning;
 
     border-radius: Theme.radius-lg;
     border-width: 1px;
@@ -317,7 +318,7 @@ export component NoticeLine inherits Rectangle {
             Rectangle {
                 width: 22px;
                 height: 22px;
-                border-radius: 11px;
+                border-radius: self.height / 2;
                 background: root.tone.with-alpha(0.18);
                 Icon {
                     size: 13px;

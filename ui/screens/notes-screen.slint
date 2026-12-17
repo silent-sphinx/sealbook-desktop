@@ -121,6 +121,8 @@ export component NotesScreen inherits Rectangle {
     property <length> sidebar-room: root.sidebar-open ? Theme.sidebar-width : 0px;
     property <length> max-list-width: max(Theme.list-min-width, root.width - root.sidebar-room - Theme.detail-min-width);
     property <length> shown-list-width: clamp(root.list-width, Theme.list-min-width, root.max-list-width);
+    // Too narrow for the add button's label beside the title and the list's tools.
+    property <bool> tight: root.split && root.shown-list-width < 300px;
     property <bool> search-open;
 
     changed note-open => {
@@ -197,9 +199,9 @@ export component NotesScreen inherits Rectangle {
 
                     if !root.in-trash && !NotesBridge.notebook-archived && NotesBridge.selected-count == 0: Centred {
                         PrimaryButton {
-                            text: "New note";
+                            text: root.split && !root.tight ? "New" : "New note";
                             icon: @image-url("../../assets/icons/plus.svg");
-                            compact: root.split;
+                            compact: root.tight;
                             clicked => {
                                 NotesBridge.new-note();
                             }

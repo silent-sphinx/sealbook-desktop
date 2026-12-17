@@ -9,11 +9,12 @@ import { ContextMenu } from "context-menu.slint";
 import { HDivider } from "divider.slint";
 import { Centred } from "centred.slint";
 import { DragTouch, DropProbe } from "list-drag.slint";
+import { SelectionBar } from "selection-bar.slint";
 
 export global PriorityStyle {
     out property <[string]> labels: ["None", "Low", "Medium", "High"];
     pure public function tint(priority: int) -> color {
-        return priority >= 3 ? Theme.danger : priority == 2 ? Theme.warning : priority == 1 ? Theme.accent : Theme.divider-strong;
+        return priority >= 3 ? Theme.danger-ink : priority == 2 ? Theme.warning : priority == 1 ? Theme.mute : Theme.divider-strong;
     }
 }
 
@@ -31,7 +32,7 @@ export component ListPill inherits Rectangle {
 
     height: 20px;
     width: min(label.preferred-width, 120px) + 24px;
-    border-radius: 10px;
+    border-radius: self.height / 2;
     background: root.tone.with-alpha(0.14);
 
     Rectangle {
@@ -39,7 +40,7 @@ export component ListPill inherits Rectangle {
         y: 7px;
         width: 6px;
         height: 6px;
-        border-radius: 3px;
+        border-radius: self.height / 2;
         background: root.tone;
     }
     label := Text {
@@ -71,7 +72,7 @@ component SectionRow inherits Rectangle {
         spacing: 6px;
         Text {
             text: root.task.title.to-uppercase();
-            color: root.task.overdue ? Theme.danger : Theme.mute;
+            color: root.task.overdue ? Theme.danger-ink : Theme.mute;
             font-size: Theme.text-2xs;
             font-weight: Theme.weight-semibold;
             letter-spacing: 0.6px;
@@ -110,7 +111,7 @@ component EntryRow inherits Rectangle {
     property <bool> hovered: touch.has-hover || expander.has-hover || sub.hovered || bin.hovered;
 
     height: 52px;
-    background: root.task.picked ? Theme.accent-faint : root.open ? Theme.accent-soft : root.hovered ? Theme.hover : transparent;
+    background: root.task.picked || root.open ? Theme.selected-row : root.hovered ? Theme.row-hover : transparent;
 
     DropProbe {
         source: DragSource.tasks;
@@ -138,6 +139,8 @@ component EntryRow inherits Rectangle {
             TasksBridge.row-menu-chosen(root.task.id, index);
         }
     }
+
+    if root.open: SelectionBar { }
 
     // A guide down the left of a subtask, one for each level.
     for level in root.task.depth: Rectangle {
@@ -171,7 +174,8 @@ component EntryRow inherits Rectangle {
 
     HorizontalLayout {
         padding-left: root.indent;
-        padding-right: 12px;
+        // The row's buttons take room only while they show.
+        padding-right: root.hovered && !root.selecting ? actions.preferred-width + 24px : 12px;
         spacing: 12px;
 
         Centred {
@@ -213,7 +217,7 @@ component EntryRow inherits Rectangle {
                 if root.task.due != "": Detail {
                     text: root.task.due;
                     min-width: self.preferred-width;
-                    color: root.task.overdue ? Theme.danger : Theme.mute;
+                    color: root.task.overdue ? Theme.danger-ink : Theme.mute;
                 }
                 if root.task.priority > 0: Detail {
                     text: PriorityStyle.labels[root.task.priority];
@@ -230,7 +234,7 @@ component EntryRow inherits Rectangle {
                 }
                 if root.task.tags != "": Detail {
                     text: root.task.tags;
-                    color: Theme.faint;
+                    color: Theme.mute;
                 }
             }
         }
@@ -240,6 +244,13 @@ component EntryRow inherits Rectangle {
                 tone: root.task.list-tone;
             }
         }
+    }
+
+    actions := HorizontalLayout {
+        x: parent.width - self.width - 12px;
+        width: self.preferred-width;
+        height: parent.height;
+        spacing: 12px;
         Centred {
             sub := IconButton {
                 visible: !root.selecting && !TasksBridge.list-archived;
@@ -294,7 +305,7 @@ export component TaskListRow inherits VerticalLayout {
             x: Theme.gutter;
             width: parent.width - Theme.gutter * 2;
             text: root.task.title;
-            color: Theme.faint;
+            color: Theme.mute;
             font-size: Theme.text-sm;
             vertical-alignment: center;
         }
@@ -305,7 +316,7 @@ export component TaskListRow inherits VerticalLayout {
             x: Theme.gutter;
             width: self.preferred-width;
             text: root.task.title;
-            color: more.has-hover ? Theme.text : Theme.accent;
+            color: more.has-hover ? Theme.text : Theme.accent-ink;
             font-size: Theme.text-sm;
             vertical-alignment: center;
             accessible-role: button;

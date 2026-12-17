@@ -32,7 +32,7 @@ export component FieldRow inherits Rectangle {
         }
         if root.label != "": Text {
             text: root.label.to-uppercase();
-            color: Theme.mute.with-alpha(0.7);
+            color: Theme.mute;
             font-size: Theme.text-2xs;
             letter-spacing: 0.6px;
             vertical-alignment: center;
@@ -96,8 +96,8 @@ export component ActionRow inherits Rectangle {
     in property <color> tint: Theme.mute;
     callback clicked();
 
-    height: 40px;
-    background: touch.has-hover ? Theme.hover : transparent;
+    height: 32px;
+    background: touch.has-hover ? Theme.row-hover : transparent;
 
     HorizontalLayout {
         padding-left: Theme.gutter;
@@ -115,10 +115,6 @@ export component ActionRow inherits Rectangle {
             font-size: Theme.text-xs;
             vertical-alignment: center;
         }
-    }
-
-    RowRule {
-        y: parent.height - 1px;
     }
 
     touch := TouchArea {

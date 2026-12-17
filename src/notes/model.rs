@@ -208,7 +208,7 @@ pub fn preview(body: &str) -> String {
 }
 
 /// A preview's lines run together, with a comma where nothing else parts two.
-fn one_line(preview: &str) -> String {
+pub fn one_line(preview: &str) -> String {
     let mut out = String::with_capacity(preview.len());
     for line in preview.lines() {
         if out.ends_with(char::is_alphanumeric) {

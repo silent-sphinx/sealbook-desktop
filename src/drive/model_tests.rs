@@ -198,6 +198,13 @@ fn sorting_by_size_puts_the_largest_first_and_keeps_folders_ahead() {
 }
 
 #[test]
+fn an_empty_folder_says_so_and_how_to_fill_it() {
+    let snapshot = build(&[], &[], &[], DriveView::default(), "", "name");
+    assert_eq!(snapshot.empty_text, "This folder is empty");
+    assert_eq!(snapshot.empty_detail, "Upload files or drop them here.");
+}
+
+#[test]
 fn a_search_spans_folders_and_says_where_each_match_lives() {
     let folders = [folder("a", "Taxes", None), folder("b", "2026", Some("a"))];
     let files = [

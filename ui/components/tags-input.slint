@@ -8,7 +8,7 @@ component Chip inherits Rectangle {
 
     height: 24px;
     border-radius: Theme.radius-md;
-    background: Theme.elevated;
+    background: Theme.popover;
 
     HorizontalLayout {
         padding-left: 8px;
@@ -100,7 +100,7 @@ export component TagsInput inherits VerticalLayout {
             width: parent.width - 24px;
             visible: input.text == "";
             text: "Add a tag";
-            color: Theme.faint;
+            color: Theme.mute;
             font-size: Theme.text-sm;
             vertical-alignment: center;
         }

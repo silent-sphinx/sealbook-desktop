@@ -80,13 +80,13 @@ export component DriveInfoPane inherits Rectangle {
                     Text {
                         width: 84px;
                         text: fact.label;
-                        color: Theme.faint;
+                        color: Theme.mute;
                         font-size: Theme.text-xs;
                     }
                     Text {
                         horizontal-stretch: 1;
                         text: fact.value;
-                        color: parent.opens ? Theme.accent : Theme.text;
+                        color: parent.opens ? Theme.accent-ink : Theme.text;
                         font-size: Theme.text-xs;
                         wrap: word-wrap;
                         if parent.opens: TouchArea {

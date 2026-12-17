@@ -13,6 +13,10 @@ pub const DAY_MINUTES: i32 = 24 * 60;
 /// Blocks shorter than this hide their time line.
 pub const COMPACT_MINUTES: i32 = 45;
 
+/// The shortest a timed block is drawn, so that its title can be read and
+/// clicked. `calendar-timeline.slint` draws it as half an hour row's height.
+const SHOWN_MINUTES: i32 = 30;
+
 /// The weekday a week opens on: 0 Sunday, 1 Monday.
 pub type WeekStart = u8;
 
@@ -141,6 +145,12 @@ impl TimedBlock {
     pub fn compact(&self) -> bool {
         self.end_minutes - self.start_minutes < COMPACT_MINUTES
     }
+
+    /// The minutes the block takes up on screen, which is what overlaps.
+    fn shown(&self) -> (i32, i32) {
+        let start = self.start_minutes.min(DAY_MINUTES - SHOWN_MINUTES);
+        (start, self.end_minutes.max(start + SHOWN_MINUTES))
+    }
 }
 
 fn minutes_of(local: &str) -> Option<i32> {
@@ -196,14 +206,15 @@ pub fn timed_events_for_day(
     let flush = |cluster: &mut Vec<TimedBlock>, laid: &mut Vec<TimedBlock>| {
         let mut lane_ends: Vec<i32> = Vec::new();
         for block in cluster.iter_mut() {
-            match lane_ends.iter().position(|end| *end <= block.start_minutes) {
+            let (start, end) = block.shown();
+            match lane_ends.iter().position(|taken| *taken <= start) {
                 Some(lane) => {
-                    lane_ends[lane] = block.end_minutes;
+                    lane_ends[lane] = end;
                     block.lane = lane;
                 }
                 None => {
                     block.lane = lane_ends.len();
-                    lane_ends.push(block.end_minutes);
+                    lane_ends.push(end);
                 }
             }
         }
@@ -213,11 +224,12 @@ pub fn timed_events_for_day(
         }
     };
     for block in blocks {
-        if !cluster.is_empty() && block.start_minutes >= cluster_end {
+        let (start, end) = block.shown();
+        if !cluster.is_empty() && start >= cluster_end {
             flush(&mut cluster, &mut laid);
             cluster_end = -1;
         }
-        cluster_end = cluster_end.max(block.end_minutes);
+        cluster_end = cluster_end.max(end);
         cluster.push(block);
     }
     flush(&mut cluster, &mut laid);
@@ -403,6 +415,31 @@ mod tests {
         // b ends at 10:00, so c reuses its lane.
         assert_eq!(lane("c"), (1, 2));
         assert_eq!(lane("d"), (0, 1));
+    }
+
+    #[test]
+    fn a_short_event_holds_its_lane_for_as_long_as_it_is_drawn() {
+        let events = [
+            timed("standup", "2026-11-05T09:30:00Z", "2026-11-05T09:45:00Z"),
+            timed("next", "2026-11-05T09:45:00Z", "2026-11-05T10:00:00Z"),
+            timed("later", "2026-11-05T10:15:00Z", "2026-11-05T10:30:00Z"),
+            timed("last", "2026-11-05T23:35:00Z", "2026-11-05T23:40:00Z"),
+            timed("latest", "2026-11-05T23:50:00Z", "2026-11-05T23:55:00Z"),
+        ];
+        let day = date(2026, 11, 5);
+        let placed = occurrences_in(&events, day, day, "UTC");
+        let blocks = timed_events_for_day(&placed, "2026-11-05", "UTC");
+        let block = |id: &str| blocks.iter().find(|b| placed[b.index].id() == id).unwrap();
+        let lane = |id: &str| (block(id).lane, block(id).lanes);
+        assert_eq!(lane("standup"), (0, 2));
+        assert_eq!(lane("next"), (1, 2));
+        // Half an hour on from "next", nothing is left in the way.
+        assert_eq!(lane("later"), (0, 1));
+        // Both are drawn up from the foot of the day, so they meet there.
+        assert_eq!(lane("last"), (0, 2));
+        assert_eq!(lane("latest"), (1, 2));
+        // The times themselves are kept.
+        assert_eq!(block("standup").end_minutes, 9 * 60 + 45);
     }
 
     #[test]

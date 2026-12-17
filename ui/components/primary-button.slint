@@ -19,7 +19,7 @@ export component PrimaryButton inherits Rectangle {
         root.clicked();
     }
     border-radius: Theme.radius-lg;
-    background: touch.pressed ? Theme.accent-dim : touch.has-hover ? Theme.accent.brighter(0.08) : Theme.accent;
+    background: touch.pressed ? Theme.accent-dim : touch.has-hover ? Theme.accent-hover : Theme.accent;
     drop-shadow-color: touch.has-hover && !touch.pressed ? Theme.accent-ring : Theme.accent.with-alpha(0);
     drop-shadow-blur: 14px;
     drop-shadow-offset-y: 4px;

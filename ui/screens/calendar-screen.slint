@@ -191,7 +191,7 @@ export component CalendarScreen inherits Rectangle {
         border-radius: Theme.radius-lg;
         border-width: 1px;
         border-color: Theme.divider-strong;
-        background: Theme.elevated;
+        background: Theme.popover;
         drop-shadow-color: Theme.shadow-popover-color;
         drop-shadow-blur: Theme.shadow-popover-blur;
         drop-shadow-offset-y: Theme.shadow-popover-offset;
@@ -219,7 +219,7 @@ export component CalendarScreen inherits Rectangle {
                     y: 9px;
                     width: 4px;
                     height: 24px;
-                    border-radius: 2px;
+                    border-radius: self.width / 2;
                     background: result.color;
                 }
                 Text {
@@ -236,7 +236,7 @@ export component CalendarScreen inherits Rectangle {
                     y: 23px;
                     width: parent.width - 28px;
                     text: result.time;
-                    color: Theme.mute;
+                    color: pick.has-hover ? Theme.mute-strong : Theme.mute;
                     font-size: Theme.text-2xs;
                     overflow: elide;
                 }

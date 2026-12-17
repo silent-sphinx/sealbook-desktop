@@ -142,6 +142,7 @@ impl DriveView {
         bridge.set_root_file_count(snapshot.root_file_count);
         bridge.set_trash_count(trash_count);
         bridge.set_empty_text(snapshot.empty_text.as_str().into());
+        bridge.set_empty_detail(snapshot.empty_detail.as_str().into());
         bridge.set_selected_count(selection.picked.len() as i32);
     }
 

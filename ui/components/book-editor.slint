@@ -52,13 +52,13 @@ export component BookEditor inherits Modal {
                 for option in shade: Rectangle {
                     width: 26px;
                     height: 26px;
-                    border-radius: 13px;
+                    border-radius: self.height / 2;
                     border-width: 2px;
                     border-color: option.key == ContactsBridge.book-editor-color ? Theme.text : transparent;
                     Rectangle {
                         width: 18px;
                         height: 18px;
-                        border-radius: 9px;
+                        border-radius: self.height / 2;
                         background: option.color;
                     }
                     TouchArea {
@@ -73,7 +73,7 @@ export component BookEditor inherits Modal {
 
         if ContactsBridge.book-error != "": Text {
             text: ContactsBridge.book-error;
-            color: Theme.danger;
+            color: Theme.danger-ink;
             font-size: Theme.text-sm;
             wrap: word-wrap;
         }

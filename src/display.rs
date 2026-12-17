@@ -67,7 +67,7 @@ pub fn avatar_colours(name: &str, dark: bool) -> (Rgb, Rgb) {
 }
 
 /// The light theme's page background, which a tone has to stand out from.
-const LIGHT_BACKGROUND: Rgb = Rgb(0xf4, 0xf4, 0xf2);
+pub const LIGHT_BACKGROUND: Rgb = Rgb(0xf4, 0xf4, 0xf2);
 /// WCAG's minimum for graphics and large text; tones are outlines, fills and badges.
 const MIN_TONE_CONTRAST: f64 = 3.0;
 
@@ -99,14 +99,38 @@ pub fn tone_on_surface(tone: Rgb, dark: bool) -> Rgb {
     if dark {
         return tone;
     }
-    let darker = |share: f64| {
-        let scale = |channel: u8| (f64::from(channel) * (1.0 - share)).round() as u8;
-        Rgb(scale(tone.0), scale(tone.1), scale(tone.2))
-    };
+    darkened_until(tone, LIGHT_BACKGROUND, MIN_TONE_CONTRAST)
+}
+
+/// `tone` darkened toward black in 5% steps, keeping its hue, until it has
+/// `min` contrast with `against`; black if no step gets there.
+pub fn darkened_until(tone: Rgb, against: Rgb, min: f64) -> Rgb {
+    stepped_toward(tone, Rgb(0, 0, 0), against, min)
+}
+
+/// `tone` lightened toward white in 5% steps until it has `min` contrast with
+/// `against`; white if no step gets there.
+pub fn lightened_until(tone: Rgb, against: Rgb, min: f64) -> Rgb {
+    stepped_toward(tone, Rgb(255, 255, 255), against, min)
+}
+
+fn stepped_toward(tone: Rgb, end: Rgb, against: Rgb, min: f64) -> Rgb {
     (0..=20)
-        .map(|step| darker(f64::from(step) * 0.05))
-        .find(|candidate| contrast(*candidate, LIGHT_BACKGROUND) >= MIN_TONE_CONTRAST)
-        .unwrap_or(Rgb(0, 0, 0))
+        .map(|step| over(tone, end, f64::from(step) * 0.05))
+        .find(|candidate| contrast(*candidate, against) >= min)
+        .unwrap_or(end)
+}
+
+/// What `top` painted at `alpha` over `under` looks like.
+pub fn over(under: Rgb, top: Rgb, alpha: f64) -> Rgb {
+    let blend = |below: u8, above: u8| {
+        (f64::from(below) * (1.0 - alpha) + f64::from(above) * alpha).round() as u8
+    };
+    Rgb(
+        blend(under.0, top.0),
+        blend(under.1, top.1),
+        blend(under.2, top.2),
+    )
 }
 
 fn hsl_to_rgb(hue: f64, saturation: f64, lightness: f64) -> Rgb {

@@ -19,7 +19,8 @@ component EventBlock inherits Rectangle {
     }
     VerticalLayout {
         x: 8px;
-        y: 2px;
+        // A short block is little taller than its title, which sits in the middle.
+        y: root.block.compact ? min((parent.height - self.height) / 2, 4px) : 2px;
         width: parent.width - 12px;
         height: self.preferred-height;
         alignment: start;
@@ -32,7 +33,7 @@ component EventBlock inherits Rectangle {
         }
         if !root.block.compact: Text {
             text: root.block.time;
-            color: root.block.ink.with-alpha(0.7);
+            color: root.block.ink;
             font-size: Theme.text-2xs;
             overflow: elide;
         }
@@ -99,7 +100,7 @@ export component CalendarTimeline inherits Rectangle {
                         Rectangle {
                             width: 26px;
                             height: 26px;
-                            border-radius: 13px;
+                            border-radius: self.height / 2;
                             background: column.today ? Theme.accent : column.selected ? Theme.surface : transparent;
                             Text {
                                 text: column.day;
@@ -206,8 +207,9 @@ export component CalendarTimeline inherits Rectangle {
                     block: block;
                     x: parent.width * block.lane / block.lanes + 2px;
                     width: parent.width / block.lanes - 4px;
-                    y: block.start / 60 * root.hour;
-                    height: max(16px, (block.end - block.start) / 60 * root.hour - 2px);
+                    y: min(block.start / 60 * root.hour, 24 * root.hour - self.height);
+                    // Never less than the half hour the lanes are laid out for.
+                    height: max(root.hour / 2, (block.end - block.start) / 60 * root.hour) - 2px;
                     clicked => {
                         CalendarBridge.open-event(block.id);
                     }
@@ -221,7 +223,7 @@ export component CalendarTimeline inherits Rectangle {
                         y: -3px;
                         width: 7px;
                         height: 7px;
-                        border-radius: 4px;
+                        border-radius: self.height / 2;
                         background: Theme.danger;
                     }
                 }

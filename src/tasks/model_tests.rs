@@ -449,10 +449,10 @@ fn the_read_view_names_the_list_parent_subtasks_and_repeat() {
     let data = detail(&parent, &tasks, &[&work], NOW);
     assert_eq!(data.list_name, "Work");
     assert_eq!(data.due_label, "Tomorrow");
-    assert_eq!(data.due_long, "Thu, November 26, 2026");
+    assert_eq!(data.due_long, "Thu, 26 November 2026");
     assert_eq!(data.repeats, "Every 2 weeks on Monday, Thursday 3 times");
     assert_eq!((data.subtasks_done, data.subtasks.len()), (1, 1));
-    assert_eq!(data.history, ["Thu, November 12, 2026 at 09:00"]);
+    assert_eq!(data.history, ["Thu, 12 November 2026 at 09:00"]);
     let child_data = detail(&child, &tasks, &[&work], NOW);
     assert_eq!(child_data.parent_title, "Parent");
     assert_eq!(child_data.due_long, "No due date");

@@ -279,12 +279,11 @@ export component TasksScreen inherits Rectangle {
                         horizontal-stretch: 1;
                         min-width: Theme.detail-min-width;
 
-                        if TasksBridge.pane == 0: Text {
-                            text: "Select a task to see its details.";
-                            color: Theme.faint;
-                            font-size: Theme.text-sm;
-                            horizontal-alignment: center;
-                            vertical-alignment: center;
+                        // Not beside an empty list, which says its own piece.
+                        if TasksBridge.pane == 0 && TasksBridge.rows.length > 0: EmptyState {
+                            icon: @image-url("../../assets/icons/tasks.svg");
+                            title: "No task selected";
+                            detail: "Pick one from the list to see its details.";
                         }
                         if TasksBridge.pane == 1: TaskDetail { }
                         if TasksBridge.pane == 2: TaskFormPane { }

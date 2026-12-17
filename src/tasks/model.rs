@@ -313,14 +313,14 @@ pub fn due_label(due: &str, today: &str) -> String {
     }
 }
 
-/// "Wed, October 22, 2026", or `None` when `day` is not a date.
+/// "Wed, 22 October 2026", or `None` when `day` is not a date.
 fn long_day(day: &str) -> Option<String> {
     let date: jiff::civil::Date = day.parse().ok()?;
     Some(format!(
-        "{}, {} {}, {}",
+        "{}, {} {} {}",
         WEEKDAYS[date.weekday().to_sunday_zero_offset() as usize],
-        LONG_MONTHS[date.month() as usize - 1],
         date.day(),
+        LONG_MONTHS[date.month() as usize - 1],
         date.year()
     ))
 }

@@ -13,7 +13,7 @@ component MiniMonth inherits Rectangle {
         y: 0;
         height: 22px;
         text: root.month.title;
-        color: root.month.current ? Theme.accent : Theme.text;
+        color: root.month.current ? Theme.accent-ink : Theme.text;
         font-size: Theme.text-sm;
         font-weight: Theme.weight-semibold;
         vertical-alignment: center;
@@ -24,7 +24,7 @@ component MiniMonth inherits Rectangle {
         width: root.cell;
         height: 22px;
         text: label;
-        color: Theme.faint;
+        color: Theme.mute;
         font-size: 10px;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -35,7 +35,7 @@ component MiniMonth inherits Rectangle {
         width: 24px;
         height: 24px;
         visible: day.day > 0;
-        border-radius: 12px;
+        border-radius: self.height / 2;
         background: day.today ? Theme.accent : day.selected || touch.has-hover ? Theme.surface : transparent;
         Text {
             text: day.day;
@@ -49,7 +49,7 @@ component MiniMonth inherits Rectangle {
             y: parent.height - 4px;
             width: 4px;
             height: 4px;
-            border-radius: 2px;
+            border-radius: self.height / 2;
             background: Theme.accent;
         }
         touch := TouchArea {
