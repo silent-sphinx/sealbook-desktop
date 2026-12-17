@@ -68,7 +68,7 @@ component Crumbs inherits HorizontalLayout {
     Text {
         text: "Drive";
         horizontal-stretch: 0;
-        color: DriveBridge.crumbs.length == 0 ? Theme.text : Theme.accent;
+        color: DriveBridge.crumbs.length == 0 ? Theme.text : Theme.accent-ink;
         font-size: Theme.text-sm;
         vertical-alignment: center;
         TouchArea {
@@ -94,7 +94,7 @@ component Crumbs inherits HorizontalLayout {
         }
         Text {
             text: crumb.name;
-            color: index == DriveBridge.crumbs.length - 1 ? Theme.text : Theme.accent;
+            color: index == DriveBridge.crumbs.length - 1 ? Theme.text : Theme.accent-ink;
             font-size: Theme.text-sm;
             vertical-alignment: center;
             overflow: elide;

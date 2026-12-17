@@ -122,7 +122,7 @@ component DetailHeader inherits Rectangle {
                 width: 24px;
                 height: 24px;
                 border-radius: self.height / 2;
-                background: camera-touch.has-hover ? Theme.surface : Theme.elevated;
+                background: camera-touch.has-hover ? Theme.surface : Theme.popover;
                 border-width: 2px;
                 border-color: Theme.bg;
                 Icon {
@@ -202,7 +202,7 @@ component DetailHeader inherits Rectangle {
                 }
                 if ContactsBridge.editing: Text {
                     text: "Editing contact";
-                    color: Theme.accent;
+                    color: Theme.accent-ink;
                     font-size: Theme.text-xs;
                     font-weight: Theme.weight-semibold;
                     vertical-alignment: center;
@@ -355,7 +355,7 @@ export component DetailPanel inherits Rectangle {
                 x: Theme.gutter;
                 width: parent.width - Theme.gutter * 2;
                 text: ContactsBridge.form-error;
-                color: Theme.danger;
+                color: Theme.danger-ink;
                 font-size: Theme.text-xs;
                 wrap: word-wrap;
                 vertical-alignment: center;

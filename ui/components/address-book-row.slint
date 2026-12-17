@@ -48,7 +48,7 @@ export component AddressBookRow inherits Rectangle {
     border-radius: Theme.radius-lg;
     property <bool> hovered: touch.has-hover || (root.editable && edit-button.hovered);
 
-    background: root.hovered ? Theme.hover : transparent;
+    background: root.hovered ? Theme.row-hover : transparent;
 
     HorizontalLayout {
         padding-left: 8px;

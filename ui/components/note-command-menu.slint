@@ -11,7 +11,7 @@ export component NoteCommandMenu inherits Rectangle {
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: Theme.divider-strong;
-    background: Theme.elevated;
+    background: Theme.popover;
     drop-shadow-color: Theme.shadow-popover-color;
     drop-shadow-blur: Theme.shadow-popover-blur;
     drop-shadow-offset-y: Theme.shadow-popover-offset;
@@ -42,7 +42,7 @@ export component NoteCommandMenu inherits Rectangle {
                 }
                 Text {
                     text: command.hint;
-                    color: Theme.mute;
+                    color: index == NotesBridge.command-chosen || touch.has-hover ? Theme.mute-strong : Theme.mute;
                     font-size: Theme.text-xs;
                     overflow: elide;
                 }

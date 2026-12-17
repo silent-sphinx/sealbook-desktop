@@ -19,11 +19,11 @@ component NavRow inherits Rectangle {
     in property <bool> danger;
 
     property <bool> active: SettingsBridge.page == root.page;
-    property <color> ink: root.danger ? Theme.danger.with-alpha(root.active || touch.has-hover ? 1.0 : 0.8) : root.active || touch.has-hover ? Theme.text : Theme.mute;
+    property <color> ink: root.danger ? Theme.danger-ink : root.active || touch.has-hover ? Theme.text : Theme.mute;
 
     height: 30px;
     border-radius: Theme.radius-lg;
-    background: root.active ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
+    background: root.active ? Theme.selected-row : touch.has-hover ? Theme.row-hover : transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => {

@@ -91,7 +91,7 @@ export component TaskMarkChip inherits Rectangle {
         }
         Text {
             text: (root.task.time == "" ? "" : root.task.time + " ") + root.task.title;
-            color: root.task.overdue ? Theme.danger : touch.has-hover ? Theme.text : Theme.mute;
+            color: root.task.overdue ? Theme.danger-ink : touch.has-hover ? Theme.text : Theme.mute;
             font-size: Theme.text-2xs;
             vertical-alignment: center;
             horizontal-stretch: 1;

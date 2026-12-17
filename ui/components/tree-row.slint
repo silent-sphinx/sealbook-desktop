@@ -87,7 +87,7 @@ export component TreeRow inherits VerticalLayout {
 
         Rectangle {
             border-radius: Theme.radius-lg;
-            background: root.active ? Theme.selected-row : holder.hovered ? Theme.hover : transparent;
+            background: root.active ? Theme.selected-row : holder.hovered ? Theme.row-hover : transparent;
             accessible-role: button;
             accessible-label: root.description;
             accessible-action-default => {

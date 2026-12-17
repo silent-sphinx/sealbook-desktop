@@ -20,7 +20,7 @@ component Step inherits HorizontalLayout {
             background: Theme.accent-soft;
             Text {
                 text: root.number;
-                color: Theme.accent;
+                color: Theme.accent-ink;
                 font-size: Theme.text-2xs;
                 font-weight: Theme.weight-semibold;
                 horizontal-alignment: center;
@@ -38,7 +38,7 @@ component Step inherits HorizontalLayout {
 
 component ErrorText inherits Text {
     text: AddDeviceBridge.error;
-    color: Theme.danger;
+    color: Theme.danger-ink;
     font-size: Theme.text-sm;
     wrap: word-wrap;
 }

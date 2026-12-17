@@ -424,7 +424,7 @@ export component CalendarDataDialog inherits Modal {
         if CalendarBridge.data-tab == 2: ExportTab { }
         if CalendarBridge.data-notice != "": Text {
             text: CalendarBridge.data-notice;
-            color: CalendarBridge.data-notice-error ? Theme.danger : Theme.success;
+            color: CalendarBridge.data-notice-error ? Theme.danger-ink : Theme.success;
             font-size: Theme.text-sm;
             wrap: word-wrap;
         }

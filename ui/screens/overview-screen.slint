@@ -56,7 +56,7 @@ component StatTile inherits Rectangle {
         }
         Text {
             text: root.stat.detail;
-            color: root.stat.warn ? Theme.danger : Theme.mute;
+            color: root.stat.warn ? Theme.danger-ink : Theme.mute;
             font-size: Theme.text-2xs;
             font-weight: root.stat.warn ? Theme.weight-medium : 400;
             wrap: word-wrap;
@@ -296,7 +296,7 @@ export component OverviewScreen inherits Rectangle {
                                     }
                                     Aside {
                                         text: task.due;
-                                        color: group.overdue ? Theme.danger : Theme.mute;
+                                        color: group.overdue ? Theme.danger-ink : Theme.mute;
                                     }
                                 }
                             }
@@ -338,7 +338,7 @@ export component OverviewScreen inherits Rectangle {
                                     }
                                     Aside {
                                         text: date.when;
-                                        color: date.today ? Theme.accent : Theme.mute;
+                                        color: date.today ? Theme.accent-ink : Theme.mute;
                                     }
                                 }
                             }

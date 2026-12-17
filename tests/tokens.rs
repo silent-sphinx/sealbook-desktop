@@ -181,33 +181,139 @@ fn mute_is_readable_where_the_backdrop_glow_is_strongest() {
     }
 }
 
-#[test]
-fn mute_is_readable_on_a_selected_row() {
-    let source =
-        fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/theme.slint")).unwrap();
-    let alpha: f64 = source
-        .split_once("selected-row: accent.with-alpha(")
+/// The number that follows `marker` in the theme, up to the closing bracket.
+fn factor(source: &str, marker: &str) -> f64 {
+    source
+        .split_once(marker)
         .and_then(|(_, rest)| rest.split_once(')')?.0.parse().ok())
-        .expect("selected-row is a tint of the accent");
+        .unwrap_or_else(|| panic!("a number follows {marker}"))
+}
+
+/// Every pairing of a text colour and a background it is used on. Rows are
+/// solid, so only the open page has the backdrop glow to allow for.
+#[test]
+fn text_is_readable_on_every_background_it_is_used_on() {
+    let theme = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/theme.slint")).unwrap();
+    assert!(theme.contains("accent-ink: dark ? accent : accent-dim;"));
+    let selected = factor(&theme, "selected-row: accent.mix(bg, ");
+    let hovered = factor(&theme, "row-hover: text.mix(bg, ");
+    let strong = factor(&theme, "mute-strong: text.mix(mute, ");
+    let soft = factor(&theme, "accent-soft: accent.with-alpha(");
+    let faint = factor(&theme, "accent-faint: accent.with-alpha(");
+    let card_tint = factor(&theme, "panel-tint: panel.with-alpha(");
+    // The top gradient and the disc over it, as `glow.slint` stacks them.
+    let glow = 1.0 - (1.0 - 0.045) * (1.0 - 0.055);
 
     let palette = theme_palette();
+    let mut low = Vec::new();
     for (dark, table) in [
         (true, &accents::ACCENTS_DARK),
         (false, &accents::ACCENTS_LIGHT),
     ] {
         let pick = |name: &str| {
-            let (on_dark, on_light) = palette[name];
-            channels(if dark { on_dark } else { on_light })
+            let (on_dark, on_light) = palette
+                .get(name)
+                .unwrap_or_else(|| panic!("theme.slint declares {name}"));
+            channels(if dark { *on_dark } else { *on_light })
         };
         for (name, pair) in table {
-            let row = over(channels(pair.base), alpha, pick("bg"));
-            let ratio = contrast(pick("mute"), row);
-            assert!(
-                ratio >= 4.5,
-                "{name} (dark: {dark}) leaves mute at {ratio:.2}:1"
-            );
+            let accent = channels(pair.base);
+            let ink = channels(if dark { pair.base } else { pair.dim });
+            let (bg, popover, surface) = (pick("bg"), pick("popover"), pick("surface"));
+            // The open page, and a card on it.
+            let washed = over(accent, glow, bg);
+            let page = [washed, over(pick("panel"), card_tint, washed)];
+            let rows = [over(accent, selected, bg), over(pick("text"), hovered, bg)];
+            let mute_strong = over(pick("text"), strong, pick("mute"));
+            let mut check = |what: &str, text: [f64; 3], background: [f64; 3]| {
+                let ratio = contrast(text, background);
+                if ratio < 4.5 {
+                    low.push(format!("{name} (dark: {dark}) {what} at {ratio:.2}:1"));
+                }
+            };
+
+            for row in rows {
+                check("mute on a row", pick("mute"), row);
+                check("accent-ink on a row", ink, row);
+                check("danger-ink on a row", pick("danger_ink"), row);
+            }
+            for card in [popover, surface] {
+                check("mute on a dialog or menu", pick("mute"), card);
+            }
+            for under in [page[0], page[1], popover] {
+                for text in ["danger_ink", "success", "warning"] {
+                    check(text, pick(text), under);
+                }
+                check("accent-ink", ink, under);
+                check("accent-ink on accent-soft", ink, over(accent, soft, under));
+                check(
+                    "accent-ink on accent-faint",
+                    ink,
+                    over(accent, faint, under),
+                );
+                check(
+                    "mute-strong on accent-soft",
+                    mute_strong,
+                    over(accent, soft, under),
+                );
+                check(
+                    "mute-strong on accent-faint",
+                    mute_strong,
+                    over(accent, faint, under),
+                );
+            }
+            // A status colour on a wash of itself: callouts, chips and banners.
+            for under in [bg, pick("panel"), popover] {
+                for (text, wash) in [("danger_ink", "danger"), ("success", "success")] {
+                    for alpha in [0.1, 0.12, 0.16] {
+                        if wash == "success" && alpha > 0.12 {
+                            continue;
+                        }
+                        check(text, pick(text), over(pick(wash), alpha, under));
+                    }
+                }
+            }
         }
     }
+    low.sort();
+    low.dedup();
+    assert!(low.is_empty(), "{low:#?}");
+}
+
+/// The plain accent and red fall short as text on a tint, so text takes the ink.
+#[test]
+fn text_uses_the_ink_colours() {
+    let ui = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui");
+    let mut files = Vec::new();
+    slint_files(&ui, &mut files);
+    let plain = |line: &str, token: &str| {
+        line.match_indices(token).any(|(at, _)| {
+            !line[at + token.len()..].starts_with(|c: char| c == '-' || c.is_ascii_alphabetic())
+        })
+    };
+    let mut found = Vec::new();
+    for path in &files {
+        let source = fs::read_to_string(path).expect("a readable .slint file");
+        for (number, line) in source.lines().enumerate() {
+            let line = line.trim();
+            let text = [
+                "color:",
+                "default-color:",
+                "link-color:",
+                "property <color> ink:",
+            ]
+            .iter()
+            .any(|start| line.starts_with(start));
+            // The hero's headline is large, and a gradient.
+            if text
+                && !line.contains("@linear-gradient")
+                && (plain(line, "Theme.accent") || plain(line, "Theme.danger"))
+            {
+                found.push(format!("{}:{}", path.display(), number + 1));
+            }
+        }
+    }
+    assert!(found.is_empty(), "use accent-ink or danger-ink: {found:#?}");
 }
 
 /// A sent message has to stand off the page, and its time and link have to stay
@@ -231,7 +337,6 @@ fn a_sent_bubble_is_visible_and_its_text_readable() {
         .and_then(|(_, rest)| rest.split_once(')')?.0.split_once(" : "))
         .expect("bubble-own is a tint of the accent in each theme");
     let time_alpha = number(&chat, "root.message.own ? Theme.text.with-alpha(");
-    assert!(chat.contains("root.message.own && !Theme.dark ? Theme.accent-dim : Theme.accent"));
 
     let palette = theme_palette();
     for (dark, alpha, table) in [

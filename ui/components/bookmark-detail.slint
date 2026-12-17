@@ -154,7 +154,7 @@ export component BookmarkDetail inherits Rectangle {
                     }
                     Text {
                         text: "Open it";
-                        color: open-touch.has-hover ? Theme.text : Theme.accent;
+                        color: open-touch.has-hover ? Theme.text : Theme.accent-ink;
                         font-size: Theme.text-xs;
                         font-weight: Theme.weight-medium;
                         accessible-role: button;
@@ -294,7 +294,7 @@ export component BookmarkDetail inherits Rectangle {
             spacing: 10px;
             if BookmarksBridge.detail-error != "": Text {
                 text: BookmarksBridge.detail-error;
-                color: Theme.danger;
+                color: Theme.danger-ink;
                 font-size: Theme.text-sm;
                 wrap: word-wrap;
             }

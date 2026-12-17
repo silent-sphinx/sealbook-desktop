@@ -14,7 +14,7 @@ import { SelectionBar } from "selection-bar.slint";
 export global PriorityStyle {
     out property <[string]> labels: ["None", "Low", "Medium", "High"];
     pure public function tint(priority: int) -> color {
-        return priority >= 3 ? Theme.danger : priority == 2 ? Theme.warning : priority == 1 ? Theme.mute : Theme.divider-strong;
+        return priority >= 3 ? Theme.danger-ink : priority == 2 ? Theme.warning : priority == 1 ? Theme.mute : Theme.divider-strong;
     }
 }
 
@@ -72,7 +72,7 @@ component SectionRow inherits Rectangle {
         spacing: 6px;
         Text {
             text: root.task.title.to-uppercase();
-            color: root.task.overdue ? Theme.danger : Theme.mute;
+            color: root.task.overdue ? Theme.danger-ink : Theme.mute;
             font-size: Theme.text-2xs;
             font-weight: Theme.weight-semibold;
             letter-spacing: 0.6px;
@@ -111,7 +111,7 @@ component EntryRow inherits Rectangle {
     property <bool> hovered: touch.has-hover || expander.has-hover || sub.hovered || bin.hovered;
 
     height: 52px;
-    background: root.task.picked || root.open ? Theme.selected-row : root.hovered ? Theme.hover : transparent;
+    background: root.task.picked || root.open ? Theme.selected-row : root.hovered ? Theme.row-hover : transparent;
 
     DropProbe {
         source: DragSource.tasks;
@@ -217,7 +217,7 @@ component EntryRow inherits Rectangle {
                 if root.task.due != "": Detail {
                     text: root.task.due;
                     min-width: self.preferred-width;
-                    color: root.task.overdue ? Theme.danger : Theme.mute;
+                    color: root.task.overdue ? Theme.danger-ink : Theme.mute;
                 }
                 if root.task.priority > 0: Detail {
                     text: PriorityStyle.labels[root.task.priority];
@@ -316,7 +316,7 @@ export component TaskListRow inherits VerticalLayout {
             x: Theme.gutter;
             width: self.preferred-width;
             text: root.task.title;
-            color: more.has-hover ? Theme.text : Theme.accent;
+            color: more.has-hover ? Theme.text : Theme.accent-ink;
             font-size: Theme.text-sm;
             vertical-alignment: center;
             accessible-role: button;

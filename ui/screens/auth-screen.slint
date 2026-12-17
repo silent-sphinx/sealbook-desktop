@@ -98,7 +98,7 @@ component Notice inherits Rectangle {
 
         Text {
             text: root.text;
-            color: Theme.danger;
+            color: Theme.danger-ink;
             font-size: Theme.text-sm;
             wrap: word-wrap;
             vertical-alignment: center;
@@ -328,7 +328,7 @@ export component AuthScreen inherits Rectangle {
 
                                 Text {
                                     text: root.heading(step);
-                                    color: root.warning ? Theme.danger : Theme.text;
+                                    color: root.warning ? Theme.danger-ink : Theme.text;
                                     font-size: Theme.text-2xl;
                                     font-weight: Theme.weight-semibold;
                                     letter-spacing: -0.4px;

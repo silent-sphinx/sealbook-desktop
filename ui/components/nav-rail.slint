@@ -15,7 +15,7 @@ component RailTooltip inherits Rectangle {
     border-radius: Theme.radius-md;
     border-width: 1px;
     border-color: Theme.divider-strong;
-    background: Theme.elevated;
+    background: Theme.popover;
     drop-shadow-color: Theme.shadow-popover-color;
     drop-shadow-blur: Theme.shadow-popover-blur;
     drop-shadow-offset-y: Theme.shadow-popover-offset;
@@ -307,7 +307,7 @@ export component NavRail inherits Rectangle {
                 background: Theme.accent-soft;
                 Text {
                     text: root.account-initial;
-                    color: Theme.accent;
+                    color: Theme.accent-ink;
                     font-size: Theme.text-xs;
                     font-weight: Theme.weight-semibold;
                 }
@@ -330,7 +330,7 @@ export component NavRail inherits Rectangle {
             border-radius: Theme.radius-lg;
             border-width: 1px;
             border-color: Theme.divider-strong;
-            background: Theme.elevated;
+            background: Theme.popover;
             drop-shadow-color: Theme.shadow-popover-color;
             drop-shadow-blur: Theme.shadow-popover-blur;
             drop-shadow-offset-y: Theme.shadow-popover-offset;
@@ -349,7 +349,7 @@ export component NavRail inherits Rectangle {
                         background: Theme.accent-soft;
                         Text {
                             text: root.account-initial;
-                            color: Theme.accent;
+                            color: Theme.accent-ink;
                             font-size: Theme.text-xs;
                             font-weight: Theme.weight-semibold;
                         }
@@ -419,7 +419,7 @@ export component NavRail inherits Rectangle {
                         Text {
                             horizontal-stretch: 1;
                             text: ShellBridge.outbox-text;
-                            color: ShellBridge.outbox-failed > 0 ? Theme.danger : Theme.mute;
+                            color: ShellBridge.outbox-failed > 0 ? Theme.danger-ink : Theme.mute;
                             font-size: Theme.text-xs;
                             wrap: word-wrap;
                         }

@@ -28,7 +28,7 @@ export component SidebarRow inherits Rectangle {
         root.clicked();
     }
     border-radius: Theme.radius-lg;
-    background: root.active ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
+    background: root.active ? Theme.selected-row : touch.has-hover ? Theme.row-hover : transparent;
 
     HorizontalLayout {
         padding-left: 8px;
@@ -62,7 +62,7 @@ export component SidebarRow inherits Rectangle {
                 background: Theme.danger-soft;
                 badge-text := Text {
                     text: root.badge;
-                    color: Theme.danger;
+                    color: Theme.danger-ink;
                     font-size: Theme.text-2xs;
                     font-weight: Theme.weight-semibold;
                 }

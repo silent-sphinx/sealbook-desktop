@@ -67,7 +67,7 @@ component ListPane inherits VerticalLayout {
                 }
                 for hit[index] in ChatsBridge.found: Rectangle {
                     height: 52px;
-                    background: hit-touch.has-hover ? Theme.hover : transparent;
+                    background: hit-touch.has-hover ? Theme.row-hover : transparent;
                     hit-touch := TouchArea {
                         mouse-cursor: pointer;
                         clicked => {
@@ -201,7 +201,7 @@ component Thread inherits VerticalLayout {
 
     if ChatsBridge.thread-error != "": Text {
         text: ChatsBridge.thread-error;
-        color: Theme.danger;
+        color: Theme.danger-ink;
         font-size: Theme.text-sm;
         wrap: word-wrap;
         horizontal-alignment: center;

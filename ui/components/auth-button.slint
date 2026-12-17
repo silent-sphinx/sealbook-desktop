@@ -18,7 +18,7 @@ export component AuthButton inherits Rectangle {
     property <bool> primary: root.kind == AuthButtonKind.primary;
     property <bool> live: root.enabled && !root.busy;
     property <bool> hot: touch.has-hover && root.live;
-    property <color> ink: root.primary ? Theme.on-accent : root.kind == AuthButtonKind.link ? (root.hot ? Theme.text : Theme.accent) : Theme.text;
+    property <color> ink: root.primary ? Theme.on-accent : root.kind == AuthButtonKind.link ? (root.hot ? Theme.text : Theme.accent-ink) : Theme.text;
 
     height: root.kind == AuthButtonKind.link ? 32px : 44px;
     border-radius: Theme.radius-xl;

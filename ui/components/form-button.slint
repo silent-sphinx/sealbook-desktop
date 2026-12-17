@@ -22,7 +22,7 @@ export component FormButton inherits Rectangle {
     border-width: root.secondary && root.enabled ? 1px : 0px;
     border-color: Theme.divider-strong;
     // Disabled is a flat grey whatever the kind: a faded button still reads as one to press.
-    background: !root.enabled ? Theme.pressed : root.secondary ? (touch.has-hover ? Theme.hover : transparent) : root.danger ? (touch.has-hover ? Theme.danger.brighter(0.1) : Theme.danger) : (touch.pressed ? Theme.accent-dim : touch.has-hover ? Theme.accent.brighter(0.08) : Theme.accent);
+    background: !root.enabled ? Theme.pressed : root.secondary ? (touch.has-hover ? Theme.hover : transparent) : root.danger ? (touch.has-hover ? Theme.danger.brighter(0.1) : Theme.danger) : (touch.pressed ? Theme.accent-dim : touch.has-hover ? Theme.accent-hover : Theme.accent);
 
     Text {
         text: root.text;

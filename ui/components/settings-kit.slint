@@ -35,7 +35,7 @@ export component SettingsGroup inherits VerticalLayout {
             Text {
                 text: root.title;
                 horizontal-stretch: 1;
-                color: root.danger ? Theme.danger : Theme.text;
+                color: root.danger ? Theme.danger-ink : Theme.text;
                 font-size: Theme.text-sm;
                 font-weight: Theme.weight-semibold;
                 wrap: word-wrap;
@@ -243,7 +243,7 @@ export component SettingsButton inherits Rectangle {
     border-color: Theme.divider-strong;
     // Disabled is a flat grey whatever the kind: a faded button still reads as one to press.
     background: !root.enabled ? Theme.pressed
-        : root.kind == ButtonKind.primary ? (touch.has-hover ? Theme.accent.brighter(0.08) : Theme.accent)
+        : root.kind == ButtonKind.primary ? (touch.has-hover ? Theme.accent-hover : Theme.accent)
         : root.kind == ButtonKind.danger ? (touch.has-hover ? Theme.danger.brighter(0.1) : Theme.danger)
         : (touch.has-hover ? Theme.hover : Theme.surface);
     accessible-role: button;
@@ -283,7 +283,7 @@ export component Callout inherits Rectangle {
     in property <string> text;
     in property <bool> danger;
 
-    property <color> tone: root.danger ? Theme.danger : Theme.dark ? #e0af68 : #8a5d12;
+    property <color> tone: root.danger ? Theme.danger-ink : Theme.dark ? #e0af68 : #8a5d12;
 
     border-radius: Theme.radius-lg;
     border-width: 1px;
@@ -302,7 +302,7 @@ export component Callout inherits Rectangle {
 // The outcome of the last thing done on this page.
 export component NoticeLine inherits Rectangle {
     property <bool> success: SettingsBridge.notice-tone == NoticeTone.success;
-    property <color> tone: SettingsBridge.notice-tone == NoticeTone.error ? Theme.danger : root.success ? Theme.success : Theme.warning;
+    property <color> tone: SettingsBridge.notice-tone == NoticeTone.error ? Theme.danger-ink : root.success ? Theme.success : Theme.warning;
 
     border-radius: Theme.radius-lg;
     border-width: 1px;

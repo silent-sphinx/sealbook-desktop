@@ -22,7 +22,7 @@ export component ChatListRow inherits Rectangle {
     property <bool> selecting: root.selectable && ChatsBridge.selected-count > 0;
 
     height: 60px;
-    background: root.entry.picked ? Theme.selected-row : root.entry.selected ? Theme.selected-row : touch.has-hover ? Theme.hover : transparent;
+    background: root.entry.picked ? Theme.selected-row : root.entry.selected ? Theme.selected-row : touch.has-hover ? Theme.row-hover : transparent;
     accessible-role: button;
     accessible-label: root.entry.title;
     accessible-action-default => {
@@ -267,7 +267,7 @@ export component ChatBubble inherits VerticalLayout {
         padding-right: Theme.gutter;
         Text {
             text: root.message.text;
-            color: root.message.highlighted ? Theme.accent : Theme.mute;
+            color: root.message.highlighted ? Theme.accent-ink : Theme.mute;
             font-size: Theme.text-2xs;
             horizontal-alignment: center;
             wrap: word-wrap;
@@ -385,7 +385,7 @@ export component ChatBubble inherits VerticalLayout {
                 }
                 if root.message.link != "": Text {
                     text: "Open link";
-                    color: root.message.own && !Theme.dark ? Theme.accent-dim : Theme.accent;
+                    color: Theme.accent-ink;
                     font-size: Theme.text-xs;
                     horizontal-alignment: left;
                     TouchArea {
@@ -438,7 +438,7 @@ export component ImportRow inherits Rectangle {
             }
             if root.transfer.failed: Text {
                 text: root.transfer.status;
-                color: Theme.danger;
+                color: Theme.danger-ink;
                 font-size: Theme.text-2xs;
                 overflow: elide;
             }

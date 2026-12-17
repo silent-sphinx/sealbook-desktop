@@ -39,7 +39,7 @@ export component BookmarkListRow inherits Rectangle {
 
     height: root.bookmark.snippet == "" ? 60px : 78px;
     background: root.bookmark.picked || root.marked ? Theme.selected-row
-        : root.hovered || root.current ? Theme.hover : transparent;
+        : root.hovered || root.current ? Theme.row-hover : transparent;
 
     touch := DragTouch {
         source: DragSource.bookmarks;

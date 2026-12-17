@@ -18,11 +18,21 @@ export global Theme {
     out property <color> mute: dark ? #8f8f8f : #666666;
     out property <color> danger: dark ? #d27a7a : #b3403c;
     // Not in the shared fixture: the web's --color-warning, with a darker light-mode shade for contrast.
-    out property <color> warning: dark ? #e0b36a : #8f5c0a;
+    out property <color> warning: dark ? #e0b36a : #7d5008;
+    // Red as text. `danger` is for fills, borders and icons.
+    out property <color> danger-ink: dark ? #e08e8e : #9e3632;
+    // Menus and dialogs. A shade under `elevated` in dark mode, where `mute` on that falls short.
+    out property <color> popover: dark ? #272727 : #ffffff;
     // Not in the shared fixture: the web's --color-success, with a darker light-mode shade for contrast.
-    out property <color> success: dark ? #8fbf73 : #3d7a2c;
+    out property <color> success: dark ? #8fbf73 : #2e6220;
 
     out property <color> on-accent: dark ? bg : #ffffff;
+    // The accent as text, which in light mode needs the darker shade to stay readable on a tint.
+    out property <color> accent-ink: dark ? accent : accent-dim;
+    // A filled accent button under the pointer. Lighter in light mode would fade its white label.
+    out property <color> accent-hover: dark ? accent.brighter(0.08) : accent.darker(0.08);
+    // Secondary text on a highlighted entry, where `mute` falls short.
+    out property <color> mute-strong: text.mix(mute, 0.4);
     // Neighbouring hues of the accent, so gradients follow whichever accent the account picked.
     out property <color> accent-alt: hsv(mod(accent.to-hsv().hue + 38, 360), accent.to-hsv().saturation, accent.to-hsv().value);
     out property <color> accent-warm: hsv(mod(accent.to-hsv().hue + 310, 360), accent.to-hsv().saturation * 0.9, accent.to-hsv().value);
@@ -30,8 +40,9 @@ export global Theme {
     out property <color> hover: text.with-alpha(0.05);
     out property <color> pressed: text.with-alpha(0.08);
     out property <color> accent-soft: accent.with-alpha(0.14);
-    // A selected row or sidebar entry. Weaker than `accent-soft`, so `mute` text on it stays readable.
-    out property <color> selected-row: accent.with-alpha(0.1);
+    // A selected or hovered row. Solid, so the backdrop glow cannot take `mute` text on it below 4.5:1.
+    out property <color> selected-row: accent.mix(bg, 0.1);
+    out property <color> row-hover: text.mix(bg, 0.05);
     // A sent message. Stronger in light mode, where `accent-soft` is lost in the background.
     out property <color> bubble-own: accent.with-alpha(dark ? 0.14 : 0.22);
     // Behind selected text, which has to stand out more than a tinted row.

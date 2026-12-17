@@ -14,7 +14,7 @@ export component OverviewLink inherits Rectangle {
         spacing: 2px;
         Text {
             text: root.text;
-            color: touch.has-hover ? Theme.text : Theme.accent;
+            color: touch.has-hover ? Theme.text : Theme.accent-ink;
             font-size: Theme.text-xs;
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
@@ -89,7 +89,7 @@ export component OverviewRow inherits Rectangle {
 
     min-height: max(34px, content.preferred-height);
     border-radius: Theme.radius-lg;
-    background: touch.has-hover ? Theme.hover : transparent;
+    background: touch.has-hover ? Theme.row-hover : transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => {
@@ -122,7 +122,7 @@ export component OverviewHeading inherits HorizontalLayout {
     padding-bottom: 2px;
     SectionLabel {
         text: root.text;
-        color: root.warn ? Theme.danger : Theme.mute;
+        color: root.warn ? Theme.danger-ink : Theme.mute;
     }
 }
 

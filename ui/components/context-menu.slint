@@ -40,7 +40,7 @@ export component ContextMenu {
             border-radius: Theme.radius-lg;
             border-width: 1px;
             border-color: Theme.divider-strong;
-            background: Theme.elevated;
+            background: Theme.popover;
             drop-shadow-color: Theme.shadow-popover-color;
             drop-shadow-blur: Theme.shadow-popover-blur;
             drop-shadow-offset-y: Theme.shadow-popover-offset;
@@ -63,7 +63,7 @@ export component ContextMenu {
                     MenuRow {
                         label: item.label;
                         hint: item.hint;
-                        tone: item.danger ? Theme.danger : item.caution ? Theme.warning : Theme.text;
+                        tone: item.danger ? Theme.danger-ink : item.caution ? Theme.warning : Theme.text;
                         highlight: item.danger || item.caution ? self.tone.with-alpha(0.1) : Theme.hover;
                         clicked => {
                             root.picked = index;

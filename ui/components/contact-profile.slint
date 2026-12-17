@@ -8,7 +8,7 @@ component Chip inherits Rectangle {
     // neutral, like or dislike, as the web's chip tones.
     in property <string> tone: "neutral";
 
-    property <color> ink: root.tone == "like" ? Theme.success : root.tone == "dislike" ? Theme.danger : Theme.text;
+    property <color> ink: root.tone == "like" ? Theme.success : root.tone == "dislike" ? Theme.danger-ink : Theme.text;
 
     // No fixed width, so a value wider than the pane shrinks and wraps inside the chip.
     min-height: 26px;

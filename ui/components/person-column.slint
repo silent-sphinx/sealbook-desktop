@@ -36,7 +36,7 @@ component PersonRow inherits Rectangle {
                     Text {
                         horizontal-stretch: 0;
                         text: root.person.name;
-                        color: name-touch.has-hover && root.person.id != "" ? Theme.accent : Theme.text;
+                        color: name-touch.has-hover && root.person.id != "" ? Theme.accent-ink : Theme.text;
                         font-size: Theme.text-sm;
                         font-weight: Theme.weight-medium;
                         vertical-alignment: center;
@@ -78,7 +78,7 @@ component PersonRow inherits Rectangle {
                     background: unlink-touch.has-hover ? Theme.danger.with-alpha(0.1) : transparent;
                     unlink-text := Text {
                         text: "Unlink";
-                        color: unlink-touch.has-hover ? Theme.danger : Theme.mute;
+                        color: unlink-touch.has-hover ? Theme.danger-ink : Theme.mute;
                         font-size: Theme.text-2xs;
                         font-weight: Theme.weight-medium;
                     }

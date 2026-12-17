@@ -28,7 +28,7 @@ export component Segmented inherits Rectangle {
             background: index == root.current ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
             Text {
                 text: label;
-                color: index == root.current ? Theme.accent : Theme.text;
+                color: index == root.current ? Theme.accent-ink : Theme.text;
                 font-size: Theme.text-sm;
                 font-weight: index == root.current ? Theme.weight-semibold : Theme.weight-medium;
                 horizontal-alignment: center;

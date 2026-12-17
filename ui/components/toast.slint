@@ -16,7 +16,7 @@ export component Toast inherits Rectangle {
                 border-radius: Theme.radius-lg;
                 border-width: 1px;
                 border-color: ShellBridge.toast-error ? Theme.danger.with-alpha(0.5) : Theme.divider-strong;
-                background: Theme.elevated;
+                background: Theme.popover;
 
                 // Under the content, so the action button takes its own presses.
                 TouchArea {
@@ -49,7 +49,7 @@ export component Toast inherits Rectangle {
                     }
                     if ShellBridge.toast-action-label != "": Text {
                         text: ShellBridge.toast-action-label;
-                        color: action-touch.has-hover ? Theme.text : Theme.accent;
+                        color: action-touch.has-hover ? Theme.text : Theme.accent-ink;
                         font-size: Theme.text-sm;
                         font-weight: Theme.weight-semibold;
                         vertical-alignment: center;

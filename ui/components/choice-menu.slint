@@ -142,7 +142,7 @@ component MenuBody inherits Rectangle {
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: Theme.divider-strong;
-    background: Theme.elevated;
+    background: Theme.popover;
     drop-shadow-color: Theme.shadow-popover-color;
     drop-shadow-blur: Theme.shadow-popover-blur;
     drop-shadow-offset-y: Theme.shadow-popover-offset;
@@ -219,7 +219,7 @@ component MenuBody inherits Rectangle {
                     }
                     if choice.detail != "": Text {
                         text: choice.detail;
-                        color: Theme.mute;
+                        color: row-touch.has-hover || index == root.highlight ? Theme.mute-strong : Theme.mute;
                         font-size: Theme.text-2xs;
                         vertical-alignment: center;
                     }
@@ -257,7 +257,7 @@ component MenuBody inherits Rectangle {
                 x: 8px;
                 width: parent.width - 16px;
                 text: root.create-verb + " \"" + root.typed + "\"";
-                color: Theme.accent;
+                color: Theme.accent-ink;
                 font-size: Theme.text-sm;
                 vertical-alignment: center;
                 overflow: elide;

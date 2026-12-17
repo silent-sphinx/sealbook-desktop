@@ -129,7 +129,7 @@ export component DriveListRow inherits Rectangle {
     property <bool> narrow: self.width < 620px;
 
     height: 48px;
-    background: root.entry.picked || root.current ? Theme.selected-row : root.hovered ? Theme.hover : transparent;
+    background: root.entry.picked || root.current ? Theme.selected-row : root.hovered ? Theme.row-hover : transparent;
     accessible-role: button;
     accessible-label: root.entry.name + ", " + root.entry.kind + (root.entry.is-folder ? "" : ", " + root.entry.size);
     accessible-action-default => {
@@ -284,7 +284,7 @@ export component DriveTile inherits Rectangle {
 
     height: 190px;
     border-radius: Theme.radius-lg;
-    background: root.entry.picked || root.current ? Theme.selected-row : root.hovered ? Theme.hover : transparent;
+    background: root.entry.picked || root.current ? Theme.selected-row : root.hovered ? Theme.row-hover : transparent;
     border-width: root.current ? 1px : 0px;
     border-color: Theme.accent;
     accessible-role: button;
@@ -403,7 +403,7 @@ export component TransferRow inherits Rectangle {
             }
             if root.transfer.failed: Text {
                 text: root.transfer.status;
-                color: Theme.danger;
+                color: Theme.danger-ink;
                 font-size: Theme.text-2xs;
                 overflow: elide;
             }

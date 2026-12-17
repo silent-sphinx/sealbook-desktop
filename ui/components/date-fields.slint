@@ -22,7 +22,7 @@ component GridCell inherits Rectangle {
         width: parent.width;
         height: parent.height;
         text: root.text;
-        color: root.selected ? Theme.accent : Theme.text;
+        color: root.selected ? Theme.accent-ink : Theme.text;
         font-size: Theme.text-sm;
         horizontal-alignment: center;
         vertical-alignment: center;
@@ -92,7 +92,7 @@ component PickSegment inherits Rectangle {
             border-radius: Theme.radius-lg;
             border-width: 1px;
             border-color: Theme.divider-strong;
-            background: Theme.elevated;
+            background: Theme.popover;
 
             GridCell {
                 x: 4px;

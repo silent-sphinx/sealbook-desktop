@@ -38,7 +38,7 @@ export component NoteListRow inherits Rectangle {
 
     height: 60px;
     background: root.note.picked || root.current ? Theme.selected-row
-        : press.has-hover || dot.hovered ? Theme.hover : transparent;
+        : press.has-hover || dot.hovered ? Theme.row-hover : transparent;
 
     press := NotePress {
         key: root.note.id;
@@ -99,7 +99,7 @@ export component NoteCard inherits Rectangle {
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: root.note.picked ? Theme.accent : root.hovered ? Theme.accent-line : Theme.divider;
-    background: root.note.picked ? Theme.selected-row : root.hovered ? Theme.hover : Theme.panel-tint;
+    background: root.note.picked ? Theme.selected-row : root.hovered ? Theme.row-hover : Theme.panel-tint;
 
     press := NotePress {
         key: root.note.id;

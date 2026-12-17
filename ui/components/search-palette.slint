@@ -67,7 +67,7 @@ component ResultRow inherits VerticalLayout {
                 }
                 if root.result.snippet != "": Text {
                     text: root.result.snippet;
-                    color: Theme.mute;
+                    color: root.current ? Theme.mute-strong : Theme.mute;
                     font-size: Theme.text-xs;
                     overflow: elide;
                 }
@@ -75,7 +75,7 @@ component ResultRow inherits VerticalLayout {
             if root.result.detail != "": Text {
                 max-width: 180px;
                 text: root.result.detail;
-                color: Theme.mute;
+                color: root.current ? Theme.mute-strong : Theme.mute;
                 font-size: Theme.text-2xs;
                 horizontal-alignment: right;
                 vertical-alignment: center;

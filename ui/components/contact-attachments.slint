@@ -37,7 +37,7 @@ export component ContactAttachments inherits VerticalLayout {
             padding-bottom: 8px;
             Text {
                 text: ContactsBridge.attachments-error;
-                color: Theme.danger;
+                color: Theme.danger-ink;
                 font-size: Theme.text-xs;
                 wrap: word-wrap;
             }
@@ -50,7 +50,7 @@ export component ContactAttachments inherits VerticalLayout {
             padding-left: Theme.gutter;
             Text {
                 text: ContactsBridge.attachments-readonly ? "No attachments." : "Add photos or files";
-                color: ContactsBridge.attachments-readonly ? Theme.mute : add-touch.has-hover ? Theme.accent.brighter(0.15) : Theme.accent;
+                color: ContactsBridge.attachments-readonly ? Theme.mute : add-touch.has-hover ? Theme.text : Theme.accent-ink;
                 font-size: Theme.text-sm;
                 vertical-alignment: center;
                 add-touch := TouchArea {

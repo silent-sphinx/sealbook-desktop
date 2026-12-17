@@ -100,7 +100,7 @@ component DayToggle inherits Rectangle {
     }
     Text {
         text: root.text;
-        color: root.on ? Theme.accent : Theme.mute;
+        color: root.on ? Theme.accent-ink : Theme.mute;
         font-size: Theme.text-xs;
         font-weight: Theme.weight-medium;
         horizontal-alignment: center;
@@ -370,7 +370,7 @@ export component TaskFormPane inherits Rectangle {
             padding-top: 10px;
             Text {
                 text: TasksBridge.form-error;
-                color: Theme.danger;
+                color: Theme.danger-ink;
                 font-size: Theme.text-sm;
                 wrap: word-wrap;
             }

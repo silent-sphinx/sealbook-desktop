@@ -27,7 +27,7 @@ component EntryLine inherits Rectangle {
         Text {
             width: 52px;
             text: root.entry.time;
-            color: Theme.mute;
+            color: touch.has-hover ? Theme.mute-strong : Theme.mute;
             font-size: Theme.text-2xs;
             vertical-alignment: center;
         }
@@ -61,7 +61,7 @@ export component CalendarHoverCard inherits Rectangle {
     border-radius: Theme.radius-lg;
     border-width: 1px;
     border-color: Theme.divider-strong;
-    background: Theme.elevated;
+    background: Theme.popover;
     drop-shadow-color: Theme.shadow-popover-color;
     drop-shadow-blur: Theme.shadow-popover-blur;
     drop-shadow-offset-y: Theme.shadow-popover-offset;
