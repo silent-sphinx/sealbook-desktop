@@ -174,7 +174,8 @@ component EntryRow inherits Rectangle {
 
     HorizontalLayout {
         padding-left: root.indent;
-        padding-right: 12px;
+        // The row's buttons take room only while they show.
+        padding-right: root.hovered && !root.selecting ? actions.preferred-width + 24px : 12px;
         spacing: 12px;
 
         Centred {
@@ -243,6 +244,13 @@ component EntryRow inherits Rectangle {
                 tone: root.task.list-tone;
             }
         }
+    }
+
+    actions := HorizontalLayout {
+        x: parent.width - self.width - 12px;
+        width: self.preferred-width;
+        height: parent.height;
+        spacing: 12px;
         Centred {
             sub := IconButton {
                 visible: !root.selecting && !TasksBridge.list-archived;

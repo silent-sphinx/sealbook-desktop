@@ -179,6 +179,9 @@ export component SettingsScreen inherits Rectangle {
             // Above the scroll area so the outcome of an action is never off screen.
             if SettingsBridge.notice-text != "": HorizontalLayout {
                 alignment: stretch;
+                Rectangle {
+                    horizontal-stretch: 0;
+                }
                 VerticalLayout {
                     horizontal-stretch: 1;
                     max-width: 680px;
@@ -201,6 +204,9 @@ export component SettingsScreen inherits Rectangle {
                     alignment: start;
                     HorizontalLayout {
                         alignment: stretch;
+                        Rectangle {
+                            horizontal-stretch: 0;
+                        }
                         VerticalLayout {
                             horizontal-stretch: 1;
                             max-width: 680px;

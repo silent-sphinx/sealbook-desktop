@@ -90,8 +90,10 @@ pub enum SearchScope {
 pub struct RowData {
     pub id: String,
     pub title: String,
-    /// The host, then the tags.
+    /// The host, after the collection where rows come from several.
     pub detail: String,
+    /// Shown after the detail, or at the right of a row with room for them.
+    pub tags: String,
     pub collection_id: String,
     pub tone: String,
     pub letter: String,
@@ -629,14 +631,12 @@ pub fn build(inputs: &Inputs) -> Snapshot {
                 parts.push(name_in(&collections, &filed));
             }
             parts.push(site.clone());
-            if !bookmark.tags.is_empty() {
-                parts.push(bookmark.tags.join(", "));
-            }
             let detail = parts.join("  \u{b7}  ");
             RowData {
                 id: bookmark.id.clone(),
                 title: bookmark.title.clone(),
                 detail,
+                tags: bookmark.tags.join(", "),
                 letter: site_letter(&site, &bookmark.title),
                 tone: tones
                     .entry(filed.clone())

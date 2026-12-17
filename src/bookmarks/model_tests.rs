@@ -745,9 +745,10 @@ fn rows_name_their_collection_when_the_list_mixes_collections() {
         serde_json::json!({"title": "A", "url": "https://a.example", "tags": ["x"], "collectionId": "w"}),
     )];
     let all = look(&items, &collections, &BookmarkView::All, by_title());
-    assert_eq!(all.rows[0].detail, "Work  \u{b7}  a.example  \u{b7}  x");
+    assert_eq!(all.rows[0].detail, "Work  \u{b7}  a.example");
+    assert_eq!(all.rows[0].tags, "x");
     let inside = look(&items, &collections, &viewing("w"), by_title());
-    assert_eq!(inside.rows[0].detail, "a.example  \u{b7}  x");
+    assert_eq!(inside.rows[0].detail, "a.example");
     let everywhere = look(
         &items,
         &collections,
