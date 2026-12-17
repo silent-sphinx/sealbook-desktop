@@ -27,9 +27,11 @@ component StatTile inherits Rectangle {
         root.clicked();
     }
 
-    VerticalLayout {
+    content := VerticalLayout {
         padding: 12px;
         spacing: 4px;
+        // One tile's detail may wrap, and the numbers still have to line up.
+        alignment: start;
         HorizontalLayout {
             spacing: 6px;
             Icon {
@@ -46,7 +48,7 @@ component StatTile inherits Rectangle {
                 overflow: elide;
             }
         }
-        Text {
+        number := Text {
             text: root.stat.value;
             color: Theme.text;
             font-size: Theme.text-xl;
@@ -57,13 +59,14 @@ component StatTile inherits Rectangle {
             color: root.stat.warn ? Theme.danger : Theme.mute;
             font-size: Theme.text-2xs;
             font-weight: root.stat.warn ? Theme.weight-medium : 400;
-            overflow: elide;
+            wrap: word-wrap;
         }
     }
 
     // Level with the number, so it takes no room from the label.
     Icon {
         x: parent.width - self.width - 12px;
+        y: content.y + number.y + (number.height - self.height) / 2;
         source: @image-url("../../assets/icons/chevron.svg");
         size: 12px;
         tint: touch.has-hover ? Theme.text : Theme.mute;
