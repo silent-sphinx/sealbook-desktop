@@ -368,6 +368,55 @@ fn a_reminder_clicked_long_ago_is_not_opened_at_the_next_unlock() {
 }
 
 #[test]
+fn the_link_picker_shows_several_contacts_at_once() {
+    use crate::{ContactRow, ContactsBridge};
+    use slint::platform::{PointerEventButton, WindowEvent};
+
+    const WIDTH: usize = 1200;
+    const HEIGHT: usize = 800;
+    let (screen, ui) = headless_window();
+    ui.show().unwrap();
+    screen.set_size(slint::PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
+    ui.global::<AuthBridge>().set_step(AuthStep::Main);
+    let bridge = ui.global::<ContactsBridge>();
+    let rows: Vec<ContactRow> = (0..20)
+        .map(|n| ContactRow {
+            id: n.to_string().into(),
+            name: format!("Contact {n}").into(),
+            ..Default::default()
+        })
+        .collect();
+    bridge.set_picker_rows(ModelRc::new(VecModel::from(rows)));
+    bridge.set_picker_open(true);
+    let picked: Rc<RefCell<Vec<String>>> = Rc::default();
+    let log = picked.clone();
+    bridge.on_link_to(move |id| log.borrow_mut().push(id.into()));
+
+    let mut pixels = vec![Rgb8Pixel::default(); WIDTH * HEIGHT];
+    for _ in 0..3 {
+        slint::platform::update_timers_and_animations();
+        screen.request_redraw();
+        screen.draw_if_needed(|renderer| {
+            renderer.render(&mut pixels, WIDTH);
+        });
+    }
+
+    // Down the middle of the card, pressing whatever is there.
+    for y in (0..HEIGHT).step_by(20) {
+        let position = slint::LogicalPosition::new(WIDTH as f32 / 2.0, y as f32);
+        let button = PointerEventButton::Left;
+        ui.window()
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        ui.window()
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+    }
+
+    let mut reached = picked.borrow().clone();
+    reached.dedup();
+    assert!(reached.len() >= 5, "only {reached:?} could be pressed");
+}
+
+#[test]
 fn dragging_near_the_bottom_edge_scrolls_the_bookmark_list() {
     use crate::BookmarkRow;
 
