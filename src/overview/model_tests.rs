@@ -340,6 +340,21 @@ fn the_stats_count_what_changed_lately_and_dates_are_worded() {
 }
 
 #[test]
+fn a_recent_notes_preview_stays_on_one_line() {
+    let mut note = note_parse("n", "{}");
+    note.body = "## Field notes\n\nA paragraph.\n\n- Oats\n- Milk".into();
+    let inputs = LiveView {
+        notes: vec![&note],
+        ..LiveView::default()
+    };
+    let overview = build(&inputs, everything(), &now(), ZONE);
+    assert_eq!(
+        overview.notes[0].detail,
+        "Field notes, A paragraph. Oats, Milk"
+    );
+}
+
+#[test]
 fn a_feature_that_is_off_has_no_tile_and_an_empty_card() {
     let tasks = [task("now", Some("2026-11-21"), false)];
     let inputs = LiveView {

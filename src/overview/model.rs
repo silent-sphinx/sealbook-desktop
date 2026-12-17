@@ -17,7 +17,7 @@ use crate::app::live_view::LiveView;
 use crate::bookmarks::model::host;
 use crate::contacts::model::{avatar, hidden_books, AvatarData, ViewState};
 use crate::display::counted;
-use crate::notes::model::{filed_in, preview};
+use crate::notes::model::{filed_in, one_line, preview};
 use crate::tasks::model::{agenda_items, due_label};
 
 pub const AGENDA_DAYS: usize = 7;
@@ -613,7 +613,7 @@ pub fn build(
         overview.notes = recent_notes(&inputs.notes, RECENT_LIMIT)
             .into_iter()
             .map(|note| {
-                let text = preview(&note.body);
+                let text = one_line(&preview(&note.body));
                 RecentRowData {
                     id: note.id.clone(),
                     title: if note.title.is_empty() {
