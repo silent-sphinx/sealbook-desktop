@@ -1,6 +1,10 @@
 version: 2
 updates:
   # Also moves the commit pins in the workflows.
+  #
+  # There is no cargo entry: the app depends on ../sealbook by path, which
+  # Dependabot cannot fetch from outside this repository, so its cargo updates
+  # fail. The audit workflow still reports advisories, and crates are bumped by hand.
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -8,21 +12,3 @@ updates:
     groups:
       actions:
         patterns: ["*"]
-
-  - package-ecosystem: cargo
-    directory: /
-    schedule:
-      interval: weekly
-    open-pull-requests-limit: 10
-    # One PR a week for the routine bumps, so each does not run CI on its own.
-    # Major versions still arrive one PR each, since they may need code changes.
-    groups:
-      minor-and-patch:
-        update-types: ["minor", "patch"]
-    ignore:
-      # Shared with the sealbook crates this app links, which keep the crypto
-      # stack on one planned migration rather than separate routine bumps. For
-      # 0.x crates Dependabot counts a minor bump as major.
-      # cargo audit still reports any advisory against it.
-      - dependency-name: zeroize
-        update-types: ["version-update:semver-major"]
