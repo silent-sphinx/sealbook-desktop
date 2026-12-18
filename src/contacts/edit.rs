@@ -224,6 +224,23 @@ pub fn is_partial_date(value: &str) -> bool {
     }
 }
 
+/// Whether `value` is a day and month with no year, `--MM-DD`, as a birthday
+/// kept without its year is stored. 29 February counts, as it comes round in
+/// some years.
+pub fn is_yearless_date(value: &str) -> bool {
+    let Some(rest) = value.strip_prefix("--") else {
+        return false;
+    };
+    let digits = |part: &str| part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit());
+    let Some((month, day)) = rest.split_once('-') else {
+        return false;
+    };
+    digits(month)
+        && digits(day)
+        && jiff::civil::Date::new(2000, month.parse().unwrap_or(0), day.parse().unwrap_or(0))
+            .is_ok()
+}
+
 /// What was typed into an optional field: nothing at all is none.
 fn typed(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_string())
@@ -1055,6 +1072,25 @@ mod tests {
             session.apply(change).unwrap();
         }
         session
+    }
+
+    #[test]
+    fn a_date_with_no_year_is_month_and_day_in_the_form_a_vcard_import_leaves() {
+        for good in ["--11-25", "--02-29", "--01-01"] {
+            assert!(is_yearless_date(good), "{good}");
+            assert!(!is_partial_date(good), "{good}");
+        }
+        for bad in [
+            "",
+            "--1125",
+            "--13-01",
+            "--02-30",
+            "--11-5",
+            "2026-11-25",
+            "--11-25-1",
+        ] {
+            assert!(!is_yearless_date(bad), "{bad}");
+        }
     }
 
     #[test]

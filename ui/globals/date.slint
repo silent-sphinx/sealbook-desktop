@@ -4,6 +4,7 @@ import { DateParts } from "../models.slint";
 export global DateBridge {
     pure callback parse(string) -> DateParts;
     // The typed year, month and day as the field should show them, with the value to store.
-    pure callback compose(string, int, int) -> DateParts;
+    // The last argument allows a month and day with no year.
+    pure callback compose(string, int, int, bool) -> DateParts;
     pure callback days-in(string, int) -> int;
 }
