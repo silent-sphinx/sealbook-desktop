@@ -104,5 +104,7 @@ warnings from macOS Gatekeeper and Windows SmartScreen.
 
 ## Licensing note
 
+Sealbook Desktop is under the Apache License 2.0 (`LICENSE`, `NOTICE`).
+
 Slint is available under GPLv3, its Royalty-free licence (which requires attribution) or a commercial licence.
-Choose one before distributing a build. Settings > About shows Slint's attribution badge. Inter and JetBrains Mono are under the SIL Open Font License 1.1 (`assets/fonts/OFL.txt`). Notes are set in "Sealbook Text", which is Inter with taller lines, made by `scripts/build-note-fonts.py`.
+This app uses the Royalty-free licence, which is why Settings > About shows Slint's attribution badge. The GPLv3 option would make a distributed build GPLv3 as a whole, so it is not used. Inter and JetBrains Mono are under the SIL Open Font License 1.1 (`assets/fonts/OFL.txt`). Notes are set in "Sealbook Text", which is Inter with taller lines, made by `scripts/build-note-fonts.py`.
