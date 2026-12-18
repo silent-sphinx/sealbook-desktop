@@ -374,6 +374,8 @@ impl ContactsView {
                 y: 0.0,
                 size: 0.0,
                 dim: false,
+                named: false,
+                hovered: false,
             })
             .collect();
         self.network_nodes.set_vec(rows);
@@ -416,14 +418,15 @@ impl ContactsView {
     }
 
     /// One frame of the map: where each contact is and the lines between them.
-    pub fn show_network_frame(&self, ui: &AppWindow, frame: &Frame) {
+    pub fn show_network_frame(&self, frame: &Frame) {
         for (index, drawn) in frame.nodes.iter().enumerate() {
             let Some(mut row) = self.network_nodes.row_data(index) else {
                 continue;
             };
             let (x, y, size) = (drawn.x as f32, drawn.y as f32, drawn.size as f32);
-            if (row.x, row.y, row.size, row.dim) != (x, y, size, drawn.dim) {
-                (row.x, row.y, row.size, row.dim) = (x, y, size, drawn.dim);
+            let placed = (x, y, size, drawn.dim, drawn.named, drawn.hovered);
+            if (row.x, row.y, row.size, row.dim, row.named, row.hovered) != placed {
+                (row.x, row.y, row.size, row.dim, row.named, row.hovered) = placed;
                 self.network_nodes.set_row_data(index, row);
             }
         }
@@ -442,15 +445,6 @@ impl ContactsView {
             })
             .collect();
         sync_rows(&self.network_paths, paths);
-        let bridge = ui.global::<ContactsBridge>();
-        match &frame.label {
-            Some((name, x, y)) => {
-                bridge.set_network_label(name.as_str().into());
-                bridge.set_network_label_x(*x as f32);
-                bridge.set_network_label_y(*y as f32);
-            }
-            None => bridge.set_network_label("".into()),
-        }
     }
 
     /// The link picker's list: not keyed, since it is rebuilt as the search changes.
