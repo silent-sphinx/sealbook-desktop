@@ -707,7 +707,9 @@ impl Controller {
                 self.on_chat_transfer(info.clone())
             }
             VaultEvent::Transfer(_) => self.drive_event(&event),
+            VaultEvent::Sync(SyncStatus::Offline) => self.drive_state.fetches.offline(),
             VaultEvent::Sync(SyncStatus::Synced) => {
+                self.retry_thumbnails_after_offline();
                 self.sweep_trash_if_due();
                 self.sweep_attachments_if_due();
                 self.prefetch_chats();

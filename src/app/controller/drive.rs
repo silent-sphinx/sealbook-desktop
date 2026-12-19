@@ -31,6 +31,7 @@ use crate::contacts::attachments::reference_of;
 use crate::display::counted;
 use crate::drive::actions::{self, DriveAction, FolderSubject};
 use crate::drive::bridge::{shown_tone, Shown};
+use crate::drive::fetches::Fetches;
 use crate::drive::model::{self, DriveView, TrashItem, SORTS};
 use crate::drive::thumbnail;
 use crate::{
@@ -73,7 +74,7 @@ pub struct DriveState {
     /// Uploads the drive already had, not yet reported.
     already_stored: usize,
     pub(super) thumbnails: HashMap<String, SharedPixelBuffer<Rgba8Pixel>>,
-    fetching: HashSet<String>,
+    pub(super) fetches: Fetches,
     thumbnail_refresh: slint::Timer,
     /// What the open "Move to" menu will move.
     move_ids: Vec<String>,
@@ -384,13 +385,13 @@ impl Controller {
         };
         let mut references = self.source.preview_references(&self.virtual_drive, &ids);
         for id in ids {
-            if self.drive_state.fetching.len() >= 4 || self.drive_state.fetching.contains(&id) {
+            if !self.drive_state.fetches.may_start(&id) {
                 continue;
             }
             let Some(reference) = references.remove(&id) else {
                 continue;
             };
-            self.drive_state.fetching.insert(id.clone());
+            self.drive_state.fetches.start(&id);
             let vault = vault.clone();
             let _ = slint::spawn_local(async move {
                 let pixels = match vault.attachment(reference).await {
@@ -404,9 +405,12 @@ impl Controller {
                     _ => None,
                 };
                 with_controller(|controller| {
-                    controller.drive_state.fetching.remove(&id);
+                    let state = &mut controller.drive_state;
+                    if !state.fetches.finish(&id, pixels.is_some()) {
+                        return;
+                    }
                     if let Some(pixels) = pixels {
-                        controller.drive_state.thumbnails.insert(id, pixels);
+                        state.thumbnails.insert(id, pixels);
                     }
                     controller.schedule_thumbnail_refresh();
                 });
@@ -429,6 +433,14 @@ impl Controller {
                 });
             },
         );
+    }
+
+    /// Fetches again the thumbnails that failed while the server was out of reach.
+    pub(super) fn retry_thumbnails_after_offline(&mut self) {
+        if self.drive_state.fetches.synced() {
+            self.refresh_open_chat_thread();
+            self.refresh_drive();
+        }
     }
 
     pub(super) fn drive_locked(&mut self) {
@@ -509,6 +521,7 @@ impl Controller {
         state.cursor.clear();
         state.inspected = None;
         state.renaming_row.clear();
+        state.fetches.forget_failures();
         self.refresh_drive();
     }
 
