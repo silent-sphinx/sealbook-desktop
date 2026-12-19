@@ -3,10 +3,11 @@ use std::collections::{HashMap, HashSet};
 use sealbook_client::ExportedObject;
 use sealbook_core::strength::password_strength;
 use sealbook_core::{
-    bookmark_import_plan, can_disable_feature, contacts_import, csv_write, normalize_username,
-    resolve_address_book_id, vcard_write, CoreAccountImport, CoreAccountSettings, CoreAddressBook,
-    CoreBookmarkCollection, CoreBookmarkImport, CoreBookmarkImportOptions, CoreContact,
-    CoreContactFile, CoreDeviceEntry, DEFAULT_BOOKMARK_COLLECTION_NAME,
+    bookmark_import_plan, can_disable_feature, contact_import_matches, contacts_import, csv_write,
+    normalize_username, resolve_address_book_id, vcard_write, CoreAccountImport,
+    CoreAccountSettings, CoreAddressBook, CoreBookmarkCollection, CoreBookmarkImport,
+    CoreBookmarkImportOptions, CoreContact, CoreContactDraft, CoreContactFile, CoreDeviceEntry,
+    DEFAULT_BOOKMARK_COLLECTION_NAME,
 };
 use uuid::Uuid;
 
@@ -173,6 +174,29 @@ pub fn read_contacts(name: &str, text: &str, book: &str) -> Result<CoreContactFi
         });
     }
     Ok(file)
+}
+
+/// `drafts` less the cards `existing` already holds in `book`, and how many were
+/// left out. Another book's cards do not count: importing into a new book is
+/// meant to put the people there.
+pub fn without_held<'a>(
+    drafts: Vec<CoreContactDraft>,
+    existing: impl Iterator<Item = &'a CoreContact>,
+    book: &str,
+) -> (Vec<CoreContactDraft>, usize) {
+    let held: Vec<CoreContact> = existing
+        .filter(|card| resolve_address_book_id(Some(card.address_book_id.clone())) == book)
+        .cloned()
+        .collect();
+    let matched: HashSet<usize> = contact_import_matches(&held, &drafts).into_iter().collect();
+    let total = drafts.len();
+    let kept: Vec<CoreContactDraft> = drafts
+        .into_iter()
+        .enumerate()
+        .filter_map(|(at, draft)| (!matched.contains(&at)).then_some(draft))
+        .collect();
+    let left_out = total - kept.len();
+    (kept, left_out)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -380,6 +404,33 @@ mod tests {
     use sealbook_core::{contact_parse, contact_write, default_address_book_id, settings_parse};
 
     use super::*;
+
+    #[test]
+    fn a_file_imported_twice_into_one_book_adds_nothing_the_second_time() {
+        let text = "BEGIN:VCARD\nVERSION:3.0\nFN:Ada Lovelace\nEMAIL:ada@example.com\nEND:VCARD\n\
+                    BEGIN:VCARD\nVERSION:3.0\nFN:Charles Babbage\nTEL:07700 900123\nEND:VCARD\n";
+        let book = "book";
+        let first = read_contacts("people.vcf", text, book).unwrap();
+        let (kept, left_out) = without_held(first.contacts.clone(), std::iter::empty(), book);
+        assert_eq!((kept.len(), left_out), (2, 0));
+
+        let stored: Vec<CoreContact> = kept
+            .iter()
+            .enumerate()
+            .map(|(at, draft)| {
+                contact_parse(
+                    &format!("card-{at}"),
+                    &contact_write(draft, "2026-01-01T00:00:00Z").unwrap(),
+                )
+            })
+            .collect();
+        let again = read_contacts("people.vcf", text, book).unwrap();
+        let (kept, left_out) = without_held(again.contacts.clone(), stored.iter(), book);
+        assert_eq!((kept.len(), left_out), (0, 2));
+
+        let (kept, left_out) = without_held(again.contacts, stored.iter(), "another book");
+        assert_eq!((kept.len(), left_out), (2, 0));
+    }
 
     #[test]
     fn folder_handling_sets_how_many_levels_become_collections() {

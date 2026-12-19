@@ -13,6 +13,16 @@ export struct AddressBookItem {
     selected: bool,
 }
 
+// One card of the pair the duplicate review shows. `detail` is its emails and numbers, a line each.
+export struct MergeSide {
+    name: string,
+    detail: string,
+    book-name: string,
+    avatar: AvatarData,
+    // Whether a merge keeps this card and trashes the other.
+    keep: bool,
+}
+
 export struct ContactRow {
     id: string,
     name: string,

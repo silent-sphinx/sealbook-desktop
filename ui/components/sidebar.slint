@@ -21,6 +21,7 @@ export component Sidebar inherits Rectangle {
     callback show-all-books();
     callback select-archived-contacts();
     callback select-trash();
+    callback find-duplicates();
     callback toggle-archived();
     callback toggle-sidebar();
     callback new-book();
@@ -137,6 +138,14 @@ export component Sidebar inherits Rectangle {
             VerticalLayout {
                 padding: 8px;
                 spacing: 2px;
+
+                SidebarRow {
+                    icon: @image-url("../../assets/icons/merge.svg");
+                    label: "Find duplicates";
+                    clicked => {
+                        root.find-duplicates();
+                    }
+                }
 
                 SidebarRow {
                     icon: @image-url("../../assets/icons/archive.svg");

@@ -13,6 +13,7 @@ use slint::{
 
 use sealbook_core::CoreContact;
 
+use super::duplicates::Side;
 use super::links::{mailto_href, tel_href};
 use super::model::{
     self, timeline, AvatarData as Avatar, BookRow, ChannelData, ContactRowData, DetailData,
@@ -26,7 +27,8 @@ use crate::images;
 use crate::{
     AddressBookItem, AddressRow, AppWindow, AttachmentRow, AvatarData, ChannelRow, Choice,
     ContactDetail, ContactRow, ContactsBridge, CustomRow, DateRow, EventRow, LinkedPerson,
-    NetworkLegend, NetworkNode, NetworkPath, PetRow, RelationshipRow, SocialRow, WorkRow,
+    MergeSide, NetworkLegend, NetworkNode, NetworkPath, PetRow, RelationshipRow, SocialRow,
+    WorkRow,
 };
 
 /// `#rrggbb`, which is how a tone is stored. Anything else is a neutral grey, so
@@ -445,6 +447,23 @@ impl ContactsView {
             })
             .collect();
         sync_rows(&self.network_paths, paths);
+    }
+
+    /// The duplicate review's pair. Empty sides close nothing: the host does that.
+    pub fn show_duplicates(&mut self, ui: &AppWindow, sides: &[Side], dark: bool) {
+        let photos = &mut self.photos;
+        let rows: Vec<MergeSide> = sides
+            .iter()
+            .map(|side| MergeSide {
+                name: side.name.as_str().into(),
+                detail: side.detail.as_str().into(),
+                book_name: side.book_name.as_str().into(),
+                avatar: avatar(photos, &side.avatar, dark),
+                keep: side.keep,
+            })
+            .collect();
+        ui.global::<ContactsBridge>()
+            .set_duplicate_sides(ModelRc::new(VecModel::from(rows)));
     }
 
     /// The link picker's list: not keyed, since it is rebuilt as the search changes.
