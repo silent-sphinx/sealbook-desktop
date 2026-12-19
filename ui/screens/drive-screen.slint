@@ -63,7 +63,7 @@ component UploadControls inherits Rectangle {
 
 // Where the open folder sits, each name a way back up.
 component Crumbs inherits HorizontalLayout {
-    height: 32px;
+    height: 36px;
     padding-left: Theme.gutter;
     spacing: 6px;
 
@@ -480,7 +480,10 @@ export component DriveScreen inherits Rectangle {
                     }
                 }
 
-                if !root.in-trash && DriveBridge.query == "": Crumbs { }
+                if !root.in-trash && DriveBridge.query == "": VerticalLayout {
+                    Crumbs { }
+                    HDivider { }
+                }
 
                 if !root.in-trash && DriveBridge.adding-under == "here": NewFolderRow {
                     cancelled => {
