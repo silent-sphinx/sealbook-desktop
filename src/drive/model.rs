@@ -1,6 +1,7 @@
 //! The Drive screen's rules: what a folder shows, in what order, and what a
 //! file is called on screen. Pure, so the tests need no window.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
 use sealbook_core::{
@@ -10,15 +11,45 @@ use sealbook_vault::transfers::safe_file_name;
 
 use crate::app::tree::{self, inherited_colours, Forest};
 use crate::contacts::books::PALETTE;
-use crate::display::{counted, format_timestamp};
+use crate::display::{counted, format_timestamp, name_key};
 use crate::media::{self, MediaKind};
 
 /// Sort keys and what the menu calls them. Folders always come first.
-pub const SORTS: [(&str, &str); 3] = [
-    ("name", "Name"),
+pub const SORTS: [(&str, &str); 8] = [
+    ("name", "Name A to Z"),
+    ("name-desc", "Name Z to A"),
     ("newest", "Newest first"),
+    ("oldest", "Oldest first"),
     ("largest", "Largest first"),
+    ("smallest", "Smallest first"),
+    ("kind", "Kind A to Z"),
+    ("kind-desc", "Kind Z to A"),
 ];
+
+/// Each table column with the order a click on its heading gives, then the one a
+/// second click gives.
+const COLUMN_SORTS: [(&str, &str, &str); 4] = [
+    ("name", "name", "name-desc"),
+    ("kind", "kind", "kind-desc"),
+    ("size", "largest", "smallest"),
+    ("modified", "newest", "oldest"),
+];
+
+/// The order a click on the heading of `column` changes `current` to.
+pub fn sort_by_column(column: &str, current: &str) -> Option<&'static str> {
+    let (_, first, second) = COLUMN_SORTS.iter().find(|(each, ..)| *each == column)?;
+    Some(if current == *first { second } else { first })
+}
+
+/// The column `sort` goes by, and whether it runs from the highest down.
+pub fn sorted_column(sort: &str) -> (&'static str, bool) {
+    let column = COLUMN_SORTS
+        .iter()
+        .find(|(_, first, second)| sort == *first || sort == *second)
+        .map_or("name", |(column, ..)| column);
+    let down = matches!(sort, "name-desc" | "kind-desc" | "largest" | "newest");
+    (column, down)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DriveView {
@@ -162,7 +193,7 @@ pub fn tree_order(folders: &[&CoreDriveFolder], hidden: &HashSet<String>) -> Vec
     let parents = resolved_parents(&items);
     let known = live(folders, hidden);
     let mut by_name: Vec<&str> = items.iter().map(|(id, _)| id.as_str()).collect();
-    by_name.sort_by_cached_key(|id| known[*id].name.to_lowercase());
+    by_name.sort_by_cached_key(|id| name_key(&known[*id].name));
     let forest = Forest::new(by_name.iter().map(|id| (*id, parents[*id].as_deref())));
     let mut out = Vec::new();
     forest.walk(|id, depth| {
@@ -342,7 +373,7 @@ fn seconds(stamp: Option<&str>) -> i64 {
 }
 
 fn modified_text(file: &CoreDriveFile) -> String {
-    let at = seconds(file.updated_at.as_deref().or(file.created_at.as_deref()));
+    let at = changed_at(file);
     if at == 0 {
         String::new()
     } else {
@@ -379,19 +410,43 @@ fn place_text(crumbs: &[Crumb]) -> String {
     parts.join(" / ")
 }
 
+/// When a file was last changed, or added if it never has been.
+fn changed_at(file: &CoreDriveFile) -> i64 {
+    seconds(file.updated_at.as_deref().or(file.created_at.as_deref()))
+}
+
+/// Files that tie are in name order.
 fn sorted_files<'a>(mut files: Vec<&'a CoreDriveFile>, sort: &str) -> Vec<&'a CoreDriveFile> {
+    files.sort_by_cached_key(|file| name_key(&file.name));
     match sort {
-        "newest" => files.sort_by_key(|file| {
-            std::cmp::Reverse(seconds(
-                file.updated_at.as_deref().or(file.created_at.as_deref()),
-            ))
-        }),
-        "largest" => files.sort_by_key(|file| {
-            std::cmp::Reverse(file.file.as_ref().map_or(0, |entry| entry.byte_size))
-        }),
-        _ => files.sort_by_cached_key(|file| file.name.to_lowercase()),
+        "name-desc" => files.reverse(),
+        "kind" => files.sort_by_key(|file| kind_label(&file.name)),
+        "kind-desc" => files.sort_by_key(|file| Reverse(kind_label(&file.name))),
+        "newest" => files.sort_by_cached_key(|file| Reverse(changed_at(file))),
+        "oldest" => files.sort_by_cached_key(|file| changed_at(file)),
+        "largest" => files.sort_by_key(|file| Reverse(byte_size(file))),
+        "smallest" => files.sort_by_key(|file| byte_size(file)),
+        _ => {}
     }
     files
+}
+
+/// Folders are all one kind and have no size of their own, so those orders
+/// leave them by name.
+fn sorted_folders<'a>(
+    mut ids: Vec<&'a String>,
+    known: &HashMap<String, &CoreDriveFolder>,
+    sort: &str,
+) -> Vec<&'a String> {
+    let changed_at = |id: &String| seconds(known[id].updated_at.as_deref());
+    ids.sort_by_cached_key(|id| name_key(&known[*id].name));
+    match sort {
+        "name-desc" => ids.reverse(),
+        "newest" => ids.sort_by_cached_key(|id| Reverse(changed_at(id))),
+        "oldest" => ids.sort_by_cached_key(|id| changed_at(id)),
+        _ => {}
+    }
+    ids
 }
 
 pub fn build(inputs: &Inputs) -> Snapshot {
@@ -489,14 +544,11 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         let scoped = inputs.search_in_folder && current != root;
         let items = pairs(inputs.folders, inputs.hidden);
         let under_current = |id: &str| ancestor_ids(&items, id).contains(&current);
-        let mut folders: Vec<RowData> = order
+        let matched_folders: Vec<&String> = order
             .iter()
-            .filter(|(id, _)| !scoped || under_current(id))
-            .filter(|(id, _)| known[id].name.to_lowercase().contains(&needle))
-            .map(|(id, _)| RowData {
-                tone: tones.get(id).cloned(),
-                ..folder_row(inputs, &known, id, &per_folder, &child_counts, true)
-            })
+            .map(|(id, _)| id)
+            .filter(|id| !scoped || under_current(id))
+            .filter(|id| known[*id].name.to_lowercase().contains(&needle))
             .collect();
         let matched: Vec<&CoreDriveFile> = visible_files
             .iter()
@@ -507,7 +559,12 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             })
             .filter(|file| file.name.to_lowercase().contains(&needle))
             .collect();
-        snapshot.rows.append(&mut folders);
+        for id in sorted_folders(matched_folders, &known, inputs.sort) {
+            snapshot.rows.push(RowData {
+                tone: tones.get(id).cloned(),
+                ..folder_row(inputs, &known, id, &per_folder, &child_counts, true)
+            });
+        }
         for file in sorted_files(matched, inputs.sort) {
             let place = place_text(&path_to(
                 inputs.folders,
@@ -529,15 +586,19 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         return snapshot;
     }
 
-    let child_folders = order.iter().filter(|(id, _)| {
-        parents
-            .get(id)
-            .cloned()
-            .flatten()
-            .unwrap_or_else(|| root.clone())
-            == current
-    });
-    for (id, _) in child_folders {
+    let child_folders: Vec<&String> = order
+        .iter()
+        .map(|(id, _)| id)
+        .filter(|id| {
+            parents
+                .get(*id)
+                .cloned()
+                .flatten()
+                .unwrap_or_else(|| root.clone())
+                == current
+        })
+        .collect();
+    for id in sorted_folders(child_folders, &known, inputs.sort) {
         snapshot.rows.push(RowData {
             tone: tones.get(id).cloned(),
             ..folder_row(inputs, &known, id, &per_folder, &child_counts, false)

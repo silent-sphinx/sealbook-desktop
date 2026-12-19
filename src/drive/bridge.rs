@@ -7,7 +7,7 @@ use slint::{
     ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
 };
 
-use super::model::{Info, Snapshot, SORTS};
+use super::model::{sorted_column, Info, Snapshot, SORTS};
 use crate::app::keyed_model::KeyedModel;
 use crate::app::menu::ticked;
 use crate::app::selection::Selection;
@@ -189,10 +189,14 @@ impl DriveView {
         )));
     }
 
-    /// The sort menu, with the current order ticked.
+    /// The sort menu, with the current order ticked, and the heading it marks.
     pub fn show_sorts(&self, ui: &AppWindow, current: &str) {
-        ui.global::<DriveBridge>().set_sort_items(ticked(
+        let bridge = ui.global::<DriveBridge>();
+        bridge.set_sort_items(ticked(
             SORTS.iter().map(|(key, label)| (label, *key == current)),
         ));
+        let (column, down) = sorted_column(current);
+        bridge.set_sort_column(column.into());
+        bridge.set_sort_down(down);
     }
 }

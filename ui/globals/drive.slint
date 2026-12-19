@@ -21,6 +21,9 @@ export global DriveBridge {
     // False while a search keeps to the open folder and the folders inside it.
     in property <bool> search-everywhere: true;
     in property <[MenuItem]> sort-items;
+    // The table column the order goes by: "name", "kind", "size" or "modified".
+    in property <string> sort-column;
+    in property <bool> sort-down;
     in property <string> usage-text;
     // Draws files as thumbnails instead of rows.
     in property <bool> grid;
@@ -72,6 +75,8 @@ export global DriveBridge {
     callback go-home();
     callback set-search(string);
     callback pick-sort(int);
+    // A table heading was pressed: goes by that column, or reverses it.
+    callback sort-by(string);
     callback set-search-scope(bool);
     callback set-grid(bool);
 

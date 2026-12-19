@@ -198,6 +198,68 @@ fn sorting_by_size_puts_the_largest_first_and_keeps_folders_ahead() {
 }
 
 #[test]
+fn every_order_can_be_reversed_and_ties_go_by_name() {
+    let root = default_drive_folder_id();
+    let mut old = folder("f", "Folder 10", None);
+    old.updated_at = Some("2026-01-01T10:00:00Z".into());
+    let folders = [old, folder("g", "Folder 2", None)];
+    let mut files = [
+        file("a", "b10.txt", &root, 10, false),
+        file("b", "b2.txt", &root, 10, false),
+        file("c", "a.png", &root, 5_000, false),
+    ];
+    files[0].updated_at = Some("2026-01-01T10:00:00Z".into());
+    for (sort, expected) in [
+        (
+            "name",
+            ["Folder 2", "Folder 10", "a.png", "b2.txt", "b10.txt"],
+        ),
+        (
+            "name-desc",
+            ["Folder 10", "Folder 2", "b10.txt", "b2.txt", "a.png"],
+        ),
+        (
+            "newest",
+            ["Folder 2", "Folder 10", "a.png", "b2.txt", "b10.txt"],
+        ),
+        (
+            "oldest",
+            ["Folder 10", "Folder 2", "b10.txt", "a.png", "b2.txt"],
+        ),
+        (
+            "largest",
+            ["Folder 2", "Folder 10", "a.png", "b2.txt", "b10.txt"],
+        ),
+        (
+            "smallest",
+            ["Folder 2", "Folder 10", "b2.txt", "b10.txt", "a.png"],
+        ),
+        (
+            "kind",
+            ["Folder 2", "Folder 10", "a.png", "b2.txt", "b10.txt"],
+        ),
+        (
+            "kind-desc",
+            ["Folder 2", "Folder 10", "b2.txt", "b10.txt", "a.png"],
+        ),
+    ] {
+        let snapshot = build(&files, &folders, &[], DriveView::default(), "", sort);
+        assert_eq!(names(&snapshot), expected, "{sort}");
+    }
+}
+
+#[test]
+fn every_order_belongs_to_a_column_that_a_click_reverses() {
+    for (sort, _) in SORTS {
+        let (column, down) = sorted_column(sort);
+        let other = sort_by_column(column, sort).unwrap();
+        assert_ne!(other, sort);
+        assert_eq!(sorted_column(other), (column, !down));
+    }
+    assert_eq!(sort_by_column("nonsense", "name"), None);
+}
+
+#[test]
 fn an_empty_folder_says_so_and_how_to_fill_it() {
     let snapshot = build(&[], &[], &[], DriveView::default(), "", "name");
     assert_eq!(snapshot.empty_text, "This folder is empty");

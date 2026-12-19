@@ -26,6 +26,29 @@ impl Rgb {
     }
 }
 
+/// Sorts names without regard to case, and by the size of the numbers in them, so
+/// "photo 2" comes before "photo 10".
+pub fn name_key(name: &str) -> Vec<(char, usize, String)> {
+    let name = name.to_lowercase();
+    let mut rest = name.as_str();
+    let mut key = Vec::new();
+    while let Some(first) = rest.chars().next() {
+        if first.is_ascii_digit() {
+            let end = rest
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(rest.len());
+            let number = rest[..end].trim_start_matches('0');
+            // With no leading zeros, the longer number is the larger one.
+            key.push(('0', number.len(), number.to_string()));
+            rest = &rest[end..];
+        } else {
+            key.push((first, 0, String::new()));
+            rest = &rest[first.len_utf8()..];
+        }
+    }
+    key
+}
+
 /// "1 note" or "2 notes": the noun with a plural `s` unless there is exactly one.
 pub fn counted(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
@@ -290,6 +313,32 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn names_sort_by_the_numbers_in_them() {
+        let mut names = [
+            "Photo 10.jpg",
+            "photo 2.jpg",
+            "Photo.jpg",
+            "photo 002b.jpg",
+            "album",
+            "99999999999999999999999",
+            "100000000000000000000000",
+        ];
+        names.sort_by_cached_key(|name| name_key(name));
+        assert_eq!(
+            names,
+            [
+                "99999999999999999999999",
+                "100000000000000000000000",
+                "album",
+                "photo 2.jpg",
+                "photo 002b.jpg",
+                "Photo 10.jpg",
+                "Photo.jpg",
+            ]
+        );
+    }
+
     #[test]
     fn a_noun_is_pluralised_unless_there_is_one() {
         assert_eq!(counted(0, "note"), "0 notes");

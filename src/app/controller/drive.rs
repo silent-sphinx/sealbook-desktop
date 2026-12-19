@@ -607,10 +607,20 @@ impl Controller {
 
     fn pick_drive_sort(&mut self, index: usize) {
         if let Some((key, _)) = SORTS.get(index) {
-            self.prefs.drive_sort = key;
-            self.save_prefs();
-            self.refresh_drive();
+            self.set_drive_sort(key);
         }
+    }
+
+    fn sort_drive_by(&mut self, column: &str) {
+        if let Some(key) = model::sort_by_column(column, self.prefs.drive_sort) {
+            self.set_drive_sort(key);
+        }
+    }
+
+    fn set_drive_sort(&mut self, key: &'static str) {
+        self.prefs.drive_sort = key;
+        self.save_prefs();
+        self.refresh_drive();
     }
 
     fn set_drive_search_scope(&mut self, everywhere: bool) {
@@ -2347,6 +2357,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_go_home, |c| c.drive_home());
     on!(on_set_search, |c, query| c.set_drive_search(query.into()));
     on!(on_pick_sort, |c, row| c.pick_drive_sort(slint_index(row)));
+    on!(on_sort_by, |c, column| c.sort_drive_by(&column));
     on!(on_set_search_scope, |c, everywhere| c
         .set_drive_search_scope(everywhere));
     on!(on_set_grid, |c, grid| c.set_drive_grid(grid));
@@ -2818,42 +2829,59 @@ mod tests {
         }
     }
 
-    #[test]
-    fn new_folder_in_the_new_menu_leaves_its_name_ready_to_type() {
-        use slint::platform::{PointerEventButton, WindowEvent};
+    const WIDTH: usize = 1470;
+    const HEIGHT: usize = 812;
 
-        const WIDTH: usize = 1470;
-        const HEIGHT: usize = 812;
-        let (screen, ui) = headless_window();
-        ui.show().unwrap();
-        screen.set_size(slint::PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
-        ui.window()
-            .dispatch_event(WindowEvent::WindowActiveChanged(true));
-        ui.global::<crate::AuthBridge>()
-            .set_step(crate::AuthStep::Main);
-        ui.global::<ShellBridge>().set_route(Route::Drive);
-        let controller: Shared = Rc::new(std::cell::RefCell::new(Controller::new(
-            &ui,
-            Source::Demo(Box::new(crate::demo::data())),
-            None,
-            None,
-            ViewState::default(),
-            false,
-        )));
-        controller.borrow_mut().prefs.drive_info = false;
-        wire(&ui, &controller);
-        controller.borrow_mut().select_drive_view("projects");
-        let settle = || {
+    /// The Drive screen on the demo account, wired up and ready to be clicked.
+    struct Screen {
+        screen: Rc<slint::platform::software_renderer::MinimalSoftwareWindow>,
+        ui: AppWindow,
+        controller: Shared,
+    }
+
+    impl Screen {
+        fn open() -> Self {
+            use slint::platform::WindowEvent;
+
+            let (screen, ui) = headless_window();
+            ui.show().unwrap();
+            screen.set_size(slint::PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
+            ui.window()
+                .dispatch_event(WindowEvent::WindowActiveChanged(true));
+            ui.global::<crate::AuthBridge>()
+                .set_step(crate::AuthStep::Main);
+            ui.global::<ShellBridge>().set_route(Route::Drive);
+            let controller: Shared = Rc::new(std::cell::RefCell::new(Controller::new(
+                &ui,
+                Source::Demo(Box::new(crate::demo::data())),
+                None,
+                None,
+                ViewState::default(),
+                false,
+            )));
+            controller.borrow_mut().prefs.drive_info = false;
+            wire(&ui, &controller);
+            Self {
+                screen,
+                ui,
+                controller,
+            }
+        }
+
+        fn settle(&self) {
             let mut pixels = vec![slint::Rgb8Pixel::default(); WIDTH * HEIGHT];
             for _ in 0..3 {
                 super::super::lock_tests::advance_time(Duration::from_millis(50));
-                screen.request_redraw();
-                screen.draw_if_needed(|renderer| {
+                self.screen.request_redraw();
+                self.screen.draw_if_needed(|renderer| {
                     renderer.render(&mut pixels, WIDTH);
                 });
             }
-        };
-        let click = |x: f32, y: f32| {
+        }
+
+        fn click(&self, x: f32, y: f32) {
+            use slint::platform::{PointerEventButton, WindowEvent};
+
             let position = slint::LogicalPosition::new(x, y);
             let button = PointerEventButton::Left;
             for event in [
@@ -2861,12 +2889,43 @@ mod tests {
                 WindowEvent::PointerPressed { position, button },
                 WindowEvent::PointerReleased { position, button },
             ] {
-                ui.window().dispatch_event(event);
+                self.ui.window().dispatch_event(event);
             }
-        };
+            self.settle();
+        }
+    }
+
+    #[test]
+    fn clicking_a_heading_sorts_by_it_and_again_reverses_it() {
+        let drive = Screen::open();
+        drive.controller.borrow_mut().prefs.drive_grid = false;
+        drive.controller.borrow_mut().select_drive_view("projects");
+        drive.settle();
+        let sort = || drive.controller.borrow().prefs.drive_sort;
+
+        for (x, first, second) in [
+            (1276.0, "newest", "oldest"),
+            (1225.0, "largest", "smallest"),
+            (1086.0, "kind", "kind-desc"),
+            (375.0, "name", "name-desc"),
+        ] {
+            drive.click(x, 98.0);
+            assert_eq!(sort(), first);
+            drive.click(x, 98.0);
+            assert_eq!(sort(), second);
+        }
+        let bridge = drive.ui.global::<DriveBridge>();
+        assert_eq!(bridge.get_sort_column(), "name");
+        assert!(bridge.get_sort_down());
+    }
+
+    #[test]
+    fn new_folder_in_the_new_menu_leaves_its_name_ready_to_type() {
+        let drive = Screen::open();
+        drive.controller.borrow_mut().select_drive_view("projects");
         let started = Rc::new(std::cell::Cell::new(false));
-        let shared = Rc::clone(&controller);
-        ui.global::<DriveBridge>().on_start_add({
+        let shared = Rc::clone(&drive.controller);
+        drive.ui.global::<DriveBridge>().on_start_add({
             let started = Rc::clone(&started);
             move |under| {
                 started.set(true);
@@ -2874,15 +2933,13 @@ mod tests {
             }
         });
 
-        settle();
-        click(927.0, 24.0);
-        settle();
-        click(930.0, 61.0);
-        settle();
+        drive.settle();
+        drive.click(927.0, 24.0);
+        drive.click(930.0, 61.0);
 
         assert!(started.get(), "the menu entry should be pressed");
         assert_eq!(
-            ui.global::<DriveBridge>().get_adding_under(),
+            drive.ui.global::<DriveBridge>().get_adding_under(),
             ADD_HERE,
             "the closing menu should not end the naming"
         );
