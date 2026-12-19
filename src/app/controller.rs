@@ -586,6 +586,7 @@ impl Controller {
                 self.reminders.unlocked();
                 if changes.touches(CorePayloadKind::Calendar)
                     || changes.touches(CorePayloadKind::CalendarEvent)
+                    || changes.touches(CorePayloadKind::Contact)
                 {
                     self.refill_reminders();
                 }

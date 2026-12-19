@@ -8,8 +8,8 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, Zoned};
 use sealbook_core::{
-    resolve_collection_id, task_agenda, CoreBookmark, CoreContact, CoreContactDateKind,
-    CoreDriveFile, CoreNote, CoreTask,
+    contact_dates_between, resolve_collection_id, task_agenda, CoreBookmark, CoreContact,
+    CoreContactDateKind, CoreDriveFile, CoreNote, CoreTask,
 };
 use sealbook_vault::calendar::{agenda_days, AgendaDay, AgendaEntry};
 
@@ -205,100 +205,39 @@ pub struct UpcomingDate<'a> {
     pub years: Option<i32>,
 }
 
-/// `YYYY-MM-DD` as the date input writes it, or the `--MM-DD` and `--MMDD` a
-/// vCard import can leave for a date stored without its year.
-fn stored_date(text: &str) -> Option<(Option<i16>, i8, i8)> {
-    let text = text.trim();
-    if !text.is_ascii() {
-        return None;
-    }
-    let digits = |part: &str| {
-        part.bytes()
-            .all(|byte| byte.is_ascii_digit())
-            .then(|| part.parse::<i16>().ok())
-            .flatten()
-    };
-    let (year, rest) = match text.strip_prefix("--") {
-        Some(rest) => (None, rest),
-        None => {
-            let year = digits(text.get(..4)?)?;
-            let rest = &text[4..];
-            (Some(year), rest.strip_prefix('-').unwrap_or(rest))
-        }
-    };
-    let (month, day) = match rest.len() {
-        4 => (&rest[..2], &rest[2..]),
-        5 if rest.as_bytes()[2] == b'-' => (&rest[..2], &rest[3..]),
-        _ => return None,
-    };
-    let month = i8::try_from(digits(month)?).ok()?;
-    let day = i8::try_from(digits(day)?).ok()?;
-    // A leap year, so that 29 February counts as a real day.
-    Date::new(2000, month, day).ok()?;
-    Some((year, month, day))
-}
-
-fn next_on(month: i8, day: i8, today: Date) -> Option<Date> {
-    // A 29 February outside a leap year is marked on the 28th.
-    let on = |year: i16| {
-        Date::new(year, month, day)
-            .or_else(|_| Date::new(year, month, day - 1))
-            .ok()
-    };
-    let this_year = on(today.year())?;
-    if this_year < today {
-        on(today.year() + 1)
-    } else {
-        Some(this_year)
-    }
-}
-
 fn days_between(from: Date, to: Date) -> i64 {
     i64::from((to - from).get_days())
-}
-
-fn kind_label(kind: CoreContactDateKind, label: Option<&str>) -> String {
-    match kind {
-        CoreContactDateKind::Birthday => "Birthday".into(),
-        CoreContactDateKind::Anniversary => "Anniversary".into(),
-        CoreContactDateKind::Custom => label
-            .map(str::trim)
-            .filter(|label| !label.is_empty())
-            .unwrap_or("Event")
-            .into(),
-    }
 }
 
 /// Birthdays, anniversaries and other dates on contacts that come round within
 /// the window, soonest first.
 pub fn upcoming_dates<'a>(contacts: &[&'a CoreContact], today: Date) -> Vec<UpcomingDate<'a>> {
-    let mut found = Vec::new();
-    for contact in contacts.iter().copied().filter(|contact| !contact.archived) {
-        for date in &contact.dates {
-            let Some((year, month, day)) = stored_date(&date.date) else {
-                continue;
-            };
-            let Some(next) = next_on(month, day, today) else {
-                continue;
-            };
-            let days_away = days_between(today, next);
-            if days_away > DATES_WINDOW {
-                continue;
-            }
-            found.push(UpcomingDate {
-                contact,
-                kind: date.kind,
-                label: kind_label(date.kind, date.label.as_deref()),
-                day: next,
-                days_away,
-                years: year
-                    .map(|year| i32::from(next.year()) - i32::from(year))
-                    .filter(|years| *years > 0),
-            });
-        }
-    }
-    found.sort_by_cached_key(|date| (date.days_away, date.contact.display_name.to_lowercase()));
-    found
+    let by_id: HashMap<&str, &'a CoreContact> = contacts
+        .iter()
+        .map(|contact| (contact.id.as_str(), *contact))
+        .collect();
+    let last = today
+        .checked_add(Span::new().days(DATES_WINDOW))
+        .unwrap_or(today);
+    contact_dates_between(
+        contacts.iter().copied(),
+        &today.to_string(),
+        &last.to_string(),
+    )
+    .into_iter()
+    .filter_map(|date| {
+        let contact = *by_id.get(date.contact_id.as_str())?;
+        let day: Date = date.day.parse().ok()?;
+        Some(UpcomingDate {
+            contact,
+            kind: date.kind,
+            label: date.label,
+            day,
+            days_away: days_between(today, day),
+            years: date.years,
+        })
+    })
+    .collect()
 }
 
 fn instant(value: Option<&str>) -> Option<Timestamp> {

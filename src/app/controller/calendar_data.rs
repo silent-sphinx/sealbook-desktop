@@ -22,7 +22,7 @@ use crate::calendar::bridge::hex_color;
 use crate::calendar::bulk::{self, BulkForm, LISTED_MATCHES, MATCH_KINDS, TITLE_ACTIONS};
 use crate::calendar::io::{self, Import};
 use crate::calendar::model;
-use crate::calendar::prefs::system_timezone;
+use crate::calendar::prefs::{system_timezone, DATE_LEADS, DATE_TIMES};
 use crate::display::counted;
 use crate::files;
 use crate::images;
@@ -80,6 +80,19 @@ impl Controller {
             bridge.set_week_start_index(i32::from(prefs.week_start));
             bridge.set_zone_label(label.into());
             bridge.set_notifications(prefs.notifications);
+            bridge.set_date_reminders(prefs.date_reminders);
+            bridge.set_date_lead_index(
+                DATE_LEADS
+                    .iter()
+                    .position(|days| *days == prefs.date_lead_days)
+                    .map_or(-1, |at| at as i32),
+            );
+            bridge.set_date_time_index(
+                DATE_TIMES
+                    .iter()
+                    .position(|minutes| *minutes == prefs.date_minutes)
+                    .map_or(-1, |at| at as i32),
+            );
         });
     }
 
@@ -135,6 +148,41 @@ impl Controller {
     fn set_notifications(&mut self, on: bool) {
         self.calendar.prefs.notifications = on;
         self.changed_calendar_prefs();
+    }
+
+    /// A change to the date reminders touches nothing the calendar draws, so it
+    /// saves and rebuilds the queue and leaves the grid alone.
+    fn changed_date_reminders(&mut self) {
+        self.save_calendar_prefs();
+        self.show_calendar_settings();
+        self.refill_reminders();
+    }
+
+    pub(super) fn set_date_reminders(&mut self, on: bool) {
+        self.calendar.prefs.date_reminders = on;
+        self.changed_date_reminders();
+    }
+
+    pub(super) fn set_date_lead(&mut self, index: i32) {
+        let Some(days) = usize::try_from(index)
+            .ok()
+            .and_then(|at| DATE_LEADS.get(at))
+        else {
+            return;
+        };
+        self.calendar.prefs.date_lead_days = *days;
+        self.changed_date_reminders();
+    }
+
+    fn set_date_time(&mut self, index: i32) {
+        let Some(minutes) = usize::try_from(index)
+            .ok()
+            .and_then(|at| DATE_TIMES.get(at))
+        else {
+            return;
+        };
+        self.calendar.prefs.date_minutes = *minutes;
+        self.changed_date_reminders();
     }
 
     // The data dialog.
@@ -783,6 +831,9 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_pick_zone, |c, index| c.pick_zone(index));
     on!(on_use_system_zone, |c| c.use_system_zone());
     on!(on_set_notifications, |c, on| c.set_notifications(on));
+    on!(on_set_date_reminders, |c, on| c.set_date_reminders(on));
+    on!(on_set_date_lead, |c, index| c.set_date_lead(index));
+    on!(on_set_date_time, |c, index| c.set_date_time(index));
     on!(on_open_data, |c| c.open_calendar_data());
     on!(on_close_data, |c| c.close_calendar_data());
     on!(on_select_data_tab, |c, tab| c.select_data_tab(tab));

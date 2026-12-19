@@ -120,6 +120,13 @@ export global CalendarBridge {
     callback pick-zone(int);
     callback use-system-zone();
     callback set-notifications(bool);
+    // Reminders for the dates on contact cards, also kept on this device.
+    in property <bool> date-reminders;
+    in property <int> date-lead-index;
+    in property <int> date-time-index;
+    callback set-date-reminders(bool);
+    callback set-date-lead(int);
+    callback set-date-time(int);
 
     // The data dialog: 0 bulk edit, 1 import, 2 export. `data-revision` bumps when its fields should reload.
     in property <bool> data-open;
