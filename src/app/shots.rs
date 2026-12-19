@@ -477,14 +477,14 @@ pub fn drive(
                     bridge.invoke_select_view("travel".into());
                     bridge.invoke_pick_row("photo".into(), false);
                 }
-                "cursor" => bridge.invoke_move_cursor(1),
+                "cursor" => bridge.invoke_move_cursor(1, false),
                 // Real pointer events, from the last file onto the Travel folder.
                 "drag" => drag_pointer(ui, (400.0, 276.0), (400.0, 228.0)),
                 "grid-drag" => drag_pointer(ui, (888.0, 163.0), (729.0, 163.0)),
                 "info-file" => bridge.invoke_press_row("handbook".into(), false, false),
                 "info-folder" => {
                     bridge.invoke_select_view("projects".into());
-                    bridge.invoke_move_cursor(1);
+                    bridge.invoke_move_cursor(1, false);
                 }
                 "info-selection" => {
                     bridge.invoke_pick_row("receipts".into(), false);

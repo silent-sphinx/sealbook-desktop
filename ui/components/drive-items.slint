@@ -184,6 +184,9 @@ export component DriveListRow inherits Rectangle {
                 cancel => {
                     DriveBridge.cancel-naming();
                 }
+                finished => {
+                    root.pressed();
+                }
             }
             if root.entry.place != "" && !root.renaming: Text {
                 text: root.entry.place;
@@ -337,6 +340,9 @@ export component DriveTile inherits Rectangle {
             }
             cancel => {
                 DriveBridge.cancel-naming();
+            }
+            finished => {
+                root.pressed();
             }
         }
         Text {

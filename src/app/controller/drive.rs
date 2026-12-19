@@ -8,7 +8,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sealbook_core::{
     default_drive_folder_id, CoreDriveFile, CoreDriveFileDraft, CoreDriveFolder,
@@ -25,9 +25,10 @@ use super::{
     report, report_with_undo, slint_index, toast, with_controller, Controller, Shared, Source,
 };
 use crate::app::cursor::Cursor;
-use crate::app::menu::actions;
+use crate::app::menu::{actions, actions_with_hints};
 use crate::app::selection::Selection;
 use crate::app::trash_list::{forever_prompt, restore_all_writes};
+use crate::app::type_ahead::TypeAhead;
 use crate::chats::virtual_drive::VirtualDrive;
 use crate::contacts::attachments::reference_of;
 use crate::display::counted;
@@ -90,6 +91,7 @@ pub struct DriveState {
     listed: Vec<String>,
     /// The row the keyboard is on, and where a Shift click starts from.
     cursor: Cursor,
+    type_ahead: TypeAhead,
     drag: Option<Drag>,
     /// What "Properties" was asked about, until the selection or the cursor moves on.
     inspected: Option<String>,
@@ -1093,11 +1095,95 @@ impl Controller {
 
     /// Moves the keyboard's row, stopping at either end. With no row yet, any
     /// key starts at the top.
-    fn move_drive_cursor(&mut self, delta: i32) {
-        self.drive_state.inspected = None;
+    fn move_drive_cursor(&mut self, delta: i32, ticking: bool) {
+        self.go_to_drive_row(ticking, |cursor, listed| cursor.step(listed, delta));
+    }
+
+    fn jump_drive_cursor(&mut self, to_end: bool, ticking: bool) {
+        self.go_to_drive_row(ticking, |cursor, listed| {
+            if to_end {
+                cursor.jump_to_last(listed);
+            } else {
+                cursor.jump_to_first(listed);
+            }
+        });
+    }
+
+    /// Moves the keyboard's row, ticking the rows on the way if asked.
+    fn go_to_drive_row(&mut self, ticking: bool, go: impl FnOnce(&mut Cursor, &[String])) {
         let state = &mut self.drive_state;
-        state.cursor.step(&state.listed, delta);
+        state.inspected = None;
+        let from = state.cursor.id().map(str::to_string);
+        go(&mut state.cursor, &state.listed);
+        if let (true, Some(to)) = (ticking, state.cursor.id()) {
+            let from = from.as_deref().unwrap_or(to);
+            state.selection.stretch(&state.listed, from, to);
+        }
         self.refresh_drive();
+    }
+
+    /// Goes to the row whose name is being typed. False when `text` types nothing.
+    fn type_ahead_drive(&mut self, text: &str) -> bool {
+        if !self.drive_state.type_ahead.press(text, Instant::now()) {
+            return false;
+        }
+        let names: Vec<String> = {
+            let data = self.source.drive_data(&self.virtual_drive);
+            let files = data.files.iter().map(|file| (&file.id, &file.name));
+            let folders = data.folders.iter().map(|folder| (&folder.id, &folder.name));
+            let known: HashMap<&String, &String> = files.chain(folders).collect();
+            let name = |id| {
+                known
+                    .get(id)
+                    .map_or_else(String::new, |name| name.to_string())
+            };
+            self.drive_state.listed.iter().map(name).collect()
+        };
+        let state = &self.drive_state;
+        let current = state
+            .cursor
+            .id()
+            .and_then(|id| state.listed.iter().position(|row| row == id));
+        if let Some(at) = state.type_ahead.find(&names, current) {
+            self.go_to_drive_row(false, |cursor, listed| cursor.set(&listed[at]));
+        }
+        true
+    }
+
+    /// Renames the row the keyboard is on, when its menu would offer to.
+    fn rename_drive_cursor(&mut self) {
+        let Some(id) = self.drive_state.cursor.id().map(str::to_string) else {
+            return;
+        };
+        let offered = self.drive_actions(&id, true);
+        if let Some(index) = offered
+            .iter()
+            .position(|(action, _)| *action == DriveAction::Rename)
+        {
+            self.drive_action_chosen(id, index, true);
+        }
+    }
+
+    /// Opens the folder holding the open one, with the keyboard on the one left.
+    fn drive_up(&mut self) {
+        let DriveView::Folder(open) = self.drive_state.view.clone() else {
+            return;
+        };
+        let data = self.source.drive_data(&self.virtual_drive);
+        let path = model::path_to(&data.folders, &data.hidden, &open);
+        drop(data);
+        let above = match path.as_slice() {
+            [] => return,
+            [_] => default_drive_folder_id(),
+            [.., above, _] => above.id.clone(),
+        };
+        self.select_drive_view(&above);
+        self.drive_state.cursor.set(&open);
+        self.refresh_drive();
+    }
+
+    pub(super) fn focus_drive_search(&self) {
+        self.with_drive(|bridge| bridge.set_search_request(bridge.get_search_request() + 1));
     }
 
     fn open_drive_cursor(&mut self) {
@@ -1107,6 +1193,11 @@ impl Controller {
     }
 
     fn press_drive_cursor(&mut self) {
+        // A space inside a name being typed is part of it.
+        if self.drive_state.type_ahead.is_active(Instant::now()) {
+            self.type_ahead_drive(" ");
+            return;
+        }
         if let Some(id) = self.drive_state.cursor.id().map(str::to_string) {
             self.pick_drive_row(id, false);
         }
@@ -2404,7 +2495,21 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         .pick_drive_row(id.into(), shift));
     on!(on_select_all, |c| c.select_all_drive());
     on!(on_clear_selection, |c| c.clear_drive_selection());
-    on!(on_move_cursor, |c, delta| c.move_drive_cursor(delta));
+    on!(on_move_cursor, |c, delta, ticking| c
+        .move_drive_cursor(delta, ticking));
+    on!(on_jump_cursor, |c, to_end, ticking| c
+        .jump_drive_cursor(to_end, ticking));
+    on!(on_type_ahead, |c, text| c.type_ahead_drive(&text));
+    on!(on_rename_cursor, |c| c.rename_drive_cursor());
+    on!(on_go_up, |c| c.drive_up());
+    bridge.set_new_folder_shortcut(
+        if cfg!(target_os = "macos") {
+            "\u{21e7}\u{2318}N"
+        } else {
+            "Ctrl+Shift+N"
+        }
+        .into(),
+    );
     on!(on_open_cursor, |c| c.open_drive_cursor());
     on!(on_press_cursor, |c| c.press_drive_cursor());
     on!(on_trash_picked, |c| c.trash_picked_drive());
@@ -2437,11 +2542,12 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
 
     for in_list in [true, false] {
         let shared = Rc::clone(controller);
-        let answer = move |id: SharedString| actions(shared.borrow().drive_actions(&id, in_list));
+        let offered = move |id: SharedString| shared.borrow().drive_actions(&id, in_list);
         if in_list {
-            bridge.on_row_menu(answer);
+            bridge.on_row_menu(move |id| actions_with_hints(offered(id), DriveAction::shortcut));
         } else {
-            bridge.on_folder_menu(answer);
+            // The keys act on the list, so this menu names none.
+            bridge.on_folder_menu(move |id| actions(offered(id)));
         }
     }
 }
@@ -2879,6 +2985,33 @@ mod tests {
             }
         }
 
+        fn key(&self, key: impl Into<SharedString>) {
+            self.keys(&[], key);
+        }
+
+        fn keys(&self, held: &[slint::platform::Key], key: impl Into<SharedString>) {
+            use slint::platform::WindowEvent;
+
+            let window = self.ui.window();
+            let text = key.into();
+            for held in held {
+                let text = SharedString::from(*held);
+                window.dispatch_event(WindowEvent::KeyPressed { text });
+            }
+            window.dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            window.dispatch_event(WindowEvent::KeyReleased { text });
+            for held in held {
+                let text = SharedString::from(*held);
+                window.dispatch_event(WindowEvent::KeyReleased { text });
+            }
+            self.settle();
+        }
+
+        fn cursor(&self) -> Option<String> {
+            let controller = self.controller.borrow();
+            controller.drive_state.cursor.id().map(str::to_string)
+        }
+
         fn click(&self, x: f32, y: f32) {
             use slint::platform::{PointerEventButton, WindowEvent};
 
@@ -2917,6 +3050,102 @@ mod tests {
         let bridge = drive.ui.global::<DriveBridge>();
         assert_eq!(bridge.get_sort_column(), "name");
         assert!(bridge.get_sort_down());
+    }
+
+    #[test]
+    fn keys_move_tick_and_climb_through_folders() {
+        use slint::platform::Key;
+
+        let drive = Screen::open();
+        drive.controller.borrow_mut().prefs.drive_grid = false;
+        drive.controller.borrow_mut().drive_home();
+        drive.settle();
+        let listed = drive.controller.borrow().drive_state.listed.clone();
+        let ticked = || drive.controller.borrow().picked_drive_items();
+
+        drive.key(Key::End);
+        assert_eq!(drive.cursor().as_ref(), listed.last());
+        drive.key(Key::Home);
+        assert_eq!(drive.cursor().as_ref(), listed.first());
+        drive.keys(&[Key::Shift], Key::DownArrow);
+        drive.keys(&[Key::Shift], Key::DownArrow);
+        assert_eq!(ticked(), listed[..3]);
+        drive.keys(&[Key::Shift], Key::UpArrow);
+        assert_eq!(ticked(), listed[..2]);
+        drive.key(Key::Escape);
+
+        drive.key("p");
+        assert_eq!(drive.cursor().as_deref(), Some("projects"));
+        drive.keys(&[Key::Control], Key::DownArrow);
+        let open = || drive.controller.borrow().drive_state.view.key();
+        assert_eq!(open(), "projects");
+        drive.keys(&[Key::Control], Key::UpArrow);
+        assert_eq!(open(), default_drive_folder_id());
+        assert_eq!(drive.cursor().as_deref(), Some("projects"));
+    }
+
+    #[test]
+    fn the_list_has_the_keyboard_back_after_a_name_is_typed_or_dropped() {
+        use slint::platform::Key;
+
+        let drive = Screen::open();
+        let bridge = drive.ui.global::<DriveBridge>();
+        let shell = drive.ui.global::<ShellBridge>();
+        for grid in [false, true] {
+            drive.controller.borrow_mut().prefs.drive_grid = grid;
+            drive.controller.borrow_mut().drive_home();
+            drive.settle();
+
+            drive.key(Key::Home);
+            drive.key(Key::F2);
+            assert_ne!(bridge.get_renaming_row(), "");
+            drive.key("x");
+            drive.key(Key::Escape);
+            assert_eq!(bridge.get_renaming_row(), "");
+            assert_eq!(shell.get_toast_text(), "", "nothing should be renamed");
+            drive.key(Key::End);
+            let last = drive.controller.borrow().drive_state.listed.last().cloned();
+            assert_eq!(drive.cursor(), last);
+
+            drive.key(Key::F2);
+            drive.key(Key::Return);
+            assert_eq!(bridge.get_renaming_row(), "");
+            drive.key(Key::Home);
+            assert_ne!(drive.cursor(), last);
+
+            drive.keys(&[Key::Control, Key::Shift], "N");
+            assert_eq!(bridge.get_adding_under(), ADD_HERE);
+            drive.key(Key::Escape);
+            assert_eq!(bridge.get_adding_under(), "");
+            drive.key(Key::End);
+            assert_eq!(drive.cursor(), last);
+            shell.set_toast_text("".into());
+        }
+    }
+
+    #[test]
+    fn undo_by_key_needs_its_message_and_search_takes_the_keyboard() {
+        use slint::platform::Key;
+
+        let drive = Screen::open();
+        drive.settle();
+        let shell = drive.ui.global::<ShellBridge>();
+        let undone = Rc::new(std::cell::Cell::new(0));
+        shell.on_toast_action({
+            let undone = Rc::clone(&undone);
+            move || undone.set(undone.get() + 1)
+        });
+        drive.keys(&[Key::Control], "z");
+        assert_eq!(undone.get(), 0);
+        shell.set_toast_text("Moved.".into());
+        shell.set_toast_action_label("Undo".into());
+        drive.keys(&[Key::Control], "z");
+        assert_eq!(undone.get(), 1);
+
+        drive.controller.borrow().focus_drive_search();
+        drive.settle();
+        drive.key("q");
+        assert_eq!(drive.ui.global::<DriveBridge>().get_query(), "q");
     }
 
     #[test]

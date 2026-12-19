@@ -56,6 +56,24 @@ impl Selection {
         }
     }
 
+    /// Moves the end of the run a Shift arrow is making from one row to another,
+    /// so going back shortens it. Other ticked rows stay ticked.
+    pub fn stretch(&mut self, listed: &[String], from: &str, to: &str) {
+        let at = |wanted: &str| listed.iter().position(|row| row == wanted);
+        let anchor = match self.anchor.take() {
+            Some(anchor) if !self.picked.is_empty() && at(&anchor).is_some() => anchor,
+            _ => from.to_string(),
+        };
+        if let (Some(start), Some(old), Some(new)) = (at(&anchor), at(from), at(to)) {
+            for id in &listed[start.min(old)..=start.max(old)] {
+                self.picked.remove(id);
+            }
+            self.picked
+                .extend(listed[start.min(new)..=start.max(new)].iter().cloned());
+        }
+        self.anchor = Some(anchor);
+    }
+
     /// Ticks every row, or unticks them when they all are.
     pub fn toggle_all(&mut self, listed: &[String]) {
         if !listed.is_empty() && listed.iter().all(|id| self.picked.contains(id)) {
@@ -112,6 +130,19 @@ mod tests {
         selection.start_from("d");
         selection.press(&listed, None, "b", true);
         assert_eq!(selection.ordered(&listed), ids(&["b", "c", "d"]));
+    }
+
+    #[test]
+    fn a_stretched_run_grows_shrinks_and_turns_round() {
+        let listed = ids(&["a", "b", "c", "d", "e"]);
+        let mut selection = Selection::default();
+        selection.stretch(&listed, "b", "c");
+        selection.stretch(&listed, "c", "d");
+        assert_eq!(selection.ordered(&listed), ids(&["b", "c", "d"]));
+        selection.stretch(&listed, "d", "c");
+        assert_eq!(selection.ordered(&listed), ids(&["b", "c"]));
+        selection.stretch(&listed, "c", "a");
+        assert_eq!(selection.ordered(&listed), ids(&["a", "b"]));
     }
 
     #[test]

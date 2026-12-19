@@ -19,6 +19,21 @@ pub enum DriveAction {
 }
 
 impl DriveAction {
+    /// The keys that do the same to a row in the list.
+    pub fn shortcut(self) -> &'static str {
+        let mac = cfg!(target_os = "macos");
+        match self {
+            Self::Open => "Enter",
+            Self::Properties if mac => "\u{2318}I",
+            Self::Properties => "Ctrl+I",
+            Self::Rename => "F2",
+            Self::Select => "Space",
+            Self::Trash if mac => "\u{2318}\u{232b}",
+            Self::Trash => "Del",
+            _ => "",
+        }
+    }
+
     /// Whether it leaves what it acts on as it was.
     pub fn reads_only(self) -> bool {
         matches!(self, Self::Download | Self::Properties)

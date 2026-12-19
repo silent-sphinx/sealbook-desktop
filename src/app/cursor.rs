@@ -40,6 +40,10 @@ impl Cursor {
         self.id = listed.first().cloned();
     }
 
+    pub fn jump_to_last(&mut self, listed: &[String]) {
+        self.id = listed.last().cloned();
+    }
+
     /// Lets go of a row that has left the list.
     pub fn keep(&mut self, listed: &[String]) {
         if self

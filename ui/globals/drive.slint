@@ -32,6 +32,9 @@ export global DriveBridge {
     in property <[Choice]> targets;
     in property <[Choice]> bulk-targets;
     in property <int> move-request;
+    // Goes up each time the search box should take the keyboard.
+    in property <int> search-request;
+    in property <string> new-folder-shortcut;
 
     in property <int> selected-count;
 
@@ -99,7 +102,14 @@ export global DriveBridge {
     callback pick-row(string, bool);
     callback select-all();
     callback clear-selection();
-    callback move-cursor(int);
+    // Takes how far, and whether to tick the rows on the way.
+    callback move-cursor(int, bool);
+    // Goes to the last row or the first, ticking the rows on the way if the second says so.
+    callback jump-cursor(bool, bool);
+    // Goes to the name being typed. False when the key types nothing.
+    callback type-ahead(string) -> bool;
+    callback rename-cursor();
+    callback go-up();
     callback open-cursor();
     callback press-cursor();
     callback trash-picked();

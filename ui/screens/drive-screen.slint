@@ -2,6 +2,7 @@ import { ScrollView } from "std-widgets.slint";
 import { DragBridge, DragSource } from "../globals/drag.slint";
 import { Theme } from "../theme.slint";
 import { DriveBridge } from "../globals/drive.slint";
+import { ShellBridge } from "../globals/shell.slint";
 import { DialogBridge, DialogOwner } from "../globals/dialogs.slint";
 import { DriveSidebar } from "../components/drive-sidebar.slint";
 import { DriveListRow, DriveTile, TransferRow } from "../components/drive-items.slint";
@@ -120,7 +121,7 @@ component Crumbs inherits HorizontalLayout {
 
 // Where a new folder in the open one is named, over a list that may be empty or scrolled.
 component NewFolderRow inherits Rectangle {
-    callback cancelled();
+    callback finished();
 
     height: 48px;
     HorizontalLayout {
@@ -143,7 +144,10 @@ component NewFolderRow inherits Rectangle {
                     DriveBridge.commit-add(name);
                 }
                 cancel => {
-                    root.cancelled();
+                    DriveBridge.cancel-naming();
+                }
+                finished => {
+                    root.finished();
                 }
             }
         }
@@ -352,17 +356,42 @@ export component DriveScreen inherits Rectangle {
                     DriveBridge.trash-picked();
                     return accept;
                 }
+                if event.text.to-lowercase() == "n" && event.modifiers.shift {
+                    DriveBridge.start-add("here");
+                    return accept;
+                }
+                // Only while the message says what it would take back.
+                if event.text == "z" && !event.modifiers.shift && ShellBridge.toast-text != "" && ShellBridge.toast-action-label != "" {
+                    ShellBridge.toast-action();
+                    return accept;
+                }
+                if event.text == Key.UpArrow {
+                    DriveBridge.go-up();
+                    return accept;
+                }
+                if event.text == Key.DownArrow {
+                    DriveBridge.open-cursor();
+                    return accept;
+                }
                 return reject;
             }
             if event.modifiers.meta || event.modifiers.alt {
                 return reject;
             }
             if event.text == Key.UpArrow || event.text == Key.DownArrow {
-                DriveBridge.move-cursor((event.text == Key.UpArrow ? -1 : 1) * (DriveBridge.grid ? DriveBridge.grid-columns : 1));
+                DriveBridge.move-cursor((event.text == Key.UpArrow ? -1 : 1) * (DriveBridge.grid ? DriveBridge.grid-columns : 1), event.modifiers.shift);
                 return accept;
             }
             if DriveBridge.grid && (event.text == Key.LeftArrow || event.text == Key.RightArrow) {
-                DriveBridge.move-cursor(event.text == Key.LeftArrow ? -1 : 1);
+                DriveBridge.move-cursor(event.text == Key.LeftArrow ? -1 : 1, event.modifiers.shift);
+                return accept;
+            }
+            if event.text == Key.Home || event.text == Key.End {
+                DriveBridge.jump-cursor(event.text == Key.End, event.modifiers.shift);
+                return accept;
+            }
+            if event.text == Key.F2 {
+                DriveBridge.rename-cursor();
                 return accept;
             }
             if event.text == Key.Return {
@@ -375,6 +404,9 @@ export component DriveScreen inherits Rectangle {
             }
             if event.text == Key.Delete {
                 DriveBridge.trash-picked();
+                return accept;
+            }
+            if DriveBridge.type-ahead(event.text) {
                 return accept;
             }
             return reject;
@@ -410,7 +442,7 @@ export component DriveScreen inherits Rectangle {
                         new-menu := Menu {
                             width: 0px;
                             height: 0px;
-                            items: [{ label: "New folder" }, { label: "Upload files…" }, { label: "Upload folder…" }];
+                            items: [{ label: "New folder", hint: DriveBridge.new-folder-shortcut }, { label: "Upload files…" }, { label: "Upload folder…" }];
                             chosen(index) => {
                                 if index == 0 {
                                     DriveBridge.start-add("here");
@@ -426,6 +458,10 @@ export component DriveScreen inherits Rectangle {
                         SearchField {
                             placeholder: root.cramped ? "Search" : "Search Drive";
                             compact: root.cramped;
+                            property <int> request: DriveBridge.search-request;
+                            changed request => {
+                                self.focus-field();
+                            }
                             text <=> DriveBridge.query;
                             edited(text) => {
                                 DriveBridge.set-search(text);
@@ -517,8 +553,7 @@ export component DriveScreen inherits Rectangle {
                 }
 
                 if !root.in-trash && DriveBridge.adding-under == "here": NewFolderRow {
-                    cancelled => {
-                        DriveBridge.cancel-naming();
+                    finished => {
                         keys.focus();
                     }
                 }

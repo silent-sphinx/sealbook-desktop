@@ -23,3 +23,4 @@ pub mod theme;
 pub mod trash_list;
 pub mod trash_sweep;
 pub mod tree;
+pub mod type_ahead;
