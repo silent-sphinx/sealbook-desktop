@@ -13,6 +13,16 @@ export struct AddressBookItem {
     selected: bool,
 }
 
+// One card of the pair the duplicate review shows. `detail` is its emails and numbers, a line each.
+export struct MergeSide {
+    name: string,
+    detail: string,
+    book-name: string,
+    avatar: AvatarData,
+    // Whether a merge keeps this card and trashes the other.
+    keep: bool,
+}
+
 export struct ContactRow {
     id: string,
     name: string,
@@ -130,7 +140,7 @@ export struct AttachmentRow {
     thumb: image,
 }
 
-// One contact on the network map: its centre and diameter in pane pixels, and whether it is outside the hovered contact's neighbourhood.
+// One contact on the network map: its centre and diameter in pane pixels, whether it is outside the hovered contact's neighbourhood, whether there is room to write its name, and whether it is the hovered one.
 export struct NetworkNode {
     id: string,
     name: string,
@@ -139,6 +149,8 @@ export struct NetworkNode {
     y: length,
     size: length,
     dim: bool,
+    named: bool,
+    hovered: bool,
 }
 
 // All the map's lines of one kind at one emphasis, as path commands in pane pixels.

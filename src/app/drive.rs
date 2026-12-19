@@ -4109,11 +4109,16 @@ fn network_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             .iter()
             .map(|entry| entry.label.to_string())
             .collect();
+        let named: Vec<String> = contacts
+            .get_network_nodes()
+            .iter()
+            .filter(|node| node.named)
+            .map(|node| node.name.to_string())
+            .collect();
         println!(
-            "drive: {label}: shown {} nodes {} path pieces {lines:?} legend {legend:?} label {:?} empty {:?}",
+            "drive: {label}: shown {} nodes {} path pieces {lines:?} legend {legend:?} named {named:?} empty {:?}",
             contacts.get_network_shown(),
             contacts.get_network_nodes().row_count(),
-            contacts.get_network_label(),
             contacts.get_network_empty(),
         );
     };

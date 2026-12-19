@@ -17,6 +17,7 @@ import { MediaBridge } from "globals/media.slint";
 import { ChatsScreen } from "screens/chats-screen.slint";
 import { ChatImportDialog } from "components/chat-import.slint";
 import { ChatMergeDialog } from "components/chat-merge.slint";
+import { ContactMergeDialog } from "components/contact-merge.slint";
 import { NotesBridge, NotesDialog } from "globals/notes.slint";
 import { NotesScreen } from "screens/notes-screen.slint";
 import { NoteDialog } from "components/note-dialogs.slint";
@@ -180,6 +181,9 @@ export component AppWindow inherits Window {
                 select-trash => {
                     ContactsBridge.select-trash();
                 }
+                find-duplicates => {
+                    ContactsBridge.find-duplicates();
+                }
                 toggle-archived => {
                     root.archived-expanded = !root.archived-expanded;
                 }
@@ -220,6 +224,7 @@ export component AppWindow inherits Window {
                     count: ContactsBridge.checked-count;
                     total: ContactsBridge.contacts.length;
                     can-move: !ContactsBridge.bulk-restores;
+                    can-merge: ContactsBridge.checked-count == 2;
                     move-heading: "Move selected contacts to";
                     move-choices: ContactsBridge.move-choices;
                     create-label: "New address book";
@@ -233,6 +238,9 @@ export component AppWindow inherits Window {
                     }
                     more-chosen => {
                         ContactsBridge.bulk-archive();
+                    }
+                    merge => {
+                        ContactsBridge.merge-picked();
                     }
                     move-to(id) => {
                         ContactsBridge.bulk-move(id);
@@ -420,6 +428,10 @@ export component AppWindow inherits Window {
         height: root.height;
     }
     if AuthBridge.step == AuthStep.main && ChatsBridge.merge-open: ChatMergeDialog {
+        width: root.width;
+        height: root.height;
+    }
+    if AuthBridge.step == AuthStep.main && ContactsBridge.duplicates-open: ContactMergeDialog {
         width: root.width;
         height: root.height;
     }

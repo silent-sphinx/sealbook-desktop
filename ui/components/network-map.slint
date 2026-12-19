@@ -127,18 +127,26 @@ export component NetworkMap inherits Rectangle {
                 }
             }
 
-            if ContactsBridge.network-label != "": Text {
-                x: ContactsBridge.network-label-x - 100px;
-                y: ContactsBridge.network-label-y - 8px;
-                width: 200px;
-                text: ContactsBridge.network-label;
-                color: Theme.text;
-                stroke: Theme.bg;
-                stroke-width: 3px;
-                stroke-style: outside;
-                font-size: Theme.text-2xs;
-                font-weight: Theme.weight-medium;
-                horizontal-alignment: center;
+            // After every avatar, so none covers a name. The widths and gap match the model's, which picks the names that fit.
+            // Backed rather than outlined: a text stroke leaves marks on other text through the renderer's glyph cache.
+            for node in ContactsBridge.network-nodes: Rectangle {
+                visible: node.named;
+                x: node.x - self.width / 2;
+                y: node.y + node.size / 2 + 3px;
+                width: min(name.preferred-width, node.hovered ? 280px : 120px) + 6px;
+                height: name.preferred-height;
+                border-radius: Theme.radius-sm;
+                background: Theme.bg.with-alpha(0.75);
+                name := Text {
+                    x: 3px;
+                    width: parent.width - 6px;
+                    text: node.name;
+                    color: node.hovered ? Theme.text : Theme.mute-strong;
+                    font-size: Theme.text-2xs;
+                    font-weight: Theme.weight-medium;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
             }
 
             // What the map holds: the clusters, or every contact.

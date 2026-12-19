@@ -1315,15 +1315,35 @@ impl Controller {
                 .clone()
                 .unwrap_or_else(default_address_book_id)
         };
-        let mut done = format!("Imported {}.", counted(file.contacts.len(), "contact"));
+        let (mut drafts, held) = match (&self.source, making) {
+            (Source::Live(vault), false) => {
+                let hidden = trash::hidden(vault);
+                model::without_held(
+                    file.contacts,
+                    vault.contacts().filter(|card| !hidden.contains(&card.id)),
+                    &book,
+                )
+            }
+            _ => (file.contacts, 0),
+        };
+        let mut done = format!("Imported {}.", counted(drafts.len(), "contact"));
+        if held > 0 {
+            done.push_str(&format!(" {held} already in the address book left out."));
+        }
         if !file.skipped.is_empty() {
             done.push_str(&format!(" {} could not be read.", file.skipped.len()));
         }
-        let mut drafts = file.contacts;
         for draft in &mut drafts {
             draft.address_book_id.clone_from(&book);
         }
         self.cancel_contact_import();
+        if drafts.is_empty() {
+            return self.settings_notice(
+                page,
+                NoticeTone::Success,
+                &format!("Nothing to import: all {held} are already in the address book."),
+            );
+        }
         self.set_settings_busy(true);
         self.write(
             "import contacts",

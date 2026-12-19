@@ -9,7 +9,10 @@ use jiff::Timestamp;
 use slint::ComponentHandle;
 
 use super::{Controller, Shared, Source};
-use crate::calendar::reminders::{clear_shown, notify, Scheduler};
+use crate::calendar::reminders::{
+    clear_shown, date_alerts, notify, Scheduler, CONTACT_TARGET, HORIZON,
+};
+use crate::contacts::model::{hidden_books, ViewState};
 use crate::{Route, ShellBridge};
 
 /// How often due reminders are looked for.
@@ -79,9 +82,14 @@ impl Controller {
         }
     }
 
-    fn show_reminder_event(&mut self, event_id: &str) {
-        self.with_shell(|shell| shell.set_route(Route::Calendar));
-        self.focus_event(event_id);
+    fn show_reminder_event(&mut self, target: &str) {
+        match target.strip_prefix(CONTACT_TARGET) {
+            Some(contact) => self.open_overview_contact(contact),
+            None => {
+                self.with_shell(|shell| shell.set_route(Route::Calendar));
+                self.focus_event(target);
+            }
+        }
     }
 
     pub(super) fn refill_reminders(&mut self) {
@@ -98,29 +106,56 @@ impl Controller {
             .collect();
         let events = vault.events().filter(|e| !hidden.contains(&e.id));
         let timezone = self.calendar.prefs.zone();
+        let now = Timestamp::now();
         self.reminders
             .scheduler
-            .refill(events, &calendars, Timestamp::now(), &timezone);
+            .refill(events, &calendars, now, &timezone);
+        let prefs = &self.calendar.prefs;
+        if prefs.date_reminders {
+            // Cards in an archived or hidden address book stay quiet, as they
+            // are left out of the Overview's dates.
+            let books: Vec<_> = vault.address_books().collect();
+            let away = hidden_books(&books, &ViewState::default());
+            let alerts = date_alerts(
+                vault
+                    .contacts()
+                    .filter(|card| !hidden.contains(&card.id))
+                    .filter(|card| !away.contains(&card.address_book_id)),
+                self.reminders.scheduler.checked(),
+                now.checked_add(HORIZON).unwrap_or(now),
+                &timezone,
+                prefs.date_lead_days,
+                prefs.date_minutes,
+            );
+            self.reminders.scheduler.add(alerts);
+        }
     }
 
     fn reminder_tick(&mut self) {
         let due = self.reminders.scheduler.poll(Timestamp::now());
-        if self.calendar.prefs.notifications {
-            for alert in due {
-                #[cfg(debug_assertions)]
-                println!(
-                    "reminder: {} ({}){}",
-                    alert.notice(self.reminders.unlocked).0,
-                    alert.body,
-                    if self.reminders.unlocked {
-                        ""
-                    } else {
-                        " while locked"
-                    }
-                );
-                let (title, body) = alert.notice(self.reminders.unlocked);
-                notify(title, body, alert.key.0, alert.key.1);
+        let prefs = &self.calendar.prefs;
+        for alert in due {
+            let wanted = if alert.contact.is_some() {
+                prefs.date_reminders
+            } else {
+                prefs.notifications
+            };
+            if !wanted {
+                continue;
             }
+            #[cfg(debug_assertions)]
+            println!(
+                "reminder: {} ({}){}",
+                alert.notice(self.reminders.unlocked).0,
+                alert.body,
+                if self.reminders.unlocked {
+                    ""
+                } else {
+                    " while locked"
+                }
+            );
+            let (title, body) = alert.notice(self.reminders.unlocked);
+            notify(title, body, alert.target(), alert.key.1);
         }
         // The queue reaches a week ahead, so it rolls forward as time passes.
         self.refill_reminders();
@@ -192,6 +227,61 @@ mod tests {
         VaultModel::rebuild(&vault, &Outbox::default())
     }
 
+    fn with_a_birthday_in_two_days() -> VaultModel {
+        with_a_birthday_in_a_book(None)
+    }
+
+    /// A card with a birthday in two days, filed in `book` when it is given, which
+    /// is a book as the store holds it: its id and the fields it is stored with.
+    fn with_a_birthday_in_a_book(book: Option<(&str, serde_json::Value)>) -> VaultModel {
+        let day = jiff::Zoned::now()
+            .date()
+            .checked_add(jiff::Span::new().days(2))
+            .unwrap();
+        let draft = sealbook_core::CoreContactDraft {
+            name: "Ada Lovelace".into(),
+            dates: vec![sealbook_core::CoreContactDate {
+                kind: sealbook_core::CoreContactDateKind::Birthday,
+                label: None,
+                date: format!("--{:02}-{:02}", day.month(), day.day()),
+                extra: None,
+            }],
+            address_book_id: book
+                .as_ref()
+                .map_or_else(String::new, |(id, _)| (*id).into()),
+            ..Default::default()
+        };
+        let card = LocalObject {
+            id: "c".into(),
+            content_type: "application/jscontact+json".into(),
+            revision: 1,
+            tombstone: false,
+            payload: sealbook_core::contact_write(&draft, "2026-01-01T00:00:00Z").unwrap(),
+        };
+        let mut objects = vec![card];
+        if let Some((id, fields)) = book {
+            let mut payload = serde_json::json!({"@type": "AddressBook", "version": 1, "name": id});
+            payload
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            objects.push(LocalObject {
+                id: id.into(),
+                content_type: "application/json".into(),
+                revision: 1,
+                tombstone: false,
+                payload: payload.to_string(),
+            });
+        }
+        let vault = LocalVault {
+            version: 1,
+            latest_revision: 1,
+            key_epoch: 1,
+            objects,
+        };
+        VaultModel::rebuild(&vault, &Outbox::default())
+    }
+
     fn snapshot(model: VaultModel, changed: Option<CorePayloadKind>) -> VaultEvent {
         VaultEvent::Snapshot {
             model: Arc::new(model),
@@ -232,6 +322,53 @@ mod tests {
         let event = Some(CorePayloadKind::CalendarEvent);
         controller.on_vault_event(snapshot(VaultModel::default(), event));
         assert_eq!(controller.reminders.scheduler.queued(), 0);
+    }
+
+    #[test]
+    fn a_birthday_is_queued_only_while_date_reminders_are_on() {
+        let (_screen, ui) = headless_window();
+        let mut controller = Controller::new(
+            &ui,
+            Source::Live(Default::default()),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        let contact = Some(CorePayloadKind::Contact);
+        controller.on_vault_event(snapshot(with_a_birthday_in_two_days(), contact));
+        assert_eq!(controller.reminders.scheduler.queued(), 0, "off by default");
+
+        controller.calendar.prefs.date_reminders = true;
+        controller.set_date_lead(1);
+        assert_eq!(controller.reminders.scheduler.queued(), 1);
+
+        controller.set_date_reminders(false);
+        assert_eq!(controller.reminders.scheduler.queued(), 0);
+    }
+
+    #[test]
+    fn a_birthday_in_an_archived_or_hidden_address_book_stays_quiet() {
+        let (_screen, ui) = headless_window();
+        let mut controller = Controller::new(
+            &ui,
+            Source::Live(Default::default()),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        controller.calendar.prefs.date_reminders = true;
+        let contact = Some(CorePayloadKind::Contact);
+        for (fields, queued) in [
+            (serde_json::json!({}), 1),
+            (serde_json::json!({"archived": true}), 0),
+            (serde_json::json!({"hideFromAll": true}), 0),
+        ] {
+            let model = with_a_birthday_in_a_book(Some(("book", fields.clone())));
+            controller.on_vault_event(snapshot(model, contact));
+            assert_eq!(controller.reminders.scheduler.queued(), queued, "{fields}");
+        }
     }
 
     #[test]

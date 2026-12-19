@@ -107,6 +107,9 @@ fn locking_leaves_nothing_open_for_the_next_unlock() {
     controller.book_to_trash = Some("book".into());
     controller.pending_trash = Some("card".into());
     controller.pending_nav = Some(Nav::Contact("card".into()));
+    controller.duplicates.apart.insert(("a".into(), "b".into()));
+    contacts.set_duplicates_open(true);
+    contacts.set_duplicate_reason("Same email.".into());
     dialog.set_confirm_owner(DialogOwner::Bookmarks);
     dialog.set_confirm_body("Delete \"Bank\" for good?".into());
     dialog.set_colour_owner(DialogOwner::Tasks);
@@ -129,6 +132,9 @@ fn locking_leaves_nothing_open_for_the_next_unlock() {
     assert!(controller.book_to_trash.is_none());
     assert!(controller.pending_trash.is_none());
     assert!(controller.pending_nav.is_none());
+    assert!(!contacts.get_duplicates_open());
+    assert_eq!(contacts.get_duplicate_reason(), "");
+    assert!(controller.duplicates.apart.is_empty());
     assert_eq!(dialog.get_confirm_body(), "");
     assert_eq!(calendar.get_editor_name(), "");
     assert_eq!(calendar.get_search_query(), "");

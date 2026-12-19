@@ -1,0 +1,177 @@
+import { Theme } from "../theme.slint";
+import { MergeSide } from "../models.slint";
+import { ContactsBridge } from "../globals/contacts.slint";
+import { Avatar } from "avatar.slint";
+import { Checkbox } from "checkbox.slint";
+import { FormButton } from "form-button.slint";
+import { Modal } from "modal.slint";
+
+// One of the two cards, ticked when it is the one a merge keeps.
+component SideCard inherits Rectangle {
+    in property <MergeSide> side;
+    in property <int> index;
+
+    horizontal-stretch: 1;
+    min-height: 150px;
+    border-radius: Theme.radius-lg;
+    border-width: root.side.keep ? 2px : 1px;
+    border-color: root.side.keep ? Theme.accent : Theme.divider-strong;
+    background: touch.has-hover && !root.side.keep ? Theme.hover : transparent;
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            ContactsBridge.keep-duplicate(root.index);
+        }
+    }
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        alignment: start;
+
+        HorizontalLayout {
+            spacing: 10px;
+            Avatar {
+                data: root.side.avatar;
+                size: 40px;
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.side.name;
+                    color: Theme.text;
+                    font-size: Theme.text-sm;
+                    font-weight: Theme.weight-semibold;
+                    overflow: elide;
+                }
+                if root.side.book-name != "": Text {
+                    text: root.side.book-name;
+                    color: Theme.mute;
+                    font-size: Theme.text-xs;
+                    overflow: elide;
+                }
+            }
+        }
+
+        Text {
+            text: root.side.detail;
+            color: Theme.mute;
+            font-size: Theme.text-xs;
+            wrap: word-wrap;
+            vertical-stretch: 1;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Checkbox {
+                    checked: root.side.keep;
+                    label: "Keep " + root.side.name;
+                    toggled => {
+                        ContactsBridge.keep-duplicate(root.index);
+                    }
+                }
+            }
+            Text {
+                text: root.side.keep ? "Keep this one" : "Merge into the other";
+                color: root.side.keep ? Theme.text : Theme.mute;
+                font-size: Theme.text-xs;
+                vertical-alignment: center;
+            }
+        }
+    }
+}
+
+// Settling two cards that may be one person: which one is kept, then they are joined.
+export component ContactMergeDialog inherits Modal {
+    card-width: 560px;
+    scrim-dismisses: false;
+    dismiss => {
+        ContactsBridge.close-duplicates();
+    }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: "Merge contacts";
+                color: Theme.text;
+                font-size: Theme.text-base;
+                font-weight: Theme.weight-semibold;
+                horizontal-stretch: 1;
+            }
+            Text {
+                text: ContactsBridge.duplicate-position;
+                color: Theme.mute;
+                font-size: Theme.text-xs;
+                vertical-alignment: center;
+            }
+        }
+
+        Text {
+            text: ContactsBridge.duplicate-reason;
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: 12px;
+            for side[index] in ContactsBridge.duplicate-sides: SideCard {
+                side: side;
+                index: index;
+            }
+        }
+
+        Text {
+            text: "Their details are joined on the card you keep. The other card goes to the trash, where you can restore it, and anything that linked to it links to the one you keep.";
+            color: Theme.mute;
+            font-size: Theme.text-xs;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            if ContactsBridge.duplicate-can-rule-out: FormButton {
+                width: 120px;
+                text: "Not the same";
+                secondary: true;
+                clicked => {
+                    ContactsBridge.rule-out-duplicate();
+                }
+            }
+            if ContactsBridge.duplicate-can-skip: FormButton {
+                width: 70px;
+                text: "Skip";
+                secondary: true;
+                clicked => {
+                    ContactsBridge.skip-duplicate();
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            FormButton {
+                width: 80px;
+                text: "Close";
+                secondary: true;
+                clicked => {
+                    ContactsBridge.close-duplicates();
+                }
+            }
+            FormButton {
+                width: 90px;
+                text: "Merge";
+                clicked => {
+                    ContactsBridge.run-duplicate-merge();
+                }
+            }
+        }
+    }
+}

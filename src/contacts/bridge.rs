@@ -13,6 +13,7 @@ use slint::{
 
 use sealbook_core::CoreContact;
 
+use super::duplicates::Side;
 use super::links::{mailto_href, tel_href};
 use super::model::{
     self, timeline, AvatarData as Avatar, BookRow, ChannelData, ContactRowData, DetailData,
@@ -26,7 +27,8 @@ use crate::images;
 use crate::{
     AddressBookItem, AddressRow, AppWindow, AttachmentRow, AvatarData, ChannelRow, Choice,
     ContactDetail, ContactRow, ContactsBridge, CustomRow, DateRow, EventRow, LinkedPerson,
-    NetworkLegend, NetworkNode, NetworkPath, PetRow, RelationshipRow, SocialRow, WorkRow,
+    MergeSide, NetworkLegend, NetworkNode, NetworkPath, PetRow, RelationshipRow, SocialRow,
+    WorkRow,
 };
 
 /// `#rrggbb`, which is how a tone is stored. Anything else is a neutral grey, so
@@ -374,6 +376,8 @@ impl ContactsView {
                 y: 0.0,
                 size: 0.0,
                 dim: false,
+                named: false,
+                hovered: false,
             })
             .collect();
         self.network_nodes.set_vec(rows);
@@ -416,14 +420,15 @@ impl ContactsView {
     }
 
     /// One frame of the map: where each contact is and the lines between them.
-    pub fn show_network_frame(&self, ui: &AppWindow, frame: &Frame) {
+    pub fn show_network_frame(&self, frame: &Frame) {
         for (index, drawn) in frame.nodes.iter().enumerate() {
             let Some(mut row) = self.network_nodes.row_data(index) else {
                 continue;
             };
             let (x, y, size) = (drawn.x as f32, drawn.y as f32, drawn.size as f32);
-            if (row.x, row.y, row.size, row.dim) != (x, y, size, drawn.dim) {
-                (row.x, row.y, row.size, row.dim) = (x, y, size, drawn.dim);
+            let placed = (x, y, size, drawn.dim, drawn.named, drawn.hovered);
+            if (row.x, row.y, row.size, row.dim, row.named, row.hovered) != placed {
+                (row.x, row.y, row.size, row.dim, row.named, row.hovered) = placed;
                 self.network_nodes.set_row_data(index, row);
             }
         }
@@ -442,15 +447,23 @@ impl ContactsView {
             })
             .collect();
         sync_rows(&self.network_paths, paths);
-        let bridge = ui.global::<ContactsBridge>();
-        match &frame.label {
-            Some((name, x, y)) => {
-                bridge.set_network_label(name.as_str().into());
-                bridge.set_network_label_x(*x as f32);
-                bridge.set_network_label_y(*y as f32);
-            }
-            None => bridge.set_network_label("".into()),
-        }
+    }
+
+    /// The duplicate review's pair. Empty sides close nothing: the host does that.
+    pub fn show_duplicates(&mut self, ui: &AppWindow, sides: &[Side], dark: bool) {
+        let photos = &mut self.photos;
+        let rows: Vec<MergeSide> = sides
+            .iter()
+            .map(|side| MergeSide {
+                name: side.name.as_str().into(),
+                detail: side.detail.as_str().into(),
+                book_name: side.book_name.as_str().into(),
+                avatar: avatar(photos, &side.avatar, dark),
+                keep: side.keep,
+            })
+            .collect();
+        ui.global::<ContactsBridge>()
+            .set_duplicate_sides(ModelRc::new(VecModel::from(rows)));
     }
 
     /// The link picker's list: not keyed, since it is rebuilt as the search changes.

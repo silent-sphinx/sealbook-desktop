@@ -7,7 +7,10 @@ use std::collections::HashSet;
 
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp};
-use sealbook_core::{CoreCalendar, CoreCalendarEvent};
+use sealbook_core::{
+    contact_dates_between, CoreCalendar, CoreCalendarEvent, CoreContact, CoreContactDateKind,
+    CoreContactDateOccurrence,
+};
 use sealbook_vault::calendar::{expand_events, is_calendar_visible, local_input_to_utc};
 
 use zeroize::Zeroize;
@@ -35,15 +38,25 @@ pub struct Alert {
     pub title: String,
     /// When the event is, for the notification's second line.
     pub body: String,
+    /// The card a contact date's reminder is for, which opens when it is clicked.
+    /// `None` for an event's.
+    pub contact: Option<String>,
 }
 
 /// Shown in place of the title while locked.
 const LOCKED_TITLE: &str = "Sealbook reminder";
 
+/// Shown in place of a contact date's text while locked: unlike an event's time,
+/// what it says is who the person knows.
+const LOCKED_DATE_BODY: &str = "Unlock to see the details";
+
 impl Alert {
     /// The notification's two lines. While locked, the lock screen and
     /// Notification Center are open to anyone at the computer, so only the time shows.
     pub fn notice(&self, unlocked: bool) -> (String, String) {
+        if !unlocked && self.contact.is_some() {
+            return (LOCKED_TITLE.to_string(), LOCKED_DATE_BODY.to_string());
+        }
         let title = if unlocked {
             self.title.clone()
         } else {
@@ -53,16 +66,34 @@ impl Alert {
     }
 }
 
+impl Alert {
+    /// What a click on the notification names: the event, or `contact:` and the card.
+    pub fn target(&self) -> String {
+        match &self.contact {
+            Some(id) => format!("{CONTACT_TARGET}{id}"),
+            None => self.key.0.clone(),
+        }
+    }
+}
+
+/// What a contact date's click target starts with, to tell it from an event's id.
+pub const CONTACT_TARGET: &str = "contact:";
+
+fn short_day(day: &str) -> String {
+    parse_day(day)
+        .map(|d| {
+            format!(
+                "{} {} {}",
+                WEEKDAYS[d.weekday().to_sunday_zero_offset() as usize],
+                d.day(),
+                MONTHS[d.month() as usize - 1]
+            )
+        })
+        .unwrap_or_else(|| day.to_string())
+}
+
 fn when(day: &str, time: Option<&str>) -> String {
-    let date = parse_day(day).map(|d| {
-        format!(
-            "{} {} {}",
-            WEEKDAYS[d.weekday().to_sunday_zero_offset() as usize],
-            d.day(),
-            MONTHS[d.month() as usize - 1]
-        )
-    });
-    let date = date.unwrap_or_else(|| day.to_string());
+    let date = short_day(day);
     match time {
         Some(time) => format!("{date}, {time}"),
         None => format!("{date}, all day"),
@@ -119,9 +150,71 @@ pub fn due_alerts<'a>(
                     key: (event.id.clone(), alert.minutes_before),
                     title: event.title.clone(),
                     body: when(&occurrence.day, time.as_deref()),
+                    contact: None,
                 });
             }
         }
+    }
+    alerts.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.title.cmp(&b.title)));
+    alerts
+}
+
+/// The second line of a contact date's reminder: what it is, when, and for a
+/// birthday how old they turn.
+fn date_body(date: &CoreContactDateOccurrence, lead_days: u8) -> String {
+    let when = match lead_days {
+        0 => "today".to_string(),
+        1 => "tomorrow".to_string(),
+        _ => format!("on {}", short_day(&date.day)),
+    };
+    let years = date.years.map(|years| match date.kind {
+        CoreContactDateKind::Birthday => format!(" · turns {years}"),
+        _ if years == 1 => " · 1 year".to_string(),
+        _ => format!(" · {years} years"),
+    });
+    format!("{} {when}{}", date.label, years.unwrap_or_default())
+}
+
+/// The reminders for birthdays, anniversaries and other dates on cards that fall
+/// after `from` and no later than `to`, soonest first. Each comes `lead_days`
+/// before its day, at `minutes` past midnight in `timezone`.
+pub fn date_alerts<'a>(
+    contacts: impl IntoIterator<Item = &'a CoreContact>,
+    from: Timestamp,
+    to: Timestamp,
+    timezone: &str,
+    lead_days: u8,
+    minutes: u16,
+) -> Vec<Alert> {
+    let zone = TimeZone::get(timezone).unwrap_or(TimeZone::UTC);
+    let lead = i64::from(lead_days);
+    // A reminder in the window is for a date `lead` days after the day it fires on.
+    let first = shift_days(from.to_zoned(zone.clone()).date(), lead);
+    let last = shift_days(to.to_zoned(zone.clone()).date(), lead);
+    let minutes = minutes.min(24 * 60 - 1);
+    let (hour, minute) = ((minutes / 60) as i8, (minutes % 60) as i8);
+    let mut alerts = Vec::new();
+    for date in contact_dates_between(contacts, &day_key(first), &day_key(last)) {
+        let Some(day) = parse_day(&date.day) else {
+            continue;
+        };
+        let fires = shift_days(day, -lead).at(hour, minute, 0, 0);
+        let Ok(at) = fires.to_zoned(zone.clone()).map(|zoned| zoned.timestamp()) else {
+            continue;
+        };
+        if at <= from || at > to {
+            continue;
+        }
+        alerts.push(Alert {
+            at,
+            key: (
+                format!("date:{}:{}:{}", date.contact_id, date.stored, date.day),
+                i32::from(lead_days),
+            ),
+            body: date_body(&date, lead_days),
+            title: date.contact_name,
+            contact: Some(date.contact_id),
+        });
     }
     alerts.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.title.cmp(&b.title)));
     alerts
@@ -159,6 +252,17 @@ impl Scheduler {
         self.queue = due_alerts(events, calendars, self.checked, to, timezone);
     }
 
+    /// The time everything up to has been dealt with: where a queue is rebuilt from.
+    pub fn checked(&self) -> Timestamp {
+        self.checked
+    }
+
+    /// Adds `alerts` to the queue, for what comes from somewhere other than events.
+    pub fn add(&mut self, alerts: Vec<Alert>) {
+        self.queue.extend(alerts);
+        self.queue.sort_by_key(|alert| alert.at);
+    }
+
     #[cfg(test)]
     pub fn queued(&self) -> usize {
         self.queue.len()
@@ -181,6 +285,11 @@ impl Scheduler {
     pub fn forget_titles(&mut self) {
         for alert in &mut self.queue {
             alert.title.zeroize();
+            // A contact date's second line says what the date is, and is as
+            // private as the name; an event's is only its time.
+            if alert.contact.is_some() {
+                alert.body.zeroize();
+            }
         }
     }
 
@@ -468,6 +577,7 @@ mod tests {
             key: ("e".into(), 0),
             title: "divorce lawyer".into(),
             body: "Thu 5 Nov, 09:00".into(),
+            contact: None,
         };
         assert_eq!(
             alert.notice(true),
@@ -476,5 +586,177 @@ mod tests {
         let (title, body) = alert.notice(false);
         assert!(!title.contains("divorce") && !body.contains("divorce"));
         assert_eq!(body, "Thu 5 Nov, 09:00");
+    }
+
+    fn person(id: &str, name: &str, dates: &[(CoreContactDateKind, &str)]) -> CoreContact {
+        let draft = sealbook_core::CoreContactDraft {
+            name: name.into(),
+            dates: dates
+                .iter()
+                .map(|(kind, date)| sealbook_core::CoreContactDate {
+                    kind: *kind,
+                    label: None,
+                    date: (*date).into(),
+                    extra: None,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        sealbook_core::contact_parse(
+            id,
+            &sealbook_core::contact_write(&draft, "2026-01-01T00:00:00Z").unwrap(),
+        )
+    }
+
+    fn birthday(id: &str, name: &str, date: &str) -> CoreContact {
+        person(id, name, &[(CoreContactDateKind::Birthday, date)])
+    }
+
+    #[test]
+    fn a_birthday_reminds_at_the_chosen_time_on_the_day_in_the_zone() {
+        let cards = [birthday("a", "Ada Lovelace", "1990-11-07")];
+        let alerts = date_alerts(
+            &cards,
+            at("2026-11-05T08:00:00Z"),
+            at("2026-11-12T08:00:00Z"),
+            "Europe/London",
+            0,
+            9 * 60,
+        );
+        assert_eq!(times(&alerts), ["2026-11-07T09:00:00Z"]);
+        assert_eq!(alerts[0].title, "Ada Lovelace");
+        assert_eq!(alerts[0].body, "Birthday today · turns 36");
+        assert_eq!(alerts[0].contact.as_deref(), Some("a"));
+        assert_eq!(alerts[0].target(), "contact:a");
+
+        let summer = [birthday("a", "Ada", "1990-07-07")];
+        let alerts = date_alerts(
+            &summer,
+            at("2026-07-05T00:00:00Z"),
+            at("2026-07-12T00:00:00Z"),
+            "Europe/London",
+            0,
+            9 * 60,
+        );
+        assert_eq!(times(&alerts), ["2026-07-07T08:00:00Z"]);
+    }
+
+    #[test]
+    fn a_lead_moves_the_reminder_back_and_the_words_with_it() {
+        let cards = [birthday("a", "Ada", "--11-14")];
+        let window = (at("2026-11-05T08:00:00Z"), at("2026-11-12T08:00:00Z"));
+        let week = date_alerts(&cards, window.0, window.1, "UTC", 7, 8 * 60);
+        assert_eq!(times(&week), ["2026-11-07T08:00:00Z"]);
+        assert_eq!(week[0].body, "Birthday on Sat 14 Nov");
+
+        let cards = [birthday("a", "Ada", "1990-11-08")];
+        let day = date_alerts(&cards, window.0, window.1, "UTC", 1, 8 * 60);
+        assert_eq!(times(&day), ["2026-11-07T08:00:00Z"]);
+        assert_eq!(day[0].body, "Birthday tomorrow · turns 36");
+    }
+
+    #[test]
+    fn nothing_before_the_window_after_it_or_for_cards_put_away() {
+        let mut archived = birthday("b", "Bea", "1990-11-07");
+        archived.archived = true;
+        let cards = [
+            birthday("a", "Ada", "1990-11-05"),
+            birthday("c", "Cy", "1990-11-20"),
+            archived,
+        ];
+        let alerts = date_alerts(
+            &cards,
+            at("2026-11-05T10:00:00Z"),
+            at("2026-11-12T08:00:00Z"),
+            "UTC",
+            0,
+            9 * 60,
+        );
+        assert!(alerts.is_empty(), "{alerts:?}");
+    }
+
+    #[test]
+    fn a_29_february_reminds_on_the_28th_and_other_dates_say_how_many_years() {
+        let cards = [person(
+            "a",
+            "Leap",
+            &[
+                (CoreContactDateKind::Birthday, "2000-02-29"),
+                (CoreContactDateKind::Anniversary, "2025-02-28"),
+            ],
+        )];
+        let alerts = date_alerts(
+            &cards,
+            at("2027-02-25T00:00:00Z"),
+            at("2027-03-02T00:00:00Z"),
+            "UTC",
+            0,
+            9 * 60,
+        );
+        assert_eq!(
+            alerts.iter().map(|a| a.body.as_str()).collect::<Vec<_>>(),
+            ["Birthday today · turns 27", "Anniversary today · 2 years"]
+        );
+        assert_eq!(times(&alerts), ["2027-02-28T09:00:00Z"; 2]);
+    }
+
+    #[test]
+    fn a_locked_date_reminder_says_nothing_of_who_or_what() {
+        let cards = [birthday("a", "Ada Lovelace", "1990-11-07")];
+        let mut scheduler = Scheduler::new(at("2026-11-05T08:00:00Z"));
+        scheduler.add(date_alerts(
+            &cards,
+            at("2026-11-05T08:00:00Z"),
+            at("2026-11-12T08:00:00Z"),
+            "UTC",
+            0,
+            9 * 60,
+        ));
+        let alert = scheduler.queue[0].clone();
+        assert_eq!(
+            alert.notice(true),
+            ("Ada Lovelace".into(), "Birthday today · turns 36".into())
+        );
+        assert_eq!(
+            alert.notice(false),
+            (
+                "Sealbook reminder".into(),
+                "Unlock to see the details".into()
+            )
+        );
+
+        scheduler.forget_titles();
+        let due = scheduler.poll(at("2026-11-07T09:00:05Z"));
+        assert_eq!(due.len(), 1, "it still fires");
+        assert_eq!((due[0].title.as_str(), due[0].body.as_str()), ("", ""));
+        assert_eq!(
+            due[0].notice(false),
+            (
+                "Sealbook reminder".into(),
+                "Unlock to see the details".into()
+            )
+        );
+    }
+
+    #[test]
+    fn a_date_reminder_fires_once_however_often_the_queue_is_rebuilt() {
+        let cards = [birthday("a", "Ada", "1990-11-07")];
+        let started = at("2026-11-05T08:00:00Z");
+        let mut scheduler = Scheduler::new(started);
+        let fill = |scheduler: &mut Scheduler, now: Timestamp| {
+            scheduler.refill(Vec::<&CoreCalendarEvent>::new(), &[], now, "UTC");
+            scheduler.add(date_alerts(
+                &cards,
+                scheduler.checked,
+                now.checked_add(HORIZON).unwrap(),
+                "UTC",
+                0,
+                9 * 60,
+            ));
+        };
+        fill(&mut scheduler, started);
+        assert_eq!(scheduler.poll(at("2026-11-07T09:00:10Z")).len(), 1);
+        fill(&mut scheduler, at("2026-11-07T09:00:20Z"));
+        assert!(scheduler.poll(at("2026-11-07T09:01:00Z")).is_empty());
     }
 }

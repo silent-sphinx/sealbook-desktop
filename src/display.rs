@@ -1,6 +1,8 @@
 //! Display rules shared with the other Sealbook clients, ported so the desktop app
 //! shows the same initials, colours, subtitles and dates as sealbook-web.
 
+use crate::contacts::edit::is_yearless_date;
+
 const MONTHS_EN_GB: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sept", "Oct", "Nov", "Dec",
 ];
@@ -229,6 +231,15 @@ fn partial_date_parts(value: &str) -> Option<(u32, Option<u32>, Option<u32>)> {
 /// shown as typed.
 pub fn format_partial_date(value: &str) -> String {
     let text = value.trim();
+    if is_yearless_date(text) {
+        let (month, day) = (&text[2..4], &text[5..]);
+        let month = month.parse::<usize>().unwrap_or(1);
+        return format!(
+            "{} {}",
+            day.parse::<u32>().unwrap_or(1),
+            MONTHS_LONG[month - 1]
+        );
+    }
     match partial_date_parts(text) {
         Some((year, None, _)) => year.to_string(),
         Some((year, Some(month @ 1..=12), None)) => {
@@ -367,6 +378,9 @@ mod tests {
         assert_eq!(format_partial_date(" 2026 "), "2026");
         assert_eq!(format_partial_date("2026-13"), "2026-13");
         assert_eq!(format_partial_date("last spring"), "last spring");
+        assert_eq!(format_partial_date("--11-25"), "25 November");
+        assert_eq!(format_partial_date("--02-29"), "29 February");
+        assert_eq!(format_partial_date("--13-25"), "--13-25");
         assert_eq!(format_partial_date(""), "");
     }
 

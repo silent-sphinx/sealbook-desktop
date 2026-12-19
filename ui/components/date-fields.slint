@@ -132,8 +132,10 @@ component PartDivider inherits Rectangle {
 // A date at year, month or day precision, entered as day, month and year, as sealbook-web's PartialDateInput.
 // The parts keep a draft while the year is incomplete, since nothing can be stored without one.
 // A stored date always wins over the draft, and a value that is not a date stays editable as text.
+// With `yearless`, a day and month alone are stored too, for a birthday whose year is not known.
 export component PartialDateField inherits Rectangle {
     in property <string> value;
+    in property <bool> yearless: false;
     in property <string> pill;
     // What a screen reader calls the field when it has no pill.
     in property <string> name: root.pill;
@@ -147,14 +149,14 @@ export component PartialDateField inherits Rectangle {
     property <int> reset: ContactsBridge.edit-reset;
 
     function commit(year: string, month: int, day: int) {
-        root.draft = DateBridge.compose(year, month, day);
+        root.draft = DateBridge.compose(year, month, day, root.yearless);
         if root.draft.stored != root.value {
             root.edited(root.draft.stored);
         }
     }
 
     changed reset => {
-        root.draft = DateBridge.compose("", 0, 0);
+        root.draft = DateBridge.compose("", 0, 0, false);
     }
 
     min-width: row.min-width;

@@ -419,7 +419,7 @@ fn book_rows(books: &[&CoreAddressBook], state: &ViewState) -> (Vec<BookRow>, Ve
 
 /// Cards filed in a trashed book went into the trash with it: they show nowhere
 /// until the book is restored, and the trash lists the book, not them.
-fn outside_trashed_books<'a>(
+pub(crate) fn outside_trashed_books<'a>(
     contacts: &[&'a CoreContact],
     books: &[&CoreAddressBook],
 ) -> Vec<&'a CoreContact> {

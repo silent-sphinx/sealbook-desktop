@@ -25,6 +25,7 @@ pub struct NetworkState {
     graph: Option<Graph>,
     sim: Option<Simulation>,
     size: Option<(f64, f64)>,
+    /// The pan and zoom the person chose; until then the map is kept fitted to the pane.
     view: Option<network::View>,
     hovered: Option<String>,
     drag: Option<Drag>,
@@ -36,7 +37,9 @@ pub struct NetworkState {
 
 impl NetworkState {
     fn view(&self) -> network::View {
-        self.view.unwrap_or(DEFAULT_VIEW)
+        self.view
+            .or_else(|| self.sim.as_ref().map(Simulation::fit))
+            .unwrap_or(DEFAULT_VIEW)
     }
 }
 
@@ -82,11 +85,9 @@ impl Controller {
         }
         if changed {
             match (&mut self.network.sim, self.network.size) {
-                (Some(sim), _) => sim.set_graph(&graph),
+                (Some(sim), _) => sim.adopt(&graph),
                 (None, Some((width, height))) => {
-                    let mut sim = Simulation::new(&graph, width, height);
-                    sim.settle();
-                    self.network.sim = Some(sim);
+                    self.network.sim = Some(Simulation::arranged(&graph, width, height));
                 }
                 (None, None) => {}
             }
@@ -104,11 +105,11 @@ impl Controller {
         };
         let view = self.network.view();
         let frame = network::frame(graph, sim, view, self.network.hovered.as_deref());
-        self.contacts.show_network_frame(&ui, &frame);
+        self.contacts.show_network_frame(&frame);
         let bridge = ui.global::<ContactsBridge>();
         bridge.set_network_can_zoom_in(view.scale < MAX_ZOOM);
         bridge.set_network_can_zoom_out(view.scale > MIN_ZOOM);
-        bridge.set_network_can_reset(view != DEFAULT_VIEW);
+        bridge.set_network_can_reset(self.network.view.is_some());
     }
 
     /// Steps and repaints on a timer while the layout moves or an avatar is
@@ -141,9 +142,7 @@ impl Controller {
         match (&mut self.network.sim, &self.network.graph) {
             (Some(sim), _) => sim.resize(width, height),
             (None, Some(graph)) => {
-                let mut sim = Simulation::new(graph, width, height);
-                sim.settle();
-                self.network.sim = Some(sim);
+                self.network.sim = Some(Simulation::arranged(graph, width, height));
             }
             (None, None) => {}
         }
@@ -173,6 +172,8 @@ impl Controller {
                 return;
             }
             drag.moved = true;
+            // Held still, or refitting would slide the map under the pointer.
+            self.network.view = Some(view);
             let (lx, ly) = view.to_layout(x, y);
             let id = drag.id.clone();
             if let Some(sim) = &mut self.network.sim {

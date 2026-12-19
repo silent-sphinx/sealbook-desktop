@@ -1,6 +1,7 @@
 pub mod attachments;
 pub mod books;
 pub mod bridge;
+pub mod duplicates;
 pub mod edit;
 pub mod links;
 pub mod model;

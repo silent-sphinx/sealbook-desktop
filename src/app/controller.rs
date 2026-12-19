@@ -52,6 +52,7 @@ mod dialogs;
 mod drafts;
 mod drag;
 mod drive;
+mod duplicates;
 mod external_link;
 mod live;
 #[cfg(test)]
@@ -117,6 +118,8 @@ enum Nav {
     Edit(String),
     /// A card picked from search.
     Found(String),
+    /// The duplicate review, from the sidebar.
+    Duplicates,
 }
 
 /// What a contact row's context menu can do.
@@ -181,6 +184,7 @@ pub struct Controller {
     drive_state: drive::DriveState,
     chats: ChatsView,
     chats_state: chats::ChatsState,
+    duplicates: duplicates::DuplicateState,
     media: media::MediaState,
     virtual_drive: VirtualDrive,
     notes: NotesViewModels,
@@ -271,6 +275,7 @@ impl Controller {
             drive_state: drive::DriveState::default(),
             chats: ChatsView::new(ui),
             chats_state: chats::ChatsState::default(),
+            duplicates: duplicates::DuplicateState::default(),
             media: media::MediaState::default(),
             virtual_drive,
             notes: NotesViewModels::new(ui),
@@ -508,6 +513,7 @@ impl Controller {
         self.refresh_network();
         self.fetch_photos();
         self.show_contact_chats();
+        self.refresh_duplicates();
     }
 
     /// Decodes the contact photos a draw asked for on another thread, then
@@ -580,6 +586,7 @@ impl Controller {
                 self.reminders.unlocked();
                 if changes.touches(CorePayloadKind::Calendar)
                     || changes.touches(CorePayloadKind::CalendarEvent)
+                    || changes.touches(CorePayloadKind::Contact)
                 {
                     self.refill_reminders();
                 }
@@ -848,6 +855,7 @@ impl Controller {
         self.book_to_trash = None;
         self.pending_trash = None;
         self.pending_nav = None;
+        self.duplicates_locked();
         self.with_contacts(|bridge| {
             bridge.set_picker_rows(ModelRc::default());
             bridge.set_book_editor_open(false);
@@ -913,6 +921,7 @@ impl Controller {
             Nav::Home => self.go_home(),
             Nav::Edit(id) => self.edit_contact(&id),
             Nav::Found(id) => self.open_found_contact(&id),
+            Nav::Duplicates => self.open_duplicates(),
         }
     }
 
@@ -2397,6 +2406,7 @@ pub fn wire(ui: &AppWindow, controller: &Shared) {
     certificate::wire(ui, controller);
     reminders::wire(controller);
     network::wire(ui, controller);
+    duplicates::wire(ui, controller);
     overview::wire(ui, controller);
     search::wire(ui, controller);
     add_device::wire(ui, controller);

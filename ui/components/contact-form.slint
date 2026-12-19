@@ -298,6 +298,7 @@ component DetailSections inherits VerticalLayout {
                     spacing: 8px;
                     PartialDateField {
                         name: "Date";
+                        yearless: true;
                         value: row.value;
                         edited(text) => {
                             ContactsBridge.edit-entry("date", index, "value", text);

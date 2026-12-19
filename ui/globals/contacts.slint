@@ -1,5 +1,5 @@
 import { AccentOption } from "shell.slint";
-import { MenuItem, AttachmentRow, NetworkNode, NetworkPath, NetworkLegend, AddressBookItem, Choice, ContactRow, ContactDetail, ChannelRow, WorkRow, AddressRow, DateRow, SocialRow, PetRow, RelationshipRow, EventRow, CustomRow } from "../models.slint";
+import { MenuItem, MergeSide, AttachmentRow, NetworkNode, NetworkPath, NetworkLegend, AddressBookItem, Choice, ContactRow, ContactDetail, ChannelRow, WorkRow, AddressRow, DateRow, SocialRow, PetRow, RelationshipRow, EventRow, CustomRow } from "../models.slint";
 
 // Everything the Contacts screen shows and asks for. The host fills it in and answers the callbacks.
 export global ContactsBridge {
@@ -63,9 +63,6 @@ export global ContactsBridge {
     in property <[NetworkNode]> network-nodes;
     in property <[NetworkPath]> network-paths;
     in property <[NetworkLegend]> network-legend;
-    in property <string> network-label;
-    in property <length> network-label-x;
-    in property <length> network-label-y;
     // Every contact, or only those with links.
     in property <bool> network-every;
     in property <string> network-empty;
@@ -187,4 +184,23 @@ export global ContactsBridge {
     callback go-home();
     // Makes an address book with this name and moves the ticked cards into it.
     callback bulk-move-new(string);
+
+    // The duplicate review: one pair at a time, as two sides.
+    in property <bool> duplicates-open;
+    in property <[MergeSide]> duplicate-sides;
+    // Why the pair is offered, and its place in the list ("1 of 4"), empty for two cards picked by hand.
+    in property <string> duplicate-reason;
+    in property <string> duplicate-position;
+    // Whether there is another pair to move to, and whether this one can be ruled out.
+    in property <bool> duplicate-can-skip;
+    in property <bool> duplicate-can-rule-out;
+    callback find-duplicates();
+    // The two ticked cards, to merge by hand.
+    callback merge-picked();
+    // Which side a merge keeps: 0 or 1.
+    callback keep-duplicate(int);
+    callback skip-duplicate();
+    callback rule-out-duplicate();
+    callback close-duplicates();
+    callback run-duplicate-merge();
 }
