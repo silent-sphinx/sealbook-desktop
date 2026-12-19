@@ -3508,7 +3508,32 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         }
         59 => {
             report("trash undone");
-            return true;
+            bridge.invoke_open_row(row_id("sunset"));
+        }
+        62 | 65 | 68 => {
+            println!(
+                "drive: viewing {:?} {} of {} image {} text {:?} loading {}",
+                bridge.get_viewer_name(),
+                bridge.get_viewer_index() + 1,
+                bridge.get_viewer_count(),
+                bridge.get_viewer_has_image(),
+                bridge.get_viewer_text(),
+                bridge.get_viewer_loading()
+            );
+            let _ = save(ui, dir, &format!("files-12-step-{step}"));
+            match step {
+                62 => bridge.invoke_step_viewer(1),
+                65 => {
+                    bridge.invoke_step_viewer(1);
+                    bridge.invoke_step_viewer(1);
+                }
+                _ => {
+                    bridge.invoke_close_viewer();
+                    let current = bridge.get_rows().iter().find(|row| row.current);
+                    println!("drive: list is at {:?}", current.map(|row| row.name));
+                    return true;
+                }
+            }
         }
         _ => {}
     }

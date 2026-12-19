@@ -72,6 +72,9 @@ export global DriveBridge {
     in property <string> viewer-text;
     // Says when only the start of a long file is shown.
     in property <string> viewer-note;
+    // How many files in the list the viewer steps through, and which of them it shows.
+    in property <int> viewer-count;
+    in property <int> viewer-index;
 
     callback select-view(string);
     callback toggle-expanded(string);
@@ -122,6 +125,8 @@ export global DriveBridge {
     callback show-info-place();
     callback dismiss-notice();
     callback close-viewer();
+    callback step-viewer(int);
+    callback pick-viewer(int);
     callback download-viewer();
     callback open-viewer-external();
 

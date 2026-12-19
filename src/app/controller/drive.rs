@@ -118,6 +118,10 @@ const ADD_HERE: &str = "here";
 /// cancelled, or cut short by a lock.
 const DOWNLOAD_STOPPED: &str = "Download stopped.";
 
+/// How long the viewer rests on a file it was stepped to before fetching it, so
+/// holding an arrow key fetches only the file it stops at.
+const STEP_REST: Duration = Duration::from_millis(150);
+
 enum Viewed {
     Image(SharedPixelBuffer<Rgba8Pixel>),
     Text { text: String, truncated: bool },
@@ -435,6 +439,7 @@ impl Controller {
             bridge.set_move_request(state.move_request);
         }
         drop(data);
+        self.show_drive_viewer_place();
         self.fetch_thumbnails(wanted);
     }
 
@@ -1386,14 +1391,21 @@ impl Controller {
             );
             match model::preview_kind(&name, size) {
                 model::PreviewKind::External => self.open_drive_file(&id, false),
-                kind => self.view_drive_file(id, name, kind),
+                kind => self.view_drive_file(id, name, kind, Duration::ZERO),
             }
         }
     }
 
     /// Shows a picture or a text file over the screen. A picture is fetched whole and
     /// checked first; a text file shows its start, which is never taken for the file.
-    fn view_drive_file(&mut self, id: String, name: String, kind: model::PreviewKind) {
+    /// Nothing is fetched until `rest` has passed with the viewer still on the file.
+    fn view_drive_file(
+        &mut self,
+        id: String,
+        name: String,
+        kind: model::PreviewKind,
+        rest: Duration,
+    ) {
         let Some(vault) = self.vault.clone() else {
             return;
         };
@@ -1430,12 +1442,23 @@ impl Controller {
             bridge.set_viewer_note("".into());
             bridge.set_viewer_open(true);
         }
-        if media.is_some() {
+        self.show_drive_viewer_place();
+        if media.is_some() && rest.is_zero() {
             self.start_media(id);
             return;
         }
         self.stop_media();
-        let _ = slint::spawn_local(async move {
+        if media.is_some() {
+            slint::Timer::single_shot(rest, move || {
+                with_controller(|controller| {
+                    if VIEWER.load(Ordering::SeqCst) == request {
+                        controller.start_media(id);
+                    }
+                });
+            });
+            return;
+        }
+        let fetch = async move {
             let viewed = match kind {
                 model::PreviewKind::Image => {
                     let byte_limit = model::image_preview_limit(&name);
@@ -1480,7 +1503,89 @@ impl Controller {
                 },
             };
             with_controller(|controller| controller.finish_drive_viewer(request, viewed));
+        };
+        slint::Timer::single_shot(rest, move || {
+            if VIEWER.load(Ordering::SeqCst) == request {
+                let _ = slint::spawn_local(fetch);
+            }
         });
+    }
+
+    /// The listed files the viewer can show, in order, with their names and how
+    /// each is shown. Empty when the open file is not among them, as when it was
+    /// opened from a message.
+    fn viewable_drive_files(&self) -> Vec<(String, String, model::PreviewKind)> {
+        let state = &self.drive_state;
+        let on_drive = self
+            .ui
+            .upgrade()
+            .is_some_and(|ui| ui.global::<ShellBridge>().get_route() == Route::Drive);
+        if !on_drive || !state.listed.contains(&state.viewer_id) {
+            return Vec::new();
+        }
+        let data = self.source.drive_data(&self.virtual_drive);
+        let files: HashMap<&str, &CoreDriveFile> = data
+            .files
+            .iter()
+            .map(|file| (file.id.as_str(), *file))
+            .collect();
+        state
+            .listed
+            .iter()
+            .filter_map(|id| {
+                let file = files.get(id.as_str())?;
+                let entry = file.file.as_ref()?;
+                let kind = model::preview_kind(&file.name, entry.byte_size);
+                let shown = kind != model::PreviewKind::External
+                    && !model::opens_as_program(&file.name)
+                    && reference_of(entry).is_some();
+                shown.then(|| (id.clone(), file.name.clone(), kind))
+            })
+            .collect()
+    }
+
+    /// Tells the open viewer how many files it steps through and where it is.
+    fn show_drive_viewer_place(&self) {
+        if self.drive_state.viewer_id.is_empty() {
+            return;
+        }
+        let files = self.viewable_drive_files();
+        let at = files
+            .iter()
+            .position(|(id, ..)| *id == self.drive_state.viewer_id);
+        self.with_drive(|bridge| {
+            bridge.set_viewer_count(at.map_or(0, |_| files.len() as i32));
+            bridge.set_viewer_index(at.unwrap_or(0) as i32);
+        });
+    }
+
+    /// Shows the next or previous file, going round at either end.
+    fn step_drive_viewer(&mut self, delta: i32) {
+        let files = self.viewable_drive_files();
+        let at = files
+            .iter()
+            .position(|(id, ..)| *id == self.drive_state.viewer_id);
+        if let Some(at) = at {
+            let next = (at as i32 + delta).rem_euclid(files.len() as i32);
+            self.pick_drive_viewer(next as usize);
+        }
+    }
+
+    /// Shows one of the files the viewer steps through, and moves the keyboard's
+    /// row with it, so closing the viewer leaves the list at that file.
+    fn pick_drive_viewer(&mut self, index: usize) {
+        let Some((id, name, kind)) = self.viewable_drive_files().into_iter().nth(index) else {
+            return;
+        };
+        if id == self.drive_state.viewer_id {
+            return;
+        }
+        self.view_drive_file(id.clone(), name, kind, STEP_REST);
+        if self.drive_state.viewer_id == id {
+            self.drive_state.inspected = None;
+            self.drive_state.cursor.set(&id);
+            self.refresh_drive();
+        }
     }
 
     fn finish_drive_viewer(&mut self, request: u32, viewed: Viewed) {
@@ -2522,6 +2627,9 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         c.refresh_drive()
     });
     on!(on_close_viewer, |c| c.close_drive_viewer());
+    on!(on_step_viewer, |c, delta| c.step_drive_viewer(delta));
+    on!(on_pick_viewer, |c, index| c
+        .pick_drive_viewer(slint_index(index)));
     on!(on_download_viewer, |c| {
         let id = c.drive_state.viewer_id.clone();
         c.download_drive_file(id)
@@ -2686,6 +2794,43 @@ mod tests {
             all.sort();
             all
         }
+    }
+
+    #[test]
+    fn the_viewer_steps_through_the_listed_files_it_can_show() {
+        let root = default_drive_folder_id();
+        let names = ["d.txt", "c.zip", "b.sh", "a.png", "e.mp4"];
+        let mut drive = Edited::with(&[("folder.png", &root)], &[]);
+        drive.edit(|ctx| {
+            names
+                .iter()
+                .map(|name| {
+                    let mut draft = file(name, None).draft();
+                    draft.folder_id = root.clone();
+                    draft.file = Some(attachment(&new_id()));
+                    ctx.editor.drive_file(name, &draft)
+                })
+                .collect()
+        });
+        let (_screen, ui) = headless_window();
+        ui.global::<ShellBridge>().set_route(Route::Drive);
+        let mut controller =
+            Controller::new(&ui, drive.source(), None, None, ViewState::default(), false);
+        controller.drive_home();
+        assert_eq!(controller.viewable_drive_files().len(), 0);
+
+        controller.drive_state.viewer_id = "d.txt".into();
+        controller.refresh_drive();
+        let files = controller.viewable_drive_files();
+        let ids: Vec<&str> = files.iter().map(|(id, ..)| id.as_str()).collect();
+        assert_eq!(ids, ["a.png", "d.txt", "e.mp4"]);
+        let bridge = ui.global::<DriveBridge>();
+        assert_eq!(bridge.get_viewer_count(), 3);
+        assert_eq!(bridge.get_viewer_index(), 1);
+
+        controller.drive_state.viewer_id = "from a message".into();
+        controller.refresh_drive();
+        assert_eq!(bridge.get_viewer_count(), 0);
     }
 
     #[test]
