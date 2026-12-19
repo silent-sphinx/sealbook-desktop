@@ -23,6 +23,8 @@ import { DriveDragScroll } from "../components/drive-drag-scroll.slint";
 import { DragGhost } from "../components/drag-ghost.slint";
 import { DriveInfoPane } from "../components/drive-info.slint";
 import { Strip } from "../components/strip.slint";
+import { Icon } from "../components/icon.slint";
+import { NameInput } from "../components/sidebar-parts.slint";
 
 component UploadControls inherits Rectangle {
     height: 40px;
@@ -113,6 +115,41 @@ component Crumbs inherits HorizontalLayout {
     }
     Rectangle {
         horizontal-stretch: 1;
+    }
+}
+
+// Where a new folder in the open one is named, over a list that may be empty or scrolled.
+component NewFolderRow inherits Rectangle {
+    callback cancelled();
+
+    height: 48px;
+    HorizontalLayout {
+        padding-left: Theme.gutter;
+        padding-right: Theme.gutter;
+        spacing: 12px;
+        Centred {
+            Icon {
+                source: @image-url("../../assets/icons/folder.svg");
+                size: 20px;
+                tint: Theme.accent;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            NameInput {
+                placeholder: "Folder name";
+                commit(name) => {
+                    DriveBridge.commit-add(name);
+                }
+                cancel => {
+                    root.cancelled();
+                }
+            }
+        }
+    }
+    HDivider {
+        y: parent.height - 1px;
     }
 }
 
@@ -332,19 +369,21 @@ export component DriveScreen inherits Rectangle {
                     }
                     if !root.in-trash: Centred {
                         PrimaryButton {
-                            text: "Upload";
+                            text: "New";
                             compact: root.crowded;
                             icon: @image-url("../../assets/icons/plus.svg");
                             clicked => {
-                                upload-menu.open();
+                                new-menu.open();
                             }
                         }
-                        upload-menu := Menu {
+                        new-menu := Menu {
                             width: 0px;
                             height: 0px;
-                            items: [{ label: "Files…" }, { label: "Folder…" }];
+                            items: [{ label: "New folder" }, { label: "Upload files…" }, { label: "Upload folder…" }];
                             chosen(index) => {
                                 if index == 0 {
+                                    DriveBridge.start-add("here");
+                                } else if index == 1 {
                                     DriveBridge.upload-files();
                                 } else {
                                     DriveBridge.upload-folder();
@@ -442,6 +481,13 @@ export component DriveScreen inherits Rectangle {
                 }
 
                 if !root.in-trash && DriveBridge.query == "": Crumbs { }
+
+                if !root.in-trash && DriveBridge.adding-under == "here": NewFolderRow {
+                    cancelled => {
+                        DriveBridge.cancel-naming();
+                        keys.focus();
+                    }
+                }
 
                 if DriveBridge.notice != "": Strip {
                     text: DriveBridge.notice;

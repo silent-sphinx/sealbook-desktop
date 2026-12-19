@@ -414,10 +414,11 @@ pub fn drive(
 ) -> Result<(), slint::PlatformError> {
     use crate::{DragBridge, DriveBridge, Route, ShellBridge};
 
-    const VIEWS: [&str; 15] = [
+    const VIEWS: [&str; 16] = [
         "top",
         "folder",
         "nested",
+        "new-folder",
         "grid",
         "search",
         "colour",
@@ -460,6 +461,10 @@ pub fn drive(
             match view {
                 "folder" => bridge.invoke_select_view("projects".into()),
                 "nested" => bridge.invoke_select_view("seminars".into()),
+                "new-folder" => {
+                    bridge.invoke_select_view("seminars".into());
+                    bridge.invoke_start_add("here".into());
+                }
                 "grid" => bridge.invoke_select_view("travel".into()),
                 "search" => bridge.invoke_set_search("pdf".into()),
                 // The seventh entry of a top-level folder's menu is Change colour.

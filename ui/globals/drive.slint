@@ -45,7 +45,8 @@ export global DriveBridge {
     in-out property <length> tree-top;
     in-out property <length> tree-bottom;
 
-    // The folder being renamed in the sidebar, and where a new one is being named: "" nowhere, "top", or a parent's id.
+    // The folder being renamed in the sidebar, and where a new one is being named: "" nowhere, "top", a parent's id,
+    // or "here" for the open folder, named above the list.
     in property <string> renaming-id;
     in property <string> adding-under;
     // A row being renamed in the list, by id.

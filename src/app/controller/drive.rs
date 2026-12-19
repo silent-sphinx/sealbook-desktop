@@ -107,6 +107,9 @@ static VIEWER: AtomicU32 = AtomicU32::new(0);
 /// How long arriving thumbnails are gathered before the screens redraw.
 const THUMBNAIL_BATCH: Duration = Duration::from_millis(50);
 
+/// Names the open folder as where a new one goes, typed above the list.
+const ADD_HERE: &str = "here";
+
 /// For a download whose reply was dropped, which is how the vault ends one that is
 /// cancelled, or cut short by a lock.
 const DOWNLOAD_STOPPED: &str = "Download stopped.";
@@ -570,6 +573,10 @@ impl Controller {
         let state = &mut self.drive_state;
         state.view = DriveView::from_key(key);
         state.revealed = None;
+        // The name being typed was for the folder just left.
+        if state.adding_under == ADD_HERE {
+            state.adding_under.clear();
+        }
         state.query.clear();
         state.selection.clear();
         state.cursor.clear();
@@ -1699,27 +1706,32 @@ impl Controller {
     }
 
     fn start_adding_drive_folder(&mut self, under: String) {
-        if under != "top" {
+        if under == ADD_HERE {
+            if self.refuses_read_only(&[self.drive_folder_here()]) {
+                return;
+            }
+            // Search results would hide the folder once it is made.
+            self.drive_state.query.clear();
+        } else if under != "top" {
             self.drive_state.expanded.insert(under.clone());
         }
         self.drive_state.renaming.clear();
+        self.drive_state.renaming_row.clear();
         self.drive_state.adding_under = under;
         self.refresh_drive();
     }
 
     fn commit_new_drive_folder(&mut self, name: String) {
-        let under = std::mem::take(&mut self.drive_state.adding_under);
+        let mut under = std::mem::take(&mut self.drive_state.adding_under);
+        if under == ADD_HERE {
+            under = self.drive_folder_here();
+        }
         let name = name.trim().to_string();
         if !under.is_empty()
             && !name.is_empty()
             && !self.refuses_read_only(std::slice::from_ref(&under))
         {
-            let parent = if under == "top" {
-                // From the toolbar it means the open folder, from the sidebar's plus the top.
-                None
-            } else {
-                Some(under)
-            };
+            let parent = if under == "top" { None } else { Some(under) };
             let id = new_id();
             self.write(
                 "add folder",
@@ -2470,6 +2482,103 @@ mod tests {
                 "a marked file should be scrolled to"
             );
         }
+    }
+
+    #[test]
+    fn new_folder_in_the_new_menu_leaves_its_name_ready_to_type() {
+        use slint::platform::{PointerEventButton, WindowEvent};
+
+        const WIDTH: usize = 1470;
+        const HEIGHT: usize = 812;
+        let (screen, ui) = headless_window();
+        ui.show().unwrap();
+        screen.set_size(slint::PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
+        ui.window()
+            .dispatch_event(WindowEvent::WindowActiveChanged(true));
+        ui.global::<crate::AuthBridge>()
+            .set_step(crate::AuthStep::Main);
+        ui.global::<ShellBridge>().set_route(Route::Drive);
+        let controller: Shared = Rc::new(std::cell::RefCell::new(Controller::new(
+            &ui,
+            Source::Demo(Box::new(crate::demo::data())),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        )));
+        controller.borrow_mut().prefs.drive_info = false;
+        wire(&ui, &controller);
+        controller.borrow_mut().select_drive_view("projects");
+        let settle = || {
+            let mut pixels = vec![slint::Rgb8Pixel::default(); WIDTH * HEIGHT];
+            for _ in 0..3 {
+                super::super::lock_tests::advance_time(Duration::from_millis(50));
+                screen.request_redraw();
+                screen.draw_if_needed(|renderer| {
+                    renderer.render(&mut pixels, WIDTH);
+                });
+            }
+        };
+        let click = |x: f32, y: f32| {
+            let position = slint::LogicalPosition::new(x, y);
+            let button = PointerEventButton::Left;
+            for event in [
+                WindowEvent::PointerMoved { position },
+                WindowEvent::PointerPressed { position, button },
+                WindowEvent::PointerReleased { position, button },
+            ] {
+                ui.window().dispatch_event(event);
+            }
+        };
+        let started = Rc::new(std::cell::Cell::new(false));
+        let shared = Rc::clone(&controller);
+        ui.global::<DriveBridge>().on_start_add({
+            let started = Rc::clone(&started);
+            move |under| {
+                started.set(true);
+                shared.borrow_mut().start_adding_drive_folder(under.into());
+            }
+        });
+
+        settle();
+        click(927.0, 24.0);
+        settle();
+        click(930.0, 61.0);
+        settle();
+
+        assert!(started.get(), "the menu entry should be pressed");
+        assert_eq!(
+            ui.global::<DriveBridge>().get_adding_under(),
+            ADD_HERE,
+            "the closing menu should not end the naming"
+        );
+    }
+
+    #[test]
+    fn leaving_a_folder_drops_the_new_one_being_named_in_it() {
+        let (_screen, ui) = headless_window();
+        let mut controller = Controller::new(
+            &ui,
+            Source::Demo(Box::new(crate::demo::data())),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        let adding = || ui.global::<DriveBridge>().get_adding_under().to_string();
+
+        controller.select_drive_view("projects");
+        controller.start_adding_drive_folder(ADD_HERE.into());
+        assert_eq!(adding(), ADD_HERE);
+        assert_eq!(controller.drive_folder_here(), "projects");
+
+        controller.drive_home();
+        assert_eq!(adding(), "", "or it would be made in the folder now open");
+
+        controller.virtual_drive.ids.insert("projects".into());
+        controller.select_drive_view("projects");
+        controller.start_adding_drive_folder(ADD_HERE.into());
+        assert_eq!(adding(), "");
     }
 
     #[test]

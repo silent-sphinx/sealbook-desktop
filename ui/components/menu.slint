@@ -44,8 +44,21 @@ export component Menu inherits Rectangle {
     in property <[MenuItem]> items;
     callback chosen(int);
 
+    property <int> picked: -1;
+
     public function open() {
         popup.show();
+    }
+
+    // The closing popup hands focus back, which would end a name field opened by a choice made inside it.
+    Timer {
+        interval: 1ms;
+        running: root.picked >= 0;
+        triggered => {
+            let index = root.picked;
+            root.picked = -1;
+            root.chosen(index);
+        }
     }
 
     popup := PopupWindow {
@@ -69,7 +82,7 @@ export component Menu inherits Rectangle {
                     label: item.label;
                     tone: item.danger ? Theme.danger : Theme.text;
                     clicked => {
-                        root.chosen(index);
+                        root.picked = index;
                     }
                 }
             }
