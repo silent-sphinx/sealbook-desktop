@@ -32,6 +32,7 @@ use crate::display::counted;
 use crate::drive::actions::{self, DriveAction, FolderSubject};
 use crate::drive::bridge::{shown_tone, Shown};
 use crate::drive::fetches::Fetches;
+use crate::drive::left_out::LeftOut;
 use crate::drive::model::{self, DriveView, TrashItem, SORTS};
 use crate::drive::thumbnail;
 use crate::{
@@ -69,7 +70,7 @@ pub struct DriveState {
     /// The row being renamed in the list.
     renaming_row: String,
     pending: Option<Pending>,
-    notice: String,
+    left_out: LeftOut,
     transfers: Vec<TransferInfo>,
     /// Uploads the drive already had, not yet reported.
     already_stored: usize,
@@ -364,7 +365,7 @@ impl Controller {
         bridge.set_query(state.query.as_str().into());
         bridge.set_search_everywhere(!state.search_in_folder);
         bridge.set_grid(grid);
-        bridge.set_notice(state.notice.as_str().into());
+        bridge.set_notice(state.left_out.text().into());
         bridge.set_renaming_id(state.renaming.as_str().into());
         bridge.set_adding_under(state.adding_under.as_str().into());
         bridge.set_renaming_row(state.renaming_row.as_str().into());
@@ -716,24 +717,38 @@ impl Controller {
         };
         let ui = self.ui.clone();
         let _ = slint::spawn_local(async move {
-            let Some(listing) = images::off_thread({
-                let dir = dir.clone();
-                move || list_tree(&dir)
-            })
-            .await
-            else {
-                return;
-            };
-            let Tree {
-                folders,
-                files,
-                skipped,
-            } = listing;
             let top_name = dir
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .filter(|name| !name.is_empty())
                 .unwrap_or_else(|| "Folder".into());
+            let listing = images::off_thread({
+                let dir = dir.clone();
+                move || list_tree(&dir)
+            })
+            .await;
+            let Some(Tree {
+                folders,
+                files,
+                skipped,
+                unreadable: mut left_out,
+            }) = listing
+            else {
+                toast(&ui, &format!("Could not read \"{top_name}\"."), true);
+                return;
+            };
+            // Nothing in the folder itself could be listed, so there is nothing to make.
+            if folders.is_empty() && files.is_empty() {
+                if let Some((_, reason)) = left_out.first() {
+                    toast(
+                        &ui,
+                        &format!("Could not read \"{top_name}\": {reason}"),
+                        true,
+                    );
+                    return;
+                }
+            }
+            let uploaded_name = top_name.clone();
             // One edit makes every missing folder, so none is missing when a file
             // lands, and looking inside it means two uploads cannot both make one.
             let (found, ids) = std::sync::mpsc::channel();
@@ -777,16 +792,22 @@ impl Controller {
             };
             for relative in files {
                 let above = relative.parent().map(Path::to_path_buf).unwrap_or_default();
-                let Some(folder) = ids.get(&above).cloned() else {
-                    continue;
+                let queued = match ids.get(&above) {
+                    Some(folder) => queue_upload(&vault, dir.join(&relative), folder).await,
+                    None => Err("its folder could not be made".into()),
                 };
-                if let Err(error) = queue_upload(&vault, dir.join(&relative), &folder).await {
-                    toast(
-                        &ui,
-                        &format!("Could not upload \"{}\": {error}", relative.display()),
-                        true,
-                    );
+                if let Err(error) = queued {
+                    left_out.push((relative, error));
                 }
+            }
+            if !left_out.is_empty() {
+                with_controller(|controller| {
+                    controller
+                        .drive_state
+                        .left_out
+                        .add(&uploaded_name, &left_out);
+                    controller.refresh_drive();
+                });
             }
             if skipped > 0 {
                 toast(
@@ -1984,6 +2005,8 @@ pub(crate) struct Tree {
     pub files: Vec<PathBuf>,
     /// Links and special files, which are never followed.
     pub skipped: usize,
+    /// What could not be read, and why. The chosen folder itself is the empty path.
+    pub unreadable: Vec<(PathBuf, String)>,
 }
 
 /// Finder's own metadata, which it writes beside files on macOS.
@@ -2074,17 +2097,30 @@ pub(crate) fn list_tree(root: &Path) -> Tree {
     let mut tree = Tree::default();
     let mut pending = vec![PathBuf::new()];
     while let Some(relative) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(root.join(&relative)) else {
-            continue;
+        let listing = match std::fs::read_dir(root.join(&relative)) {
+            Ok(listing) => listing,
+            Err(error) => {
+                tree.unreadable.push((relative, error.to_string()));
+                continue;
+            }
         };
-        let mut entries: Vec<_> = entries.flatten().collect();
+        let mut entries = Vec::new();
+        for entry in listing {
+            match entry {
+                Ok(entry) => entries.push(entry),
+                Err(error) => tree.unreadable.push((relative.clone(), error.to_string())),
+            }
+        }
         entries.sort_by_key(|entry| entry.file_name());
         for entry in entries {
-            let Ok(kind) = entry.file_type() else {
-                tree.skipped += 1;
-                continue;
-            };
             let path = relative.join(entry.file_name());
+            let kind = match entry.file_type() {
+                Ok(kind) => kind,
+                Err(error) => {
+                    tree.unreadable.push((path, error.to_string()));
+                    continue;
+                }
+            };
             if kind.is_symlink() {
                 tree.skipped += 1;
             } else if kind.is_dir() {
@@ -2167,7 +2203,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         .bulk_move_drive_new(name.into()));
     on!(on_bulk_download, |c| c.bulk_download_drive());
     on!(on_dismiss_notice, |c| {
-        c.drive_state.notice.clear();
+        c.drive_state.left_out = LeftOut::default();
         c.refresh_drive()
     });
     on!(on_close_viewer, |c| c.close_drive_viewer());
@@ -2283,6 +2319,35 @@ mod tests {
         #[cfg(unix)]
         assert_eq!(tree.skipped, 2);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tree_says_which_folders_could_not_be_read() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("sealbook-unreadable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let shut = dir.join("a/shut");
+        std::fs::create_dir_all(&shut).unwrap();
+        std::fs::write(dir.join("top.txt"), b"1").unwrap();
+        std::fs::write(shut.join("lost.txt"), b"2").unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // Root reads it all the same.
+        let enforced = std::fs::read_dir(&shut).is_err();
+        let tree = list_tree(&dir);
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        assert!(tree.files.contains(&PathBuf::from("top.txt")));
+        if enforced {
+            let paths: Vec<&PathBuf> = tree.unreadable.iter().map(|(path, _)| path).collect();
+            assert_eq!(paths, [&PathBuf::from("a/shut")]);
+        }
+
+        let missing = list_tree(&dir);
+        assert_eq!(missing.unreadable.len(), 1);
+        assert_eq!(missing.unreadable[0].0, PathBuf::new());
     }
 
     #[test]
