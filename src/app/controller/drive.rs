@@ -104,6 +104,10 @@ static VIEWER: AtomicU32 = AtomicU32::new(0);
 /// How long arriving thumbnails are gathered before the screens redraw.
 const THUMBNAIL_BATCH: Duration = Duration::from_millis(50);
 
+/// For a download whose reply was dropped, which is how the vault ends one that is
+/// cancelled, or cut short by a lock.
+const DOWNLOAD_STOPPED: &str = "Download stopped.";
+
 enum Viewed {
     Image(SharedPixelBuffer<Rgba8Pixel>),
     Text { text: String, truncated: bool },
@@ -230,6 +234,20 @@ fn upload_summary(transfers: &[TransferInfo]) -> (String, bool) {
         _ => format!("{uploads}, {failed} failed"),
     };
     (text, failed > 0)
+}
+
+/// What a download of several files came to.
+fn batch_summary(saved: usize, failed: usize, total: usize, stopped: bool) -> String {
+    let mut text = match (stopped, failed) {
+        (false, 0) => return format!("Saved {total} file(s)."),
+        (false, _) => format!("Saved {saved} of {total}"),
+        (true, _) => format!("{DOWNLOAD_STOPPED} Saved {saved} of {total}"),
+    };
+    if failed > 0 {
+        text.push_str(&format!("; {failed} failed"));
+    }
+    text.push('.');
+    text
 }
 
 fn percent(done: u32, total: u32) -> u32 {
@@ -1392,7 +1410,7 @@ impl Controller {
                     }
                 }
                 Ok(Err(error)) => toast(&ui, &format!("Could not open the file: {error}"), true),
-                Err(_) => toast(&ui, "The vault is not running.", true),
+                Err(_) => toast(&ui, DOWNLOAD_STOPPED, false),
             }
         });
     }
@@ -1446,13 +1464,14 @@ impl Controller {
                     toast(&ui, &format!("Saved {saved}"), false);
                 }
                 Ok(Err(error)) => toast(&ui, &format!("Could not save the file: {error}"), true),
-                Err(_) => toast(&ui, "The vault is not running.", true),
+                Err(_) => toast(&ui, DOWNLOAD_STOPPED, false),
             }
         });
     }
 
     /// Saves each file, and every file under each folder into a folder of the same
-    /// name, recreating the tree. A file that fails is counted and the rest go on.
+    /// name, recreating the tree. A file that fails is counted and the rest go on,
+    /// but cancelling one stops them all, since only one is ever on screen to cancel.
     fn download_drive_batch(&self, ids: Vec<String>) {
         let Some(vault) = self.vault.clone() else {
             return;
@@ -1494,37 +1513,34 @@ impl Controller {
             };
             let total = jobs.len();
             toast(&ui, &format!("Downloading {total} file(s)\u{2026}"), false);
-            let mut failed = 0;
+            let (mut saved, mut failed, mut stopped) = (0, 0, false);
             for (segments, name, reference) in jobs {
                 let mut dir = base.path().to_path_buf();
                 dir.extend(segments.iter().map(|part| safe_file_name(part)));
-                let saved = if std::fs::create_dir_all(&dir).is_ok() {
-                    match vault
-                        .drive_download(name, reference, DownloadTarget::Export { dir })
-                        .await
-                    {
-                        Ok(Ok(path)) => {
-                            crate::files::quarantine(&path);
-                            true
-                        }
-                        _ => false,
-                    }
-                } else {
-                    false
-                };
-                if !saved {
+                if std::fs::create_dir_all(&dir).is_err() {
                     failed += 1;
+                    continue;
+                }
+                match vault
+                    .drive_download(name, reference, DownloadTarget::Export { dir })
+                    .await
+                {
+                    Ok(Ok(path)) => {
+                        crate::files::quarantine(&path);
+                        saved += 1;
+                    }
+                    Ok(Err(_)) => failed += 1,
+                    Err(_) => {
+                        stopped = true;
+                        break;
+                    }
                 }
             }
-            if failed == 0 {
-                toast(&ui, &format!("Saved {total} file(s)."), false);
-            } else {
-                toast(
-                    &ui,
-                    &format!("Saved {} of {total}; {failed} failed.", total - failed),
-                    true,
-                );
-            }
+            toast(
+                &ui,
+                &batch_summary(saved, failed, total, stopped),
+                failed > 0,
+            );
         });
     }
 
@@ -2420,6 +2436,20 @@ mod tests {
             .map(|folder| (folder.name.as_str(), folder.parent.as_str()))
             .collect();
         assert_eq!(made, [("2026", "older"), ("Raw", "older"), ("Raw", "sub")]);
+    }
+
+    #[test]
+    fn a_stopped_batch_does_not_count_what_it_never_tried_as_failed() {
+        assert_eq!(batch_summary(3, 0, 3, false), "Saved 3 file(s).");
+        assert_eq!(batch_summary(2, 1, 3, false), "Saved 2 of 3; 1 failed.");
+        assert_eq!(
+            batch_summary(3, 0, 10, true),
+            "Download stopped. Saved 3 of 10."
+        );
+        assert_eq!(
+            batch_summary(3, 1, 10, true),
+            "Download stopped. Saved 3 of 10; 1 failed."
+        );
     }
 
     #[test]
