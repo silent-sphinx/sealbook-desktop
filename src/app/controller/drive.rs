@@ -64,6 +64,9 @@ pub struct DriveState {
     /// Keeps a search to the open folder and the folders inside it.
     search_in_folder: bool,
     expanded: HashSet<String>,
+    /// The folder the sidebar was last opened to, so it opens once for each visit
+    /// and a folder above it can still be closed.
+    revealed: Option<String>,
     /// The folder being renamed in the sidebar, or where a new one is named.
     renaming: String,
     adding_under: String,
@@ -236,18 +239,46 @@ fn upload_summary(transfers: &[TransferInfo]) -> (String, bool) {
     (text, failed > 0)
 }
 
-/// What a download of several files came to.
-fn batch_summary(saved: usize, failed: usize, total: usize, stopped: bool) -> String {
-    let mut text = match (stopped, failed) {
-        (false, 0) => return format!("Saved {total} file(s)."),
-        (false, _) => format!("Saved {saved} of {total}"),
-        (true, _) => format!("{DOWNLOAD_STOPPED} Saved {saved} of {total}"),
-    };
-    if failed > 0 {
-        text.push_str(&format!("; {failed} failed"));
+/// What a download of several files and folders came to.
+#[derive(Default)]
+struct BatchResult {
+    /// Files wanted, of which some may not have been tried if it was stopped.
+    total: usize,
+    saved: usize,
+    failed: usize,
+    folders_made: usize,
+    folders_failed: usize,
+    stopped: bool,
+}
+
+impl BatchResult {
+    fn text(&self) -> String {
+        let (saved, failed, total) = (self.saved, self.failed, self.total);
+        let mut sentences = Vec::new();
+        if self.stopped {
+            sentences.push(DOWNLOAD_STOPPED.to_string());
+        }
+        if total > 0 {
+            sentences.push(match (self.stopped, failed) {
+                (false, 0) => format!("Saved {total} file(s)."),
+                (_, 0) => format!("Saved {saved} of {total}."),
+                _ => format!("Saved {saved} of {total}; {failed} failed."),
+            });
+        } else if self.folders_made > 0 {
+            sentences.push(format!("Saved {}.", counted(self.folders_made, "folder")));
+        }
+        if self.folders_failed > 0 {
+            sentences.push(format!(
+                "{} could not be made.",
+                counted(self.folders_failed, "folder")
+            ));
+        }
+        sentences.join(" ")
     }
-    text.push('.');
-    text
+
+    fn incomplete(&self) -> bool {
+        self.failed > 0 || self.folders_failed > 0
+    }
 }
 
 fn percent(done: u32, total: u32) -> u32 {
@@ -286,14 +317,17 @@ impl Controller {
             }
         }
         if let DriveView::Folder(id) = &state.view {
-            let items: Vec<(String, Option<String>)> = data
-                .folders
-                .iter()
-                .map(|folder| (folder.id.clone(), folder.parent_id.clone()))
-                .collect();
-            state
-                .expanded
-                .extend(sealbook_core::ancestor_ids(&items, id));
+            if state.revealed.as_ref() != Some(id) {
+                let items: Vec<(String, Option<String>)> = data
+                    .folders
+                    .iter()
+                    .map(|folder| (folder.id.clone(), folder.parent_id.clone()))
+                    .collect();
+                state
+                    .expanded
+                    .extend(sealbook_core::ancestor_ids(&items, id));
+                state.revealed = Some(id.clone());
+            }
         }
         let snapshot = model::build(&model::Inputs {
             files: &data.files,
@@ -535,6 +569,7 @@ impl Controller {
     fn select_drive_view(&mut self, key: &str) {
         let state = &mut self.drive_state;
         state.view = DriveView::from_key(key);
+        state.revealed = None;
         state.query.clear();
         state.selection.clear();
         state.cursor.clear();
@@ -1481,14 +1516,17 @@ impl Controller {
         }
         let data = self.source.drive_data(&self.virtual_drive);
         let mut wanted: Vec<(Vec<String>, String)> = Vec::new();
+        let mut dirs: Vec<Vec<String>> = Vec::new();
         for id in &ids {
             if data.files.iter().any(|file| file.id == *id) {
                 wanted.push((Vec::new(), id.clone()));
             } else {
                 let plan = model::export_plan(&data.folders, &data.files, &data.hidden, id);
-                wanted.extend(plan.into_iter().map(|item| (item.dir, item.file_id)));
+                wanted.extend(plan.files.into_iter().map(|item| (item.dir, item.file_id)));
+                dirs.extend(plan.dirs);
             }
         }
+        let total = wanted.len();
         let jobs: Vec<(Vec<String>, String, _)> = wanted
             .into_iter()
             .filter_map(|(dir, id)| {
@@ -1498,7 +1536,7 @@ impl Controller {
             })
             .collect();
         drop(data);
-        if jobs.is_empty() {
+        if total == 0 && dirs.is_empty() {
             toast(&self.ui, "There is nothing there to download.", false);
             return;
         }
@@ -1511,36 +1549,48 @@ impl Controller {
             else {
                 return;
             };
-            let total = jobs.len();
-            toast(&ui, &format!("Downloading {total} file(s)\u{2026}"), false);
-            let (mut saved, mut failed, mut stopped) = (0, 0, false);
-            for (segments, name, reference) in jobs {
+            let mut result = BatchResult {
+                total,
+                // A file whose stored entry this build cannot read has nothing to fetch.
+                failed: total - jobs.len(),
+                ..Default::default()
+            };
+            if !jobs.is_empty() {
+                toast(
+                    &ui,
+                    &format!("Downloading {} file(s)\u{2026}", jobs.len()),
+                    false,
+                );
+            }
+            let place = |segments: &[String]| {
                 let mut dir = base.path().to_path_buf();
                 dir.extend(segments.iter().map(|part| safe_file_name(part)));
-                if std::fs::create_dir_all(&dir).is_err() {
-                    failed += 1;
-                    continue;
+                dir
+            };
+            for segments in &dirs {
+                match std::fs::create_dir_all(place(segments)) {
+                    Ok(()) => result.folders_made += 1,
+                    Err(_) => result.folders_failed += 1,
                 }
+            }
+            for (segments, name, reference) in jobs {
+                let dir = place(&segments);
                 match vault
                     .drive_download(name, reference, DownloadTarget::Export { dir })
                     .await
                 {
                     Ok(Ok(path)) => {
                         crate::files::quarantine(&path);
-                        saved += 1;
+                        result.saved += 1;
                     }
-                    Ok(Err(_)) => failed += 1,
+                    Ok(Err(_)) => result.failed += 1,
                     Err(_) => {
-                        stopped = true;
+                        result.stopped = true;
                         break;
                     }
                 }
             }
-            toast(
-                &ui,
-                &batch_summary(saved, failed, total, stopped),
-                failed > 0,
-            );
+            toast(&ui, &result.text(), result.incomplete());
         });
     }
 
@@ -2254,8 +2304,11 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::lock_tests::headless_window;
+    use super::super::ViewState;
     use super::*;
     use sealbook_core::CoreNoteAttachment;
+    use slint::Model;
 
     fn attachment(id: &str) -> CoreNoteAttachment {
         CoreNoteAttachment {
@@ -2287,6 +2340,135 @@ mod tests {
             trashed_at: None,
             readable: true,
             raw: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_folder_above_the_open_one_can_be_closed() {
+        let folder = |id: &str, parent: Option<&str>| {
+            let draft = CoreDriveFolderDraft {
+                name: id.into(),
+                parent_id: parent.map(str::to_string),
+                ..Default::default()
+            };
+            let raw = sealbook_core::drive_folder_write(&draft, "2026-01-01T00:00:00Z").unwrap();
+            sealbook_core::drive_folder_parse(id, &raw)
+        };
+        let mut data = crate::demo::data();
+        data.drive_folders = vec![folder("outer", None), folder("inner", Some("outer"))];
+        let (_screen, ui) = headless_window();
+        let mut controller = Controller::new(
+            &ui,
+            Source::Demo(Box::new(data)),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        let inner_listed = || {
+            ui.global::<DriveBridge>()
+                .get_folders()
+                .iter()
+                .any(|folder| folder.id == "inner")
+        };
+
+        controller.select_drive_view("inner");
+        assert!(inner_listed(), "opening a folder shows the way to it");
+
+        controller.toggle_drive_expanded("outer");
+        assert!(!inner_listed());
+        controller.refresh_drive();
+        assert!(!inner_listed(), "a refresh keeps it closed");
+
+        controller.select_drive_view("inner");
+        assert!(inner_listed(), "opening it again shows the way once more");
+    }
+
+    #[test]
+    fn opening_a_folder_shows_its_top_or_the_marked_file() {
+        use slint::platform::WindowEvent;
+
+        const WIDTH: usize = 1200;
+        const HEIGHT: usize = 800;
+        let folder = |id: &str| {
+            let draft = CoreDriveFolderDraft {
+                name: id.into(),
+                ..Default::default()
+            };
+            let raw = sealbook_core::drive_folder_write(&draft, "2026-01-01T00:00:00Z").unwrap();
+            sealbook_core::drive_folder_parse(id, &raw)
+        };
+        let mut data = crate::demo::data();
+        data.drive_folders = vec![folder("one"), folder("two")];
+        data.drive_files = ["one", "two"]
+            .iter()
+            .flat_map(|folder| {
+                (10..70).map(move |n| CoreDriveFile {
+                    folder_id: folder.to_string(),
+                    ..file(&format!("{folder}-{n}"), None)
+                })
+            })
+            .collect();
+        let (screen, ui) = headless_window();
+        ui.show().unwrap();
+        screen.set_size(slint::PhysicalSize::new(WIDTH as u32, HEIGHT as u32));
+        ui.global::<crate::AuthBridge>()
+            .set_step(crate::AuthStep::Main);
+        ui.global::<crate::ShellBridge>()
+            .set_route(crate::Route::Drive);
+        let mut controller = Controller::new(
+            &ui,
+            Source::Demo(Box::new(data)),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        controller.prefs.drive_info = false;
+        let picture = || {
+            let mut pixels = vec![slint::Rgb8Pixel::default(); WIDTH * HEIGHT];
+            for _ in 0..3 {
+                super::super::lock_tests::advance_time(std::time::Duration::from_secs(1));
+                screen.request_redraw();
+                screen.draw_if_needed(|renderer| {
+                    renderer.render(&mut pixels, WIDTH);
+                });
+            }
+            pixels
+        };
+        let scroll_down = || {
+            ui.window().dispatch_event(WindowEvent::PointerScrolled {
+                position: slint::LogicalPosition::new(800.0, 500.0),
+                delta_x: 0.0,
+                delta_y: -900.0,
+            });
+            ui.window().dispatch_event(WindowEvent::PointerExited);
+        };
+
+        for grid in [false, true] {
+            controller.prefs.drive_grid = grid;
+            controller.select_drive_view("one");
+            picture();
+            controller.select_drive_view("two");
+            let top_of_two = picture();
+            controller.select_drive_view("one");
+            let top_of_one = picture();
+            scroll_down();
+            assert!(picture() != top_of_one, "the wheel should scroll the list");
+
+            controller.select_drive_view("two");
+            assert!(picture() == top_of_two, "a folder should open at its top");
+
+            // A search keeps the rows it shares with the folder, so the marked one can ask to show.
+            controller.select_drive_view("one");
+            controller.set_drive_search("two-".into());
+            picture();
+            controller.drive_state.info_place = Some(("two-60".into(), "two".into()));
+            controller.show_drive_info_place();
+            assert!(
+                picture() != top_of_two,
+                "a marked file should be scrolled to"
+            );
         }
     }
 
@@ -2439,17 +2621,36 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_batch_does_not_count_what_it_never_tried_as_failed() {
-        assert_eq!(batch_summary(3, 0, 3, false), "Saved 3 file(s).");
-        assert_eq!(batch_summary(2, 1, 3, false), "Saved 2 of 3; 1 failed.");
+    fn a_batch_says_what_was_saved_what_failed_and_if_it_was_stopped() {
+        let files = |saved, failed, total, stopped| BatchResult {
+            total,
+            saved,
+            failed,
+            folders_made: 2,
+            stopped,
+            ..Default::default()
+        };
+        assert_eq!(files(3, 0, 3, false).text(), "Saved 3 file(s).");
+        assert_eq!(files(2, 1, 3, false).text(), "Saved 2 of 3; 1 failed.");
         assert_eq!(
-            batch_summary(3, 0, 10, true),
+            files(3, 0, 10, true).text(),
             "Download stopped. Saved 3 of 10."
         );
         assert_eq!(
-            batch_summary(3, 1, 10, true),
+            files(3, 1, 10, true).text(),
             "Download stopped. Saved 3 of 10; 1 failed."
         );
+        assert_eq!(files(0, 0, 0, false).text(), "Saved 2 folders.");
+
+        let unmade = BatchResult {
+            folders_failed: 1,
+            ..files(3, 0, 3, false)
+        };
+        assert_eq!(
+            unmade.text(),
+            "Saved 3 file(s). 1 folder could not be made."
+        );
+        assert!(unmade.incomplete());
     }
 
     #[test]

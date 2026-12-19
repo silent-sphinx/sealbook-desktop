@@ -926,14 +926,22 @@ pub struct ExportItem {
     pub file_id: String,
 }
 
-/// Every file under `id`, folders first-found first. The downloaded folder's own
+/// What a folder download writes.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ExportPlan {
+    /// Every folder, empty ones too, as names from the downloaded folder down.
+    pub dirs: Vec<Vec<String>>,
+    pub files: Vec<ExportItem>,
+}
+
+/// Every folder and file under `id`, folders first-found first. The downloaded folder's own
 /// name is the first segment, so the copy on disk is a folder of the same name.
 pub fn export_plan(
     folders: &[&CoreDriveFolder],
     files: &[&CoreDriveFile],
     hidden: &HashSet<String>,
     id: &str,
-) -> Vec<ExportItem> {
+) -> ExportPlan {
     let items = pairs(folders, hidden);
     let known = live(folders, hidden);
     let root = default_drive_folder_id();
@@ -948,7 +956,7 @@ pub fn export_plan(
     } else {
         path_to(folders, hidden, id).len().saturating_sub(1)
     };
-    let mut out = Vec::new();
+    let mut plan = ExportPlan::default();
     for folder in tree_order(folders, hidden)
         .into_iter()
         .map(|(folder, _)| folder)
@@ -964,10 +972,11 @@ pub fn export_plan(
             .filter(|file| !hidden.contains(&file.id) && container_of(file, &known) == folder)
             .collect();
         inside.sort_by_cached_key(|file| file.name.to_lowercase());
-        out.extend(inside.into_iter().map(|file| ExportItem {
+        plan.files.extend(inside.into_iter().map(|file| ExportItem {
             dir: dir.clone(),
             file_id: file.id.clone(),
         }));
+        plan.dirs.push(dir);
     }
     // A folder at the top level that is not in the tree order (the root itself) holds
     // the files whose folder is gone.
@@ -977,12 +986,12 @@ pub fn export_plan(
             .filter(|file| !hidden.contains(&file.id) && container_of(file, &known) == root)
             .collect();
         loose.sort_by_cached_key(|file| file.name.to_lowercase());
-        out.extend(loose.into_iter().map(|file| ExportItem {
+        plan.files.extend(loose.into_iter().map(|file| ExportItem {
             dir: Vec::new(),
             file_id: file.id.clone(),
         }));
     }
-    out
+    plan
 }
 
 /// What a file can be shown as in the app. Anything else is opened by the system.

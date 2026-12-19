@@ -343,7 +343,7 @@ fn a_folder_download_keeps_the_tree_below_the_folder() {
 
     let got = export_plan(&folders, &files, &HashSet::new(), "holiday");
     assert_eq!(
-        got,
+        got.files,
         vec![
             ExportItem {
                 dir: vec!["Holiday".into()],
@@ -353,6 +353,33 @@ fn a_folder_download_keeps_the_tree_below_the_folder() {
                 dir: vec!["Holiday".into(), "Day 2".into()],
                 file_id: "map".into()
             },
+        ]
+    );
+}
+
+#[test]
+fn a_folder_download_makes_empty_folders_but_not_trashed_ones() {
+    let root = default_drive_folder_id();
+    let project = folder("project", "Project", Some(&root));
+    let drafts = folder("drafts", "Drafts", Some("project"));
+    let old = folder("old", "Old", Some("drafts"));
+    let binned = folder("binned", "Binned", Some("project"));
+    let other = folder("other", "Other", Some(&root));
+    let hidden: HashSet<String> = ["binned".to_string()].into();
+
+    let got = export_plan(
+        &[&project, &drafts, &old, &binned, &other],
+        &[],
+        &hidden,
+        "project",
+    );
+    assert!(got.files.is_empty());
+    assert_eq!(
+        got.dirs,
+        [
+            vec!["Project"],
+            vec!["Project", "Drafts"],
+            vec!["Project", "Drafts", "Old"],
         ]
     );
 }
@@ -368,6 +395,7 @@ fn a_download_of_the_top_leaves_out_trashed_files_and_names_no_root() {
 
     let got = export_plan(&[&docs], &[&kept, &gone, &loose], &hidden, &root);
     let ids: Vec<(&[String], &str)> = got
+        .files
         .iter()
         .map(|item| (item.dir.as_slice(), item.file_id.as_str()))
         .collect();

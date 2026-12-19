@@ -196,6 +196,11 @@ component ListPane inherits Rectangle {
     callback pressed();
 
     if DriveBridge.rows.length > 0: Rectangle {
+        property <string> open-folder: DriveBridge.view-key;
+        changed open-folder => {
+            list.content-y = 0px;
+        }
+
         list := ScrollView {
             mouse-drag-pan-enabled: false;
             VerticalLayout {
