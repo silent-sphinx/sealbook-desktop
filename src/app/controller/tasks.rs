@@ -6,7 +6,6 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::Duration;
 
 use sealbook_core::{
     default_task_list_id, task_import, task_list_move_plan, task_move_plan, task_relist_plan,
@@ -16,9 +15,7 @@ use sealbook_vault::edits::new_id;
 use sealbook_vault::trash;
 use slint::{ComponentHandle, Model};
 
-use super::{
-    report, slint_index, toast, toast_with_action, with_controller, Controller, Shared, Source,
-};
+use super::{later, report, slint_index, toast, Controller, Shared, Source};
 use crate::app::menu::{self, actions};
 use crate::app::models::{read_strings, strings, vec_model};
 use crate::app::trash_list;
@@ -28,7 +25,7 @@ use crate::tasks::bridge::{form_of, form_values, list_choice, row_height};
 use crate::tasks::bulk::{self, BulkEdit, RowAction, Selection};
 use crate::tasks::form::{parent_candidates, Editing, Values, WEEKLY};
 use crate::tasks::model::{self, ListAction, RowData, RowKind, Showing, TaskView};
-use crate::{AppWindow, Choice, DragBridge, ShellBridge, TasksBridge};
+use crate::{AppWindow, Choice, DragBridge, TasksBridge};
 
 /// The sidebar field naming a list: the one renamed, or the parent of a new one.
 #[derive(Default)]
@@ -82,8 +79,6 @@ pub(super) struct TaskState {
     naming: Naming,
     colouring: Option<String>,
     moving_list: Option<String>,
-    /// The drafts that take back the last repeating task ticked.
-    undo: Vec<(String, CoreTaskDraft)>,
     /// A task to scroll to once its row is listed.
     reveal: Option<String>,
 }
@@ -139,12 +134,6 @@ impl Source {
 
 fn now_local() -> String {
     model::now().strftime("%Y-%m-%dT%H:%M").to_string()
-}
-
-/// Runs `apply` once the controller is free again: a write can report from
-/// inside the call that made it.
-fn later(apply: impl FnOnce(&mut Controller) + 'static) {
-    slint::Timer::single_shot(Duration::ZERO, move || with_controller(apply));
 }
 
 /// Largest import file read, as the web's.
@@ -756,31 +745,18 @@ impl Controller {
                     toast(&ui, &format!("Could not update the task: {error}"), true)
                 }
                 (None, Some((message, before))) => later(move |controller| {
-                    controller.task_state.undo = before;
-                    toast_with_action(&controller.ui, &message, "Undo");
+                    controller.offer_undo(
+                        &message,
+                        Box::new(move |ctx| {
+                            before
+                                .iter()
+                                .map(|(id, draft)| ctx.editor.task(id, draft))
+                                .collect()
+                        }),
+                    );
                 }),
                 (None, None) => {}
             },
-        );
-    }
-
-    fn undo_roll(&mut self) {
-        let before = std::mem::take(&mut self.task_state.undo);
-        if before.is_empty() {
-            return;
-        }
-        if let Some(ui) = self.ui.upgrade() {
-            ui.global::<ShellBridge>().set_toast_text("".into());
-        }
-        self.write(
-            "undo completing a task",
-            move |ctx| {
-                before
-                    .iter()
-                    .map(|(id, draft)| ctx.editor.task(id, draft))
-                    .collect()
-            },
-            report(&self.ui, "undo that"),
         );
     }
 
@@ -1589,8 +1565,4 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     });
 
     wire_tags(&bridge, controller.borrow().tasks.known_tags.clone());
-
-    let shared = Rc::clone(controller);
-    ui.global::<ShellBridge>()
-        .on_toast_action(move || shared.borrow_mut().undo_roll());
 }

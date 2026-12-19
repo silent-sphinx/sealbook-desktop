@@ -756,7 +756,7 @@ fn byte_size(file: &CoreDriveFile) -> u64 {
 }
 
 /// The folder holding `folder`, the root when its parent is gone or trashed.
-fn parent_of(folder: &CoreDriveFolder, known: &HashMap<String, &CoreDriveFolder>) -> String {
+pub fn parent_of(folder: &CoreDriveFolder, known: &HashMap<String, &CoreDriveFolder>) -> String {
     folder
         .parent_id
         .clone()

@@ -3484,6 +3484,30 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             let _ = save(ui, dir, "files-10-info");
             bridge.invoke_toggle_info();
             println!("drive: info open {}", bridge.get_info_open());
+        }
+        51 => {
+            report("before undo");
+            bridge.invoke_select_all();
+            bridge.invoke_bulk_move_new("Taken back".into());
+        }
+        53 | 57 => {
+            let shell = ui.global::<ShellBridge>();
+            report("to undo");
+            println!(
+                "drive: toast {:?} action {:?}",
+                shell.get_toast_text(),
+                shell.get_toast_action_label()
+            );
+            let _ = save(ui, dir, &format!("files-11-undo-{step}"));
+            shell.invoke_toast_action();
+        }
+        55 => {
+            report("move undone");
+            bridge.invoke_select_all();
+            bridge.invoke_trash_picked();
+        }
+        59 => {
+            report("trash undone");
             return true;
         }
         _ => {}

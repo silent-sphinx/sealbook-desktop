@@ -21,11 +21,13 @@ use sealbook_vault::transfers::{
 use sealbook_vault::{trash, EditContext, VaultEvent};
 use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
-use super::{report, slint_index, toast, with_controller, Controller, Shared, Source};
+use super::{
+    report, report_with_undo, slint_index, toast, with_controller, Controller, Shared, Source,
+};
 use crate::app::cursor::Cursor;
 use crate::app::menu::actions;
 use crate::app::selection::Selection;
-use crate::app::trash_list::forever_prompt;
+use crate::app::trash_list::{forever_prompt, restore_all_writes};
 use crate::chats::virtual_drive::VirtualDrive;
 use crate::contacts::attachments::reference_of;
 use crate::display::counted;
@@ -1136,6 +1138,9 @@ impl Controller {
             return;
         }
         let folder = new_id();
+        let places = places(&self.source.drive_data(&self.virtual_drive), &ids, &folder);
+        let message = moved_text(places.len(), &name);
+        let made = folder.clone();
         self.write(
             "move to a new folder",
             move |ctx| {
@@ -1150,7 +1155,16 @@ impl Controller {
                 writes.extend(drive_move_writes(ctx, &ids, &folder, &judged_by)?);
                 Ok(writes)
             },
-            report(&self.ui, "move them"),
+            report_with_undo(
+                &self.ui,
+                "move them",
+                message,
+                Box::new(move |ctx| {
+                    let mut writes = move_back_writes(ctx, &places, &made)?;
+                    writes.extend(trash_if_emptied(ctx, &places, &made)?);
+                    Ok(writes)
+                }),
+            ),
         );
         self.refresh_drive();
     }
@@ -1640,10 +1654,27 @@ impl Controller {
         if self.refuses_read_only(&ids) || self.refuses_read_only(std::slice::from_ref(&target)) {
             return;
         }
+        let data = self.source.drive_data(&self.virtual_drive);
+        let places = places(&data, &ids, &target);
+        let name = known_folders(&data)
+            .get(&target)
+            .map_or("Drive", |folder| folder.name.as_str());
+        let message = moved_text(places.len(), name);
+        drop(data);
+        if places.is_empty() {
+            self.refresh_drive();
+            return;
+        }
+        let moved_to = target.clone();
         self.write(
             "move in drive",
             move |ctx| drive_move_writes(ctx, &ids, &target, &target),
-            report(&self.ui, "move it"),
+            report_with_undo(
+                &self.ui,
+                "move it",
+                message,
+                Box::new(move |ctx| move_back_writes(ctx, &places, &moved_to)),
+            ),
         );
         self.refresh_drive();
     }
@@ -1802,28 +1833,22 @@ impl Controller {
         };
         match pending {
             Pending::Trash(ids) => {
-                let count = ids.len();
+                let ids = to_trash(&self.source.drive_data(&self.virtual_drive), &ids);
+                let what = match ids.len() {
+                    1 => "Moved to the trash. It".to_string(),
+                    count => format!("Moved {count} items to the trash. They"),
+                };
+                let trashed = ids.clone();
                 self.drive_state.selection.clear();
                 self.write(
                     "trash from drive",
-                    move |ctx| {
-                        let mut writes = Vec::new();
-                        for id in &ids {
-                            writes.extend(trash::trash(&ctx.editor, ctx.model, id, ctx.now)?);
-                        }
-                        Ok(writes)
-                    },
-                    report(&self.ui, "move it to the trash"),
-                );
-                let what = if count == 1 {
-                    "Moved to the trash. It".to_string()
-                } else {
-                    format!("Moved {count} items to the trash. They")
-                };
-                toast(
-                    &self.ui,
-                    &format!("{what} can be restored for 30 days."),
-                    false,
+                    move |ctx| trash_writes(ctx, &ids),
+                    report_with_undo(
+                        &self.ui,
+                        "move it to the trash",
+                        format!("{what} can be restored for 30 days."),
+                        Box::new(move |ctx| restore_all_writes(ctx, &trashed)),
+                    ),
                 );
             }
             Pending::Purge(ids) => {
@@ -2015,6 +2040,102 @@ fn drive_move_writes(
         }
     }
     Ok(writes)
+}
+
+/// The picked items a trash acts on. What is inside a picked folder goes with it,
+/// and one restore brings it all back in place.
+fn to_trash(data: &DriveData<'_>, ids: &[String]) -> Vec<String> {
+    model::outermost(&data.files, &data.folders, &data.hidden, ids)
+}
+
+fn trash_writes(
+    ctx: &EditContext<'_>,
+    ids: &[String],
+) -> Result<Vec<PendingWrite>, sealbook_core::CoreError> {
+    ids.iter()
+        .filter_map(|id| trash::trash(&ctx.editor, ctx.model, id, ctx.now).transpose())
+        .collect()
+}
+
+/// The folder each of `ids` shows in, leaving out any already in `target`.
+fn places(data: &DriveData<'_>, ids: &[String], target: &str) -> Vec<(String, String)> {
+    let known = known_folders(data);
+    ids.iter()
+        .filter_map(|id| {
+            let place = match data.files.iter().find(|file| file.id == *id) {
+                Some(file) => model::container_of(file, &known),
+                None => model::parent_of(known.get(id)?, &known),
+            };
+            (place != target).then(|| (id.clone(), place))
+        })
+        .collect()
+}
+
+fn moved_text(count: usize, folder: &str) -> String {
+    match count {
+        1 => format!("Moved to \u{201c}{folder}\u{201d}."),
+        _ => format!("Moved {count} items to \u{201c}{folder}\u{201d}."),
+    }
+}
+
+/// The ids of what is directly in `folder`.
+fn held_by(ctx: &EditContext<'_>, folder: &str) -> HashSet<String> {
+    let root = default_drive_folder_id();
+    let files = ctx.model.drive_files();
+    let folders = ctx.model.drive_folders();
+    files
+        .filter(|file| file.folder_id == folder)
+        .map(|file| file.id.clone())
+        .chain(
+            folders
+                .filter(|each| each.id != root)
+                .filter(|each| each.parent_id.as_deref().unwrap_or(&root) == folder)
+                .map(|each| each.id.clone()),
+        )
+        .collect()
+}
+
+/// Writes that return each item to the folder `places` pairs it with, leaving
+/// any that has since been moved out of `moved_to`.
+fn move_back_writes(
+    ctx: &EditContext<'_>,
+    places: &[(String, String)],
+    moved_to: &str,
+) -> Result<Vec<PendingWrite>, sealbook_core::CoreError> {
+    let root = default_drive_folder_id();
+    let hidden = trash::hidden(ctx.model);
+    let held = held_by(ctx, moved_to);
+    let mut by_place: HashMap<&str, Vec<String>> = HashMap::new();
+    for (id, place) in places.iter().filter(|(id, _)| held.contains(id)) {
+        by_place.entry(place).or_default().push(id.clone());
+    }
+    let mut writes = Vec::new();
+    for (place, ids) in by_place {
+        let gone = hidden.contains(place) || ctx.model.get(place).is_none();
+        if place != root && gone {
+            return Err(sealbook_core::CoreError::malformed(
+                "The folder it came from is no longer there.",
+            ));
+        }
+        writes.extend(drive_move_writes(ctx, &ids, place, place)?);
+    }
+    Ok(writes)
+}
+
+/// The write that trashes `folder`, made to hold what `places` lists, unless
+/// something else has been put in it.
+fn trash_if_emptied(
+    ctx: &EditContext<'_>,
+    places: &[(String, String)],
+    folder: &str,
+) -> Result<Option<PendingWrite>, sealbook_core::CoreError> {
+    let keeps_something = held_by(ctx, folder)
+        .iter()
+        .any(|id| !places.iter().any(|(moved, _)| moved == id));
+    if keeps_something || trash::hidden(ctx.model).contains(folder) {
+        return Ok(None);
+    }
+    trash::trash(&ctx.editor, ctx.model, folder, ctx.now)
 }
 
 fn known_folders<'a>(data: &DriveData<'a>) -> HashMap<String, &'a CoreDriveFolder> {
@@ -2353,6 +2474,219 @@ mod tests {
             readable: true,
             raw: String::new(),
         }
+    }
+
+    /// A vault whose edits are applied on the spot.
+    struct Edited {
+        vault: sealbook_core::LocalVault,
+        outbox: sealbook_core::Outbox,
+        model: sealbook_vault::model::VaultModel,
+    }
+
+    impl Edited {
+        /// Folders and files as `(id, where it is)`.
+        fn with(folders: &[(&str, &str)], files: &[(&str, &str)]) -> Self {
+            let vault = sealbook_core::LocalVault::default();
+            let outbox = sealbook_core::Outbox::default();
+            let model = sealbook_vault::model::VaultModel::rebuild(&vault, &outbox);
+            let mut edited = Self {
+                vault,
+                outbox,
+                model,
+            };
+            edited.edit(|ctx| {
+                let mut writes = Vec::new();
+                for (id, parent) in folders {
+                    let draft = CoreDriveFolderDraft {
+                        name: id.to_string(),
+                        parent_id: Some(parent.to_string()),
+                        ..Default::default()
+                    };
+                    writes.push(ctx.editor.drive_folder(id, &draft)?);
+                }
+                for (id, folder) in files {
+                    let mut draft = file(id, None).draft();
+                    draft.folder_id = folder.to_string();
+                    draft.file = Some(attachment(id));
+                    writes.push(ctx.editor.drive_file(id, &draft)?);
+                }
+                Ok(writes)
+            });
+            edited
+        }
+
+        fn try_edit(
+            &mut self,
+            build: impl FnOnce(&EditContext<'_>) -> Result<Vec<PendingWrite>, sealbook_core::CoreError>,
+        ) -> Result<(), sealbook_core::CoreError> {
+            let now = "2026-12-19T10:00:00Z";
+            let writes = build(&EditContext {
+                editor: sealbook_vault::edits::Editor::new(&self.vault, now),
+                model: &self.model,
+                now,
+            })?;
+            for write in writes {
+                let id = write.id.clone();
+                self.outbox = sealbook_core::outbox_push(&self.outbox, write);
+                self.model.update(&self.vault, &self.outbox, &[id], false);
+            }
+            Ok(())
+        }
+
+        fn edit(
+            &mut self,
+            build: impl FnOnce(&EditContext<'_>) -> Result<Vec<PendingWrite>, sealbook_core::CoreError>,
+        ) {
+            self.try_edit(build).unwrap();
+        }
+
+        fn source(&self) -> Source {
+            Source::Live(super::super::live::Live::new(std::sync::Arc::new(
+                self.model.clone(),
+            )))
+        }
+
+        fn move_to(&mut self, ids: &[&str], target: &str) -> Vec<(String, String)> {
+            let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+            let source = self.source();
+            let moved = places(&source.drive_data(&VirtualDrive::default()), &ids, target);
+            self.edit(|ctx| drive_move_writes(ctx, &ids, target, target));
+            moved
+        }
+
+        /// Where everything outside the trash is, by id.
+        fn layout(&self) -> Vec<(String, String)> {
+            let hidden = trash::hidden(&self.model);
+            let folders = self.model.drive_folders().map(|folder| {
+                let parent = folder.parent_id.clone();
+                (folder.id.clone(), parent.unwrap_or_default())
+            });
+            let files = self.model.drive_files();
+            let mut all: Vec<_> = folders
+                .chain(files.map(|file| (file.id.clone(), file.folder_id.clone())))
+                .filter(|(id, _)| !hidden.contains(id))
+                .collect();
+            all.sort();
+            all
+        }
+    }
+
+    #[test]
+    fn undoing_a_move_returns_each_item_to_its_own_folder() {
+        let root = default_drive_folder_id();
+        let mut drive = Edited::with(
+            &[("a", &root), ("b", "a"), ("target", &root)],
+            &[("in-a", "a"), ("in-b", "b"), ("there", "target")],
+        );
+        let before = drive.layout();
+
+        let moved = drive.move_to(&["a", "b", "in-b", "there"], "target");
+        assert_eq!(moved.len(), 3, "what was already there did not move");
+        assert_ne!(drive.layout(), before);
+        drive.edit(|ctx| move_back_writes(ctx, &moved, "target"));
+
+        assert_eq!(drive.layout(), before);
+    }
+
+    #[test]
+    fn undoing_a_move_leaves_what_was_moved_on_since() {
+        let root = default_drive_folder_id();
+        let mut drive = Edited::with(
+            &[("a", &root), ("target", &root), ("later", &root)],
+            &[("one", "a"), ("two", "a")],
+        );
+        let moved = drive.move_to(&["one", "two"], "target");
+        drive.move_to(&["one"], "later");
+        drive.edit(|ctx| move_back_writes(ctx, &moved, "target"));
+
+        let layout = drive.layout();
+        assert!(layout.contains(&("one".into(), "later".into())));
+        assert!(layout.contains(&("two".into(), "a".into())));
+    }
+
+    #[test]
+    fn a_move_is_not_undone_into_a_folder_that_has_gone() {
+        let root = default_drive_folder_id();
+        let mut drive = Edited::with(&[("a", &root), ("target", &root)], &[("one", "a")]);
+        let moved = drive.move_to(&["one"], "target");
+        drive.edit(|ctx| {
+            Ok(trash::trash(&ctx.editor, ctx.model, "a", ctx.now)?
+                .into_iter()
+                .collect())
+        });
+
+        assert!(drive
+            .try_edit(|ctx| move_back_writes(ctx, &moved, "target"))
+            .is_err());
+        assert!(drive.layout().contains(&("one".into(), "target".into())));
+    }
+
+    #[test]
+    fn a_folder_made_for_a_move_goes_with_the_undo_unless_it_holds_more() {
+        let root = default_drive_folder_id();
+        for added in [false, true] {
+            let mut drive = Edited::with(
+                &[("a", &root), ("made", &root)],
+                &[("one", "a"), ("two", "a")],
+            );
+            let moved = drive.move_to(&["one"], "made");
+            if added {
+                drive.move_to(&["two"], "made");
+            }
+            drive.edit(|ctx| {
+                let mut writes = move_back_writes(ctx, &moved, "made")?;
+                writes.extend(trash_if_emptied(ctx, &moved, "made")?);
+                Ok(writes)
+            });
+
+            let layout = drive.layout();
+            assert!(layout.contains(&("one".into(), "a".into())));
+            assert_eq!(layout.iter().any(|(id, _)| id == "made"), added);
+        }
+    }
+
+    #[test]
+    fn undoing_a_trash_puts_a_folder_and_a_picked_one_inside_it_back_in_place() {
+        let root = default_drive_folder_id();
+        let mut drive = Edited::with(
+            &[("a", &root), ("b", "a")],
+            &[("in-b", "b"), ("loose", &root)],
+        );
+        let before = drive.layout();
+        let source = drive.source();
+        let picked = ["a", "b", "in-b", "loose"].map(String::from);
+        let ids = to_trash(&source.drive_data(&VirtualDrive::default()), &picked);
+        assert_eq!(ids, ["a", "loose"]);
+
+        drive.edit(|ctx| trash_writes(ctx, &ids));
+        assert!(drive.layout().is_empty());
+        drive.edit(|ctx| restore_all_writes(ctx, &ids));
+
+        assert_eq!(drive.layout(), before);
+    }
+
+    #[test]
+    fn an_undo_is_offered_once_and_not_after_a_lock() {
+        let (_screen, ui) = headless_window();
+        let mut controller = Controller::new(
+            &ui,
+            Source::Live(Default::default()),
+            None,
+            None,
+            ViewState::default(),
+            false,
+        );
+        let shell = ui.global::<ShellBridge>();
+        controller.offer_undo("Moved.", Box::new(|_| Ok(Vec::new())));
+        assert_eq!(shell.get_toast_text(), "Moved.");
+        assert_eq!(shell.get_toast_action_label(), "Undo");
+        controller.run_undo();
+        assert!(controller.undo.is_none());
+
+        controller.offer_undo("Moved.", Box::new(|_| Ok(Vec::new())));
+        controller.on_vault_event(VaultEvent::Locked);
+        assert!(controller.undo.is_none());
+        assert_eq!(shell.get_toast_action_label(), "");
     }
 
     #[test]

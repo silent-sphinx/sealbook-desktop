@@ -15,7 +15,7 @@ use sealbook_core::{
 };
 use sealbook_vault::edits::new_id;
 use sealbook_vault::transfers::Direction;
-use sealbook_vault::{trash, EditContext};
+use sealbook_vault::{trash, EditContext, EditFn};
 use sealbook_vault::{AccountEntry, EventSink, SyncStatus, VaultError, VaultEvent, VaultHandle};
 use slint::ComponentHandle;
 use slint::{ModelRc, SharedString, VecModel};
@@ -200,6 +200,8 @@ pub struct Controller {
     calendar: calendar::CalendarState,
     reminders: reminders::Reminders,
     task_state: tasks::TaskState,
+    /// What "Undo" on the message last shown with one does.
+    undo: Option<EditFn>,
     trash_sweep: SweepSchedule,
     /// Paces asking within a session; the vault keeps the once-a-day rule
     /// across restarts.
@@ -288,6 +290,7 @@ impl Controller {
             calendar_view: CalendarView::new(ui),
             reminders: reminders::Reminders::new(),
             task_state: tasks::TaskState::default(),
+            undo: None,
             trash_sweep: SweepSchedule::default(),
             attachment_sweep: SweepSchedule::default(),
             certificate: None,
@@ -679,6 +682,7 @@ impl Controller {
                 self.attachment_sweep = SweepSchedule::default();
                 self.bookmark_state = bookmarks::BookmarkState::default();
                 self.drive_locked();
+                self.undo = None;
                 self.virtual_drive = VirtualDrive::default();
                 self.chats_locked();
                 self.lock_notes();
@@ -1611,6 +1615,22 @@ impl Controller {
         });
     }
 
+    /// Says what was done, with a button that takes it back.
+    fn offer_undo(&mut self, message: &str, undo: EditFn) {
+        self.undo = Some(undo);
+        toast_with_action(&self.ui, message, "Undo");
+    }
+
+    fn run_undo(&mut self) {
+        let Some(undo) = self.undo.take() else {
+            return;
+        };
+        if let Some(ui) = self.ui.upgrade() {
+            clear_toast(&ui);
+        }
+        self.write("undo", undo, report(&self.ui, "undo that"));
+    }
+
     fn book(&self, id: &str) -> Option<&sealbook_core::CoreAddressBook> {
         match &self.source {
             Source::Demo(data) => data.books.iter().find(|book| book.id == id),
@@ -2358,6 +2378,8 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
         }
     });
     let shared = Rc::clone(controller);
+    shell.on_toast_action(move || shared.borrow_mut().run_undo());
+    let shared = Rc::clone(controller);
     shell.on_close_dialog(move || shared.borrow().close_dialog());
     let shared = Rc::clone(controller);
     shell.on_reconnect(move |password| reconnect(&shared, secret(&password)));
@@ -2745,6 +2767,26 @@ fn report(
             toast(&ui, &format!("Could not {what}: {error}"), true);
         }
     }
+}
+
+/// Like `report`, and once the write is in, offers to take it back.
+fn report_with_undo(
+    ui: &slint::Weak<AppWindow>,
+    what: &'static str,
+    message: String,
+    undo: EditFn,
+) -> impl FnOnce(Option<String>) + 'static {
+    let report = report(ui, what);
+    move |error| match error {
+        Some(_) => report(error),
+        None => later(move |controller| controller.offer_undo(&message, undo)),
+    }
+}
+
+/// Runs `apply` once the controller is free again: a write can report from
+/// inside the call that made it.
+fn later(apply: impl FnOnce(&mut Controller) + 'static) {
+    slint::Timer::single_shot(Duration::ZERO, move || with_controller(apply));
 }
 
 /// For the debug driver, which has no file picker to press.
