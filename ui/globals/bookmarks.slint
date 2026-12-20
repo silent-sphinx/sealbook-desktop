@@ -16,6 +16,8 @@ export global BookmarksBridge {
     in-out property <string> query;
     // A search looks in every collection shown in "All bookmarks", not only the viewed one.
     in property <bool> search-everywhere;
+    // The collection a search can keep to instead, empty outside one.
+    in property <string> search-place;
     in property <bool> collection-archived;
 
     in property <[MenuItem]> sort-items;

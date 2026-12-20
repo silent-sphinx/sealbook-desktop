@@ -25,7 +25,7 @@ import { DragGhost } from "../components/drag-ghost.slint";
 import { DriveInfoPane } from "../components/drive-info.slint";
 import { Strip } from "../components/strip.slint";
 import { Icon } from "../components/icon.slint";
-import { DriveFilters, SearchPlace } from "../components/drive-filters.slint";
+import { FilterButton, FilterTags } from "../components/drive-filters.slint";
 import { NameInput } from "../components/sidebar-parts.slint";
 
 component TransferControls inherits Rectangle {
@@ -367,10 +367,10 @@ export component DriveScreen inherits Rectangle {
 
     property <bool> in-trash: DriveBridge.view-key == "trash";
     property <bool> info-shown: DriveBridge.info-open && !self.in-trash;
-    // The info pane leaves the header too little room for button labels.
-    property <bool> crowded: self.info-shown && self.width < 1200px;
-    // With the sidebar open too, even the title runs out of room.
-    property <bool> cramped: self.crowded && root.sidebar-open && self.width < 1100px;
+    // The sidebar or the info pane leaves the header too little room for button labels.
+    property <bool> crowded: (self.info-shown || root.sidebar-open) && self.width < 1200px;
+    // With both open, even the title runs out of room.
+    property <bool> cramped: self.info-shown && root.sidebar-open && self.width < 1100px;
 
     // Holds the keyboard on arrival and once a row is pressed, so keys act on the list.
     keys := FocusScope {
@@ -515,22 +515,28 @@ export component DriveScreen inherits Rectangle {
                             edited(text) => {
                                 DriveBridge.set-search(text);
                             }
-                            scopes: ["Current folder", "Everywhere"];
-                            scope: DriveBridge.search-everywhere ? 1 : 0;
-                            scope-picked(index) => {
-                                DriveBridge.set-search-scope(index == 1);
+                            place: DriveBridge.crumbs.length == 0 ? "" : DriveBridge.crumbs[DriveBridge.crumbs.length - 1].name;
+                            everywhere: DriveBridge.search-everywhere;
+                            narrowed: DriveBridge.filter-count > 0;
+                            scope-picked(everywhere) => {
+                                DriveBridge.set-search-scope(everywhere);
                             }
                         }
                     }
                     if !root.in-trash: Centred {
                         Segmented {
-                            width: root.cramped ? 108px : 130px;
+                            width: root.cramped ? 96px : 130px;
                             height: 28px;
                             labels: ["Grid", "Table"];
                             current: DriveBridge.grid ? 0 : 1;
                             picked(index) => {
                                 DriveBridge.set-grid(index == 0);
                             }
+                        }
+                    }
+                    if !root.in-trash: Centred {
+                        FilterButton {
+                            compact: root.crowded;
                         }
                     }
                     if !root.in-trash: Centred {
@@ -604,11 +610,8 @@ export component DriveScreen inherits Rectangle {
                         width: parent.width;
                         padding-right: 12px;
                         spacing: 12px;
-                        if !DriveBridge.searching: Crumbs { }
-                        if DriveBridge.searching: SearchPlace {
-                            folder: DriveBridge.crumbs.length == 0 ? "" : DriveBridge.crumbs[DriveBridge.crumbs.length - 1].name;
-                        }
-                        DriveFilters {
+                        Crumbs { }
+                        FilterTags {
                             finished => {
                                 keys.focus();
                             }

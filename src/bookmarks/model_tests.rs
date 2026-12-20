@@ -776,24 +776,27 @@ fn a_search_titles_the_list_with_what_was_searched_for() {
                 ..by_title()
             },
         )
-        .title
     };
     assert_eq!(
-        searching(&BookmarkView::All, SearchScope::Collection),
+        searching(&BookmarkView::All, SearchScope::Collection).title,
         "Results for \u{201c}pots\u{201d}"
     );
     assert_eq!(
-        searching(&viewing("w"), SearchScope::Collection),
+        searching(&viewing("w"), SearchScope::Collection).title,
         "Results for \u{201c}pots\u{201d} in Work"
     );
     assert_eq!(
-        searching(&viewing("w"), SearchScope::All),
+        searching(&viewing("w"), SearchScope::All).title,
         "Results for \u{201c}pots\u{201d}"
     );
     assert_eq!(
         look(&[], &collections, &viewing("w"), by_title()).title,
         "Work"
     );
+    for scope in [SearchScope::Collection, SearchScope::All] {
+        assert_eq!(searching(&viewing("w"), scope).search_place, "Work");
+        assert_eq!(searching(&BookmarkView::All, scope).search_place, "");
+    }
 }
 
 #[test]

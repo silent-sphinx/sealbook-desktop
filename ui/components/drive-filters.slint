@@ -1,33 +1,176 @@
 import { Theme } from "../theme.slint";
-import { MenuItem } from "../models.slint";
 import { DriveBridge } from "../globals/drive.slint";
 import { Activate } from "activate.slint";
 import { Centred } from "centred.slint";
 import { Icon } from "icon.slint";
-import { IconButton } from "icon-button.slint";
-import { Menu } from "menu.slint";
+import { SectionLabel } from "section-label.slint";
+import { ToolButton } from "tool-button.slint";
 
-// One filter: its name, or what it is set to, over a menu of the choices.
-component FilterButton inherits Rectangle {
+component FilterChoice inherits Rectangle {
+    in property <string> text;
+    in property <bool> picked;
+    callback clicked();
+
+    height: 26px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.picked ? Theme.accent-line : Theme.divider;
+    background: root.picked ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-checkable: true;
+    accessible-checked: root.picked;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    Text {
+        x: 6px;
+        width: parent.width - 12px;
+        text: root.text;
+        color: root.picked ? Theme.accent-ink : Theme.text;
+        font-size: Theme.text-xs;
+        font-weight: Theme.weight-medium;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Activate {
+        radius: root.border-radius;
+        activated => {
+            root.clicked();
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// One filter's choices, three to a row.
+component FilterSection inherits VerticalLayout {
     in property <string> name;
     in property <string> key;
-    // "" while it is off.
-    in property <string> value;
-    in property <[MenuItem]> items;
+    in property <[string]> options;
+    in property <int> picked;
+
+    spacing: 6px;
+    SectionLabel {
+        text: root.name;
+    }
+    choices := Rectangle {
+        property <length> cell: (self.width + 6px) / 3;
+        height: ceil(root.options.length / 3) * 32px - 6px;
+        for option[index] in root.options: FilterChoice {
+            x: mod(index, 3) * choices.cell;
+            y: floor(index / 3) * 32px;
+            width: choices.cell - 6px;
+            text: option;
+            picked: index == root.picked;
+            clicked => {
+                DriveBridge.pick-filter(root.key, index);
+            }
+        }
+    }
+}
+
+// The toolbar button for every filter. Its panel stays open while choices are made.
+export component FilterButton inherits ToolButton {
+    text: DriveBridge.filter-count > 0 ? "Filter " + DriveBridge.filter-count : "Filter";
+    icon: @image-url("../../assets/icons/filter.svg");
+    active: DriveBridge.filter-count > 0;
+    clicked => {
+        popup.show();
+    }
+
+    popup := PopupWindow {
+        x: root.width - self.width;
+        y: root.height + 4px;
+        width: 372px;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.divider-strong;
+            background: Theme.popover;
+            drop-shadow-color: Theme.shadow-popover-color;
+            drop-shadow-blur: Theme.shadow-popover-blur;
+            drop-shadow-offset-y: Theme.shadow-popover-offset;
+
+            panel := FocusScope {
+                init => {
+                    self.focus();
+                }
+                key-pressed(event) => {
+                    if event.text == Key.Escape {
+                        popup.close();
+                        return accept;
+                    }
+                    reject
+                }
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 14px;
+                    FilterSection {
+                        name: "TYPE";
+                        key: "kind";
+                        options: DriveBridge.kind-options;
+                        picked: DriveBridge.kind-picked;
+                    }
+                    FilterSection {
+                        name: "DATE";
+                        key: "date";
+                        options: DriveBridge.date-options;
+                        picked: DriveBridge.date-picked;
+                    }
+                    FilterSection {
+                        name: "SIZE";
+                        key: "size";
+                        options: DriveBridge.size-options;
+                        picked: DriveBridge.size-picked;
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        FilterChoice {
+                            width: 84px;
+                            // Kept in place while there is nothing to clear, so the panel never changes size.
+                            opacity: DriveBridge.filter-count > 0 ? 1 : 0.4;
+                            text: "Clear all";
+                            clicked => {
+                                DriveBridge.clear-filters();
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A filter that is on, which a click takes off.
+component FilterTag inherits Rectangle {
+    in property <string> key;
+    in property <string> text;
     callback finished();
 
-    property <bool> active: root.value != "";
+    function remove() {
+        DriveBridge.pick-filter(root.key, 0);
+        root.finished();
+    }
 
-    width: min(label.preferred-width, 96px) + 32px;
+    width: min(label.preferred-width, 120px) + 32px;
     height: 24px;
     border-radius: Theme.radius-md;
     border-width: 1px;
-    border-color: root.active ? Theme.accent-line : Theme.divider-strong;
-    background: root.active ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+    border-color: Theme.accent-line;
+    background: touch.has-hover ? Theme.hover : Theme.accent-soft;
     accessible-role: button;
-    accessible-label: root.active ? root.name + ": " + root.value : "Filter by " + root.name;
+    accessible-label: "Remove the filter " + root.text;
     accessible-action-default => {
-        menu.open();
+        root.remove();
     }
 
     HorizontalLayout {
@@ -35,9 +178,9 @@ component FilterButton inherits Rectangle {
         padding-right: 8px;
         spacing: 4px;
         label := Text {
-            text: root.active ? root.value : root.name;
+            text: root.text;
             horizontal-stretch: 1;
-            color: root.active || touch.has-hover ? Theme.text : Theme.mute;
+            color: Theme.text;
             font-size: Theme.text-xs;
             font-weight: Theme.weight-medium;
             vertical-alignment: center;
@@ -45,126 +188,59 @@ component FilterButton inherits Rectangle {
         }
         Centred {
             Icon {
-                source: @image-url("../../assets/icons/chevron.svg");
-                size: 10px;
-                rotation: 90deg;
-                tint: label.color;
+                source: @image-url("../../assets/icons/close.svg");
+                size: 12px;
+                tint: touch.has-hover ? Theme.text : Theme.mute;
             }
         }
     }
     Activate {
         radius: root.border-radius;
         activated => {
-            menu.open();
+            root.remove();
         }
     }
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => {
-            menu.open();
-        }
-    }
-    menu := Menu {
-        items: root.items;
-        chosen(index) => {
-            DriveBridge.pick-filter(root.key, index);
-            root.finished();
+            root.remove();
         }
     }
 }
 
-export component DriveFilters inherits HorizontalLayout {
-    // A choice was made, so the keyboard can go back to the list.
+// Every filter that is on.
+export component FilterTags inherits HorizontalLayout {
+    // One was taken off, so the keyboard can go back to the list.
     callback finished();
 
     spacing: 6px;
     horizontal-stretch: 0;
 
-    Centred {
-        FilterButton {
-            name: "Type";
+    if DriveBridge.kind-picked > 0: Centred {
+        FilterTag {
             key: "kind";
-            value: DriveBridge.kind-filter;
-            items: DriveBridge.kind-items;
+            text: DriveBridge.kind-options[DriveBridge.kind-picked];
             finished => {
                 root.finished();
             }
         }
     }
-    Centred {
-        FilterButton {
-            name: "Date";
+    if DriveBridge.date-picked > 0: Centred {
+        FilterTag {
             key: "date";
-            value: DriveBridge.date-filter;
-            items: DriveBridge.date-items;
+            text: DriveBridge.date-options[DriveBridge.date-picked];
             finished => {
                 root.finished();
             }
         }
     }
-    Centred {
-        FilterButton {
-            name: "Size";
+    if DriveBridge.size-picked > 0: Centred {
+        FilterTag {
             key: "size";
-            value: DriveBridge.size-filter;
-            items: DriveBridge.size-items;
+            text: DriveBridge.size-options[DriveBridge.size-picked];
             finished => {
                 root.finished();
             }
         }
-    }
-    if DriveBridge.kind-filter != "" || DriveBridge.date-filter != "" || DriveBridge.size-filter != "": Centred {
-        IconButton {
-            icon: @image-url("../../assets/icons/close.svg");
-            label: "Clear the filters";
-            size: 24px;
-            clicked => {
-                DriveBridge.clear-filters();
-                root.finished();
-            }
-        }
-    }
-}
-
-// Says where the results come from, with a way to look in the other place.
-export component SearchPlace inherits HorizontalLayout {
-    // Empty at the top level, where the open folder is all of Drive.
-    in property <string> folder;
-    property <bool> everywhere: DriveBridge.search-everywhere || root.folder == "";
-    // Narrower than this, both texts are cut down to dots.
-    property <bool> fits: self.width >= 140px;
-
-    padding-left: Theme.gutter;
-    spacing: 8px;
-
-    Text {
-        visible: root.fits;
-        text: root.everywhere ? "All of Drive" : "In " + root.folder;
-        color: Theme.mute;
-        font-size: Theme.text-sm;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-    if root.folder != "": Text {
-        visible: root.fits;
-        text: root.everywhere ? "Only " + root.folder : "Search everywhere";
-        color: link.has-hover ? Theme.text : Theme.accent-ink;
-        font-size: Theme.text-sm;
-        vertical-alignment: center;
-        overflow: elide;
-        accessible-role: button;
-        accessible-label: self.text;
-        accessible-action-default => {
-            DriveBridge.set-search-scope(!root.everywhere);
-        }
-        link := TouchArea {
-            mouse-cursor: pointer;
-            clicked => {
-                DriveBridge.set-search-scope(!root.everywhere);
-            }
-        }
-    }
-    Rectangle {
-        horizontal-stretch: 1;
     }
 }

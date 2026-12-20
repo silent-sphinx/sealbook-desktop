@@ -1,36 +1,72 @@
 import { FocusRing } from "focus-ring.slint";
 import { Theme } from "../theme.slint";
 import { Icon } from "icon.slint";
+import { Centred } from "centred.slint";
+import { Menu } from "menu.slint";
 import { ShellBridge } from "../globals/shell.slint";
 
-// A choice inside the search box of where a search looks.
-component ScopeChip inherits Rectangle {
-    in property <string> text;
-    in property <bool> active;
-    callback clicked();
+// Where a search looks, at the start of the search box, over a menu of the two places.
+component ScopeButton inherits Rectangle {
+    // The open folder or collection.
+    in property <string> place;
+    in property <bool> everywhere;
+    in property <bool> shown;
+    in property <length> limit;
+    callback opened();
+    callback picked(bool);
 
-    height: 22px;
-    width: label.preferred-width + 14px;
+    visible: root.shown;
+    width: root.shown ? min(label.preferred-width + 28px, root.limit) : 0px;
+    height: 20px;
     border-radius: Theme.radius-md;
-    background: root.active ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+    background: touch.has-hover ? Theme.accent-soft : Theme.hover;
     accessible-role: button;
-    accessible-label: root.text;
+    accessible-label: "Search in: " + label.text;
     accessible-action-default => {
-        root.clicked();
+        root.open();
     }
 
-    label := Text {
-        text: root.text;
-        color: root.active ? Theme.accent-ink : Theme.mute;
-        font-size: Theme.text-2xs;
-        font-weight: Theme.weight-medium;
-        horizontal-alignment: center;
-        vertical-alignment: center;
+    function open() {
+        root.opened();
+        menu.open();
+    }
+
+    HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        spacing: 4px;
+        label := Text {
+            text: root.everywhere ? "Everywhere" : root.place;
+            horizontal-stretch: 1;
+            color: Theme.accent-ink;
+            font-size: Theme.text-2xs;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Centred {
+            Icon {
+                source: @image-url("../../assets/icons/chevron.svg");
+                size: 10px;
+                rotation: 90deg;
+                tint: label.color;
+            }
+        }
     }
     touch := TouchArea {
         mouse-cursor: pointer;
         clicked => {
-            root.clicked();
+            root.open();
+        }
+    }
+    menu := Menu {
+        menu-width: 208px;
+        items: [
+            { label: (root.everywhere ? "\u{2713} " : "    ") + "Everywhere" },
+            { label: (root.everywhere ? "    " : "\u{2713} ") + "In \"" + root.place + "\"" },
+        ];
+        chosen(index) => {
+            root.picked(index == 0);
         }
     }
 }
@@ -44,10 +80,12 @@ export component SearchField inherits Rectangle {
     public function focus-field() {
         input.focus();
     }
-    // Where the search can look. Empty for a search with no choice to make.
-    in property <[string]> scopes;
-    in property <int> scope;
-    callback scope-picked(int);
+    // The folder or collection a search can keep to. Empty for a search with no choice to make.
+    in property <string> place;
+    in property <bool> everywhere;
+    // Something besides the text narrows the list, so where it looks matters with the box empty.
+    in property <bool> narrowed;
+    callback scope-picked(bool);
     // A click that started outside the box, at this point in the window.
     callback clicked-away(length, length);
     // Set where Down should hand the keyboard to a list of results.
@@ -57,22 +95,24 @@ export component SearchField inherits Rectangle {
     // Rests at its narrowest, leaving a crowded header room for its title.
     in property <bool> compact;
 
-    property <bool> expanded: input.has-focus;
+    // The scope menu takes the keyboard from the box, which must not close under it.
+    property <bool> choosing;
+    property <bool> expanded: input.has-focus || root.choosing;
+    property <bool> shows-scope: root.place != "" && (root.expanded || (!root.compact && (root.narrowed || root.text != "")));
     property <int> clicks: ShellBridge.click-count;
     changed clicks => {
         if ShellBridge.click-x < self.absolute-position.x || ShellBridge.click-x > self.absolute-position.x + self.width
             || ShellBridge.click-y < self.absolute-position.y || ShellBridge.click-y > self.absolute-position.y + self.height {
+            root.choosing = false;
             input.clear-focus();
             root.clicked-away(ShellBridge.click-x, ShellBridge.click-y);
         }
     }
-    property <length> wanted: root.expanded ? 360px : root.compact ? 120px : 200px;
+    property <length> wanted: root.expanded ? 360px : root.shows-scope ? 300px : root.compact ? 120px : 200px;
     animate wanted {
         duration: 160ms;
         easing: ease-out;
     }
-    // Too narrow for every choice beside the text, so one chip steps through them.
-    property <bool> tight: self.width < 300px;
 
     // Bounds rather than a fixed width, so a crowded header can still squeeze it.
     min-width: 120px;
@@ -101,9 +141,30 @@ export component SearchField inherits Rectangle {
         padding-left: 10px;
         padding-right: 10px;
         spacing: 8px;
-        Icon {
-            source: @image-url("../../assets/icons/search.svg");
-            size: 16px;
+        HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: root.shows-scope ? 8px : 0px;
+            Icon {
+                source: @image-url("../../assets/icons/search.svg");
+                size: 16px;
+            }
+            // Hidden rather than taken away, as the click on its menu also closes the box, which would end the menu with it.
+            Centred {
+                ScopeButton {
+                    shown: root.shows-scope;
+                    limit: min(138px, root.width * 0.45);
+                    place: root.place;
+                    everywhere: root.everywhere;
+                    opened => {
+                        root.choosing = true;
+                    }
+                    picked(everywhere) => {
+                        root.choosing = false;
+                        input.focus();
+                        root.scope-picked(everywhere);
+                    }
+                }
+            }
         }
         Rectangle {
             horizontal-stretch: 1;
@@ -178,29 +239,6 @@ export component SearchField inherits Rectangle {
                 clicked => {
                     root.text = "";
                     root.edited("");
-                }
-            }
-        }
-        if root.expanded && root.scopes.length > 0 && !root.tight: HorizontalLayout {
-            spacing: 2px;
-            for label[index] in root.scopes: VerticalLayout {
-                alignment: center;
-                ScopeChip {
-                    text: label;
-                    active: index == root.scope;
-                    clicked => {
-                        root.scope-picked(index);
-                    }
-                }
-            }
-        }
-        if root.expanded && root.scopes.length > 0 && root.tight: VerticalLayout {
-            alignment: center;
-            ScopeChip {
-                text: root.scopes[root.scope];
-                active: true;
-                clicked => {
-                    root.scope-picked(mod(root.scope + 1, root.scopes.length));
                 }
             }
         }

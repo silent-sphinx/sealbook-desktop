@@ -138,6 +138,8 @@ pub struct DriveState {
     usage: String,
     /// The file in the viewer, for its save and open-elsewhere buttons.
     viewer_id: String,
+    /// The transfer fetching its picture.
+    viewer_download: Option<Uuid>,
 }
 
 /// Names the latest viewer request, so a slow fetch cannot fill a viewer that was
@@ -273,16 +275,21 @@ fn transfer_row(info: &TransferInfo, downloads: &HashMap<Uuid, Wanted>) -> Drive
         id: info.id.to_string().into(),
         name: info.name.as_str().into(),
         upload: info.direction == Direction::Upload,
-        fraction: if info.chunks_total == 0 {
-            0.0
-        } else {
-            info.chunks_done as f32 / info.chunks_total as f32
-        },
+        fraction: fraction(info),
         status: status.into(),
         failed,
         can_retry: failed
             && (info.direction == Direction::Upload || downloads.contains_key(&info.id)),
         active: matches!(info.state, TransferState::Queued | TransferState::Running),
+    }
+}
+
+/// How much of a transfer has gone through, 0 to 1.
+pub(super) fn fraction(info: &TransferInfo) -> f32 {
+    if info.chunks_total == 0 {
+        0.0
+    } else {
+        info.chunks_done as f32 / info.chunks_total as f32
     }
 }
 
@@ -722,6 +729,10 @@ impl Controller {
     }
 
     pub(super) fn on_drive_transfer(&mut self, info: TransferInfo) {
+        if self.drive_state.viewer_download == Some(info.id) {
+            self.with_drive(|bridge| bridge.set_viewer_fetched(fraction(&info)));
+        }
+        self.show_media_fetch(&info);
         let state = &mut self.drive_state;
         let at = state.transfers.iter().position(|each| each.id == info.id);
         if info.state == TransferState::Skipped {
@@ -1728,12 +1739,14 @@ impl Controller {
             _ => None,
         };
         self.drive_state.viewer_id = id.clone();
+        self.drive_state.viewer_download = None;
         if let Some(ui) = self.ui.upgrade() {
             let bridge = ui.global::<DriveBridge>();
             bridge.set_viewer_name(name.clone().into());
             bridge.set_viewer_media(crate::media::screen_name(media).into());
             bridge.set_viewer_media_id(id.as_str().into());
             bridge.set_viewer_loading(media.is_none());
+            bridge.set_viewer_fetched(0.0);
             bridge.set_viewer_failed(false);
             bridge.set_viewer_has_image(false);
             bridge.set_viewer_text("".into());
@@ -1763,6 +1776,7 @@ impl Controller {
                     let decoder_name = name.clone();
                     let download = Uuid::new_v4();
                     with_controller(|controller| {
+                        controller.drive_state.viewer_download = Some(download);
                         controller.remember_opening(download, &id);
                     });
                     match vault
@@ -1921,6 +1935,7 @@ impl Controller {
             self.stop_media();
         }
         self.drive_state.viewer_id.clear();
+        self.drive_state.viewer_download = None;
         if let Some(ui) = self.ui.upgrade() {
             let bridge = ui.global::<DriveBridge>();
             bridge.set_viewer_open(false);
@@ -4056,7 +4071,7 @@ mod tests {
     }
 
     #[test]
-    fn a_filter_picked_by_click_lasts_until_it_is_cleared_or_a_folder_opens() {
+    fn filters_picked_in_the_panel_last_until_taken_off_or_a_folder_opens() {
         let drive = Screen::open();
         drive.controller.borrow_mut().prefs.drive_grid = false;
         drive.controller.borrow_mut().select_drive_view("projects");
@@ -4065,25 +4080,54 @@ mod tests {
         let listed = || drive.controller.borrow().drive_state.listed.clone();
         let here = listed();
 
-        drive.click(1300.0, 66.0);
-        drive.click(1320.0, 250.0);
-        assert_ne!(bridge.get_kind_filter(), "", "the menu should be pressed");
-        assert!(bridge.get_searching());
-
-        bridge.invoke_pick_filter("kind".into(), 5);
-        assert_eq!(bridge.get_kind_filter(), "PDFs");
+        drive.click(1276.0, 24.0);
+        drive.click(1240.0, 118.0);
+        assert_eq!(bridge.get_kind_picked(), 5, "PDFs should be pressed");
         assert_eq!(listed(), ["handbook", "invoice"]);
-        bridge.invoke_pick_filter("size".into(), 1);
+        drive.click(1126.0, 366.0);
+        assert_eq!(bridge.get_size_picked(), 1, "the panel should stay open");
         assert_eq!(listed(), ["invoice"]);
+        assert_eq!(bridge.get_filter_count(), 2);
+        drive.key(slint::platform::Key::Escape);
         drive.key(slint::platform::Key::Home);
         assert_eq!(drive.cursor().as_deref(), Some("invoice"));
 
+        drive.click(1408.0, 67.0);
+        assert_eq!(bridge.get_size_picked(), 0, "its tag should be pressed");
+        assert_eq!(listed(), ["handbook", "invoice"]);
         bridge.invoke_clear_filters();
         assert_eq!(listed(), here);
         bridge.invoke_pick_filter("kind".into(), 5);
         bridge.invoke_select_view("projects".into());
-        assert_eq!(bridge.get_kind_filter(), "");
+        assert_eq!(bridge.get_filter_count(), 0);
         assert_eq!(listed(), here);
+    }
+
+    #[test]
+    fn where_to_search_is_picked_in_the_empty_box_which_then_takes_the_text() {
+        let drive = Screen::open();
+        drive.controller.borrow_mut().select_drive_view("projects");
+        drive.settle();
+        let bridge = drive.ui.global::<DriveBridge>();
+        assert!(bridge.get_search_everywhere());
+
+        drive.controller.borrow().focus_drive_search();
+        // Until the box has widened.
+        drive.settle();
+        drive.settle();
+        drive.click(800.0, 24.0);
+        // The window reports a click on the menu as one outside the box.
+        let shell = drive.ui.global::<ShellBridge>();
+        shell.set_click_x(850.0);
+        shell.set_click_y(89.0);
+        shell.set_click_count(shell.get_click_count() + 1);
+        drive.click(850.0, 89.0);
+        assert!(
+            !bridge.get_search_everywhere(),
+            "the menu should be pressed"
+        );
+        drive.key("b");
+        assert_eq!(bridge.get_query(), "b");
     }
 
     /// Fills the open folder with files named by number.
@@ -4177,8 +4221,8 @@ mod tests {
         });
 
         drive.settle();
-        drive.click(927.0, 24.0);
-        drive.click(930.0, 61.0);
+        drive.click(847.0, 24.0);
+        drive.click(850.0, 61.0);
 
         assert!(started.get(), "the menu entry should be pressed");
         assert_eq!(
@@ -4420,6 +4464,34 @@ mod tests {
         assert_eq!(transfer_summary(&[]), "");
         assert!(failed.failed && failed.can_retry && !failed.active);
         assert_eq!(failed.status.as_str(), "offline");
+    }
+
+    #[test]
+    fn the_viewer_shows_how_much_of_its_own_picture_has_arrived() {
+        let (_screen, ui) = headless_window();
+        let source = Source::Live(super::super::live::Live::default());
+        let mut controller = Controller::new(&ui, source, None, None, ViewState::default(), false);
+        let bridge = ui.global::<DriveBridge>();
+        let info = |id, chunks_done| TransferInfo {
+            id,
+            direction: Direction::Download,
+            name: "a.png".into(),
+            bytes_total: 10,
+            chunks_done,
+            chunks_total: 4,
+            state: TransferState::Running,
+        };
+        let shown = Uuid::new_v4();
+        controller.drive_state.viewer_id = "file".into();
+        controller.drive_state.viewer_download = Some(shown);
+        controller.on_drive_transfer(info(shown, 1));
+        assert_eq!(bridge.get_viewer_fetched(), 0.25);
+        controller.on_drive_transfer(info(Uuid::new_v4(), 3));
+        assert_eq!(bridge.get_viewer_fetched(), 0.25, "another file's");
+
+        controller.close_drive_viewer();
+        controller.on_drive_transfer(info(shown, 2));
+        assert_eq!(bridge.get_viewer_fetched(), 0.25, "no longer shown");
     }
 
     #[test]

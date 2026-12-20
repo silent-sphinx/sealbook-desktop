@@ -3,6 +3,7 @@ import { MediaBridge } from "../globals/media.slint";
 import { Icon } from "icon.slint";
 import { Centred } from "centred.slint";
 import { FocusRing } from "focus-ring.slint";
+import { LoadingBar, LoadingPanel } from "loading-bar.slint";
 
 component PlayButton inherits Rectangle {
     in property <bool> playing;
@@ -93,6 +94,7 @@ export component AudioPlayer inherits Rectangle {
     in property <color> ink: Theme.text;
 
     property <bool> active: MediaBridge.current == root.media-id;
+    property <bool> loading: root.active && MediaBridge.loading;
     height: 44px;
 
     HorizontalLayout {
@@ -107,18 +109,28 @@ export component AudioPlayer inherits Rectangle {
                 }
             }
         }
-        if !root.active || !MediaBridge.failed: Centred {
+        if root.loading: Centred {
+            horizontal-stretch: 1;
+            LoadingBar {
+                horizontal-stretch: 1;
+                min-width: 40px;
+                fraction: MediaBridge.fetched;
+                fill: Theme.accent;
+                track: Theme.divider;
+            }
+        }
+        if !root.loading && (!root.active || !MediaBridge.failed): Centred {
             horizontal-stretch: 1;
             SeekBar {
                 progress: root.active ? MediaBridge.progress : 0;
-                enabled: root.active && !MediaBridge.loading;
+                enabled: root.active;
                 seek(to) => {
                     MediaBridge.seek(to);
                 }
             }
         }
         Text {
-            text: !root.active ? "" : MediaBridge.failed ? "Can't play this here" : MediaBridge.loading ? "Loading" : MediaBridge.time;
+            text: !root.active ? "" : MediaBridge.failed ? "Can't play this here" : MediaBridge.loading ? (MediaBridge.fetched > 0 && MediaBridge.fetched < 1 ? "Downloading" : "Loading") : MediaBridge.time;
             horizontal-stretch: root.active && MediaBridge.failed ? 1 : 0;
             color: root.ink;
             font-size: Theme.text-2xs;
@@ -158,10 +170,16 @@ export component VideoPlayer inherits Rectangle {
             MediaBridge.play(root.media-id);
         }
     }
-    if root.active && (MediaBridge.loading || MediaBridge.failed): Text {
+    if root.active && MediaBridge.loading && !MediaBridge.failed: LoadingPanel {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        height: self.preferred-height;
+        fraction: MediaBridge.fetched;
+    }
+    if root.active && MediaBridge.failed: Text {
         width: parent.width;
         height: parent.height;
-        text: MediaBridge.failed ? "This video can't be played here." : "Loading";
+        text: "This video can't be played here.";
         color: #ffffffb0;
         font-size: Theme.text-sm;
         horizontal-alignment: center;

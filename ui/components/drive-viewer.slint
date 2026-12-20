@@ -7,6 +7,7 @@ import { MediaViewer } from "media-viewer.slint";
 export component DriveViewer inherits MediaViewer {
     name: DriveBridge.viewer-name;
     loading: DriveBridge.viewer-loading;
+    fetched: DriveBridge.viewer-fetched;
     failed: DriveBridge.viewer-failed;
     failed-text: "This file could not be shown here. Open it with another app instead.";
     has-image: DriveBridge.viewer-has-image;

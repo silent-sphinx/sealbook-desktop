@@ -21,15 +21,14 @@ export global DriveBridge {
     in-out property <string> query;
     // False while a search keeps to the open folder and the folders inside it.
     in property <bool> search-everywhere: true;
-    // The rows are what a search found, by its text, the filters or both.
-    in property <bool> searching;
-    // What each filter can be set to, and what it is, "" while it is off.
-    in property <[MenuItem]> kind-items;
-    in property <string> kind-filter;
-    in property <[MenuItem]> date-items;
-    in property <string> date-filter;
-    in property <[MenuItem]> size-items;
-    in property <string> size-filter;
+    // What each filter can be set to, the first entry turning it off, and the one picked.
+    in property <[string]> kind-options;
+    in property <int> kind-picked;
+    in property <[string]> date-options;
+    in property <int> date-picked;
+    in property <[string]> size-options;
+    in property <int> size-picked;
+    out property <int> filter-count: (root.kind-picked > 0 ? 1 : 0) + (root.date-picked > 0 ? 1 : 0) + (root.size-picked > 0 ? 1 : 0);
     in property <[MenuItem]> sort-items;
     // The table column the order goes by: "name", "kind", "size" or "modified".
     in property <string> sort-column;
@@ -76,6 +75,8 @@ export global DriveBridge {
     in property <bool> viewer-open;
     in property <string> viewer-name;
     in property <bool> viewer-loading;
+    // How much of the picture has been fetched, 0 to 1.
+    in property <float> viewer-fetched;
     in property <bool> viewer-failed;
     in property <bool> viewer-has-image;
     // "audio", "video" or "" for what plays, and the id it plays as.

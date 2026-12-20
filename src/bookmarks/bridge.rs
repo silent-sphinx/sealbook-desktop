@@ -135,6 +135,7 @@ impl BookmarksView {
         let bridge = ui.global::<BookmarksBridge>();
         bridge.set_view_key(view_key.into());
         bridge.set_title(snapshot.title.as_str().into());
+        bridge.set_search_place(snapshot.search_place.as_str().into());
         bridge.set_all_count(snapshot.all_count);
         bridge.set_trash_count(snapshot.trash_count);
         bridge.set_empty_text(snapshot.empty_text.as_str().into());
