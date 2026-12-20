@@ -42,6 +42,7 @@ export component MenuRow inherits Rectangle {
 // Put it where the menu should hang from, and call `open()` from the button that owns it.
 export component Menu inherits Rectangle {
     in property <[MenuItem]> items;
+    in property <length> menu-width: 168px;
     callback chosen(int);
 
     property <int> picked: -1;
@@ -64,7 +65,7 @@ export component Menu inherits Rectangle {
     popup := PopupWindow {
         x: 0;
         y: root.height + 4px;
-        width: 168px;
+        width: root.menu-width;
 
         Rectangle {
             border-radius: Theme.radius-lg;
@@ -80,6 +81,7 @@ export component Menu inherits Rectangle {
                 spacing: 2px;
                 for item[index] in root.items: MenuRow {
                     label: item.label;
+                    hint: item.hint;
                     tone: item.danger ? Theme.danger : Theme.text;
                     clicked => {
                         root.picked = index;

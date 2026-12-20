@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use crate::media::MediaKind;
+use jiff::tz::TimeZone;
 use sealbook_core::{
     default_drive_folder_id, drive_file_parse, drive_file_write, drive_folder_parse,
     drive_folder_write, CoreDriveFile, CoreDriveFileDraft, CoreDriveFolder, CoreDriveFolderDraft,
@@ -87,6 +88,7 @@ fn build_with(
         search_in_folder: false,
         limits: &Limits::default(),
         sort,
+        zone: &TimeZone::UTC,
     })
 }
 
@@ -311,6 +313,7 @@ fn a_search_in_the_current_folder_keeps_to_it_and_the_folders_inside() {
             search_in_folder,
             limits: &Limits::default(),
             sort: "name",
+            zone: &TimeZone::UTC,
         })
     };
 
@@ -364,6 +367,7 @@ fn filters_narrow_a_search_and_find_things_without_one() {
             search_in_folder,
             limits: &filters.limits(&now),
             sort: "name",
+            zone: &TimeZone::UTC,
         })
     };
     let pdfs = (Filter::Kind, "PDFs");
@@ -741,7 +745,46 @@ fn fact<'a>(info: &'a Info, label: &str) -> &'a str {
 fn about(files: &[CoreDriveFile], folders: &[CoreDriveFolder], ids: &[&str]) -> Info {
     let files: Vec<&CoreDriveFile> = files.iter().collect();
     let folders: Vec<&CoreDriveFolder> = folders.iter().collect();
-    info(&files, &folders, &HashSet::new(), &dragged(ids)).expect("something to describe")
+    info(
+        &files,
+        &folders,
+        &HashSet::new(),
+        &dragged(ids),
+        &TimeZone::UTC,
+    )
+    .expect("something to describe")
+}
+
+#[test]
+fn dates_are_shown_in_the_users_zone() {
+    let stamp = Some("2026-07-09T23:30:00Z".to_string());
+    let mut a = folder("a", "A", None);
+    a.updated_at = stamp.clone();
+    let mut f = file("f", "f.txt", &default_drive_folder_id(), 1, false);
+    f.updated_at = stamp;
+    let zone = TimeZone::get("Europe/London").unwrap();
+    let none = HashSet::new();
+
+    let snapshot = super::model::build(&Inputs {
+        files: &[&f],
+        folders: &[&a],
+        hidden: &none,
+        trash: &[],
+        view: &DriveView::default(),
+        expanded: &none,
+        query: "",
+        search_in_folder: false,
+        limits: &Limits::default(),
+        sort: "name",
+        zone: &zone,
+    });
+    let shown: Vec<&str> = snapshot.rows.iter().map(|row| &*row.modified).collect();
+    assert_eq!(shown, ["10 Jul 2026, 00:30"; 2]);
+
+    for id in ["a", "f"] {
+        let info = info(&[&f], &[&a], &none, &dragged(&[id]), &zone).unwrap();
+        assert_eq!(fact(&info, "Modified"), "10 Jul 2026, 00:30");
+    }
 }
 
 #[test]

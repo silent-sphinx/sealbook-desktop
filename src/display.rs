@@ -1,6 +1,9 @@
 //! Display rules shared with the other Sealbook clients, ported so the desktop app
 //! shows the same initials, colours, subtitles and dates as sealbook-web.
 
+use jiff::tz::TimeZone;
+use jiff::Timestamp;
+
 use crate::contacts::edit::is_yearless_date;
 
 const MONTHS_EN_GB: [&str; 12] = [
@@ -192,17 +195,16 @@ pub fn subtitle<'a>(
         .to_string()
 }
 
-/// "29 Sept 2026, 15:21" from Unix seconds, in UTC. The web app formats in the
-/// browser's locale and zone; en-GB is what the reference screenshot shows.
-pub fn format_timestamp(unix_seconds: i64) -> String {
-    let days = unix_seconds.div_euclid(86_400);
-    let seconds_of_day = unix_seconds.rem_euclid(86_400);
-    let (year, month, day) = civil_from_days(days);
+/// "29 Sept 2026, 15:21", as the clock in `zone` read at that moment.
+pub fn format_timestamp(at: Timestamp, zone: &TimeZone) -> String {
+    let local = at.to_zoned(zone.clone());
     format!(
-        "{day} {} {year}, {:02}:{:02}",
-        MONTHS_EN_GB[(month - 1) as usize],
-        seconds_of_day / 3600,
-        seconds_of_day % 3600 / 60
+        "{} {} {}, {:02}:{:02}",
+        local.day(),
+        MONTHS_EN_GB[(local.month() - 1) as usize],
+        local.year(),
+        local.hour(),
+        local.minute()
     )
 }
 
@@ -290,25 +292,6 @@ pub fn format_date_range(start: &str, end: &str) -> String {
 pub fn date_order(value: &str) -> Option<u32> {
     let (year, month, day) = partial_date_parts(value)?;
     Some(year * 10_000 + month.unwrap_or(0) * 100 + day.unwrap_or(0))
-}
-
-/// Howard Hinnant's days-to-civil algorithm, so no date crate is needed for mock data.
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z.rem_euclid(146_097);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = (day_of_year - (153 * shifted_month + 2) / 5 + 1) as u32;
-    let month = if shifted_month < 10 {
-        shifted_month + 3
-    } else {
-        shifted_month - 9
-    } as u32;
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    (year, month, day)
 }
 
 #[cfg(test)]
@@ -451,10 +434,19 @@ mod tests {
 
     #[test]
     fn timestamps_format_like_en_gb() {
-        // 2026-09-29T15:21:00Z and 2026-10-20T19:45:00Z
-        assert_eq!(format_timestamp(1_790_695_260), "29 Sept 2026, 15:21");
-        assert_eq!(format_timestamp(1_792_525_500), "20 Oct 2026, 19:45");
-        assert_eq!(format_timestamp(0), "1 Jan 1970, 00:00");
-        assert_eq!(format_timestamp(951_782_400), "29 Feb 2000, 00:00");
+        let text = |at: &str, zone: &str| {
+            format_timestamp(at.parse().unwrap(), &TimeZone::get(zone).unwrap())
+        };
+        assert_eq!(text("2026-09-29T15:21:00Z", "UTC"), "29 Sept 2026, 15:21");
+        assert_eq!(text("1970-01-01T00:00:00Z", "UTC"), "1 Jan 1970, 00:00");
+        assert_eq!(text("2000-02-29T00:00:00Z", "UTC"), "29 Feb 2000, 00:00");
+    }
+
+    #[test]
+    fn timestamps_follow_the_zone_and_its_summer_time() {
+        let london = TimeZone::get("Europe/London").unwrap();
+        let text = |at: &str| format_timestamp(at.parse().unwrap(), &london);
+        assert_eq!(text("2026-07-09T23:30:00Z"), "10 Jul 2026, 00:30");
+        assert_eq!(text("2026-12-09T23:30:00Z"), "9 Dec 2026, 23:30");
     }
 }

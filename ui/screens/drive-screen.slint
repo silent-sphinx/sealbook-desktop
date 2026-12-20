@@ -487,6 +487,8 @@ export component DriveScreen inherits Rectangle {
                             }
                         }
                         new-menu := Menu {
+                            // Room for "Ctrl+Shift+N" beside the label.
+                            menu-width: 188px;
                             width: 0px;
                             height: 0px;
                             items: [{ label: "New folder", hint: DriveBridge.new-folder-shortcut }, { label: "Upload files…" }, { label: "Upload folder…" }];

@@ -16,6 +16,7 @@ use crate::app::selection::Selection;
 use crate::display::{
     date_order, format_date_range, format_partial_date, format_timestamp, initials, subtitle,
 };
+use crate::tasks::model::zone;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum View {
@@ -362,7 +363,7 @@ fn channel_label(channel: &CoreContactChannel) -> String {
 fn timestamp(stamp: Option<&str>) -> String {
     stamp
         .and_then(|text| text.parse::<jiff::Timestamp>().ok())
-        .map(|time| format_timestamp(time.as_second()))
+        .map(|time| format_timestamp(time, &zone()))
         .unwrap_or_default()
 }
 
@@ -1600,11 +1601,12 @@ mod tests {
         let mut state = state(View::Contacts);
         state.selected = Some("zed".into());
         let detail = vault.snapshot(&state).detail.unwrap();
-        assert_eq!(detail.created, "29 Sept 2026, 15:21");
+        let shown = |at: &str| format_timestamp(at.parse().unwrap(), &zone());
+        assert_eq!(detail.created, shown("2026-09-29T15:21:00Z"));
         assert_eq!(detail.modified, "");
         vault.contacts[0].updated_at = Some("2026-10-20T19:45:00Z".into());
         let detail = vault.snapshot(&state).detail.unwrap();
-        assert_eq!(detail.modified, "20 Oct 2026, 19:45");
+        assert_eq!(detail.modified, shown("2026-10-20T19:45:00Z"));
     }
 
     #[test]

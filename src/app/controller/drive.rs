@@ -404,6 +404,7 @@ impl Controller {
                 state.revealed = Some(id.clone());
             }
         }
+        let now = crate::tasks::model::now();
         let snapshot = model::build(&model::Inputs {
             files: &data.files,
             folders: &data.folders,
@@ -413,8 +414,9 @@ impl Controller {
             expanded: &state.expanded,
             query: &state.query,
             search_in_folder: state.search_in_folder,
-            limits: &state.filters.limits(&crate::tasks::model::now()),
+            limits: &state.filters.limits(&now),
             sort,
+            zone: now.time_zone(),
         });
         let trash_count = data.trash.len() as i32;
         state.previewable = snapshot
@@ -443,8 +445,15 @@ impl Controller {
         let info_open = self.prefs.drive_info;
         let mut info = match &state.view {
             DriveView::Folder(folder) if info_open => {
-                let describe =
-                    |ids: &[String]| model::info(&data.files, &data.folders, &data.hidden, ids);
+                let describe = |ids: &[String]| {
+                    model::info(
+                        &data.files,
+                        &data.folders,
+                        &data.hidden,
+                        ids,
+                        now.time_zone(),
+                    )
+                };
                 let marked = if !state.selection.is_empty() {
                     state.selection.ordered(&state.listed)
                 } else {

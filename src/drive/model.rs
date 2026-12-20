@@ -4,6 +4,8 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
+use jiff::tz::TimeZone;
+use jiff::Timestamp;
 use sealbook_core::{
     ancestor_ids, default_drive_folder_id, resolved_parents, CoreDriveFile, CoreDriveFolder,
 };
@@ -158,6 +160,8 @@ pub struct Inputs<'a> {
     /// What else a search is narrowed by. Enough to search by with no text.
     pub limits: &'a Limits,
     pub sort: &'a str,
+    /// The zone dates are shown in.
+    pub zone: &'a TimeZone,
 }
 
 /// The live folders other than the root object, as `(id, parent)` pairs. A
@@ -383,22 +387,21 @@ pub fn opens_as_program(name: &str) -> bool {
     runs_programs(&safe_file_name(name))
 }
 
-fn seconds(stamp: Option<&str>) -> i64 {
+fn moment(stamp: Option<&str>) -> Option<Timestamp> {
     stamp
-        .and_then(|stamp| stamp.parse::<jiff::Timestamp>().ok())
-        .map_or(0, |time| time.as_second())
+        .and_then(|stamp| stamp.parse::<Timestamp>().ok())
+        .filter(|time| time.as_second() != 0)
 }
 
-fn modified_text(file: &CoreDriveFile) -> String {
-    let at = changed_at(file);
-    if at == 0 {
-        String::new()
-    } else {
-        format_timestamp(at)
-    }
+fn seconds(stamp: Option<&str>) -> i64 {
+    moment(stamp).map_or(0, |time| time.as_second())
 }
 
-fn file_row(file: &CoreDriveFile, place: String) -> RowData {
+fn moment_text(stamp: Option<&str>, zone: &TimeZone) -> String {
+    moment(stamp).map_or_else(String::new, |time| format_timestamp(time, zone))
+}
+
+fn file_row(file: &CoreDriveFile, place: String, zone: &TimeZone) -> RowData {
     let size = file.file.as_ref().map_or(0, |entry| entry.byte_size);
     RowData {
         id: file.id.clone(),
@@ -406,7 +409,7 @@ fn file_row(file: &CoreDriveFile, place: String) -> RowData {
         is_folder: false,
         kind: kind_label(&file.name).to_string(),
         size: format_size(size),
-        modified: modified_text(file),
+        modified: moment_text(last_stamp(file), zone),
         place,
         previewable: file.preview.is_some(),
         tone: None,
@@ -428,8 +431,12 @@ fn place_text(crumbs: &[Crumb]) -> String {
 }
 
 /// When a file was last changed, or added if it never has been.
+fn last_stamp(file: &CoreDriveFile) -> Option<&str> {
+    file.updated_at.as_deref().or(file.created_at.as_deref())
+}
+
 fn changed_at(file: &CoreDriveFile) -> i64 {
-    seconds(file.updated_at.as_deref().or(file.created_at.as_deref()))
+    seconds(last_stamp(file))
 }
 
 /// Files that tie are in name order.
@@ -605,12 +612,12 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             snapshot.rows.push(RowData {
                 tone: tones.get(id).cloned(),
                 place: path_of(parent_of(id).unwrap_or(&root)),
-                ..folder_row(&known, id, &per_folder, &child_counts)
+                ..folder_row(&known, id, &per_folder, &child_counts, inputs.zone)
             });
         }
         for file in sorted_files(matched, inputs.sort) {
             let place = path_of(place_in(file, &known, &root));
-            snapshot.rows.push(file_row(file, place));
+            snapshot.rows.push(file_row(file, place, inputs.zone));
         }
         snapshot.title = if scoped {
             format!("Search in {}", known[&current].name)
@@ -635,7 +642,7 @@ pub fn build(inputs: &Inputs) -> Snapshot {
     for id in sorted_folders(child_folders, &known, inputs.sort) {
         snapshot.rows.push(RowData {
             tone: tones.get(id).cloned(),
-            ..folder_row(&known, id, &per_folder, &child_counts)
+            ..folder_row(&known, id, &per_folder, &child_counts, inputs.zone)
         });
     }
     let here: Vec<&CoreDriveFile> = visible_files
@@ -644,7 +651,9 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         .filter(|file| place_in(file, &known, &root) == current)
         .collect();
     for file in sorted_files(here, inputs.sort) {
-        snapshot.rows.push(file_row(file, String::new()));
+        snapshot
+            .rows
+            .push(file_row(file, String::new(), inputs.zone));
     }
     snapshot.empty_text = "This folder is empty".into();
     snapshot.empty_detail = "Upload files or drop them here.".into();
@@ -656,6 +665,7 @@ fn folder_row(
     id: &str,
     per_folder: &HashMap<&str, usize>,
     child_counts: &HashMap<&str, usize>,
+    zone: &TimeZone,
 ) -> RowData {
     let folder = known[id];
     let items =
@@ -666,12 +676,7 @@ fn folder_row(
         is_folder: true,
         kind: FOLDER_KIND.into(),
         size: count_text(items),
-        modified: folder
-            .updated_at
-            .as_deref()
-            .map(|stamp| seconds(Some(stamp)))
-            .filter(|at| *at != 0)
-            .map_or_else(String::new, format_timestamp),
+        modified: moment_text(folder.updated_at.as_deref(), zone),
         place: String::new(),
         previewable: false,
         tone: None,
@@ -851,13 +856,6 @@ pub fn parent_of(folder: &CoreDriveFolder, known: &HashMap<String, &CoreDriveFol
         .unwrap_or_else(default_drive_folder_id)
 }
 
-fn dated(facts: &mut Vec<(&'static str, String)>, label: &'static str, stamp: Option<&str>) {
-    let at = seconds(stamp);
-    if at != 0 {
-        facts.push((label, format_timestamp(at)));
-    }
-}
-
 /// The facts about `ids`: one file, one folder (the root's id for the whole
 /// drive) or several of either. `None` when nothing named is there.
 pub fn info(
@@ -865,7 +863,13 @@ pub fn info(
     folders: &[&CoreDriveFolder],
     hidden: &HashSet<String>,
     ids: &[String],
+    zone: &TimeZone,
 ) -> Option<Info> {
+    let dated = |facts: &mut Vec<(&'static str, String)>, label, stamp: Option<&str>| {
+        if let Some(time) = moment(stamp) {
+            facts.push((label, format_timestamp(time, zone)));
+        }
+    };
     let root = default_drive_folder_id();
     let known = live(folders, hidden);
     let items = pairs(folders, hidden);
