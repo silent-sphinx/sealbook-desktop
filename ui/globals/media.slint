@@ -3,6 +3,8 @@ export global MediaBridge {
     // The file's id, empty when nothing is playing.
     in property <string> current;
     in property <bool> loading;
+    // How much of the file has been fetched while it loads, 0 to 1.
+    in property <float> fetched;
     in property <bool> failed;
     in property <bool> playing;
     in property <float> progress;

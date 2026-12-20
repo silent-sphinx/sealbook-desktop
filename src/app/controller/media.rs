@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use sealbook_client::UploadedAttachment;
-use sealbook_vault::transfers::DownloadTarget;
+use sealbook_vault::transfers::{DownloadTarget, TransferInfo};
 use slint::{ComponentHandle, TimerMode};
 use uuid::Uuid;
 
@@ -20,6 +20,8 @@ pub(super) struct MediaState {
     id: String,
     /// Tells a fetch that finishes late that something else was asked for.
     request: u32,
+    /// The transfer fetching it.
+    download: Option<Uuid>,
     player: Option<Player>,
     ticks: slint::Timer,
 }
@@ -74,6 +76,7 @@ impl Controller {
             bridge.set_loading(true);
         });
         let download = Uuid::new_v4();
+        self.media.download = Some(download);
         self.remember_opening(download, &self.media.id.clone());
         let _ = slint::spawn_local(async move {
             let path = match vault
@@ -89,6 +92,13 @@ impl Controller {
             };
             with_controller(|controller| controller.fetched_media(request, path));
         });
+    }
+
+    /// Moves the loading bar on when `info` is the fetch of the file being opened.
+    pub(super) fn show_media_fetch(&self, info: &TransferInfo) {
+        if self.media.download == Some(info.id) {
+            self.with_media(|bridge| bridge.set_fetched(super::drive::fraction(info)));
+        }
     }
 
     fn fetched_media(&mut self, request: u32, path: Option<PathBuf>) {
@@ -168,9 +178,11 @@ impl Controller {
         self.media.ticks.stop();
         self.media.player = None;
         self.media.id.clear();
+        self.media.download = None;
         self.with_media(|bridge| {
             bridge.set_current("".into());
             bridge.set_loading(false);
+            bridge.set_fetched(0.0);
             bridge.set_failed(false);
             bridge.set_playing(false);
             bridge.set_progress(0.0);
@@ -190,4 +202,42 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     bridge.on_seek(move |fraction| shared.borrow_mut().seek_media(fraction));
     let shared = controller.clone();
     bridge.on_stop(move || shared.borrow_mut().stop_media());
+}
+
+#[cfg(test)]
+mod tests {
+    use sealbook_vault::transfers::{Direction, TransferState};
+
+    use super::super::live::Live;
+    use super::super::lock_tests::headless_window;
+    use super::super::{Source, ViewState};
+    use super::*;
+
+    #[test]
+    fn the_player_shows_how_much_of_its_own_file_has_arrived() {
+        let (_screen, ui) = headless_window();
+        let source = Source::Live(Live::default());
+        let mut controller = Controller::new(&ui, source, None, None, ViewState::default(), false);
+        let bridge = ui.global::<MediaBridge>();
+        let info = |id, chunks_done| TransferInfo {
+            id,
+            direction: Direction::Download,
+            name: "a.mp4".into(),
+            bytes_total: 10,
+            chunks_done,
+            chunks_total: 4,
+            state: TransferState::Running,
+        };
+        let playing = Uuid::new_v4();
+        controller.media.download = Some(playing);
+        controller.on_drive_transfer(info(playing, 2));
+        assert_eq!(bridge.get_fetched(), 0.5);
+        controller.on_drive_transfer(info(Uuid::new_v4(), 3));
+        assert_eq!(bridge.get_fetched(), 0.5, "another file's");
+
+        controller.stop_media();
+        assert_eq!(bridge.get_fetched(), 0.0);
+        controller.on_drive_transfer(info(playing, 3));
+        assert_eq!(bridge.get_fetched(), 0.0, "stopped");
+    }
 }

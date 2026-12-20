@@ -76,6 +76,8 @@ export global DriveBridge {
     in property <bool> viewer-open;
     in property <string> viewer-name;
     in property <bool> viewer-loading;
+    // How much of the picture has been fetched, 0 to 1.
+    in property <float> viewer-fetched;
     in property <bool> viewer-failed;
     in property <bool> viewer-has-image;
     // "audio", "video" or "" for what plays, and the id it plays as.

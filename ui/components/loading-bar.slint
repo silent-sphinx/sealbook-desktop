@@ -1,0 +1,51 @@
+import { Theme } from "../theme.slint";
+
+// How much of a file has arrived. Until the first part has, a short run sweeps across instead.
+export component LoadingBar inherits Rectangle {
+    // 0 to 1.
+    in property <float> fraction;
+    in property <color> fill: #ffffff;
+    in property <color> track: #ffffff40;
+
+    property <bool> known: root.fraction > 0;
+
+    height: 4px;
+    border-radius: self.height / 2;
+    background: root.track;
+    clip: true;
+    accessible-role: progress-indicator;
+    accessible-label: "Loading";
+    accessible-value: root.known ? round(root.fraction * 100) : "";
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+
+    if root.known: Rectangle {
+        x: 0px;
+        width: parent.width * clamp(root.fraction, 0, 1);
+        border-radius: self.height / 2;
+        background: root.fill;
+    }
+    if !root.known: Rectangle {
+        x: -self.width + (parent.width + self.width) * (mod(animation-tick() / 1ms, 1400) / 1400);
+        width: parent.width * 0.3;
+        border-radius: self.height / 2;
+        background: root.fill;
+    }
+}
+
+// The bar under its label, for the middle of a dark viewer.
+export component LoadingPanel inherits VerticalLayout {
+    in property <float> fraction;
+
+    width: 220px;
+    spacing: 10px;
+    Text {
+        text: root.fraction > 0 && root.fraction < 1 ? "Downloading " + round(root.fraction * 100) + "%" : "Loading";
+        color: #ffffffb0;
+        font-size: Theme.text-sm;
+        horizontal-alignment: center;
+    }
+    LoadingBar {
+        fraction: root.fraction;
+    }
+}
