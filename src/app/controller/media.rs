@@ -58,13 +58,13 @@ impl Controller {
         let Some(vault) = self.vault.clone() else {
             return;
         };
-        if !self.can_transfer() {
-            return;
-        }
         let Some((name, reference)) = self.media_source(&id) else {
             toast(&self.ui, "This file cannot be played on this device.", true);
             return;
         };
+        if !self.can_fetch(&reference) {
+            return;
+        }
         self.stop_media();
         self.media.id = id.clone();
         let request = self.media.request;

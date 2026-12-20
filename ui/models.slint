@@ -712,6 +712,8 @@ export struct DriveRow {
     place: string,
     thumbnail: image,
     has-thumbnail: bool,
+    // This device holds the whole file, so it opens without the server.
+    offline: bool,
     picked: bool,
     // The row the keyboard is on.
     current: bool,

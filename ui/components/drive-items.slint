@@ -74,6 +74,15 @@ component KindIcon inherits Rectangle {
     }
 }
 
+// Marks a file that opens without the server.
+component OfflineMark inherits Icon {
+    source: @image-url("../../assets/icons/on-device.svg");
+    size: 16px;
+    tint: Theme.success;
+    accessible-role: image;
+    accessible-label: "Available offline";
+}
+
 // What a row and a tile do under the pointer: select, open, drag and show the right-click menu.
 component EntryTouch inherits DragTouch {
     in property <DriveRow> entry;
@@ -124,7 +133,7 @@ export component DriveListRow inherits Rectangle {
     height: 48px;
     background: root.entry.picked || root.current ? Theme.selected-row : root.hovered ? Theme.row-hover : transparent;
     accessible-role: button;
-    accessible-label: root.entry.name + ", " + root.entry.kind + (root.entry.is-folder ? "" : ", " + root.entry.size);
+    accessible-label: root.entry.name + ", " + root.entry.kind + (root.entry.is-folder ? "" : ", " + root.entry.size) + (root.entry.offline ? ", available offline" : "");
     accessible-action-default => {
         DriveBridge.open-row(root.entry.id);
     }
@@ -187,6 +196,9 @@ export component DriveListRow inherits Rectangle {
                 font-size: Theme.text-xs;
                 overflow: elide;
             }
+        }
+        if root.entry.offline: Centred {
+            OfflineMark { }
         }
         if !root.narrow: Text {
             width: 90px;
@@ -278,7 +290,7 @@ export component DriveTile inherits Rectangle {
     border-width: root.current ? 1px : 0px;
     border-color: Theme.accent;
     accessible-role: button;
-    accessible-label: root.entry.name;
+    accessible-label: root.entry.name + (root.entry.offline ? ", available offline" : "");
     accessible-action-default => {
         DriveBridge.open-row(root.entry.id);
     }
@@ -310,6 +322,16 @@ export component DriveTile inherits Rectangle {
                     : @image-url("../../assets/icons/file.svg");
                 size: 44px;
                 tint: root.entry.has-tone ? root.entry.tone : root.entry.is-folder ? Theme.accent : Theme.faint;
+            }
+            // On a disc of its own, to be seen over any picture.
+            if root.entry.offline: Rectangle {
+                x: parent.width - self.width - 6px;
+                y: parent.height - self.height - 6px;
+                width: 22px;
+                height: 22px;
+                border-radius: self.height / 2;
+                background: Theme.bg;
+                OfflineMark { }
             }
         }
         if DriveBridge.renaming-row != root.entry.id: Text {

@@ -91,6 +91,8 @@ pub enum Mode {
     Onboarding,
     /// Signs in, then works Drive: uploads a picture, a text file, a multi-chunk
     /// file and a folder tree, then views, renames, moves, trashes and restores.
+    /// With `SEALBOOK_DRIVE_OFFLINE` set it then says when to stop the server, and
+    /// opens what is still on the device.
     Files,
     /// Signs in, then works Messages: imports a WhatsApp export with a picture,
     /// reads it back, imports a longer one over it, searches, copies the picture
@@ -3546,6 +3548,52 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 "drive: toast {:?}",
                 ui.global::<ShellBridge>().get_toast_text()
             );
+            if std::env::var_os("SEALBOOK_DRIVE_OFFLINE").is_none() {
+                return true;
+            }
+            println!("drive: stop the server now");
+        }
+        // A change to send is what finds the server gone.
+        80 => bridge.invoke_commit_rename(row_id("sunset (2)"), "elsewhere.png".into()),
+        90 => {
+            let marked: Vec<_> = bridge
+                .get_rows()
+                .iter()
+                .filter(|row| row.offline)
+                .map(|row| row.name)
+                .collect();
+            println!(
+                "drive: offline {} marked {marked:?}",
+                ui.global::<ShellBridge>().get_banner_kind() == crate::BannerKind::Offline
+            );
+            bridge.invoke_toggle_info();
+            bridge.invoke_open_row(row_id("sunset.png"));
+        }
+        93 => {
+            println!(
+                "drive: offline viewing {:?} {} of {} image {}",
+                bridge.get_viewer_name(),
+                bridge.get_viewer_index() + 1,
+                bridge.get_viewer_count(),
+                bridge.get_viewer_has_image()
+            );
+            bridge.invoke_close_viewer();
+            bridge.invoke_open_row(row_id("elsewhere"));
+            println!(
+                "drive: offline toast {:?} viewer open {}",
+                ui.global::<ShellBridge>().get_toast_text(),
+                bridge.get_viewer_open()
+            );
+            bridge.invoke_press_row(row_id("sunset.png"), false, false);
+            facts("offline");
+            bridge.invoke_set_grid(false);
+        }
+        95 => {
+            let _ = save(ui, dir, "files-13-offline-table");
+            bridge.invoke_set_grid(true);
+        }
+        97 => {
+            let _ = save(ui, dir, "files-14-offline-grid");
             return true;
         }
         _ => {}

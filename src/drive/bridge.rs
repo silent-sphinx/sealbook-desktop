@@ -1,7 +1,7 @@
 //! Puts a Drive [`Snapshot`] on the screen through keyed models, so one change
 //! redraws one row.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use slint::{
     ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel,
@@ -26,6 +26,8 @@ pub fn shown_tone(hex: Option<&str>, dark: bool) -> slint::Color {
 pub struct Shown<'a> {
     pub view_key: &'a str,
     pub thumbnails: &'a HashMap<String, SharedPixelBuffer<Rgba8Pixel>>,
+    /// The files this device can open without the server.
+    pub offline: &'a HashSet<&'a str>,
     pub trash_count: i32,
     pub dark: bool,
     pub selection: &'a Selection,
@@ -66,6 +68,7 @@ impl DriveView {
         let Shown {
             view_key,
             thumbnails,
+            offline,
             trash_count,
             dark,
             selection,
@@ -90,6 +93,7 @@ impl DriveView {
                             .map(Image::from_rgba8)
                             .unwrap_or_default(),
                         has_thumbnail: thumbnail.is_some(),
+                        offline: offline.contains(row.id.as_str()),
                         picked: selection.picked.contains(&row.id),
                         current: cursor == Some(row.id.as_str()),
                         tone: shown_tone(row.tone.as_deref(), dark),

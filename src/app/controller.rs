@@ -563,6 +563,8 @@ impl Controller {
     pub fn on_vault_event(&mut self, event: VaultEvent) {
         if self.status.apply(&event) {
             self.show_status();
+            // Offline, it steps only through the files held here.
+            self.show_drive_viewer_place();
         }
         match event {
             VaultEvent::Snapshot { model, changes, .. } => {
@@ -585,6 +587,9 @@ impl Controller {
                     self.virtual_drive = chats::virtual_drive_of(&model);
                 }
                 self.source = Source::Live(live::Live::new(model));
+                if changes.everything {
+                    self.refresh_held_files();
+                }
                 self.recover_drafts();
                 self.reminders.unlocked();
                 if changes.touches(CorePayloadKind::Calendar)
@@ -711,7 +716,10 @@ impl Controller {
                 self.on_chat_transfer(info.clone())
             }
             VaultEvent::Transfer(_) => self.drive_event(&event),
-            VaultEvent::Sync(SyncStatus::Offline) => self.drive_state.fetches.offline(),
+            VaultEvent::Sync(SyncStatus::Offline) => {
+                self.drive_state.fetches.offline();
+                self.refresh_held_files();
+            }
             VaultEvent::Sync(SyncStatus::Synced) => {
                 self.retry_thumbnails_after_offline();
                 self.sweep_trash_if_due();

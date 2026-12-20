@@ -14,12 +14,12 @@ use std::time::{Duration, Instant};
 
 use sealbook_core::{
     default_drive_folder_id, CoreDriveFile, CoreDriveFileDraft, CoreDriveFolder,
-    CoreDriveFolderDraft, CorePayloadKind, PendingWrite,
+    CoreDriveFolderDraft, CoreNoteAttachment, CorePayloadKind, PendingWrite,
 };
 use sealbook_vault::drive_names::{give_back, keep_apart, Renamed};
 use sealbook_vault::edits::new_id;
 use sealbook_vault::transfers::{
-    safe_file_name, Direction, DownloadTarget, DriveUpload, TransferInfo, TransferState,
+    safe_file_name, Direction, DownloadTarget, DriveUpload, HeldFiles, TransferInfo, TransferState,
 };
 use sealbook_vault::{trash, EditContext, EditFn, VaultEvent};
 use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
@@ -87,6 +87,11 @@ pub struct DriveState {
     /// The thumbnails held, oldest first.
     thumbnail_order: VecDeque<String>,
     pub(super) fetches: Fetches,
+    /// What can be opened offline, and whether that is being read, or must be
+    /// again once it has been.
+    held: HeldFiles,
+    reading_held: bool,
+    held_changed: bool,
     thumbnail_refresh: slint::Timer,
     /// What the open "Move to" menu will move.
     move_ids: Vec<String>,
@@ -130,6 +135,9 @@ const ADD_HERE: &str = "here";
 /// For a download whose reply was dropped, which is how the vault ends one that is
 /// cancelled, or cut short by a lock.
 const DOWNLOAD_STOPPED: &str = "Download stopped.";
+
+/// For a file that cannot be fetched now and was not kept from before.
+const NOT_HELD: &str = "This file is not on this device. Try again once you are online.";
 
 /// How long the viewer rests on a file it was stepped to before fetching it, so
 /// holding an arrow key fetches only the file it stops at.
@@ -216,6 +224,13 @@ impl Source {
             })
             .collect()
     }
+}
+
+fn is_held(held: &HeldFiles, entry: &CoreNoteAttachment) -> bool {
+    entry
+        .id
+        .parse()
+        .is_ok_and(|id| held.whole(id, entry.chunk_count))
 }
 
 fn transfer_row(info: &TransferInfo) -> DriveTransfer {
@@ -389,7 +404,7 @@ impl Controller {
             bridge.set_target("".into());
         }
         let info_open = self.prefs.drive_info;
-        let info = match &state.view {
+        let mut info = match &state.view {
             DriveView::Folder(folder) if info_open => {
                 let describe =
                     |ids: &[String]| model::info(&data.files, &data.folders, &data.hidden, ids);
@@ -410,6 +425,26 @@ impl Controller {
         state.info_place = info
             .as_ref()
             .and_then(|info| Some((info.id.clone(), info.place.clone()?)));
+        let offline: HashSet<&str> = data
+            .files
+            .iter()
+            .filter(|file| {
+                let entry = file.file.as_ref();
+                entry.is_some_and(|entry| is_held(&state.held, entry))
+            })
+            .map(|file| file.id.as_str())
+            .collect();
+        if let Some(info) = info
+            .as_mut()
+            .filter(|info| self.vault.is_some() && !info.is_folder && !info.id.is_empty())
+        {
+            let text = if offline.contains(info.id.as_str()) {
+                "Available"
+            } else {
+                "Not on this device"
+            };
+            info.facts.push(("Offline", text.into()));
+        }
         let targets = move_choices(&data, &state.move_ids, dark);
         let bulk_targets = move_choices(&data, &state.selection.ordered(&state.listed), dark);
 
@@ -419,6 +454,7 @@ impl Controller {
             Shown {
                 view_key: &state.view.key(),
                 thumbnails: &state.thumbnails,
+                offline: &offline,
                 trash_count,
                 dark,
                 selection: &state.selection,
@@ -598,6 +634,38 @@ impl Controller {
             self.refresh_open_chat_thread();
             self.refresh_drive();
         }
+    }
+
+    /// Finds out which files are on this device, and marks them in the list.
+    pub(super) fn refresh_held_files(&mut self) {
+        let Some(vault) = self.vault.clone() else {
+            return;
+        };
+        if self.drive_state.reading_held {
+            self.drive_state.held_changed = true;
+            return;
+        }
+        self.drive_state.reading_held = true;
+        let _ = slint::spawn_local(async move {
+            let read = vault.drive_held().await;
+            with_controller(|controller| {
+                let state = &mut controller.drive_state;
+                // A lock came between, and what was read is the last session's.
+                if !std::mem::take(&mut state.reading_held) {
+                    return;
+                }
+                let again = std::mem::take(&mut state.held_changed);
+                if let Ok(Ok(held)) = read {
+                    if state.held != held {
+                        state.held = held;
+                        controller.refresh_drive();
+                    }
+                }
+                if again {
+                    controller.refresh_held_files();
+                }
+            });
+        });
     }
 
     pub(super) fn drive_locked(&mut self) {
@@ -836,6 +904,22 @@ impl Controller {
             return false;
         }
         true
+    }
+
+    /// Whether a file's contents can be had now: from this device, or from the
+    /// server. Says why when they cannot.
+    pub(super) fn can_fetch(&self, reference: &UploadedAttachment) -> bool {
+        if self.vault.is_none() || !self.status.offline() {
+            return self.can_transfer();
+        }
+        let held = self
+            .drive_state
+            .held
+            .whole(reference.attachment_id, reference.chunk_count);
+        if !held {
+            toast(&self.ui, NOT_HELD, true);
+        }
+        held
     }
 
     fn pick_files_to_upload(&self) {
@@ -1545,9 +1629,6 @@ impl Controller {
         let Some(vault) = self.vault.clone() else {
             return;
         };
-        if !self.can_transfer() {
-            return;
-        }
         let data = self.source.drive_data(&self.virtual_drive);
         let entry = data
             .files
@@ -1560,6 +1641,9 @@ impl Controller {
             toast(&self.ui, "This file cannot be opened on this device.", true);
             return;
         };
+        if !self.can_fetch(&reference) {
+            return;
+        }
         let request = VIEWER.fetch_add(1, Ordering::SeqCst) + 1;
         let media = match kind {
             model::PreviewKind::Media(media) => Some(media),
@@ -1638,7 +1722,11 @@ impl Controller {
                     _ => Viewed::Failed,
                 },
             };
-            with_controller(|controller| controller.finish_drive_viewer(request, viewed));
+            with_controller(|controller| {
+                controller.finish_drive_viewer(request, viewed);
+                // A text file is read without a transfer that would say it is here.
+                controller.refresh_held_files();
+            });
         };
         slint::Timer::single_shot(rest, move || {
             if VIEWER.load(Ordering::SeqCst) == request {
@@ -1648,8 +1736,8 @@ impl Controller {
     }
 
     /// The listed files the viewer can show, in order, with their names and how
-    /// each is shown. Empty when the open file is not among them, as when it was
-    /// opened from a message.
+    /// each is shown. Offline, only those on this device. Empty when the open file
+    /// is not among them, as when it was opened from a message.
     fn viewable_drive_files(&self) -> Vec<(String, String, model::PreviewKind)> {
         let state = &self.drive_state;
         let on_drive = self
@@ -1668,7 +1756,10 @@ impl Controller {
                 let file = files.get(id.as_str())?;
                 let entry = file.file.as_ref()?;
                 let kind = model::preview_kind(&file.name, entry.byte_size);
-                let shown = kind != model::PreviewKind::External
+                let at_hand =
+                    !self.status.offline() || *id == state.viewer_id || is_held(&state.held, entry);
+                let shown = at_hand
+                    && kind != model::PreviewKind::External
                     && !model::opens_as_program(&file.name)
                     && reference_of(entry).is_some();
                 shown.then(|| (id.clone(), file.name.clone(), kind))
@@ -1677,7 +1768,7 @@ impl Controller {
     }
 
     /// Tells the open viewer how many files it steps through and where it is.
-    fn show_drive_viewer_place(&self) {
+    pub(super) fn show_drive_viewer_place(&self) {
         if self.drive_state.viewer_id.is_empty() {
             return;
         }
@@ -1763,9 +1854,6 @@ impl Controller {
         let Some(vault) = self.vault.clone() else {
             return;
         };
-        if !self.can_transfer() {
-            return;
-        }
         let data = self.source.drive_data(&self.virtual_drive);
         let Some(file) = data.files.iter().find(|file| file.id == id) else {
             return;
@@ -1774,6 +1862,9 @@ impl Controller {
             toast(&self.ui, "This file cannot be opened on this device.", true);
             return;
         };
+        if !self.can_fetch(&reference) {
+            return;
+        }
         let name = file.name.clone();
         drop(data);
         let ui = self.ui.clone();
@@ -1813,9 +1904,6 @@ impl Controller {
         let Some(vault) = self.vault.clone() else {
             return;
         };
-        if !self.can_transfer() {
-            return;
-        }
         let data = self.source.drive_data(&self.virtual_drive);
         let Some(file) = data.files.iter().find(|file| file.id == id) else {
             return;
@@ -1828,6 +1916,9 @@ impl Controller {
             );
             return;
         };
+        if !self.can_fetch(&reference) {
+            return;
+        }
         let name = file.name.clone();
         drop(data);
         let ui = self.ui.clone();
@@ -1870,9 +1961,6 @@ impl Controller {
         let Some(vault) = self.vault.clone() else {
             return;
         };
-        if !self.can_transfer() {
-            return;
-        }
         let data = self.source.drive_data(&self.virtual_drive);
         let mut wanted: Vec<(Vec<String>, String)> = Vec::new();
         let mut dirs: Vec<Vec<String>> = Vec::new();
@@ -1886,17 +1974,26 @@ impl Controller {
             }
         }
         let total = wanted.len();
+        let offline = self.status.offline();
         let jobs: Vec<(Vec<String>, String, _)> = wanted
             .into_iter()
             .filter_map(|(dir, id)| {
                 let file = data.files.iter().find(|file| file.id == id)?;
-                let reference = file.file.as_ref().and_then(reference_of)?;
-                Some((dir, file.name.clone(), reference))
+                let entry = file.file.as_ref()?;
+                if offline && !is_held(&self.drive_state.held, entry) {
+                    return None;
+                }
+                Some((dir, file.name.clone(), reference_of(entry)?))
             })
             .collect();
         drop(data);
         if total == 0 && dirs.is_empty() {
             toast(&self.ui, "There is nothing there to download.", false);
+            return;
+        }
+        if offline && total > 0 && jobs.is_empty() {
+            let text = "None of these files are on this device. Try again once you are online.";
+            toast(&self.ui, text, true);
             return;
         }
         let ui = self.ui.clone();
@@ -1910,7 +2007,7 @@ impl Controller {
             };
             let mut result = BatchResult {
                 total,
-                // A file whose stored entry this build cannot read has nothing to fetch.
+                // Those this build cannot read, or cannot have while offline.
                 failed: total - jobs.len(),
                 ..Default::default()
             };
@@ -2313,7 +2410,12 @@ impl Controller {
             let done = info.state == TransferState::Done;
             self.on_drive_transfer(info.clone());
             if done {
-                self.refresh_drive_usage();
+                if info.direction == Direction::Download {
+                    self.refresh_held_files();
+                }
+                if !self.status.offline() {
+                    self.refresh_drive_usage();
+                }
             }
         }
     }
@@ -2913,7 +3015,6 @@ mod tests {
     use super::super::lock_tests::headless_window;
     use super::super::ViewState;
     use super::*;
-    use sealbook_core::CoreNoteAttachment;
     use slint::Model;
 
     fn attachment(id: &str) -> CoreNoteAttachment {
@@ -3075,6 +3176,33 @@ mod tests {
         let bridge = ui.global::<DriveBridge>();
         assert_eq!(bridge.get_viewer_count(), 3);
         assert_eq!(bridge.get_viewer_index(), 1);
+
+        // Offline it steps through the open file and those on this device.
+        let entry = |name: &str| {
+            let files = controller
+                .source
+                .drive_data(&controller.virtual_drive)
+                .files;
+            let file = files.into_iter().find(|file| file.name == name).unwrap();
+            file.file.clone().unwrap()
+        };
+        let (held, other) = (entry("e.mp4"), entry("a.png"));
+        controller.drive_state.held = [
+            (held.id.parse().unwrap(), held.chunk_count),
+            (other.id.parse().unwrap(), other.chunk_count - 1),
+        ]
+        .into_iter()
+        .collect();
+        controller.on_vault_event(VaultEvent::Sync(sealbook_vault::SyncStatus::Offline));
+        let files = controller.viewable_drive_files();
+        let ids: Vec<&str> = files.iter().map(|(id, ..)| id.as_str()).collect();
+        assert_eq!(ids, ["d.txt", "e.mp4"]);
+        assert_eq!(bridge.get_viewer_count(), 2);
+        assert_eq!(bridge.get_viewer_index(), 0);
+        controller.refresh_drive();
+        let marked: Vec<_> = bridge.get_rows().iter().filter(|row| row.offline).collect();
+        assert_eq!(marked.len(), 1);
+        assert_eq!(marked[0].name, "e.mp4");
 
         controller.drive_state.viewer_id = "from a message".into();
         controller.refresh_drive();
