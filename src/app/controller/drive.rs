@@ -9,17 +9,19 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use sealbook_core::{
     default_drive_folder_id, CoreDriveFile, CoreDriveFileDraft, CoreDriveFolder,
     CoreDriveFolderDraft, CorePayloadKind, PendingWrite,
 };
+use sealbook_vault::drive_names::{give_back, keep_apart, Renamed};
 use sealbook_vault::edits::new_id;
 use sealbook_vault::transfers::{
     safe_file_name, Direction, DownloadTarget, DriveUpload, TransferInfo, TransferState,
 };
-use sealbook_vault::{trash, EditContext, VaultEvent};
+use sealbook_vault::{trash, EditContext, EditFn, VaultEvent};
 use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
 use super::{
@@ -757,6 +759,37 @@ impl Controller {
         read_only
     }
 
+    /// True, having said so, if `folder` already shows a folder, or a file,
+    /// called `name`.
+    fn refuses_taken_name(&self, folder: &str, name: &str, is_folder: bool) -> bool {
+        let taken = name_taken(
+            &self.source.drive_data(&self.virtual_drive),
+            folder,
+            name,
+            is_folder,
+        );
+        if taken {
+            let what = if is_folder { "folder" } else { "file" };
+            let text = format!("There is already a {what} called \u{201c}{name}\u{201d} here.");
+            toast(&self.ui, &text, true);
+        }
+        taken
+    }
+
+    /// Like `refuses_taken_name`, for the item `id`, which may keep its own name.
+    fn refuses_rename(&self, id: &str, name: &str) -> bool {
+        let data = self.source.drive_data(&self.virtual_drive);
+        let known = known_folders(&data);
+        let (place, old, is_folder) = match data.files.iter().find(|file| file.id == id) {
+            Some(file) => (model::container_of(file, &known), &file.name, false),
+            None => match known.get(id) {
+                Some(folder) => (model::parent_of(folder, &known), &folder.name, true),
+                None => return false,
+            },
+        };
+        old != name && self.refuses_taken_name(&place, name, is_folder)
+    }
+
     /// A file or folder dropped on the window goes into the open folder, and only
     /// on the Drive screen, outside the trash.
     pub(crate) fn dropped_file(&mut self, path: PathBuf) {
@@ -1098,12 +1131,19 @@ impl Controller {
         let mut draft = file.draft();
         draft.folder_id = default_drive_folder_id();
         let copy = new_id();
+        let renames = Renames::default();
+        let ui = self.ui.clone();
         self.write(
             "copy to drive",
-            move |ctx| Ok(vec![ctx.editor.drive_file(&copy, &draft)?]),
-            report(&self.ui, "copy it"),
+            {
+                let renames = renames.clone();
+                move |ctx| renames.keep_apart(ctx, vec![ctx.editor.drive_file(&copy, &draft)?])
+            },
+            move |error| match error {
+                Some(_) => report(&ui, "copy it")(error),
+                None => toast(&ui, &format!("Copied to Drive.{}", renames.text()), false),
+            },
         );
-        toast(&self.ui, "Copied to Drive.", false);
     }
 
     fn set_drive_info(&mut self, open: bool) {
@@ -1321,6 +1361,9 @@ impl Controller {
         if name.is_empty() {
             return;
         }
+        if self.refuses_taken_name(&self.drive_folder_here(), &name, true) {
+            return;
+        }
         let ids = self.picked_drive_items();
         self.drive_state.selection.clear();
         let parent = match &self.drive_state.view {
@@ -1337,6 +1380,8 @@ impl Controller {
         let places = places(&self.source.drive_data(&self.virtual_drive), &ids, &folder);
         let message = moved_text(places.len(), &name);
         let made = folder.clone();
+        let renames = Renames::default();
+        let renaming = renames.clone();
         self.write(
             "move to a new folder",
             move |ctx| {
@@ -1349,14 +1394,15 @@ impl Controller {
                 // The new folder is not in the model yet, so loops are judged by its parent.
                 let judged_by = parent.unwrap_or_else(default_drive_folder_id);
                 writes.extend(drive_move_writes(ctx, &ids, &folder, &judged_by)?);
-                Ok(writes)
+                renaming.keep_apart(ctx, writes)
             },
-            report_with_undo(
+            report_move(
                 &self.ui,
                 "move them",
                 message,
+                renames.clone(),
                 Box::new(move |ctx| {
-                    let mut writes = move_back_writes(ctx, &places, &made)?;
+                    let mut writes = move_back_writes(ctx, &places, &made, &renames.all())?;
                     writes.extend(trash_if_emptied(ctx, &places, &made)?);
                     Ok(writes)
                 }),
@@ -1911,7 +1957,7 @@ impl Controller {
         self.drive_state.renaming_row.clear();
         self.drive_state.renaming.clear();
         let name = name.trim().to_string();
-        if name.is_empty() {
+        if name.is_empty() || self.refuses_rename(&id, &name) {
             self.refresh_drive();
             return;
         }
@@ -1958,14 +2004,20 @@ impl Controller {
             return;
         }
         let moved_to = target.clone();
+        let renames = Renames::default();
+        let renaming = renames.clone();
         self.write(
             "move in drive",
-            move |ctx| drive_move_writes(ctx, &ids, &target, &target),
-            report_with_undo(
+            move |ctx| {
+                let writes = drive_move_writes(ctx, &ids, &target, &target)?;
+                renaming.keep_apart(ctx, writes)
+            },
+            report_move(
                 &self.ui,
                 "move it",
                 message,
-                Box::new(move |ctx| move_back_writes(ctx, &places, &moved_to)),
+                renames.clone(),
+                Box::new(move |ctx| move_back_writes(ctx, &places, &moved_to, &renames.all())),
             ),
         );
         self.refresh_drive();
@@ -2053,6 +2105,7 @@ impl Controller {
         if !under.is_empty()
             && !name.is_empty()
             && !self.refuses_read_only(std::slice::from_ref(&under))
+            && !self.refuses_taken_name(&drop_folder(&under), &name, true)
         {
             let parent = if under == "top" { None } else { Some(under) };
             let id = new_id();
@@ -2139,7 +2192,9 @@ impl Controller {
                         &self.ui,
                         "move it to the trash",
                         format!("{what} can be restored for 30 days."),
-                        Box::new(move |ctx| restore_all_writes(ctx, &trashed)),
+                        Box::new(move |ctx| {
+                            restore_drive_writes(ctx, &trashed, &Renames::default())
+                        }),
                     ),
                 );
             }
@@ -2162,10 +2217,17 @@ impl Controller {
     }
 
     fn restore_drive_item(&self, id: String) {
+        let renames = Renames::default();
+        let renaming = renames.clone();
+        let ui = self.ui.clone();
         self.write(
             "restore from drive",
-            move |ctx| crate::app::trash_list::restore_writes(ctx, &id),
-            report(&self.ui, "restore it"),
+            move |ctx| restore_drive_writes(ctx, &[id], &renaming),
+            move |error| match error {
+                Some(_) => report(&ui, "restore it")(error),
+                None if renames.all().is_empty() => {}
+                None => toast(&ui, &format!("Restored.{}", renames.text()), false),
+            },
         );
     }
 
@@ -2370,6 +2432,76 @@ fn places(data: &DriveData<'_>, ids: &[String], target: &str) -> Vec<(String, St
         .collect()
 }
 
+/// Whether `folder` shows a folder, or a file, called `name`.
+fn name_taken(data: &DriveData<'_>, folder: &str, name: &str, is_folder: bool) -> bool {
+    let known = known_folders(data);
+    if is_folder {
+        known
+            .values()
+            .any(|each| each.name == name && model::parent_of(each, &known) == folder)
+    } else {
+        data.files.iter().any(|file| {
+            file.name == name
+                && !data.hidden.contains(&file.id)
+                && model::container_of(file, &known) == folder
+        })
+    }
+}
+
+/// What an edit had to rename, filled in as it is made so that its message can
+/// say so and its undo can put it right.
+#[derive(Clone, Default)]
+struct Renames(Arc<Mutex<Vec<Renamed>>>);
+
+impl Renames {
+    fn keep_apart(
+        &self,
+        ctx: &EditContext<'_>,
+        writes: Vec<PendingWrite>,
+    ) -> Result<Vec<PendingWrite>, sealbook_core::CoreError> {
+        let (writes, renamed) = keep_apart(ctx, writes)?;
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = renamed;
+        Ok(writes)
+    }
+
+    fn all(&self) -> Vec<Renamed> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Follows the message that says what was done, so it starts with a space.
+    fn text(&self) -> String {
+        match self.all().as_slice() {
+            [] => String::new(),
+            [one] => format!(
+                " \u{201c}{}\u{201d} was taken, so it is now \u{201c}{}\u{201d}.",
+                one.from, one.to
+            ),
+            several => format!(
+                " {} were given new names, as theirs were taken.",
+                several.len()
+            ),
+        }
+    }
+}
+
+/// Like `report_with_undo`, adding what had to be renamed to the message.
+fn report_move(
+    ui: &slint::Weak<AppWindow>,
+    what: &'static str,
+    message: String,
+    renames: Renames,
+    undo: EditFn,
+) -> impl FnOnce(Option<String>) + 'static {
+    let ui = ui.clone();
+    move |error| {
+        let message = format!("{message}{}", renames.text());
+        report_with_undo(&ui, what, message, undo)(error);
+    }
+}
+
 fn moved_text(count: usize, folder: &str) -> String {
     match count {
         1 => format!("Moved to \u{201c}{folder}\u{201d}."),
@@ -2394,12 +2526,13 @@ fn held_by(ctx: &EditContext<'_>, folder: &str) -> HashSet<String> {
         .collect()
 }
 
-/// Writes that return each item to the folder `places` pairs it with, leaving
-/// any that has since been moved out of `moved_to`.
+/// Writes that return each item to the folder `places` pairs it with, under the
+/// name it had there, leaving any that has since been moved out of `moved_to`.
 fn move_back_writes(
     ctx: &EditContext<'_>,
     places: &[(String, String)],
     moved_to: &str,
+    renamed: &[Renamed],
 ) -> Result<Vec<PendingWrite>, sealbook_core::CoreError> {
     let root = default_drive_folder_id();
     let hidden = trash::hidden(ctx.model);
@@ -2418,7 +2551,18 @@ fn move_back_writes(
         }
         writes.extend(drive_move_writes(ctx, &ids, place, place)?);
     }
-    Ok(writes)
+    let writes = give_back(ctx, writes, renamed)?;
+    Ok(keep_apart(ctx, writes)?.0)
+}
+
+/// The writes that take `ids` out of the trash, which can have had their names
+/// taken while they were in it.
+fn restore_drive_writes(
+    ctx: &EditContext<'_>,
+    ids: &[String],
+    renames: &Renames,
+) -> Result<Vec<PendingWrite>, sealbook_core::CoreError> {
+    renames.keep_apart(ctx, restore_all_writes(ctx, ids)?)
 }
 
 /// The write that trashes `folder`, made to hold what `places` lists, unless
@@ -2949,7 +3093,7 @@ mod tests {
         let moved = drive.move_to(&["a", "b", "in-b", "there"], "target");
         assert_eq!(moved.len(), 3, "what was already there did not move");
         assert_ne!(drive.layout(), before);
-        drive.edit(|ctx| move_back_writes(ctx, &moved, "target"));
+        drive.edit(|ctx| move_back_writes(ctx, &moved, "target", &[]));
 
         assert_eq!(drive.layout(), before);
     }
@@ -2963,7 +3107,7 @@ mod tests {
         );
         let moved = drive.move_to(&["one", "two"], "target");
         drive.move_to(&["one"], "later");
-        drive.edit(|ctx| move_back_writes(ctx, &moved, "target"));
+        drive.edit(|ctx| move_back_writes(ctx, &moved, "target", &[]));
 
         let layout = drive.layout();
         assert!(layout.contains(&("one".into(), "later".into())));
@@ -2982,7 +3126,7 @@ mod tests {
         });
 
         assert!(drive
-            .try_edit(|ctx| move_back_writes(ctx, &moved, "target"))
+            .try_edit(|ctx| move_back_writes(ctx, &moved, "target", &[]))
             .is_err());
         assert!(drive.layout().contains(&("one".into(), "target".into())));
     }
@@ -3000,7 +3144,7 @@ mod tests {
                 drive.move_to(&["two"], "made");
             }
             drive.edit(|ctx| {
-                let mut writes = move_back_writes(ctx, &moved, "made")?;
+                let mut writes = move_back_writes(ctx, &moved, "made", &[])?;
                 writes.extend(trash_if_emptied(ctx, &moved, "made")?);
                 Ok(writes)
             });
@@ -3009,6 +3153,109 @@ mod tests {
             assert!(layout.contains(&("one".into(), "a".into())));
             assert_eq!(layout.iter().any(|(id, _)| id == "made"), added);
         }
+    }
+
+    /// The name of each item outside the trash, by id.
+    fn names(drive: &Edited) -> Vec<(String, String)> {
+        let hidden = trash::hidden(&drive.model);
+        let files = drive.model.drive_files();
+        let mut all: Vec<_> = files
+            .map(|file| (file.id.clone(), file.name.clone()))
+            .filter(|(id, _)| !hidden.contains(id))
+            .collect();
+        all.sort();
+        all
+    }
+
+    /// `one`, in folder `a`, and `two`, in the root, both called "x.txt".
+    fn two_alike() -> Edited {
+        let root = default_drive_folder_id();
+        let mut drive = Edited::with(&[("a", &root)], &[("one", "a"), ("two", &root)]);
+        drive.edit(|ctx| {
+            ctx.model
+                .drive_files()
+                .map(|file| {
+                    let mut draft = file.draft();
+                    draft.name = "x.txt".into();
+                    ctx.editor.drive_file(&file.id, &draft)
+                })
+                .collect()
+        });
+        drive
+    }
+
+    #[test]
+    fn a_moved_file_is_numbered_if_its_name_is_taken_and_undo_gives_it_back() {
+        let root = default_drive_folder_id();
+        let mut drive = two_alike();
+        let before = (drive.layout(), names(&drive));
+        let places = [("one".to_string(), "a".to_string())];
+        let renames = Renames::default();
+        assert_eq!(renames.text(), "");
+        drive.edit(|ctx| {
+            let writes = drive_move_writes(ctx, &["one".into()], &root, &root)?;
+            renames.keep_apart(ctx, writes)
+        });
+        assert_eq!(
+            names(&drive),
+            [
+                ("one".into(), "x (2).txt".into()),
+                ("two".into(), "x.txt".into())
+            ]
+        );
+        assert_eq!(
+            renames.text(),
+            " \u{201c}x.txt\u{201d} was taken, so it is now \u{201c}x (2).txt\u{201d}."
+        );
+
+        drive.edit(|ctx| move_back_writes(ctx, &places, &root, &renames.all()));
+        assert_eq!((drive.layout(), names(&drive)), before);
+    }
+
+    #[test]
+    fn a_restored_file_is_numbered_if_its_name_was_taken_meanwhile() {
+        let root = default_drive_folder_id();
+        let mut drive = two_alike();
+        let ids = ["two".to_string()];
+        drive.edit(|ctx| trash_writes(ctx, &ids));
+        drive.move_to(&["one"], &root);
+        drive.edit(|ctx| restore_drive_writes(ctx, &ids, &Renames::default()));
+        assert_eq!(
+            names(&drive),
+            [
+                ("one".into(), "x.txt".into()),
+                ("two".into(), "x (2).txt".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_taken_name_is_refused_for_a_rename_or_a_new_folder() {
+        let root = default_drive_folder_id();
+        let drive = Edited::with(
+            &[("a", &root), ("b", &root), ("inner", "a")],
+            &[("one", &root), ("two", &root), ("three", "a")],
+        );
+        let (_screen, ui) = headless_window();
+        let controller =
+            Controller::new(&ui, drive.source(), None, None, ViewState::default(), false);
+
+        assert!(controller.refuses_rename("one", "two"));
+        assert_eq!(
+            ui.global::<ShellBridge>().get_toast_text(),
+            "There is already a file called \u{201c}two\u{201d} here."
+        );
+        assert!(controller.refuses_rename("a", "b"));
+        for (id, name) in [
+            ("one", "one"),
+            ("one", "three"),
+            ("one", "a"),
+            ("b", "inner"),
+        ] {
+            assert!(!controller.refuses_rename(id, name), "{id} to {name}");
+        }
+        assert!(controller.refuses_taken_name(&root, "a", true));
+        assert!(!controller.refuses_taken_name(&root, "inner", true));
     }
 
     #[test]
@@ -3026,7 +3273,7 @@ mod tests {
 
         drive.edit(|ctx| trash_writes(ctx, &ids));
         assert!(drive.layout().is_empty());
-        drive.edit(|ctx| restore_all_writes(ctx, &ids));
+        drive.edit(|ctx| restore_drive_writes(ctx, &ids, &Renames::default()));
 
         assert_eq!(drive.layout(), before);
     }

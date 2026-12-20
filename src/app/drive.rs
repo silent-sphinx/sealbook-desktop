@@ -3531,9 +3531,22 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                     bridge.invoke_close_viewer();
                     let current = bridge.get_rows().iter().find(|row| row.current);
                     println!("drive: list is at {:?}", current.map(|row| row.name));
-                    return true;
+                    let picture = dir.join("sunset.png");
+                    let mut png = std::fs::read(&picture).unwrap();
+                    png.push(0);
+                    std::fs::write(&picture, png).unwrap();
+                    crate::app::controller::drive_files_upload(vec![picture], false);
                 }
             }
+        }
+        74 => {
+            report("same name uploaded");
+            bridge.invoke_commit_rename(row_id("sunset (2)"), "sunset.png".into());
+            println!(
+                "drive: toast {:?}",
+                ui.global::<ShellBridge>().get_toast_text()
+            );
+            return true;
         }
         _ => {}
     }
