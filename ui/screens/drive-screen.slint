@@ -234,77 +234,123 @@ component ColumnHeads inherits Rectangle {
     }
 }
 
-component TileGrid inherits Rectangle {
+// The files of a folder, as rows under the column heads or as tiles.
+component FileList inherits Rectangle {
     callback pressed();
-    callback reveal(length, length);
-    property <int> columns: max(2, floor(self.width / 200px));
-    property <int> rows: ceil(DriveBridge.rows.length / root.columns);
-    property <length> cell-width: (self.width - 2 * Theme.gutter) / root.columns;
 
-    height: root.rows * 198px + 16px;
+    property <bool> grid: DriveBridge.grid;
+    property <int> count: DriveBridge.rows.length;
+    property <int> columns: max(2, floor(list.visible-width / 200px));
+    property <length> cell-width: (list.visible-width - 2 * Theme.gutter) / root.columns;
 
-    init => {
-        DriveBridge.grid-columns = root.columns;
+    // Only the rows on screen are made. Each keeps its file for as long as that
+    // is on screen, so a name being typed or a drag survives scrolling, and is
+    // then given one coming into view.
+    property <int> per-line: root.grid ? root.columns : 1;
+    property <length> line: root.grid ? 198px : 48px;
+    property <length> top: root.grid ? 8px : 28px;
+    property <length> tall: root.top + ceil(root.count / root.per-line) * root.line + (root.grid ? 8px : 0px);
+    // Stops short of the end, as a row with no file would take itself for the one being renamed.
+    property <int> first: min(root.count - root.slots, max(0, floor((-list.content-y - root.top) / root.line)) * root.per-line);
+    property <int> slots: min(root.count, (ceil(root.height / root.line) + 1) * root.per-line);
+    pure function index-of(slot: int) -> int {
+        return root.first + mod(slot - root.first, root.slots);
+    }
+
+    function reveal-cursor() {
+        let at = floor(DriveBridge.cursor-index / root.per-line);
+        if at == 0 {
+            list.content-y = 0px;
+        } else if at > 0 {
+            let y = root.top + at * root.line;
+            list.content-y = min(0px, clamp(list.content-y, (root.grid ? 8px : 0px) - y, list.visible-height - y - root.line));
+        }
+    }
+    function report() {
+        DriveBridge.rows-shown(root.first, root.slots);
+    }
+
+    property <string> open-folder: DriveBridge.view-key;
+    changed open-folder => {
+        list.content-y = 0px;
+        root.reveal-cursor();
+    }
+    property <int> reveal-request: DriveBridge.reveal-request;
+    changed reveal-request => {
+        root.reveal-cursor();
+    }
+    changed grid => {
+        list.content-y = 0px;
+        root.reveal-cursor();
+    }
+    changed tall => {
+        list.content-y = clamp(list.content-y, min(0px, list.visible-height - root.tall), 0px);
+    }
+    changed first => {
+        root.report();
+    }
+    changed slots => {
+        root.report();
     }
     changed columns => {
         DriveBridge.grid-columns = self.columns;
     }
+    // A moment later, as the list has no size while it is made.
+    Timer {
+        interval: 20ms;
+        running: true;
+        triggered => {
+            self.running = false;
+            DriveBridge.grid-columns = root.columns;
+            root.report();
+            root.reveal-cursor();
+        }
+    }
 
-    for row[index] in DriveBridge.rows: DriveTile {
-        x: Theme.gutter + mod(index, root.columns) * root.cell-width;
-        y: 8px + floor(index / root.columns) * 198px;
-        width: root.cell-width - 8px;
-        entry: row;
-        pressed => {
-            root.pressed();
+    list := ScrollView {
+        mouse-drag-pan-enabled: false;
+        content-width: self.visible-width;
+        content-height: root.tall;
+
+        if !root.grid: ColumnHeads {
+            x: 0px;
+            y: 0px;
+            width: list.visible-width;
         }
-        reveal(top, tall) => {
-            root.reveal(top, tall);
+        for slot in root.grid ? 0 : root.slots: DriveListRow {
+            property <int> index: root.index-of(slot);
+            x: 0px;
+            y: root.top + self.index * root.line;
+            width: list.visible-width;
+            entry: DriveBridge.rows[self.index];
+            pressed => {
+                root.pressed();
+            }
         }
+        for slot in root.grid ? root.slots : 0: DriveTile {
+            property <int> index: root.index-of(slot);
+            x: Theme.gutter + mod(self.index, root.columns) * root.cell-width;
+            y: root.top + floor(self.index / root.columns) * root.line;
+            width: root.cell-width - 8px;
+            entry: DriveBridge.rows[self.index];
+            pressed => {
+                root.pressed();
+            }
+        }
+    }
+    DriveDragScroll {
+        place: "list";
+        content-y <=> list.content-y;
+        limit: min(0px, list.visible-height - list.content-height);
     }
 }
 
 component ListPane inherits Rectangle {
     callback pressed();
 
-    if DriveBridge.rows.length > 0: Rectangle {
-        property <string> open-folder: DriveBridge.view-key;
-        changed open-folder => {
-            list.content-y = 0px;
-        }
-
-        list := ScrollView {
-            mouse-drag-pan-enabled: false;
-            VerticalLayout {
-                alignment: start;
-                if !DriveBridge.grid: ColumnHeads { }
-                if !DriveBridge.grid: VerticalLayout {
-                    for row[index] in DriveBridge.rows: DriveListRow {
-                        entry: row;
-                        pressed => {
-                            root.pressed();
-                        }
-                        reveal(top, tall) => {
-                            // Rows start under the column heads, which the first row scrolls back into view.
-                            list.content-y = index == 0 ? 0px
-                                : clamp(list.content-y, -top - 28px, list.visible-height - top - tall - 28px);
-                        }
-                    }
-                }
-                if DriveBridge.grid: TileGrid {
-                    pressed => {
-                        root.pressed();
-                    }
-                    reveal(top, tall) => {
-                        list.content-y = clamp(list.content-y, -top + 8px, list.visible-height - top - tall);
-                    }
-                }
-            }
-        }
-        DriveDragScroll {
-            place: "list";
-            content-y <=> list.content-y;
-            limit: min(0px, list.visible-height - list.content-height);
+    if DriveBridge.rows.length > 0: FileList {
+        pressed => {
+            root.pressed();
         }
     }
     if DriveBridge.rows.length == 0: EmptyState {

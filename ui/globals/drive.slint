@@ -27,6 +27,9 @@ export global DriveBridge {
     in property <string> usage-text;
     // Draws files as thumbnails instead of rows.
     in property <bool> grid;
+    // The row the keyboard is on, or -1, and a count that goes up each time it moves.
+    in property <int> cursor-index: -1;
+    in property <int> reveal-request;
 
     // Where "Move to" can send the rows the menu was opened for, and the ticked ones.
     in property <[Choice]> targets;
@@ -113,6 +116,8 @@ export global DriveBridge {
     callback type-ahead(string) -> bool;
     callback rename-cursor();
     callback go-up();
+    // The rows on screen: the first, and how many.
+    callback rows-shown(int, int);
     callback open-cursor();
     callback press-cursor();
     callback trash-picked();

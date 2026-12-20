@@ -3,8 +3,9 @@
 
 use crate::DialogOwner;
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -81,6 +82,8 @@ pub struct DriveState {
     /// Uploads the drive already had, not yet reported.
     already_stored: usize,
     pub(super) thumbnails: HashMap<String, SharedPixelBuffer<Rgba8Pixel>>,
+    /// The thumbnails held, oldest first.
+    thumbnail_order: VecDeque<String>,
     pub(super) fetches: Fetches,
     thumbnail_refresh: slint::Timer,
     /// What the open "Move to" menu will move.
@@ -89,6 +92,10 @@ pub struct DriveState {
     selection: Selection,
     /// The rows on screen, in order.
     listed: Vec<String>,
+    /// The listed files that have a thumbnail to fetch.
+    previewable: HashSet<String>,
+    /// Which of the listed rows are on screen.
+    shown: Range<usize>,
     /// The row the keyboard is on, and where a Shift click starts from.
     cursor: Cursor,
     type_ahead: TypeAhead,
@@ -110,6 +117,10 @@ static VIEWER: AtomicU32 = AtomicU32::new(0);
 
 /// How long arriving thumbnails are gathered before the screens redraw.
 const THUMBNAIL_BATCH: Duration = Duration::from_millis(50);
+
+/// How many thumbnails are kept, beyond those on screen or near it. Each is held
+/// decoded, so a folder of thousands would otherwise fill the memory.
+const THUMBNAILS_KEPT: usize = 300;
 
 /// Names the open folder as where a new one goes, typed above the list.
 const ADD_HERE: &str = "here";
@@ -352,13 +363,12 @@ impl Controller {
             sort,
         });
         let trash_count = data.trash.len() as i32;
-        let wanted: Vec<String> = snapshot
+        state.previewable = snapshot
             .rows
             .iter()
-            .filter(|row| row.previewable && !state.thumbnails.contains_key(&row.id))
+            .filter(|row| row.previewable)
             .map(|row| row.id.clone())
             .collect();
-
         state.listed = snapshot.rows.iter().map(|row| row.id.clone()).collect();
         state.selection.keep(&state.listed);
         state.cursor.keep(&state.listed);
@@ -440,7 +450,79 @@ impl Controller {
         }
         drop(data);
         self.show_drive_viewer_place();
+        self.fetch_shown_thumbnails();
+    }
+
+    fn drive_rows_shown(&mut self, first: usize, count: usize) {
+        self.drive_state.shown = first..first.saturating_add(count);
+        self.fetch_shown_thumbnails();
+    }
+
+    /// The rows on screen, then a screenful after them and one before, which are
+    /// what scrolling shows next.
+    fn drive_rows_nearby(&self) -> impl Iterator<Item = &String> {
+        let state = &self.drive_state;
+        let Range { start, end } = state.shown;
+        let screenful = end - start;
+        let rows = move |range: Range<usize>| {
+            let end = range.end.min(state.listed.len());
+            &state.listed[range.start.min(end)..end]
+        };
+        rows(start..end)
+            .iter()
+            .chain(rows(end..end + screenful))
+            .chain(rows(start.saturating_sub(screenful)..start))
+    }
+
+    fn fetch_shown_thumbnails(&mut self) {
+        let state = &self.drive_state;
+        let wanted = self
+            .drive_rows_nearby()
+            .filter(|id| state.previewable.contains(*id) && !state.thumbnails.contains_key(*id))
+            .cloned()
+            .collect();
         self.fetch_thumbnails(wanted);
+    }
+
+    /// Lets go of the oldest thumbnails past the limit. Those near the screen
+    /// stay, and those of messages, which a conversation may be showing.
+    fn trim_thumbnails(&mut self) {
+        let excess = self
+            .drive_state
+            .thumbnails
+            .len()
+            .saturating_sub(THUMBNAILS_KEPT);
+        if excess == 0 {
+            return;
+        }
+        let nearby: HashSet<&String> = self.drive_rows_nearby().collect();
+        let going: HashSet<String> = self
+            .drive_state
+            .thumbnail_order
+            .iter()
+            .filter(|id| !nearby.contains(id) && !self.virtual_drive.ids.contains(*id))
+            .take(excess)
+            .cloned()
+            .collect();
+        let state = &mut self.drive_state;
+        state.thumbnail_order.retain(|id| !going.contains(id));
+        state.thumbnails.retain(|id, _| !going.contains(id));
+    }
+
+    /// Shows the thumbnails that have arrived, without working the list out again.
+    fn refresh_drive_thumbnails(&mut self) {
+        self.trim_thumbnails();
+        self.drive.show_thumbnails(&self.drive_state.thumbnails);
+        let info_waits = self.prefs.drive_info
+            && self.ui.upgrade().is_some_and(|ui| {
+                let info = ui.global::<DriveBridge>().get_info();
+                !info.has_thumbnail && self.drive_state.thumbnails.contains_key(info.id.as_str())
+            });
+        if info_waits {
+            self.refresh_drive();
+        } else {
+            self.fetch_shown_thumbnails();
+        }
     }
 
     /// Fetches and decodes the thumbnails of `ids`, a few at a time.
@@ -448,6 +530,13 @@ impl Controller {
         let Some(vault) = self.vault.clone() else {
             return;
         };
+        let ids: Vec<String> = ids
+            .into_iter()
+            .filter(|id| self.drive_state.fetches.may_start(id))
+            .collect();
+        if ids.is_empty() {
+            return;
+        }
         let mut references = self.source.preview_references(&self.virtual_drive, &ids);
         for id in ids {
             if !self.drive_state.fetches.may_start(&id) {
@@ -475,6 +564,7 @@ impl Controller {
                         return;
                     }
                     if let Some(pixels) = pixels {
+                        state.thumbnail_order.push_back(id.clone());
                         state.thumbnails.insert(id, pixels);
                     }
                     controller.schedule_thumbnail_refresh();
@@ -494,7 +584,7 @@ impl Controller {
             || {
                 with_controller(|controller| {
                     controller.refresh_open_chat_thread();
-                    controller.refresh_drive();
+                    controller.refresh_drive_thumbnails();
                 });
             },
         );
@@ -1524,11 +1614,7 @@ impl Controller {
             return Vec::new();
         }
         let data = self.source.drive_data(&self.virtual_drive);
-        let files: HashMap<&str, &CoreDriveFile> = data
-            .files
-            .iter()
-            .map(|file| (file.id.as_str(), *file))
-            .collect();
+        let files = files_by_id(&data);
         state
             .listed
             .iter()
@@ -2177,9 +2263,10 @@ fn move_choices(data: &DriveData<'_>, ids: &[String], dark: bool) -> Vec<Choice>
         return Vec::new();
     }
     let known = known_folders(data);
+    let files = files_by_id(data);
     let containers: HashSet<String> = ids
         .iter()
-        .map(|id| match data.files.iter().find(|file| file.id == *id) {
+        .map(|id| match files.get(id.as_str()) {
             Some(file) => model::container_of(file, &known),
             None => known
                 .get(id)
@@ -2224,9 +2311,14 @@ fn drive_move_writes(
 ) -> Result<Vec<PendingWrite>, sealbook_core::CoreError> {
     let hidden = trash::hidden(ctx.model);
     let folders: Vec<&CoreDriveFolder> = ctx.model.drive_folders().collect();
+    let files: HashMap<&str, &CoreDriveFile> = ctx
+        .model
+        .drive_files()
+        .map(|file| (file.id.as_str(), file))
+        .collect();
     let mut writes = Vec::new();
     for id in ids {
-        if let Some(file) = ctx.model.drive_files().find(|file| file.id == *id) {
+        if let Some(file) = files.get(id.as_str()) {
             if file.folder_id != target {
                 let mut draft: CoreDriveFileDraft = file.draft();
                 draft.folder_id = target.to_string();
@@ -2266,9 +2358,10 @@ fn trash_writes(
 /// The folder each of `ids` shows in, leaving out any already in `target`.
 fn places(data: &DriveData<'_>, ids: &[String], target: &str) -> Vec<(String, String)> {
     let known = known_folders(data);
+    let files = files_by_id(data);
     ids.iter()
         .filter_map(|id| {
-            let place = match data.files.iter().find(|file| file.id == *id) {
+            let place = match files.get(id.as_str()) {
                 Some(file) => model::container_of(file, &known),
                 None => model::parent_of(known.get(id)?, &known),
             };
@@ -2342,6 +2435,13 @@ fn trash_if_emptied(
         return Ok(None);
     }
     trash::trash(&ctx.editor, ctx.model, folder, ctx.now)
+}
+
+fn files_by_id<'a>(data: &DriveData<'a>) -> HashMap<&'a str, &'a CoreDriveFile> {
+    data.files
+        .iter()
+        .map(|file| (file.id.as_str(), *file))
+        .collect()
 }
 
 fn known_folders<'a>(data: &DriveData<'a>) -> HashMap<String, &'a CoreDriveFolder> {
@@ -2607,6 +2707,10 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_type_ahead, |c, text| c.type_ahead_drive(&text));
     on!(on_rename_cursor, |c| c.rename_drive_cursor());
     on!(on_go_up, |c| c.drive_up());
+    on!(on_rows_shown, |c, first, count| c.drive_rows_shown(
+        first.max(0) as usize,
+        count.max(0) as usize
+    ));
     bridge.set_new_folder_shortcut(
         if cfg!(target_os = "macos") {
             "\u{21e7}\u{2318}N"
@@ -3291,6 +3395,82 @@ mod tests {
         drive.settle();
         drive.key("q");
         assert_eq!(drive.ui.global::<DriveBridge>().get_query(), "q");
+    }
+
+    /// Fills the open folder with files named by number.
+    fn fill(drive: &Screen, count: usize) {
+        let mut data = crate::demo::data();
+        data.drive_files = (0..count)
+            .map(|n| CoreDriveFile {
+                folder_id: "projects".into(),
+                ..file(&format!("file-{n}"), Some(attachment("preview")))
+            })
+            .collect();
+        data.drive_folders.retain(|folder| folder.id == "projects");
+        let mut controller = drive.controller.borrow_mut();
+        controller.source = Source::Demo(Box::new(data));
+        controller.select_drive_view("projects");
+    }
+
+    #[test]
+    fn a_long_list_shows_and_presses_the_files_scrolled_to() {
+        use slint::platform::Key;
+
+        let drive = Screen::open();
+        for grid in [false, true] {
+            drive.controller.borrow_mut().prefs.drive_grid = grid;
+            fill(&drive, 2000);
+            drive.settle();
+            let shown = || drive.controller.borrow().drive_state.shown.clone();
+            assert_eq!(shown().start, 0);
+            assert!(shown().len() < 60, "only what fits should be made");
+
+            drive.key(Key::End);
+            assert!(shown().contains(&1999), "{:?}", shown());
+            drive.key(Key::UpArrow);
+            assert_ne!(drive.cursor().as_deref(), Some("file-1999"));
+            // The last row, and in the grid the first tile of the last line.
+            drive.click(450.0, HEIGHT as f32 - 40.0);
+            let columns = if grid {
+                drive.ui.global::<DriveBridge>().get_grid_columns()
+            } else {
+                1
+            };
+            let last = 1999 / columns * columns;
+            assert_eq!(drive.cursor(), Some(format!("file-{last}")));
+
+            drive.key(Key::Home);
+            assert_eq!(shown().start, 0);
+        }
+    }
+
+    #[test]
+    fn old_thumbnails_are_let_go_but_not_those_near_the_screen() {
+        let drive = Screen::open();
+        fill(&drive, 1000);
+        let mut controller = drive.controller.borrow_mut();
+        controller.drive_rows_shown(0, 20);
+        for n in 0..500 {
+            let id = format!("file-{n}");
+            let state = &mut controller.drive_state;
+            state.thumbnail_order.push_back(id.clone());
+            state.thumbnails.insert(id, SharedPixelBuffer::new(1, 1));
+        }
+        controller.refresh_drive_thumbnails();
+
+        let state = &controller.drive_state;
+        assert_eq!(state.thumbnails.len(), THUMBNAILS_KEPT);
+        assert_eq!(state.thumbnail_order.len(), THUMBNAILS_KEPT);
+        for (n, kept) in [(0, true), (39, true), (40, false), (499, true)] {
+            assert_eq!(
+                state.thumbnails.contains_key(&format!("file-{n}")),
+                kept,
+                "{n}"
+            );
+        }
+        let rows = drive.ui.global::<DriveBridge>().get_rows();
+        assert!(rows.row_data(0).unwrap().has_thumbnail);
+        assert!(!rows.row_data(40).unwrap().has_thumbnail);
     }
 
     #[test]

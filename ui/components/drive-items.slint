@@ -113,17 +113,10 @@ export component DriveListRow inherits Rectangle {
     in property <DriveRow> entry;
     // Asks the list to take the keyboard.
     callback pressed();
-    // Asks the list to scroll so this row shows.
-    callback reveal(length, length);
 
     property <bool> hovered: touch.has-hover || download.hovered || more.hovered || pick.hovered;
     property <bool> picking: root.hovered || root.entry.picked || DriveBridge.selected-count > 0;
     property <bool> current: root.entry.current;
-    changed current => {
-        if self.current {
-            root.reveal(self.y, self.height);
-        }
-    }
     property <bool> renaming: DriveBridge.renaming-row == root.entry.id;
     // Too little room for the kind and date, which the name needs more.
     property <bool> narrow: self.width < 620px;
@@ -275,15 +268,9 @@ export component DriveListRow inherits Rectangle {
 export component DriveTile inherits Rectangle {
     in property <DriveRow> entry;
     callback pressed();
-    callback reveal(length, length);
 
     property <bool> hovered: touch.has-hover || pick.hovered;
     property <bool> current: root.entry.current;
-    changed current => {
-        if self.current {
-            root.reveal(self.y, self.height);
-        }
-    }
 
     height: 190px;
     border-radius: Theme.radius-lg;

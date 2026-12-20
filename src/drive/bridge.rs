@@ -38,6 +38,9 @@ pub struct DriveView {
     crumbs: KeyedModel<DriveCrumb, SharedString>,
     trash: KeyedModel<TrashRow, SharedString>,
     transfers: KeyedModel<DriveTransfer, SharedString>,
+    /// The row the keyboard was on when last shown, so it is scrolled to only
+    /// when it moves and not when the rows around it do.
+    cursor: Option<String>,
 }
 
 impl DriveView {
@@ -48,6 +51,7 @@ impl DriveView {
             crumbs: KeyedModel::new(|crumb| crumb.id.clone()),
             trash: KeyedModel::new(|row| row.id.clone()),
             transfers: KeyedModel::new(|transfer| transfer.id.clone()),
+            cursor: None,
         };
         let bridge = ui.global::<DriveBridge>();
         bridge.set_rows(view.rows.model());
@@ -137,6 +141,12 @@ impl DriveView {
                 .collect(),
         );
         let bridge = ui.global::<DriveBridge>();
+        let at = cursor.and_then(|id| snapshot.rows.iter().position(|row| row.id == id));
+        bridge.set_cursor_index(at.map_or(-1, |at| at as i32));
+        if self.cursor.as_deref() != cursor {
+            self.cursor = cursor.map(str::to_string);
+            bridge.set_reveal_request(bridge.get_reveal_request().wrapping_add(1));
+        }
         bridge.set_view_key(view_key.into());
         bridge.set_title(snapshot.title.as_str().into());
         bridge.set_root_file_count(snapshot.root_file_count);
@@ -144,6 +154,20 @@ impl DriveView {
         bridge.set_empty_text(snapshot.empty_text.as_str().into());
         bridge.set_empty_detail(snapshot.empty_detail.as_str().into());
         bridge.set_selected_count(selection.picked.len() as i32);
+    }
+
+    /// Puts the thumbnails there now are on the rows, and takes off any let go of.
+    pub fn show_thumbnails(&self, thumbnails: &HashMap<String, SharedPixelBuffer<Rgba8Pixel>>) {
+        self.rows.amend(|row| {
+            let thumbnail = thumbnails.get(row.id.as_str());
+            if row.has_thumbnail != thumbnail.is_some() {
+                row.has_thumbnail = thumbnail.is_some();
+                row.thumbnail = thumbnail
+                    .cloned()
+                    .map(Image::from_rgba8)
+                    .unwrap_or_default();
+            }
+        });
     }
 
     pub fn show_transfers(&mut self, rows: Vec<DriveTransfer>) {
