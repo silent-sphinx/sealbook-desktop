@@ -746,6 +746,7 @@ export struct DriveTransfer {
     fraction: float,
     status: string,
     failed: bool,
+    can-retry: bool,
     // Still moving, so it can be cancelled.
     active: bool,
 }

@@ -7,9 +7,10 @@ export global DriveBridge {
     in property <[DriveCrumb]> crumbs;
     in property <[TrashRow]> trash;
     in property <[DriveTransfer]> transfers;
-    // Empty when no upload is queued.
-    in property <string> upload-summary;
-    in property <bool> uploads-failed;
+    // Empty with no upload queued and no download failed.
+    in property <string> transfer-summary;
+    in property <bool> can-retry-all;
+    in property <bool> has-uploads;
     in property <string> title;
     // "trash" or a folder's id, the root's for the top level.
     in property <string> view-key;
@@ -138,8 +139,8 @@ export global DriveBridge {
     callback cancel-transfer(string);
     callback retry-transfer(string);
     callback clear-transfer(string);
-    callback retry-uploads();
-    callback ask-cancel-uploads();
+    callback retry-transfers();
+    callback ask-clear-transfers();
 
     callback restore(string);
     callback ask-purge(string);

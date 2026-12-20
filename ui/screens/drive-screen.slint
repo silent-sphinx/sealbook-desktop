@@ -27,35 +27,35 @@ import { Strip } from "../components/strip.slint";
 import { Icon } from "../components/icon.slint";
 import { NameInput } from "../components/sidebar-parts.slint";
 
-component UploadControls inherits Rectangle {
+component TransferControls inherits Rectangle {
     height: 40px;
     HorizontalLayout {
         padding-left: Theme.gutter;
         padding-right: Theme.gutter;
         spacing: 8px;
         Text {
-            text: DriveBridge.upload-summary;
+            text: DriveBridge.transfer-summary;
             horizontal-stretch: 1;
             color: Theme.mute;
             font-size: Theme.text-xs;
             vertical-alignment: center;
             overflow: elide;
         }
-        if DriveBridge.uploads-failed: Centred {
+        if DriveBridge.can-retry-all: Centred {
             ToolButton {
                 text: "Retry all";
                 icon: @image-url("../../assets/icons/refresh.svg");
                 clicked => {
-                    DriveBridge.retry-uploads();
+                    DriveBridge.retry-transfers();
                 }
             }
         }
         Centred {
             ToolButton {
-                text: "Delete all";
-                icon: @image-url("../../assets/icons/trash.svg");
+                text: DriveBridge.has-uploads ? "Delete all" : "Clear all";
+                icon: DriveBridge.has-uploads ? @image-url("../../assets/icons/trash.svg") : @image-url("../../assets/icons/close.svg");
                 clicked => {
-                    DriveBridge.ask-cancel-uploads();
+                    DriveBridge.ask-clear-transfers();
                 }
             }
         }
@@ -631,7 +631,7 @@ export component DriveScreen inherits Rectangle {
 
                 if DriveBridge.transfers.length > 0: VerticalLayout {
                     HDivider { }
-                    if DriveBridge.upload-summary != "": UploadControls { }
+                    if DriveBridge.transfer-summary != "": TransferControls { }
                     Rectangle {
                         height: min(DriveBridge.transfers.length, 3) * 44px;
                         ScrollView {

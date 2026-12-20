@@ -7,6 +7,7 @@ use std::time::Duration;
 use sealbook_client::UploadedAttachment;
 use sealbook_vault::transfers::DownloadTarget;
 use slint::{ComponentHandle, TimerMode};
+use uuid::Uuid;
 
 use super::{toast, with_controller, Controller, Shared};
 use crate::contacts::attachments::reference_of;
@@ -72,9 +73,11 @@ impl Controller {
             bridge.set_current(id.into());
             bridge.set_loading(true);
         });
+        let download = Uuid::new_v4();
+        self.remember_opening(download, &self.media.id.clone());
         let _ = slint::spawn_local(async move {
             let path = match vault
-                .drive_download(name, reference, DownloadTarget::Open)
+                .drive_download_as(download, name, reference, DownloadTarget::Open)
                 .await
             {
                 Ok(Ok(path)) => Some(path),

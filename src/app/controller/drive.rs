@@ -21,7 +21,7 @@ use sealbook_vault::edits::new_id;
 use sealbook_vault::transfers::{
     safe_file_name, Direction, DownloadTarget, DriveUpload, HeldFiles, TransferInfo, TransferState,
 };
-use sealbook_vault::{trash, EditContext, EditFn, VaultEvent};
+use sealbook_vault::{trash, EditContext, EditFn, Reply, VaultError, VaultEvent};
 use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
 
 use super::{
@@ -45,6 +45,7 @@ use crate::{
     images, AppWindow, Choice, DragBridge, DriveBridge, DriveTransfer, Route, ShellBridge,
 };
 use sealbook_client::UploadedAttachment;
+use uuid::Uuid;
 
 /// What a confirmation is about to do.
 #[derive(Clone, Debug)]
@@ -61,6 +62,22 @@ struct Drag {
     held: String,
     in_list: bool,
     ids: Vec<String>,
+}
+
+/// What a download was for, so that one that fails can be tried again. The vault
+/// keeps no trace of it.
+#[derive(Clone)]
+enum Wanted {
+    Save(Save),
+    /// The file was to be shown or played, or opened in another program.
+    Open(String),
+}
+
+#[derive(Clone)]
+struct Save {
+    name: String,
+    reference: UploadedAttachment,
+    dir: PathBuf,
 }
 
 #[derive(Default)]
@@ -81,6 +98,8 @@ pub struct DriveState {
     pending: Option<Pending>,
     left_out: LeftOut,
     transfers: Vec<TransferInfo>,
+    /// The downloads that have not finished, by transfer.
+    downloads: HashMap<Uuid, Wanted>,
     /// Uploads the drive already had, not yet reported.
     already_stored: usize,
     pub(super) thumbnails: HashMap<String, SharedPixelBuffer<Rgba8Pixel>>,
@@ -138,6 +157,8 @@ const DOWNLOAD_STOPPED: &str = "Download stopped.";
 
 /// For a file that cannot be fetched now and was not kept from before.
 const NOT_HELD: &str = "This file is not on this device. Try again once you are online.";
+
+const NONE_HELD: &str = "None of these files are on this device. Try again once you are online.";
 
 /// How long the viewer rests on a file it was stepped to before fetching it, so
 /// holding an arrow key fetches only the file it stops at.
@@ -233,7 +254,7 @@ fn is_held(held: &HeldFiles, entry: &CoreNoteAttachment) -> bool {
         .is_ok_and(|id| held.whole(id, entry.chunk_count))
 }
 
-fn transfer_row(info: &TransferInfo) -> DriveTransfer {
+fn transfer_row(info: &TransferInfo, downloads: &HashMap<Uuid, Wanted>) -> DriveTransfer {
     let (status, failed) = match &info.state {
         TransferState::Queued => ("Waiting".to_string(), false),
         TransferState::Running => (
@@ -256,26 +277,39 @@ fn transfer_row(info: &TransferInfo) -> DriveTransfer {
         },
         status: status.into(),
         failed,
+        can_retry: failed
+            && (info.direction == Direction::Upload || downloads.contains_key(&info.id)),
         active: matches!(info.state, TransferState::Queued | TransferState::Running),
     }
 }
 
-/// The line above the queue and whether any upload failed.
-fn upload_summary(transfers: &[TransferInfo]) -> (String, bool) {
-    let uploads = transfers
-        .iter()
-        .filter(|info| info.direction == Direction::Upload);
-    let total = uploads.clone().count();
-    let failed = uploads
-        .filter(|info| matches!(info.state, TransferState::Failed(_)))
-        .count();
-    let uploads = counted(total, "upload");
-    let text = match (total, failed) {
-        (0, _) => String::new(),
-        (_, 0) => uploads,
-        _ => format!("{uploads}, {failed} failed"),
+fn is_failed(info: &TransferInfo) -> bool {
+    matches!(info.state, TransferState::Failed(_))
+}
+
+/// The line above the list of transfers: every upload, and the downloads that
+/// failed. Empty when there are neither.
+fn transfer_summary(transfers: &[TransferInfo]) -> String {
+    let count = |direction, failed: bool| {
+        transfers
+            .iter()
+            .filter(|info| info.direction == direction && (!failed || is_failed(info)))
+            .count()
     };
-    (text, failed > 0)
+    let mut parts = Vec::new();
+    let uploads = count(Direction::Upload, false);
+    if uploads > 0 {
+        parts.push(counted(uploads, "upload"));
+    }
+    let failed = count(Direction::Upload, true);
+    if failed > 0 {
+        parts.push(format!("{failed} failed"));
+    }
+    let failed = count(Direction::Download, true);
+    if failed > 0 {
+        parts.push(format!("{} failed", counted(failed, "download")));
+    }
+    parts.join(", ")
 }
 
 /// What a download of several files and folders came to.
@@ -683,6 +717,9 @@ impl Controller {
             info.state,
             TransferState::Done | TransferState::Skipped | TransferState::Cancelled
         );
+        if finished {
+            state.downloads.remove(&info.id);
+        }
         match (at, finished) {
             (Some(at), true) => {
                 state.transfers.remove(at);
@@ -714,13 +751,27 @@ impl Controller {
     }
 
     fn show_drive_transfers(&mut self) {
-        let transfers = &self.drive_state.transfers;
+        let DriveState {
+            transfers,
+            downloads,
+            ..
+        } = &self.drive_state;
+        let rows = transfers.iter().rev();
         self.drive
-            .show_transfers(transfers.iter().rev().map(transfer_row).collect());
-        let (summary, failed) = upload_summary(transfers);
+            .show_transfers(rows.map(|info| transfer_row(info, downloads)).collect());
+        let summary = transfer_summary(transfers);
+        let has_uploads = transfers
+            .iter()
+            .any(|info| info.direction == Direction::Upload);
+        let can_retry = transfers.iter().any(|info| {
+            let again = info.direction == Direction::Upload
+                || matches!(downloads.get(&info.id), Some(Wanted::Save(_)));
+            again && is_failed(info)
+        });
         self.with_drive(|bridge| {
-            bridge.set_upload_summary(summary.into());
-            bridge.set_uploads_failed(failed);
+            bridge.set_transfer_summary(summary.into());
+            bridge.set_can_retry_all(can_retry);
+            bridge.set_has_uploads(has_uploads);
         });
     }
 
@@ -1683,8 +1734,12 @@ impl Controller {
                 model::PreviewKind::Image => {
                     let byte_limit = model::image_preview_limit(&name);
                     let decoder_name = name.clone();
+                    let download = Uuid::new_v4();
+                    with_controller(|controller| {
+                        controller.remember_opening(download, &id);
+                    });
                     match vault
-                        .drive_download(name, reference, DownloadTarget::Open)
+                        .drive_download_as(download, name, reference, DownloadTarget::Open)
                         .await
                     {
                         Ok(Ok(path)) => {
@@ -1850,7 +1905,7 @@ impl Controller {
 
     /// Decrypts a copy into a private folder and hands it to the system. A copy
     /// that can run programs is only opened when the person has `confirmed` it.
-    fn open_drive_file(&self, id: &str, confirmed: bool) {
+    fn open_drive_file(&mut self, id: &str, confirmed: bool) {
         let Some(vault) = self.vault.clone() else {
             return;
         };
@@ -1868,9 +1923,11 @@ impl Controller {
         let name = file.name.clone();
         drop(data);
         let ui = self.ui.clone();
+        let download = Uuid::new_v4();
+        self.remember_opening(download, id);
         let _ = slint::spawn_local(async move {
             match vault
-                .drive_download(name, reference, DownloadTarget::Open)
+                .drive_download_as(download, name, reference, DownloadTarget::Open)
                 .await
             {
                 Ok(Ok(path)) => {
@@ -1901,9 +1958,9 @@ impl Controller {
     }
 
     pub(super) fn download_drive_file(&self, id: String) {
-        let Some(vault) = self.vault.clone() else {
+        if self.vault.is_none() {
             return;
-        };
+        }
         let data = self.source.drive_data(&self.virtual_drive);
         let Some(file) = data.files.iter().find(|file| file.id == id) else {
             return;
@@ -1921,7 +1978,6 @@ impl Controller {
         }
         let name = file.name.clone();
         drop(data);
-        let ui = self.ui.clone();
         let _ = slint::spawn_local(async move {
             let Some(dir) = rfd::AsyncFileDialog::new()
                 .set_title("Save to")
@@ -1930,26 +1986,86 @@ impl Controller {
             else {
                 return;
             };
-            match vault
-                .drive_download(
-                    name.clone(),
-                    reference,
-                    DownloadTarget::Export {
-                        dir: dir.path().to_path_buf(),
-                    },
-                )
-                .await
-            {
-                Ok(Ok(path)) => {
-                    crate::files::quarantine(&path);
-                    let saved = path
-                        .file_name()
-                        .map(|name| name.to_string_lossy().into_owned())
-                        .unwrap_or(name);
-                    toast(&ui, &format!("Saved {saved}"), false);
+            let save = Save {
+                name,
+                reference,
+                dir: dir.path().to_path_buf(),
+            };
+            with_controller(|controller| controller.save_files(vec![(Uuid::new_v4(), save)]));
+        });
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn debug_save_from_drive(&mut self, id: &str, dir: PathBuf) {
+        if let Some((name, reference)) = self.drive_file_source(id) {
+            let save = Save {
+                name,
+                reference,
+                dir,
+            };
+            self.save_files(vec![(Uuid::new_v4(), save)]);
+        }
+    }
+
+    /// Remembers what a download is for, if Drive lists the file and so can open
+    /// it again.
+    pub(super) fn remember_opening(&mut self, download: Uuid, file: &str) {
+        if self.drive_file_source(file).is_some() {
+            let wanted = Wanted::Open(file.to_string());
+            self.drive_state.downloads.insert(download, wanted);
+        }
+    }
+
+    /// Queues every file at once, each to be cancelled on its own, and says how
+    /// they came out when the last has ended.
+    fn save_files(&mut self, saves: Vec<(Uuid, Save)>) {
+        let Some(vault) = self.vault.clone() else {
+            return;
+        };
+        let waiting: Vec<(String, Reply<Result<PathBuf, VaultError>>)> = saves
+            .into_iter()
+            .map(|(id, save)| {
+                self.drive_state
+                    .downloads
+                    .insert(id, Wanted::Save(save.clone()));
+                let target = DownloadTarget::Export { dir: save.dir };
+                let reply = vault.drive_download_as(id, save.name.clone(), save.reference, target);
+                (save.name, reply)
+            })
+            .collect();
+        let ui = self.ui.clone();
+        let _ = slint::spawn_local(async move {
+            let mut result = BatchResult {
+                total: waiting.len(),
+                ..Default::default()
+            };
+            let alone = waiting.len() == 1;
+            for (name, reply) in waiting {
+                match reply.await {
+                    Ok(Ok(path)) => {
+                        crate::files::quarantine(&path);
+                        result.saved += 1;
+                        if alone {
+                            let saved = path
+                                .file_name()
+                                .map(|name| name.to_string_lossy().into_owned())
+                                .unwrap_or(name);
+                            toast(&ui, &format!("Saved {saved}"), false);
+                        }
+                    }
+                    Ok(Err(error)) => {
+                        result.failed += 1;
+                        if alone {
+                            toast(&ui, &format!("Could not save the file: {error}"), true);
+                        }
+                    }
+                    Err(_) => result.stopped = true,
                 }
-                Ok(Err(error)) => toast(&ui, &format!("Could not save the file: {error}"), true),
-                Err(_) => toast(&ui, DOWNLOAD_STOPPED, false),
+            }
+            if !alone {
+                toast(&ui, &result.text(), result.incomplete());
+            } else if result.stopped {
+                toast(&ui, DOWNLOAD_STOPPED, false);
             }
         });
     }
@@ -1975,15 +2091,13 @@ impl Controller {
         }
         let total = wanted.len();
         let offline = self.status.offline();
-        let jobs: Vec<(Vec<String>, String, _)> = wanted
+        let jobs: Vec<(Vec<String>, String, _, bool)> = wanted
             .into_iter()
             .filter_map(|(dir, id)| {
                 let file = data.files.iter().find(|file| file.id == id)?;
                 let entry = file.file.as_ref()?;
-                if offline && !is_held(&self.drive_state.held, entry) {
-                    return None;
-                }
-                Some((dir, file.name.clone(), reference_of(entry)?))
+                let at_hand = !offline || is_held(&self.drive_state.held, entry);
+                Some((dir, file.name.clone(), reference_of(entry)?, at_hand))
             })
             .collect();
         drop(data);
@@ -1991,9 +2105,8 @@ impl Controller {
             toast(&self.ui, "There is nothing there to download.", false);
             return;
         }
-        if offline && total > 0 && jobs.is_empty() {
-            let text = "None of these files are on this device. Try again once you are online.";
-            toast(&self.ui, text, true);
+        if offline && total > 0 && !jobs.iter().any(|(.., at_hand)| *at_hand) {
+            toast(&self.ui, NONE_HELD, true);
             return;
         }
         let ui = self.ui.clone();
@@ -2007,7 +2120,7 @@ impl Controller {
             };
             let mut result = BatchResult {
                 total,
-                // Those this build cannot read, or cannot have while offline.
+                // A file whose stored entry this build cannot read has nothing to fetch.
                 failed: total - jobs.len(),
                 ..Default::default()
             };
@@ -2029,12 +2142,29 @@ impl Controller {
                     Err(_) => result.folders_failed += 1,
                 }
             }
-            for (segments, name, reference) in jobs {
-                let dir = place(&segments);
-                match vault
-                    .drive_download(name, reference, DownloadTarget::Export { dir })
-                    .await
-                {
+            for (segments, name, reference, at_hand) in jobs {
+                let id = Uuid::new_v4();
+                let save = Save {
+                    name: name.clone(),
+                    reference: reference.clone(),
+                    dir: place(&segments),
+                };
+                let target = DownloadTarget::Export {
+                    dir: save.dir.clone(),
+                };
+                with_controller(|controller| {
+                    if !at_hand {
+                        controller.list_unfetched(id, &save);
+                    }
+                    let downloads = &mut controller.drive_state.downloads;
+                    downloads.insert(id, Wanted::Save(save));
+                    controller.show_drive_transfers();
+                });
+                if !at_hand {
+                    result.failed += 1;
+                    continue;
+                }
+                match vault.drive_download_as(id, name, reference, target).await {
                     Ok(Ok(path)) => {
                         crate::files::quarantine(&path);
                         result.saved += 1;
@@ -2047,6 +2177,20 @@ impl Controller {
                 }
             }
             toast(&ui, &result.text(), result.incomplete());
+        });
+    }
+
+    /// Lists a file that was not tried, as it could not be had offline, with those
+    /// that failed, so that it can be retried like them.
+    fn list_unfetched(&mut self, id: Uuid, save: &Save) {
+        self.drive_state.transfers.push(TransferInfo {
+            id,
+            direction: Direction::Download,
+            name: save.name.clone(),
+            bytes_total: save.reference.byte_size,
+            chunks_done: 0,
+            chunks_total: save.reference.chunk_count,
+            state: TransferState::Failed("Not on this device".into()),
         });
     }
 
@@ -2328,32 +2472,118 @@ impl Controller {
         );
     }
 
-    fn cancel_drive_transfer(&self, id: &str) {
-        if let (Some(vault), Ok(id)) = (&self.vault, id.parse()) {
+    fn cancel_drive_transfer(&mut self, id: &str) {
+        let Ok(id) = id.parse::<Uuid>() else {
+            return;
+        };
+        // The vault has already dropped a failed download, and would not answer.
+        let dropped =
+            self.drive_state.transfers.iter().any(|info| {
+                info.id == id && info.direction == Direction::Download && is_failed(info)
+            });
+        if dropped {
+            self.forget_downloads(&[id]);
+        } else if let Some(vault) = &self.vault {
             vault.drive_cancel(id);
         }
     }
 
-    fn retry_drive_transfer(&self, id: &str) {
-        if let (Some(vault), Ok(id)) = (&self.vault, id.parse()) {
-            vault.drive_retry(id);
-        }
-    }
-
-    fn retry_drive_uploads(&self) {
-        let Some(vault) = &self.vault else {
+    fn retry_drive_transfer(&mut self, id: &str) {
+        let Ok(id) = id.parse::<Uuid>() else {
             return;
         };
-        // The list also holds failed downloads, which the vault has already dropped.
-        for info in &self.drive_state.transfers {
-            if info.direction == Direction::Upload && matches!(info.state, TransferState::Failed(_))
-            {
-                vault.drive_retry(info.id);
+        match self.drive_state.downloads.get(&id).cloned() {
+            Some(Wanted::Save(save)) => {
+                if self.can_fetch(&save.reference) {
+                    self.retry_saves(vec![(id, save)]);
+                }
+            }
+            Some(Wanted::Open(file)) => {
+                let Some((_, reference)) = self.drive_file_source(&file) else {
+                    toast(&self.ui, "This file is no longer in the drive.", true);
+                    return;
+                };
+                if self.can_fetch(&reference) {
+                    self.forget_downloads(&[id]);
+                    self.open_drive_row(file);
+                }
+            }
+            None => {
+                if let Some(vault) = &self.vault {
+                    vault.drive_retry(id);
+                }
             }
         }
     }
 
-    fn ask_cancel_drive_uploads(&mut self) {
+    /// Retries every failed upload, and every failed download that was to be saved.
+    /// Those that were to be opened would all open at once.
+    fn retry_drive_transfers(&mut self) {
+        let offline = self.status.offline();
+        let mut away = false;
+        let mut saves = Vec::new();
+        for info in self
+            .drive_state
+            .transfers
+            .iter()
+            .filter(|info| is_failed(info))
+        {
+            if info.direction == Direction::Upload {
+                if let Some(vault) = &self.vault {
+                    vault.drive_retry(info.id);
+                }
+            } else if let Some(Wanted::Save(save)) = self.drive_state.downloads.get(&info.id) {
+                let Save { reference, .. } = save;
+                let held = &self.drive_state.held;
+                if offline && !held.whole(reference.attachment_id, reference.chunk_count) {
+                    away = true;
+                } else {
+                    saves.push((info.id, save.clone()));
+                }
+            }
+        }
+        if !saves.is_empty() {
+            self.retry_saves(saves);
+        } else if away {
+            toast(&self.ui, NONE_HELD, true);
+        }
+    }
+
+    fn retry_saves(&mut self, saves: Vec<(Uuid, Save)>) {
+        // Shown as waiting at once, so a second press cannot save a file twice.
+        for info in &mut self.drive_state.transfers {
+            if saves.iter().any(|(id, _)| *id == info.id) {
+                info.state = TransferState::Queued;
+                info.chunks_done = 0;
+            }
+        }
+        self.show_drive_transfers();
+        self.save_files(saves);
+    }
+
+    fn forget_downloads(&mut self, ids: &[Uuid]) {
+        let state = &mut self.drive_state;
+        state.transfers.retain(|info| !ids.contains(&info.id));
+        state.downloads.retain(|id, _| !ids.contains(id));
+        self.show_drive_transfers();
+    }
+
+    /// Asks before cancelling uploads. With none, only failed downloads are left,
+    /// and taking those off the list loses nothing.
+    fn ask_clear_drive_transfers(&mut self) {
+        let transfers = &self.drive_state.transfers;
+        if !transfers
+            .iter()
+            .any(|info| info.direction == Direction::Upload)
+        {
+            let failed: Vec<Uuid> = transfers
+                .iter()
+                .filter(|info| is_failed(info))
+                .map(|info| info.id)
+                .collect();
+            self.forget_downloads(&failed);
+            return;
+        }
         self.drive_state.pending = Some(Pending::CancelUploads);
         self.show_drive_confirm(
             "Delete all uploads?",
@@ -2991,8 +3221,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_cancel_transfer, |c, id| c.cancel_drive_transfer(&id));
     on!(on_retry_transfer, |c, id| c.retry_drive_transfer(&id));
     on!(on_clear_transfer, |c, id| c.clear_drive_transfer(&id));
-    on!(on_retry_uploads, |c| c.retry_drive_uploads());
-    on!(on_ask_cancel_uploads, |c| c.ask_cancel_drive_uploads());
+    on!(on_retry_transfers, |c| c.retry_drive_transfers());
+    on!(on_ask_clear_transfers, |c| c.ask_clear_drive_transfers());
     on!(on_restore, |c, id| c.restore_drive_item(id.into()));
     on!(on_ask_purge, |c, id| c
         .ask_purge_drive(vec![id.into()], false));
@@ -4093,17 +4323,74 @@ mod tests {
             chunks_total: 4,
             state,
         };
-        let running = transfer_row(&info(TransferState::Running));
+        let none = HashMap::new();
+        let running = transfer_row(&info(TransferState::Running), &none);
         assert_eq!(running.status.as_str(), "25%");
         assert!(running.active && !running.failed);
-        let failed = transfer_row(&info(TransferState::Failed("offline".into())));
+        let failed = transfer_row(&info(TransferState::Failed("offline".into())), &none);
         let queue = [
             info(TransferState::Queued),
             info(TransferState::Failed("offline".into())),
         ];
-        assert_eq!(upload_summary(&queue), ("2 uploads, 1 failed".into(), true));
-        assert_eq!(upload_summary(&[]), (String::new(), false));
-        assert!(failed.failed && !failed.active);
+        assert_eq!(transfer_summary(&queue), "2 uploads, 1 failed");
+        assert_eq!(transfer_summary(&[]), "");
+        assert!(failed.failed && failed.can_retry && !failed.active);
         assert_eq!(failed.status.as_str(), "offline");
+    }
+
+    #[test]
+    fn a_failed_download_is_retried_if_it_is_known_what_it_was_for_and_can_be_dismissed() {
+        let (_screen, ui) = headless_window();
+        let source = Source::Live(super::super::live::Live::default());
+        let mut controller = Controller::new(&ui, source, None, None, ViewState::default(), false);
+        let bridge = ui.global::<DriveBridge>();
+        let info = |id, state| TransferInfo {
+            id,
+            direction: Direction::Download,
+            name: "a.bin".into(),
+            bytes_total: 10,
+            chunks_done: 1,
+            chunks_total: 4,
+            state,
+        };
+        let failed = || TransferState::Failed("no disk".into());
+        let save = Save {
+            name: "a.bin".into(),
+            reference: reference_of(&attachment(&new_id())).unwrap(),
+            dir: "/tmp".into(),
+        };
+        let (saved, opened, unknown) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let downloads = &mut controller.drive_state.downloads;
+        downloads.insert(saved, Wanted::Save(save));
+        downloads.insert(opened, Wanted::Open("file".into()));
+        for id in [opened, unknown] {
+            controller.on_drive_transfer(info(id, failed()));
+        }
+        assert!(!bridge.get_can_retry_all(), "nothing was to be saved");
+        controller.on_drive_transfer(info(saved, failed()));
+        assert!(bridge.get_can_retry_all() && !bridge.get_has_uploads());
+        assert_eq!(bridge.get_transfer_summary(), "3 downloads failed");
+        let retried = |id: Uuid| {
+            let rows = bridge.get_transfers();
+            let row = rows.iter().find(|row| row.id == id.to_string().as_str());
+            row.map(|row| row.can_retry)
+        };
+        assert_eq!(retried(saved), Some(true));
+        assert_eq!(retried(opened), Some(true));
+        assert_eq!(retried(unknown), Some(false));
+
+        controller.retry_drive_transfers();
+        assert_eq!(retried(saved), Some(false), "waiting, not failed");
+        assert_eq!(bridge.get_transfer_summary(), "2 downloads failed");
+        controller.on_drive_transfer(info(saved, TransferState::Done));
+        assert_eq!(retried(saved), None);
+        assert!(!controller.drive_state.downloads.contains_key(&saved));
+
+        controller.cancel_drive_transfer(&unknown.to_string());
+        assert_eq!(retried(unknown), None);
+        controller.ask_clear_drive_transfers();
+        assert_eq!(bridge.get_transfers().row_count(), 0);
+        assert!(controller.drive_state.downloads.is_empty());
+        assert_eq!(bridge.get_transfer_summary(), "");
     }
 }

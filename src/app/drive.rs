@@ -3548,6 +3548,28 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 "drive: toast {:?}",
                 ui.global::<ShellBridge>().get_toast_text()
             );
+            // A file where the folder should be makes the save fail.
+            let saved = dir.join("saved");
+            let _ = std::fs::remove_dir_all(&saved);
+            let _ = std::fs::remove_file(&saved);
+            std::fs::write(&saved, b"in the way").unwrap();
+            let id = row_id("sunset.png");
+            crate::app::controller::drive_files_save(&id, saved);
+        }
+        76 => {
+            report("save failed");
+            println!("drive: transfers {:?}", bridge.get_transfer_summary());
+            let _ = save(ui, dir, "files-13-download-failed");
+            std::fs::remove_file(dir.join("saved")).unwrap();
+            bridge.invoke_retry_transfers();
+        }
+        78 => {
+            println!(
+                "drive: retried, transfers {:?} toast {:?} saved {}",
+                bridge.get_transfer_summary(),
+                ui.global::<ShellBridge>().get_toast_text(),
+                dir.join("saved/sunset.png").is_file()
+            );
             if std::env::var_os("SEALBOOK_DRIVE_OFFLINE").is_none() {
                 return true;
             }
@@ -3589,11 +3611,11 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             bridge.invoke_set_grid(false);
         }
         95 => {
-            let _ = save(ui, dir, "files-13-offline-table");
+            let _ = save(ui, dir, "files-14-offline-table");
             bridge.invoke_set_grid(true);
         }
         97 => {
-            let _ = save(ui, dir, "files-14-offline-grid");
+            let _ = save(ui, dir, "files-15-offline-grid");
             return true;
         }
         _ => {}

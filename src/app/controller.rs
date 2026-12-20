@@ -2815,6 +2815,12 @@ pub fn drive_files_upload(paths: Vec<PathBuf>, as_folder: bool) {
     with_controller(|controller| controller.debug_upload_to_drive(paths, as_folder));
 }
 
+/// For the debug driver: saves a Drive file into a folder.
+#[cfg(debug_assertions)]
+pub fn drive_files_save(id: &str, dir: PathBuf) {
+    with_controller(|controller| controller.debug_save_from_drive(id, dir));
+}
+
 /// For the debug driver, which has no file picker to press.
 #[cfg(debug_assertions)]
 pub fn drive_calendar_import(name: &str, bytes: &[u8]) {

@@ -280,6 +280,7 @@ fn transfer_row(info: &TransferInfo) -> DriveTransfer {
         fraction,
         status: status.into(),
         failed,
+        can_retry: failed,
         active: !failed,
     }
 }

@@ -431,7 +431,7 @@ export component TransferRow inherits Rectangle {
             horizontal-alignment: right;
             vertical-alignment: center;
         }
-        if root.transfer.failed && root.transfer.upload: Centred {
+        if root.transfer.can-retry: Centred {
             IconButton {
                 icon: @image-url("../../assets/icons/refresh.svg");
                 label: "Try again";
