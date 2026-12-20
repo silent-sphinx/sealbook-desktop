@@ -13,13 +13,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use sealbook_core::{
-    default_drive_folder_id, CoreDriveFile, CoreDriveFileDraft, CoreDriveFolder,
-    CoreDriveFolderDraft, CoreNoteAttachment, CorePayloadKind, PendingWrite,
+    default_drive_folder_id, file_opens_as_program, file_runs_programs, safe_file_name,
+    CoreDriveFile, CoreDriveFileDraft, CoreDriveFolder, CoreDriveFolderDraft, CoreNoteAttachment,
+    CorePayloadKind, PendingWrite,
 };
 use sealbook_vault::drive_names::{give_back, keep_apart, Renamed};
 use sealbook_vault::edits::new_id;
 use sealbook_vault::transfers::{
-    safe_file_name, Direction, DownloadTarget, DriveUpload, HeldFiles, TransferInfo, TransferState,
+    Direction, DownloadTarget, DriveUpload, HeldFiles, TransferInfo, TransferState,
 };
 use sealbook_vault::{trash, EditContext, EditFn, Reply, VaultError, VaultEvent};
 use slint::{ComponentHandle, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, VecModel};
@@ -1684,7 +1685,7 @@ impl Controller {
             self.select_drive_view(&id);
             return;
         };
-        let risky = model::opens_as_program(&file.name);
+        let risky = file_opens_as_program(&file.name);
         drop(data);
         if risky {
             self.drive_state.pending = Some(Pending::Open(id));
@@ -1856,7 +1857,7 @@ impl Controller {
                     !self.status.offline() || *id == state.viewer_id || is_held(&state.held, entry);
                 let shown = at_hand
                     && kind != model::PreviewKind::External
-                    && !model::opens_as_program(&file.name)
+                    && !file_opens_as_program(&file.name)
                     && reference_of(entry).is_some();
                 shown.then(|| (id.clone(), file.name.clone(), kind))
             })
@@ -1976,7 +1977,7 @@ impl Controller {
                     // The name can have changed since the caller looked at it.
                     let risky = path
                         .file_name()
-                        .is_some_and(|name| model::runs_programs(&name.to_string_lossy()));
+                        .is_some_and(|name| file_runs_programs(&name.to_string_lossy()));
                     if risky && !confirmed {
                         if let Err(error) = std::fs::remove_file(&path) {
                             eprintln!("could not remove the unopened copy: {error}");

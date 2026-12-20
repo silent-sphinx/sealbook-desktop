@@ -6,7 +6,7 @@ use std::ops::Range;
 use jiff::civil::Date;
 use jiff::{ToSpan, Zoned};
 
-/// Each menu entry with the kind, as `kind_label` has it, that it keeps.
+/// Each menu entry with the kind, as `file_kind_label` has it, that it keeps.
 const KINDS: [(&str, &str); 11] = [
     ("Folders", "Folder"),
     ("Images", "Image"),
