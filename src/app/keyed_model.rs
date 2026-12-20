@@ -34,10 +34,13 @@ enum Op<T> {
 #[derive(Debug, PartialEq)]
 enum Plan<T> {
     Ops(Vec<Op<T>>),
-    /// More than half the rows come or go: one reset is cheaper than many
-    /// notifications.
+    /// More than half the rows come or go, or many change places: one reset is
+    /// cheaper than many notifications.
     Reset(Vec<T>),
 }
+
+/// How many rows are moved one by one. Each move costs more the longer the list is.
+const MOST_MOVES: usize = 100;
 
 /// The operations that turn `current` into `next`, each applied in order to the
 /// result of the one before.
@@ -80,13 +83,14 @@ fn plan<T: Clone + PartialEq, K: Eq + Hash>(
             ops.push(Op::Remove(index));
         }
     }
+    let mut moves = 0;
     let mut next_keys = next_keys.into_iter();
-    for (index, row) in next.into_iter().enumerate() {
+    for (index, row) in next.iter().enumerate() {
         let wanted_key = next_keys.next().expect("one key per row");
         if keys.get(index) == Some(&wanted_key) {
-            if rows[index] != row {
+            if rows[index] != *row {
                 rows[index] = row.clone();
-                ops.push(Op::Set(index, row));
+                ops.push(Op::Set(index, row.clone()));
             }
             continue;
         }
@@ -95,13 +99,17 @@ fn plan<T: Clone + PartialEq, K: Eq + Hash>(
             .iter()
             .position(|existing| *existing == wanted_key)
         {
+            moves += 1;
+            if moves > MOST_MOVES {
+                return Plan::Reset(next);
+            }
             keys.remove(index + offset);
             rows.remove(index + offset);
             ops.push(Op::Remove(index + offset));
         }
         keys.insert(index, wanted_key);
         rows.insert(index, row.clone());
-        ops.push(Op::Insert(index, row));
+        ops.push(Op::Insert(index, row.clone()));
     }
     Plan::Ops(ops)
 }
@@ -238,6 +246,13 @@ mod tests {
         let (plan, rows) = run(&SIX, &next);
         assert!(matches!(plan, Plan::Reset(_)));
         assert_eq!(rows, next);
+    }
+
+    #[test]
+    fn a_long_list_turned_round_resets_once() {
+        let current: Vec<usize> = (0..1000).collect();
+        let next: Vec<usize> = (0..1000).rev().collect();
+        assert_eq!(plan(&current, next.clone(), |row| *row), Plan::Reset(next));
     }
 
     #[test]

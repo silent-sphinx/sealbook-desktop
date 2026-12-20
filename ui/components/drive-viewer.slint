@@ -15,6 +15,8 @@ export component DriveViewer inherits MediaViewer {
     media-id: DriveBridge.viewer-media-id;
     download-label: "Save a copy";
     can-open-external: true;
+    count: DriveBridge.viewer-count;
+    index: DriveBridge.viewer-index;
 
     close => {
         DriveBridge.close-viewer();
@@ -25,10 +27,17 @@ export component DriveViewer inherits MediaViewer {
     open-external => {
         DriveBridge.open-viewer-external();
     }
+    step(delta) => {
+        DriveBridge.step-viewer(delta);
+    }
+    pick(index) => {
+        DriveBridge.pick-viewer(index);
+    }
 
     if root.plain: VerticalLayout {
-        x: 16px;
-        width: root.width - 32px;
+        // Clear of the arrows at either side.
+        x: root.count > 1 ? 56px : 16px;
+        width: root.width - 2 * self.x;
         spacing: 8px;
         if DriveBridge.viewer-note != "": Text {
             text: DriveBridge.viewer-note;

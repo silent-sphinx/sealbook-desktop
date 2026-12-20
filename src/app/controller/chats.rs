@@ -280,6 +280,7 @@ fn transfer_row(info: &TransferInfo) -> DriveTransfer {
         fraction,
         status: status.into(),
         failed,
+        can_retry: failed,
         active: !failed,
     }
 }
@@ -802,6 +803,7 @@ impl Controller {
         };
         self.close_thread();
         self.chats_state.in_trash = false;
+        self.drive_state.fetches.forget_failures();
         let view = self.source.chat_thread(&id);
         let from = view.as_ref().map_or(0, |view| {
             let counts: Vec<u32> = view.parts.iter().map(|part| part.message_count).collect();

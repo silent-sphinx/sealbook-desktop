@@ -42,6 +42,24 @@ pub fn actions<A: MenuAction, L: Into<SharedString>>(
     )
 }
 
+/// Like `actions`, with each entry's shortcut beside it.
+pub fn actions_with_hints<A: MenuAction, L: Into<SharedString>>(
+    entries: impl IntoIterator<Item = (A, L)>,
+    hint: impl Fn(A) -> &'static str,
+) -> ModelRc<MenuItem> {
+    let entries: Vec<(A, L)> = entries.into_iter().collect();
+    let hints: Vec<&str> = entries.iter().map(|(action, _)| hint(*action)).collect();
+    let mut items = items(
+        entries
+            .into_iter()
+            .map(|(action, label)| (label, action.tone(), action.section())),
+    );
+    for (item, hint) in items.iter_mut().zip(hints) {
+        item.hint = hint.into();
+    }
+    ModelRc::new(VecModel::from(items))
+}
+
 /// Each entry's label, tone and section. A divider
 /// follows from the section changing, so entries a menu leaves out never leave
 /// a stray one behind.

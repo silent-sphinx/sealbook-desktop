@@ -93,9 +93,35 @@ struct PendingNotes {
     too_large: usize,
     /// Files that could not be read as text.
     unreadable: usize,
+    /// Folders that could not be opened, which may have held notes.
+    unopened: usize,
 }
 
 impl PendingNotes {
+    /// What was left out, as sentences to follow others. Empty if nothing was.
+    fn left_out(&self) -> String {
+        let mut text = String::new();
+        if self.too_large > 0 {
+            text.push_str(&format!(
+                " {} too large to store and skipped.",
+                self.too_large
+            ));
+        }
+        if self.unreadable > 0 {
+            text.push_str(&format!(
+                " {} could not be read as text and skipped.",
+                counted(self.unreadable, "file")
+            ));
+        }
+        if self.unopened > 0 {
+            text.push_str(&format!(
+                " {} could not be opened, so any notes inside are missing.",
+                counted(self.unopened, "folder")
+            ));
+        }
+        text
+    }
+
     /// Every folder a note sits in, and the folders above those. Parents sort
     /// before the folders inside them.
     fn folders(&self) -> BTreeSet<PathBuf> {
@@ -111,24 +137,39 @@ impl PendingNotes {
     }
 }
 
+fn is_hidden(relative: &Path) -> bool {
+    relative
+        .components()
+        .any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+}
+
 /// The note files in a folder: Markdown and plain text. Hidden files and
 /// folders, such as an editor's settings or a git checkout, are left out.
 fn is_note_file(relative: &Path) -> bool {
-    let hidden = relative
-        .components()
-        .any(|part| part.as_os_str().to_string_lossy().starts_with('.'));
     let extension = relative
         .extension()
         .map(|ext| ext.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    !hidden && matches!(extension.as_str(), "md" | "markdown" | "txt")
+    !is_hidden(relative) && matches!(extension.as_str(), "md" | "markdown" | "txt")
 }
 
 /// Reads every note file under `root`, keeping the folder each came from.
 /// Blocks, so run it off the UI thread.
 fn read_notes_folder(root: &Path) -> Result<PendingNotes, String> {
     let tree = super::drive::list_tree(root);
-    let mut pending = PendingNotes::default();
+    if tree.folders.is_empty() && tree.files.is_empty() {
+        if let Some((_, reason)) = tree.unreadable.first() {
+            return Err(format!("Could not read that folder: {reason}"));
+        }
+    }
+    let mut pending = PendingNotes {
+        unopened: tree
+            .unreadable
+            .iter()
+            .filter(|(path, _)| !is_hidden(path))
+            .count(),
+        ..PendingNotes::default()
+    };
     let mut budget = MAX_NOTES_BYTES;
     for relative in tree.files.iter().filter(|path| is_note_file(path)) {
         let name = relative
@@ -1719,7 +1760,7 @@ impl Controller {
                 .map(|note| (PathBuf::new(), note))
                 .collect(),
             too_large: file.skipped.len(),
-            unreadable: 0,
+            ..PendingNotes::default()
         };
         let summary = format!("{} in {name}.", counted(pending.notes.len(), "note"));
         self.show_notes_review(pending, summary);
@@ -1728,12 +1769,13 @@ impl Controller {
     /// Shows what a picked folder holds before anything is written.
     fn review_notes_folder(&mut self, name: &str, pending: PendingNotes) {
         if pending.notes.is_empty() {
-            let message = if pending.too_large > 0 {
-                "Every note in that folder was too large to store."
+            let left_out = pending.left_out();
+            let message = if left_out.is_empty() {
+                "No notes were found in that folder. Expected Markdown or text files.".to_string()
             } else {
-                "No notes were found in that folder. Expected Markdown or text files."
+                format!("No notes could be read from that folder.{left_out}")
             };
-            return self.settings_notice(SettingsPage::Notes, NoticeTone::Error, message);
+            return self.settings_notice(SettingsPage::Notes, NoticeTone::Error, &message);
         }
         let notes = counted(pending.notes.len(), "note");
         let summary = match pending.folders().len() {
@@ -1747,18 +1789,7 @@ impl Controller {
     }
 
     fn show_notes_review(&mut self, pending: PendingNotes, mut summary: String) {
-        if pending.too_large > 0 {
-            summary.push_str(&format!(
-                " {} too large to store and skipped.",
-                pending.too_large
-            ));
-        }
-        if pending.unreadable > 0 {
-            summary.push_str(&format!(
-                " {} could not be read as text and skipped.",
-                counted(pending.unreadable, "file")
-            ));
-        }
+        summary.push_str(&pending.left_out());
         let labels: Vec<String> = pending
             .notes
             .iter()
@@ -2466,5 +2497,41 @@ mod tests {
             ]
         );
         assert_eq!(pending.unreadable, 1);
+        assert_eq!(pending.unopened, 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_that_cannot_be_opened_is_reported_unless_it_is_hidden() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!("sealbook-notes-shut-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let shut = [root.join("Work"), root.join(".git")];
+        let set_mode = |mode: u32| {
+            for dir in &shut {
+                std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
+            }
+        };
+        for dir in &shut {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(root.join("top.md"), "# Top").unwrap();
+        set_mode(0o000);
+        // Root opens them all the same.
+        let enforced = std::fs::read_dir(&shut[0]).is_err();
+        let pending = read_notes_folder(&root);
+        set_mode(0o700);
+        std::fs::remove_dir_all(&root).unwrap();
+
+        let pending = pending.unwrap();
+        assert_eq!(pending.notes.len(), 1);
+        if enforced {
+            assert_eq!(
+                pending.left_out(),
+                " 1 folder could not be opened, so any notes inside are missing."
+            );
+        }
+        assert!(read_notes_folder(&root).is_err());
     }
 }

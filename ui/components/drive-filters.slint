@@ -1,0 +1,170 @@
+import { Theme } from "../theme.slint";
+import { MenuItem } from "../models.slint";
+import { DriveBridge } from "../globals/drive.slint";
+import { Activate } from "activate.slint";
+import { Centred } from "centred.slint";
+import { Icon } from "icon.slint";
+import { IconButton } from "icon-button.slint";
+import { Menu } from "menu.slint";
+
+// One filter: its name, or what it is set to, over a menu of the choices.
+component FilterButton inherits Rectangle {
+    in property <string> name;
+    in property <string> key;
+    // "" while it is off.
+    in property <string> value;
+    in property <[MenuItem]> items;
+    callback finished();
+
+    property <bool> active: root.value != "";
+
+    width: min(label.preferred-width, 96px) + 32px;
+    height: 24px;
+    border-radius: Theme.radius-md;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent-line : Theme.divider-strong;
+    background: root.active ? Theme.accent-soft : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: root.active ? root.name + ": " + root.value : "Filter by " + root.name;
+    accessible-action-default => {
+        menu.open();
+    }
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 4px;
+        label := Text {
+            text: root.active ? root.value : root.name;
+            horizontal-stretch: 1;
+            color: root.active || touch.has-hover ? Theme.text : Theme.mute;
+            font-size: Theme.text-xs;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Centred {
+            Icon {
+                source: @image-url("../../assets/icons/chevron.svg");
+                size: 10px;
+                rotation: 90deg;
+                tint: label.color;
+            }
+        }
+    }
+    Activate {
+        radius: root.border-radius;
+        activated => {
+            menu.open();
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            menu.open();
+        }
+    }
+    menu := Menu {
+        items: root.items;
+        chosen(index) => {
+            DriveBridge.pick-filter(root.key, index);
+            root.finished();
+        }
+    }
+}
+
+export component DriveFilters inherits HorizontalLayout {
+    // A choice was made, so the keyboard can go back to the list.
+    callback finished();
+
+    spacing: 6px;
+    horizontal-stretch: 0;
+
+    Centred {
+        FilterButton {
+            name: "Type";
+            key: "kind";
+            value: DriveBridge.kind-filter;
+            items: DriveBridge.kind-items;
+            finished => {
+                root.finished();
+            }
+        }
+    }
+    Centred {
+        FilterButton {
+            name: "Date";
+            key: "date";
+            value: DriveBridge.date-filter;
+            items: DriveBridge.date-items;
+            finished => {
+                root.finished();
+            }
+        }
+    }
+    Centred {
+        FilterButton {
+            name: "Size";
+            key: "size";
+            value: DriveBridge.size-filter;
+            items: DriveBridge.size-items;
+            finished => {
+                root.finished();
+            }
+        }
+    }
+    if DriveBridge.kind-filter != "" || DriveBridge.date-filter != "" || DriveBridge.size-filter != "": Centred {
+        IconButton {
+            icon: @image-url("../../assets/icons/close.svg");
+            label: "Clear the filters";
+            size: 24px;
+            clicked => {
+                DriveBridge.clear-filters();
+                root.finished();
+            }
+        }
+    }
+}
+
+// Says where the results come from, with a way to look in the other place.
+export component SearchPlace inherits HorizontalLayout {
+    // Empty at the top level, where the open folder is all of Drive.
+    in property <string> folder;
+    property <bool> everywhere: DriveBridge.search-everywhere || root.folder == "";
+    // Narrower than this, both texts are cut down to dots.
+    property <bool> fits: self.width >= 140px;
+
+    padding-left: Theme.gutter;
+    spacing: 8px;
+
+    Text {
+        visible: root.fits;
+        text: root.everywhere ? "All of Drive" : "In " + root.folder;
+        color: Theme.mute;
+        font-size: Theme.text-sm;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    if root.folder != "": Text {
+        visible: root.fits;
+        text: root.everywhere ? "Only " + root.folder : "Search everywhere";
+        color: link.has-hover ? Theme.text : Theme.accent-ink;
+        font-size: Theme.text-sm;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: button;
+        accessible-label: self.text;
+        accessible-action-default => {
+            DriveBridge.set-search-scope(!root.everywhere);
+        }
+        link := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                DriveBridge.set-search-scope(!root.everywhere);
+            }
+        }
+    }
+    Rectangle {
+        horizontal-stretch: 1;
+    }
+}

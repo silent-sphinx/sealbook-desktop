@@ -7,9 +7,10 @@ export global DriveBridge {
     in property <[DriveCrumb]> crumbs;
     in property <[TrashRow]> trash;
     in property <[DriveTransfer]> transfers;
-    // Empty when no upload is queued.
-    in property <string> upload-summary;
-    in property <bool> uploads-failed;
+    // Empty with no upload queued and no download failed.
+    in property <string> transfer-summary;
+    in property <bool> can-retry-all;
+    in property <bool> has-uploads;
     in property <string> title;
     // "trash" or a folder's id, the root's for the top level.
     in property <string> view-key;
@@ -20,15 +21,33 @@ export global DriveBridge {
     in-out property <string> query;
     // False while a search keeps to the open folder and the folders inside it.
     in property <bool> search-everywhere: true;
+    // The rows are what a search found, by its text, the filters or both.
+    in property <bool> searching;
+    // What each filter can be set to, and what it is, "" while it is off.
+    in property <[MenuItem]> kind-items;
+    in property <string> kind-filter;
+    in property <[MenuItem]> date-items;
+    in property <string> date-filter;
+    in property <[MenuItem]> size-items;
+    in property <string> size-filter;
     in property <[MenuItem]> sort-items;
+    // The table column the order goes by: "name", "kind", "size" or "modified".
+    in property <string> sort-column;
+    in property <bool> sort-down;
     in property <string> usage-text;
     // Draws files as thumbnails instead of rows.
     in property <bool> grid;
+    // The row the keyboard is on, or -1, and a count that goes up each time it moves.
+    in property <int> cursor-index: -1;
+    in property <int> reveal-request;
 
     // Where "Move to" can send the rows the menu was opened for, and the ticked ones.
     in property <[Choice]> targets;
     in property <[Choice]> bulk-targets;
     in property <int> move-request;
+    // Goes up each time the search box should take the keyboard.
+    in property <int> search-request;
+    in property <string> new-folder-shortcut;
 
     in property <int> selected-count;
 
@@ -45,7 +64,8 @@ export global DriveBridge {
     in-out property <length> tree-top;
     in-out property <length> tree-bottom;
 
-    // The folder being renamed in the sidebar, and where a new one is being named: "" nowhere, "top", or a parent's id.
+    // The folder being renamed in the sidebar, and where a new one is being named: "" nowhere, "top", a parent's id,
+    // or "here" for the open folder, named above the list.
     in property <string> renaming-id;
     in property <string> adding-under;
     // A row being renamed in the list, by id.
@@ -65,13 +85,21 @@ export global DriveBridge {
     in property <string> viewer-text;
     // Says when only the start of a long file is shown.
     in property <string> viewer-note;
+    // How many files in the list the viewer steps through, and which of them it shows.
+    in property <int> viewer-count;
+    in property <int> viewer-index;
 
     callback select-view(string);
     callback toggle-expanded(string);
     callback go-home();
     callback set-search(string);
     callback pick-sort(int);
+    // A table heading was pressed: goes by that column, or reverses it.
+    callback sort-by(string);
     callback set-search-scope(bool);
+    // Takes "kind", "date" or "size", and the entry of its menu.
+    callback pick-filter(string, int);
+    callback clear-filters();
     callback set-grid(bool);
 
     callback upload-files();
@@ -93,7 +121,16 @@ export global DriveBridge {
     callback pick-row(string, bool);
     callback select-all();
     callback clear-selection();
-    callback move-cursor(int);
+    // Takes how far, and whether to tick the rows on the way.
+    callback move-cursor(int, bool);
+    // Goes to the last row or the first, ticking the rows on the way if the second says so.
+    callback jump-cursor(bool, bool);
+    // Goes to the name being typed. False when the key types nothing.
+    callback type-ahead(string) -> bool;
+    callback rename-cursor();
+    callback go-up();
+    // The rows on screen: the first, and how many.
+    callback rows-shown(int, int);
     callback open-cursor();
     callback press-cursor();
     callback trash-picked();
@@ -106,14 +143,16 @@ export global DriveBridge {
     callback show-info-place();
     callback dismiss-notice();
     callback close-viewer();
+    callback step-viewer(int);
+    callback pick-viewer(int);
     callback download-viewer();
     callback open-viewer-external();
 
     callback cancel-transfer(string);
     callback retry-transfer(string);
     callback clear-transfer(string);
-    callback retry-uploads();
-    callback ask-cancel-uploads();
+    callback retry-transfers();
+    callback ask-clear-transfers();
 
     callback restore(string);
     callback ask-purge(string);

@@ -84,12 +84,18 @@ fn still_trashed(ids: &[String], hidden: &HashSet<String>) -> Vec<String> {
 
 /// The write that takes `id` out of the trash, if it is still there to take.
 pub fn restore_writes(ctx: &EditContext<'_>, id: &str) -> Result<Vec<PendingWrite>, CoreError> {
-    if !trash::hidden(ctx.model).contains(id) {
-        return Ok(Vec::new());
-    }
-    Ok(trash::restore(&ctx.editor, ctx.model, id)?
-        .into_iter()
-        .collect())
+    restore_all_writes(ctx, &[id.to_string()])
+}
+
+/// Like `restore_writes`, for several.
+pub fn restore_all_writes(
+    ctx: &EditContext<'_>,
+    ids: &[String],
+) -> Result<Vec<PendingWrite>, CoreError> {
+    still_trashed(ids, &trash::hidden(ctx.model))
+        .iter()
+        .filter_map(|id| trash::restore(&ctx.editor, ctx.model, id).transpose())
+        .collect()
 }
 
 /// The deletes for `ids`, leaving out any another device restored while the

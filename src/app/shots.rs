@@ -414,10 +414,11 @@ pub fn drive(
 ) -> Result<(), slint::PlatformError> {
     use crate::{DragBridge, DriveBridge, Route, ShellBridge};
 
-    const VIEWS: [&str; 15] = [
+    const VIEWS: [&str; 16] = [
         "top",
         "folder",
         "nested",
+        "new-folder",
         "grid",
         "search",
         "colour",
@@ -460,6 +461,10 @@ pub fn drive(
             match view {
                 "folder" => bridge.invoke_select_view("projects".into()),
                 "nested" => bridge.invoke_select_view("seminars".into()),
+                "new-folder" => {
+                    bridge.invoke_select_view("seminars".into());
+                    bridge.invoke_start_add("here".into());
+                }
                 "grid" => bridge.invoke_select_view("travel".into()),
                 "search" => bridge.invoke_set_search("pdf".into()),
                 // The seventh entry of a top-level folder's menu is Change colour.
@@ -472,14 +477,14 @@ pub fn drive(
                     bridge.invoke_select_view("travel".into());
                     bridge.invoke_pick_row("photo".into(), false);
                 }
-                "cursor" => bridge.invoke_move_cursor(1),
+                "cursor" => bridge.invoke_move_cursor(1, false),
                 // Real pointer events, from the last file onto the Travel folder.
                 "drag" => drag_pointer(ui, (400.0, 276.0), (400.0, 228.0)),
                 "grid-drag" => drag_pointer(ui, (888.0, 163.0), (729.0, 163.0)),
                 "info-file" => bridge.invoke_press_row("handbook".into(), false, false),
                 "info-folder" => {
                     bridge.invoke_select_view("projects".into());
-                    bridge.invoke_move_cursor(1);
+                    bridge.invoke_move_cursor(1, false);
                 }
                 "info-selection" => {
                     bridge.invoke_pick_row("receipts".into(), false);

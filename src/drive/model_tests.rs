@@ -1,12 +1,14 @@
 use std::collections::HashSet;
 
 use crate::media::MediaKind;
+use jiff::tz::TimeZone;
 use sealbook_core::{
     default_drive_folder_id, drive_file_parse, drive_file_write, drive_folder_parse,
     drive_folder_write, CoreDriveFile, CoreDriveFileDraft, CoreDriveFolder, CoreDriveFolderDraft,
     CoreNoteAttachment,
 };
 
+use super::filters::{Filter, Filters, Limits};
 use super::model::*;
 
 const NOW: &str = "2026-12-01T10:00:00Z";
@@ -43,6 +45,7 @@ fn file(id: &str, name: &str, folder_id: &str, size: u64, preview: bool) -> Core
             folder_id: folder_id.into(),
             file: Some(entry("00000000-0000-0000-0000-000000000001")),
             preview: preview.then(|| entry("00000000-0000-0000-0000-000000000002")),
+            modified_at: None,
             raw: None,
         },
         NOW,
@@ -84,7 +87,9 @@ fn build_with(
         expanded,
         query,
         search_in_folder: false,
+        limits: &Limits::default(),
         sort,
+        zone: &TimeZone::UTC,
     })
 }
 
@@ -198,6 +203,68 @@ fn sorting_by_size_puts_the_largest_first_and_keeps_folders_ahead() {
 }
 
 #[test]
+fn every_order_can_be_reversed_and_ties_go_by_name() {
+    let root = default_drive_folder_id();
+    let mut old = folder("f", "Folder 10", None);
+    old.updated_at = Some("2026-01-01T10:00:00Z".into());
+    let folders = [old, folder("g", "Folder 2", None)];
+    let mut files = [
+        file("a", "b10.txt", &root, 10, false),
+        file("b", "b2.txt", &root, 10, false),
+        file("c", "a.png", &root, 5_000, false),
+    ];
+    files[0].updated_at = Some("2026-01-01T10:00:00Z".into());
+    for (sort, expected) in [
+        (
+            "name",
+            ["Folder 2", "Folder 10", "a.png", "b2.txt", "b10.txt"],
+        ),
+        (
+            "name-desc",
+            ["Folder 10", "Folder 2", "b10.txt", "b2.txt", "a.png"],
+        ),
+        (
+            "newest",
+            ["Folder 2", "Folder 10", "a.png", "b2.txt", "b10.txt"],
+        ),
+        (
+            "oldest",
+            ["Folder 10", "Folder 2", "b10.txt", "a.png", "b2.txt"],
+        ),
+        (
+            "largest",
+            ["Folder 2", "Folder 10", "a.png", "b2.txt", "b10.txt"],
+        ),
+        (
+            "smallest",
+            ["Folder 2", "Folder 10", "b2.txt", "b10.txt", "a.png"],
+        ),
+        (
+            "kind",
+            ["Folder 2", "Folder 10", "a.png", "b2.txt", "b10.txt"],
+        ),
+        (
+            "kind-desc",
+            ["Folder 2", "Folder 10", "b2.txt", "b10.txt", "a.png"],
+        ),
+    ] {
+        let snapshot = build(&files, &folders, &[], DriveView::default(), "", sort);
+        assert_eq!(names(&snapshot), expected, "{sort}");
+    }
+}
+
+#[test]
+fn every_order_belongs_to_a_column_that_a_click_reverses() {
+    for (sort, _) in SORTS {
+        let (column, down) = sorted_column(sort);
+        let other = sort_by_column(column, sort).unwrap();
+        assert_ne!(other, sort);
+        assert_eq!(sorted_column(other), (column, !down));
+    }
+    assert_eq!(sort_by_column("nonsense", "name"), None);
+}
+
+#[test]
 fn an_empty_folder_says_so_and_how_to_fill_it() {
     let snapshot = build(&[], &[], &[], DriveView::default(), "", "name");
     assert_eq!(snapshot.empty_text, "This folder is empty");
@@ -245,7 +312,9 @@ fn a_search_in_the_current_folder_keeps_to_it_and_the_folders_inside() {
             expanded: &none,
             query: "receipt",
             search_in_folder,
+            limits: &Limits::default(),
             sort: "name",
+            zone: &TimeZone::UTC,
         })
     };
 
@@ -264,6 +333,96 @@ fn a_search_in_the_current_folder_keeps_to_it_and_the_folders_inside() {
     let top = search(DriveView::default(), true);
     assert_eq!(top.rows.len(), 5);
     assert_eq!(top.title, "Search: receipt");
+}
+
+#[test]
+fn filters_narrow_a_search_and_find_things_without_one() {
+    let root = default_drive_folder_id();
+    let folders = [
+        folder("a", "Taxes", None),
+        folder("b", "Receipts 2026", Some("a")),
+    ];
+    let files = [
+        file("x", "receipt.pdf", "b", 5_000_000, false),
+        file("y", "receipt.jpg", "a", 2_000, false),
+        file("z", "manual.pdf", &root, 2_000, false),
+    ];
+    let files: Vec<&CoreDriveFile> = files.iter().collect();
+    let folders: Vec<&CoreDriveFolder> = folders.iter().collect();
+    let none = HashSet::new();
+    let now = "2026-12-20T10:00:00Z[UTC]".parse().unwrap();
+    let search = |query: &str, search_in_folder: bool, picks: &[(Filter, &str)]| {
+        let mut filters = Filters::default();
+        for (filter, label) in picks {
+            let entry = filter.labels().iter().position(|each| each == label);
+            filters.pick(*filter, entry.unwrap());
+        }
+        super::model::build(&Inputs {
+            files: &files,
+            folders: &folders,
+            hidden: &none,
+            trash: &[],
+            view: &DriveView::Folder("a".into()),
+            expanded: &none,
+            query,
+            search_in_folder,
+            limits: &filters.limits(&now),
+            sort: "name",
+            zone: &TimeZone::UTC,
+        })
+    };
+    let pdfs = (Filter::Kind, "PDFs");
+
+    let all = search("", false, &[pdfs]);
+    assert_eq!(names(&all), ["manual.pdf", "receipt.pdf"]);
+    assert_eq!(all.rows[1].place, "Drive / Taxes / Receipts 2026");
+    assert_eq!(all.title, "Search");
+    assert!(all.searching);
+    let here = search("", true, &[pdfs]);
+    assert_eq!(names(&here), ["receipt.pdf"]);
+    assert_eq!(here.title, "Search in Taxes");
+
+    assert_eq!(names(&search("rece", false, &[pdfs])), ["receipt.pdf"]);
+    let small = (Filter::Size, "Under 1 MB");
+    assert_eq!(names(&search("rece", false, &[small])), ["receipt.jpg"]);
+    let nothing = search("rece", false, &[pdfs, small]);
+    assert!(nothing.rows.is_empty());
+    assert_eq!(nothing.empty_detail, "Clear the filters to see more.");
+
+    let of_folders = search("", false, &[(Filter::Kind, "Folders")]);
+    assert_eq!(names(&of_folders), ["Receipts 2026", "Taxes"]);
+    let recent = (Filter::Date, "Last 30 days");
+    assert_eq!(search("", false, &[recent]).rows.len(), 5);
+    assert!(search("", false, &[(Filter::Date, "Today")])
+        .rows
+        .is_empty());
+
+    assert!(!search(" ", false, &[]).searching);
+}
+
+#[test]
+fn every_kind_a_file_can_have_is_in_the_type_menu() {
+    for (name, label) in [
+        ("a.png", "Images"),
+        ("a.mp4", "Videos"),
+        ("a.mp3", "Audio"),
+        ("a.pdf", "PDFs"),
+        ("a.docx", "Documents"),
+        ("a.csv", "Spreadsheets"),
+        ("a.key", "Presentations"),
+        ("a.md", "Text files"),
+        ("a.zip", "Archives"),
+        ("a.bin", "Other files"),
+        ("a", "Other files"),
+    ] {
+        let now = "2026-12-20T10:00:00Z[UTC]".parse().unwrap();
+        for (entry, each) in Filter::Kind.labels().iter().enumerate().skip(1) {
+            let mut filters = Filters::default();
+            filters.pick(Filter::Kind, entry);
+            let allowed = filters.limits(&now).allow(kind_label(name), 1, Some(1));
+            assert_eq!(allowed, *each == label, "{name} {each}");
+        }
+    }
 }
 
 #[test]
@@ -343,7 +502,7 @@ fn a_folder_download_keeps_the_tree_below_the_folder() {
 
     let got = export_plan(&folders, &files, &HashSet::new(), "holiday");
     assert_eq!(
-        got,
+        got.files,
         vec![
             ExportItem {
                 dir: vec!["Holiday".into()],
@@ -353,6 +512,33 @@ fn a_folder_download_keeps_the_tree_below_the_folder() {
                 dir: vec!["Holiday".into(), "Day 2".into()],
                 file_id: "map".into()
             },
+        ]
+    );
+}
+
+#[test]
+fn a_folder_download_makes_empty_folders_but_not_trashed_ones() {
+    let root = default_drive_folder_id();
+    let project = folder("project", "Project", Some(&root));
+    let drafts = folder("drafts", "Drafts", Some("project"));
+    let old = folder("old", "Old", Some("drafts"));
+    let binned = folder("binned", "Binned", Some("project"));
+    let other = folder("other", "Other", Some(&root));
+    let hidden: HashSet<String> = ["binned".to_string()].into();
+
+    let got = export_plan(
+        &[&project, &drafts, &old, &binned, &other],
+        &[],
+        &hidden,
+        "project",
+    );
+    assert!(got.files.is_empty());
+    assert_eq!(
+        got.dirs,
+        [
+            vec!["Project"],
+            vec!["Project", "Drafts"],
+            vec!["Project", "Drafts", "Old"],
         ]
     );
 }
@@ -368,6 +554,7 @@ fn a_download_of_the_top_leaves_out_trashed_files_and_names_no_root() {
 
     let got = export_plan(&[&docs], &[&kept, &gone, &loose], &hidden, &root);
     let ids: Vec<(&[String], &str)> = got
+        .files
         .iter()
         .map(|item| (item.dir.as_slice(), item.file_id.as_str()))
         .collect();
@@ -559,7 +746,68 @@ fn fact<'a>(info: &'a Info, label: &str) -> &'a str {
 fn about(files: &[CoreDriveFile], folders: &[CoreDriveFolder], ids: &[&str]) -> Info {
     let files: Vec<&CoreDriveFile> = files.iter().collect();
     let folders: Vec<&CoreDriveFolder> = folders.iter().collect();
-    info(&files, &folders, &HashSet::new(), &dragged(ids)).expect("something to describe")
+    info(
+        &files,
+        &folders,
+        &HashSet::new(),
+        &dragged(ids),
+        &TimeZone::UTC,
+    )
+    .expect("something to describe")
+}
+
+#[test]
+fn a_file_goes_by_the_date_of_its_content_not_of_its_upload() {
+    let root = default_drive_folder_id();
+    let mut files = [
+        file("old", "old.txt", &root, 1, false),
+        file("new", "new.txt", &root, 1, false),
+    ];
+    files[0].modified_at = Some("2019-07-04T09:30:00Z".into());
+    files[1].updated_at = Some("2026-01-01T10:00:00Z".into());
+
+    let refs: Vec<&CoreDriveFile> = files.iter().collect();
+    let none = HashSet::new();
+    let view = DriveView::default();
+    let snapshot = build_with(&refs, &[], &none, &none, view, "", "newest");
+    assert_eq!(names(&snapshot), ["new.txt", "old.txt"]);
+    assert_eq!(snapshot.rows[1].modified, "4 Jul 2019, 09:30");
+
+    let info = about(&files, &[], &["old"]);
+    assert_eq!(fact(&info, "Modified"), "4 Jul 2019, 09:30");
+    assert_eq!(fact(&info, "Added"), "1 Dec 2026, 10:00");
+}
+
+#[test]
+fn dates_are_shown_in_the_users_zone() {
+    let stamp = Some("2026-07-09T23:30:00Z".to_string());
+    let mut a = folder("a", "A", None);
+    a.updated_at = stamp.clone();
+    let mut f = file("f", "f.txt", &default_drive_folder_id(), 1, false);
+    f.updated_at = stamp;
+    let zone = TimeZone::get("Europe/London").unwrap();
+    let none = HashSet::new();
+
+    let snapshot = super::model::build(&Inputs {
+        files: &[&f],
+        folders: &[&a],
+        hidden: &none,
+        trash: &[],
+        view: &DriveView::default(),
+        expanded: &none,
+        query: "",
+        search_in_folder: false,
+        limits: &Limits::default(),
+        sort: "name",
+        zone: &zone,
+    });
+    let shown: Vec<&str> = snapshot.rows.iter().map(|row| &*row.modified).collect();
+    assert_eq!(shown, ["10 Jul 2026, 00:30"; 2]);
+
+    for id in ["a", "f"] {
+        let info = info(&[&f], &[&a], &none, &dragged(&[id]), &zone).unwrap();
+        assert_eq!(fact(&info, "Modified"), "10 Jul 2026, 00:30");
+    }
 }
 
 #[test]

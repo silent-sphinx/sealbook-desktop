@@ -125,6 +125,15 @@ impl Controller {
         crate::tasks::model::set_zone(&self.calendar.prefs.zone());
     }
 
+    /// Drive and contacts show their dates in the same zone.
+    fn changed_zone(&mut self) {
+        self.sync_task_zone();
+        self.search_zone("");
+        self.changed_calendar_prefs();
+        self.refresh();
+        self.refresh_drive();
+    }
+
     fn pick_zone(&mut self, index: i32) {
         let Some(name) = usize::try_from(index)
             .ok()
@@ -133,16 +142,12 @@ impl Controller {
             return;
         };
         self.calendar.prefs.timezone = Some(name);
-        self.sync_task_zone();
-        self.search_zone("");
-        self.changed_calendar_prefs();
+        self.changed_zone();
     }
 
     fn use_system_zone(&mut self) {
         self.calendar.prefs.timezone = None;
-        self.sync_task_zone();
-        self.search_zone("");
-        self.changed_calendar_prefs();
+        self.changed_zone();
     }
 
     fn set_notifications(&mut self, on: bool) {

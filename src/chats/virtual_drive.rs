@@ -73,6 +73,7 @@ impl VirtualDrive {
                     folder_id: chat.id.clone(),
                     file: Some(file.media.file),
                     preview: file.media.preview,
+                    modified_at: None,
                     created_at: None,
                     updated_at: None,
                     trashed_at: None,

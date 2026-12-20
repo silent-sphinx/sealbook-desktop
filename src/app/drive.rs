@@ -91,6 +91,8 @@ pub enum Mode {
     Onboarding,
     /// Signs in, then works Drive: uploads a picture, a text file, a multi-chunk
     /// file and a folder tree, then views, renames, moves, trashes and restores.
+    /// With `SEALBOOK_DRIVE_OFFLINE` set it then says when to stop the server, and
+    /// opens what is still on the device.
     Files,
     /// Signs in, then works Messages: imports a WhatsApp export with a picture,
     /// reads it back, imports a longer one over it, searches, copies the picture
@@ -3292,6 +3294,12 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             std::fs::write(&picture, png.get_ref()).unwrap();
             let text = dir.join("notes.txt");
             std::fs::write(&text, "met at the engine works").unwrap();
+            let dated = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_562_232_600);
+            std::fs::File::options()
+                .write(true)
+                .open(&text)
+                .and_then(|file| file.set_modified(dated))
+                .unwrap();
             let big = dir.join("big.bin");
             std::fs::write(
                 &big,
@@ -3484,6 +3492,152 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             let _ = save(ui, dir, "files-10-info");
             bridge.invoke_toggle_info();
             println!("drive: info open {}", bridge.get_info_open());
+        }
+        51 => {
+            report("before undo");
+            bridge.invoke_select_all();
+            bridge.invoke_bulk_move_new("Taken back".into());
+        }
+        53 | 57 => {
+            let shell = ui.global::<ShellBridge>();
+            report("to undo");
+            println!(
+                "drive: toast {:?} action {:?}",
+                shell.get_toast_text(),
+                shell.get_toast_action_label()
+            );
+            let _ = save(ui, dir, &format!("files-11-undo-{step}"));
+            shell.invoke_toast_action();
+        }
+        55 => {
+            report("move undone");
+            bridge.invoke_select_all();
+            bridge.invoke_trash_picked();
+        }
+        59 => {
+            report("trash undone");
+            bridge.invoke_open_row(row_id("sunset"));
+        }
+        62 | 65 | 68 => {
+            println!(
+                "drive: viewing {:?} {} of {} image {} text {:?} loading {}",
+                bridge.get_viewer_name(),
+                bridge.get_viewer_index() + 1,
+                bridge.get_viewer_count(),
+                bridge.get_viewer_has_image(),
+                bridge.get_viewer_text(),
+                bridge.get_viewer_loading()
+            );
+            let _ = save(ui, dir, &format!("files-12-step-{step}"));
+            match step {
+                62 => bridge.invoke_step_viewer(1),
+                65 => {
+                    bridge.invoke_step_viewer(1);
+                    bridge.invoke_step_viewer(1);
+                }
+                _ => {
+                    bridge.invoke_close_viewer();
+                    let current = bridge.get_rows().iter().find(|row| row.current);
+                    println!("drive: list is at {:?}", current.map(|row| row.name));
+                    let picture = dir.join("sunset.png");
+                    let mut png = std::fs::read(&picture).unwrap();
+                    png.push(0);
+                    std::fs::write(&picture, png).unwrap();
+                    crate::app::controller::drive_files_upload(vec![picture], false);
+                }
+            }
+        }
+        71 => {
+            bridge.invoke_pick_filter("kind".into(), 2);
+            bridge.invoke_pick_filter("date".into(), 1);
+            bridge.invoke_set_grid(false);
+            report("images from today");
+        }
+        72 => {
+            let _ = save(ui, dir, "files-16-filters");
+            bridge.invoke_set_grid(true);
+            bridge.invoke_pick_filter("size".into(), 5);
+            report("images from today over 1 GB");
+        }
+        73 => {
+            bridge.invoke_clear_filters();
+            report("filters cleared");
+        }
+        74 => {
+            report("same name uploaded");
+            bridge.invoke_commit_rename(row_id("sunset (2)"), "sunset.png".into());
+            println!(
+                "drive: toast {:?}",
+                ui.global::<ShellBridge>().get_toast_text()
+            );
+            // A file where the folder should be makes the save fail.
+            let saved = dir.join("saved");
+            let _ = std::fs::remove_dir_all(&saved);
+            let _ = std::fs::remove_file(&saved);
+            std::fs::write(&saved, b"in the way").unwrap();
+            let id = row_id("sunset.png");
+            crate::app::controller::drive_files_save(&id, saved);
+        }
+        76 => {
+            report("save failed");
+            println!("drive: transfers {:?}", bridge.get_transfer_summary());
+            let _ = save(ui, dir, "files-13-download-failed");
+            std::fs::remove_file(dir.join("saved")).unwrap();
+            bridge.invoke_retry_transfers();
+        }
+        78 => {
+            println!(
+                "drive: retried, transfers {:?} toast {:?} saved {}",
+                bridge.get_transfer_summary(),
+                ui.global::<ShellBridge>().get_toast_text(),
+                dir.join("saved/sunset.png").is_file()
+            );
+            if std::env::var_os("SEALBOOK_DRIVE_OFFLINE").is_none() {
+                return true;
+            }
+            println!("drive: stop the server now");
+        }
+        // A change to send is what finds the server gone.
+        80 => bridge.invoke_commit_rename(row_id("sunset (2)"), "elsewhere.png".into()),
+        90 => {
+            let marked: Vec<_> = bridge
+                .get_rows()
+                .iter()
+                .filter(|row| row.offline)
+                .map(|row| row.name)
+                .collect();
+            println!(
+                "drive: offline {} marked {marked:?}",
+                ui.global::<ShellBridge>().get_banner_kind() == crate::BannerKind::Offline
+            );
+            bridge.invoke_toggle_info();
+            bridge.invoke_open_row(row_id("sunset.png"));
+        }
+        93 => {
+            println!(
+                "drive: offline viewing {:?} {} of {} image {}",
+                bridge.get_viewer_name(),
+                bridge.get_viewer_index() + 1,
+                bridge.get_viewer_count(),
+                bridge.get_viewer_has_image()
+            );
+            bridge.invoke_close_viewer();
+            bridge.invoke_open_row(row_id("elsewhere"));
+            println!(
+                "drive: offline toast {:?} viewer open {}",
+                ui.global::<ShellBridge>().get_toast_text(),
+                bridge.get_viewer_open()
+            );
+            bridge.invoke_press_row(row_id("sunset.png"), false, false);
+            facts("offline");
+            bridge.invoke_set_grid(false);
+        }
+        95 => {
+            let _ = save(ui, dir, "files-14-offline-table");
+            bridge.invoke_set_grid(true);
+        }
+        97 => {
+            let _ = save(ui, dir, "files-15-offline-grid");
             return true;
         }
         _ => {}

@@ -15,7 +15,7 @@ use sealbook_core::{
 };
 use sealbook_vault::edits::new_id;
 use sealbook_vault::transfers::Direction;
-use sealbook_vault::{trash, EditContext};
+use sealbook_vault::{trash, EditContext, EditFn};
 use sealbook_vault::{AccountEntry, EventSink, SyncStatus, VaultError, VaultEvent, VaultHandle};
 use slint::ComponentHandle;
 use slint::{ModelRc, SharedString, VecModel};
@@ -200,6 +200,8 @@ pub struct Controller {
     calendar: calendar::CalendarState,
     reminders: reminders::Reminders,
     task_state: tasks::TaskState,
+    /// What "Undo" on the message last shown with one does.
+    undo: Option<EditFn>,
     trash_sweep: SweepSchedule,
     /// Paces asking within a session; the vault keeps the once-a-day rule
     /// across restarts.
@@ -288,6 +290,7 @@ impl Controller {
             calendar_view: CalendarView::new(ui),
             reminders: reminders::Reminders::new(),
             task_state: tasks::TaskState::default(),
+            undo: None,
             trash_sweep: SweepSchedule::default(),
             attachment_sweep: SweepSchedule::default(),
             certificate: None,
@@ -560,6 +563,8 @@ impl Controller {
     pub fn on_vault_event(&mut self, event: VaultEvent) {
         if self.status.apply(&event) {
             self.show_status();
+            // Offline, it steps only through the files held here.
+            self.show_drive_viewer_place();
         }
         match event {
             VaultEvent::Snapshot { model, changes, .. } => {
@@ -582,6 +587,9 @@ impl Controller {
                     self.virtual_drive = chats::virtual_drive_of(&model);
                 }
                 self.source = Source::Live(live::Live::new(model));
+                if changes.everything {
+                    self.refresh_held_files();
+                }
                 self.recover_drafts();
                 self.reminders.unlocked();
                 if changes.touches(CorePayloadKind::Calendar)
@@ -679,6 +687,7 @@ impl Controller {
                 self.attachment_sweep = SweepSchedule::default();
                 self.bookmark_state = bookmarks::BookmarkState::default();
                 self.drive_locked();
+                self.undo = None;
                 self.virtual_drive = VirtualDrive::default();
                 self.chats_locked();
                 self.lock_notes();
@@ -707,7 +716,12 @@ impl Controller {
                 self.on_chat_transfer(info.clone())
             }
             VaultEvent::Transfer(_) => self.drive_event(&event),
+            VaultEvent::Sync(SyncStatus::Offline) => {
+                self.drive_state.fetches.offline();
+                self.refresh_held_files();
+            }
             VaultEvent::Sync(SyncStatus::Synced) => {
+                self.retry_thumbnails_after_offline();
                 self.sweep_trash_if_due();
                 self.sweep_attachments_if_due();
                 self.prefetch_chats();
@@ -1609,6 +1623,22 @@ impl Controller {
         });
     }
 
+    /// Says what was done, with a button that takes it back.
+    fn offer_undo(&mut self, message: &str, undo: EditFn) {
+        self.undo = Some(undo);
+        toast_with_action(&self.ui, message, "Undo");
+    }
+
+    fn run_undo(&mut self) {
+        let Some(undo) = self.undo.take() else {
+            return;
+        };
+        if let Some(ui) = self.ui.upgrade() {
+            clear_toast(&ui);
+        }
+        self.write("undo", undo, report(&self.ui, "undo that"));
+    }
+
     fn book(&self, id: &str) -> Option<&sealbook_core::CoreAddressBook> {
         match &self.source {
             Source::Demo(data) => data.books.iter().find(|book| book.id == id),
@@ -2356,6 +2386,8 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
         }
     });
     let shared = Rc::clone(controller);
+    shell.on_toast_action(move || shared.borrow_mut().run_undo());
+    let shared = Rc::clone(controller);
     shell.on_close_dialog(move || shared.borrow().close_dialog());
     let shared = Rc::clone(controller);
     shell.on_reconnect(move |password| reconnect(&shared, secret(&password)));
@@ -2745,6 +2777,26 @@ fn report(
     }
 }
 
+/// Like `report`, and once the write is in, offers to take it back.
+fn report_with_undo(
+    ui: &slint::Weak<AppWindow>,
+    what: &'static str,
+    message: String,
+    undo: EditFn,
+) -> impl FnOnce(Option<String>) + 'static {
+    let report = report(ui, what);
+    move |error| match error {
+        Some(_) => report(error),
+        None => later(move |controller| controller.offer_undo(&message, undo)),
+    }
+}
+
+/// Runs `apply` once the controller is free again: a write can report from
+/// inside the call that made it.
+fn later(apply: impl FnOnce(&mut Controller) + 'static) {
+    slint::Timer::single_shot(Duration::ZERO, move || with_controller(apply));
+}
+
 /// For the debug driver, which has no file picker to press.
 #[cfg(debug_assertions)]
 pub fn drive_upload(paths: Vec<PathBuf>) {
@@ -2761,6 +2813,12 @@ pub fn drive_chat_export(path: PathBuf) {
 #[cfg(debug_assertions)]
 pub fn drive_files_upload(paths: Vec<PathBuf>, as_folder: bool) {
     with_controller(|controller| controller.debug_upload_to_drive(paths, as_folder));
+}
+
+/// For the debug driver: saves a Drive file into a folder.
+#[cfg(debug_assertions)]
+pub fn drive_files_save(id: &str, dir: PathBuf) {
+    with_controller(|controller| controller.debug_save_from_drive(id, dir));
 }
 
 /// For the debug driver, which has no file picker to press.

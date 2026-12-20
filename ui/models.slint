@@ -712,6 +712,8 @@ export struct DriveRow {
     place: string,
     thumbnail: image,
     has-thumbnail: bool,
+    // This device holds the whole file, so it opens without the server.
+    offline: bool,
     picked: bool,
     // The row the keyboard is on.
     current: bool,
@@ -744,6 +746,7 @@ export struct DriveTransfer {
     fraction: float,
     status: string,
     failed: bool,
+    can-retry: bool,
     // Still moving, so it can be cancelled.
     active: bool,
 }

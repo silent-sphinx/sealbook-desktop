@@ -42,7 +42,7 @@ impl Shortcuts {
                 if let Key::Character(key) = &event.logical_key {
                     if command("f", key, self.held) {
                         if !event.repeat {
-                            soon_with(controller, Controller::find_in_note);
+                            soon_with(controller, Controller::find_here);
                         }
                         return EventResult::PreventDefault;
                     }

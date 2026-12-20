@@ -129,8 +129,11 @@ export component NameInput inherits Rectangle {
     in property <string> placeholder;
     callback commit(string);
     callback cancel();
+    // Enter or Escape ended the typing, so the keyboard needs somewhere to go.
+    callback finished();
 
     property <bool> focused: input.has-focus;
+    property <bool> cancelled;
 
     height: 30px;
     border-radius: Theme.radius-lg;
@@ -144,9 +147,10 @@ export component NameInput inherits Rectangle {
         input.select-all();
     }
     changed focused => {
-        if !root.focused {
+        if !root.focused && !root.cancelled {
             root.commit(input.text);
         }
+        root.cancelled = false;
     }
 
     Text {
@@ -161,7 +165,9 @@ export component NameInput inherits Rectangle {
     FocusScope {
         capture-key-pressed(event) => {
             if event.text == Key.Escape {
+                root.cancelled = true;
                 root.cancel();
+                root.finished();
                 return accept;
             }
             return reject;
@@ -178,6 +184,7 @@ export component NameInput inherits Rectangle {
             selection-foreground-color: Theme.text;
             accepted => {
                 root.commit(self.text);
+                root.finished();
             }
         }
     }
