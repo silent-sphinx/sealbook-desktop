@@ -430,9 +430,13 @@ fn place_text(crumbs: &[Crumb]) -> String {
     parts.join(" / ")
 }
 
-/// When a file was last changed, or added if it never has been.
+/// When a file's content was last changed. One stored without that date has the
+/// day it was last renamed or moved, or else added.
 fn last_stamp(file: &CoreDriveFile) -> Option<&str> {
-    file.updated_at.as_deref().or(file.created_at.as_deref())
+    file.modified_at
+        .as_deref()
+        .or(file.updated_at.as_deref())
+        .or(file.created_at.as_deref())
 }
 
 fn changed_at(file: &CoreDriveFile) -> i64 {
@@ -931,7 +935,7 @@ pub fn info(
                 }
                 facts.push(("Where", place_of(&place)));
                 dated(&mut facts, "Added", file.created_at.as_deref());
-                dated(&mut facts, "Modified", file.updated_at.as_deref());
+                dated(&mut facts, "Modified", last_stamp(file));
                 return Some(Info {
                     id: file.id.clone(),
                     title: file.name.clone(),

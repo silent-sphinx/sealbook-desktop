@@ -892,6 +892,7 @@ fn demo_drive_files() -> Vec<CoreDriveFile> {
                 ..Default::default()
             }),
             preview: None,
+            modified_at: None,
             raw: None,
         };
         drive_file_parse(

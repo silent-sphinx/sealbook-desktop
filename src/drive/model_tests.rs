@@ -45,6 +45,7 @@ fn file(id: &str, name: &str, folder_id: &str, size: u64, preview: bool) -> Core
             folder_id: folder_id.into(),
             file: Some(entry("00000000-0000-0000-0000-000000000001")),
             preview: preview.then(|| entry("00000000-0000-0000-0000-000000000002")),
+            modified_at: None,
             raw: None,
         },
         NOW,
@@ -753,6 +754,28 @@ fn about(files: &[CoreDriveFile], folders: &[CoreDriveFolder], ids: &[&str]) -> 
         &TimeZone::UTC,
     )
     .expect("something to describe")
+}
+
+#[test]
+fn a_file_goes_by_the_date_of_its_content_not_of_its_upload() {
+    let root = default_drive_folder_id();
+    let mut files = [
+        file("old", "old.txt", &root, 1, false),
+        file("new", "new.txt", &root, 1, false),
+    ];
+    files[0].modified_at = Some("2019-07-04T09:30:00Z".into());
+    files[1].updated_at = Some("2026-01-01T10:00:00Z".into());
+
+    let refs: Vec<&CoreDriveFile> = files.iter().collect();
+    let none = HashSet::new();
+    let view = DriveView::default();
+    let snapshot = build_with(&refs, &[], &none, &none, view, "", "newest");
+    assert_eq!(names(&snapshot), ["new.txt", "old.txt"]);
+    assert_eq!(snapshot.rows[1].modified, "4 Jul 2019, 09:30");
+
+    let info = about(&files, &[], &["old"]);
+    assert_eq!(fact(&info, "Modified"), "4 Jul 2019, 09:30");
+    assert_eq!(fact(&info, "Added"), "1 Dec 2026, 10:00");
 }
 
 #[test]

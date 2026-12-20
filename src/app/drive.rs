@@ -3294,6 +3294,12 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             std::fs::write(&picture, png.get_ref()).unwrap();
             let text = dir.join("notes.txt");
             std::fs::write(&text, "met at the engine works").unwrap();
+            let dated = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_562_232_600);
+            std::fs::File::options()
+                .write(true)
+                .open(&text)
+                .and_then(|file| file.set_modified(dated))
+                .unwrap();
             let big = dir.join("big.bin");
             std::fs::write(
                 &big,

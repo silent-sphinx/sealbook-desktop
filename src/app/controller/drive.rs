@@ -78,6 +78,7 @@ enum Wanted {
 struct Save {
     name: String,
     reference: UploadedAttachment,
+    modified_at: Option<String>,
     dir: PathBuf,
 }
 
@@ -2003,6 +2004,7 @@ impl Controller {
             return;
         }
         let name = file.name.clone();
+        let modified_at = file.modified_at.clone();
         drop(data);
         let _ = slint::spawn_local(async move {
             let Some(dir) = rfd::AsyncFileDialog::new()
@@ -2015,6 +2017,7 @@ impl Controller {
             let save = Save {
                 name,
                 reference,
+                modified_at,
                 dir: dir.path().to_path_buf(),
             };
             with_controller(|controller| controller.save_files(vec![(Uuid::new_v4(), save)]));
@@ -2023,10 +2026,18 @@ impl Controller {
 
     #[cfg(debug_assertions)]
     pub(crate) fn debug_save_from_drive(&mut self, id: &str, dir: PathBuf) {
+        let modified_at = self
+            .source
+            .drive_data(&self.virtual_drive)
+            .files
+            .iter()
+            .find(|file| file.id == id)
+            .and_then(|file| file.modified_at.clone());
         if let Some((name, reference)) = self.drive_file_source(id) {
             let save = Save {
                 name,
                 reference,
+                modified_at,
                 dir,
             };
             self.save_files(vec![(Uuid::new_v4(), save)]);
@@ -2054,7 +2065,10 @@ impl Controller {
                 self.drive_state
                     .downloads
                     .insert(id, Wanted::Save(save.clone()));
-                let target = DownloadTarget::Export { dir: save.dir };
+                let target = DownloadTarget::Export {
+                    dir: save.dir,
+                    modified_at: save.modified_at,
+                };
                 let reply = vault.drive_download_as(id, save.name.clone(), save.reference, target);
                 (save.name, reply)
             })
@@ -2117,13 +2131,19 @@ impl Controller {
         }
         let total = wanted.len();
         let offline = self.status.offline();
-        let jobs: Vec<(Vec<String>, String, _, bool)> = wanted
+        let jobs: Vec<(Vec<String>, String, _, _, bool)> = wanted
             .into_iter()
             .filter_map(|(dir, id)| {
                 let file = data.files.iter().find(|file| file.id == id)?;
                 let entry = file.file.as_ref()?;
                 let at_hand = !offline || is_held(&self.drive_state.held, entry);
-                Some((dir, file.name.clone(), reference_of(entry)?, at_hand))
+                Some((
+                    dir,
+                    file.name.clone(),
+                    reference_of(entry)?,
+                    file.modified_at.clone(),
+                    at_hand,
+                ))
             })
             .collect();
         drop(data);
@@ -2168,15 +2188,17 @@ impl Controller {
                     Err(_) => result.folders_failed += 1,
                 }
             }
-            for (segments, name, reference, at_hand) in jobs {
+            for (segments, name, reference, modified_at, at_hand) in jobs {
                 let id = Uuid::new_v4();
                 let save = Save {
                     name: name.clone(),
                     reference: reference.clone(),
+                    modified_at,
                     dir: place(&segments),
                 };
                 let target = DownloadTarget::Export {
                     dir: save.dir.clone(),
+                    modified_at: save.modified_at.clone(),
                 };
                 with_controller(|controller| {
                     if !at_hand {
@@ -3302,6 +3324,7 @@ mod tests {
             folder_id: "folder".into(),
             file: None,
             preview,
+            modified_at: None,
             created_at: None,
             updated_at: None,
             trashed_at: None,
@@ -4418,6 +4441,7 @@ mod tests {
         let save = Save {
             name: "a.bin".into(),
             reference: reference_of(&attachment(&new_id())).unwrap(),
+            modified_at: None,
             dir: "/tmp".into(),
         };
         let (saved, opened, unknown) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
