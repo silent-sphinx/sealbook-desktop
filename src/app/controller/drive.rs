@@ -4071,7 +4071,7 @@ mod tests {
     }
 
     #[test]
-    fn a_filter_picked_by_click_lasts_until_it_is_cleared_or_a_folder_opens() {
+    fn filters_picked_in_the_panel_last_until_taken_off_or_a_folder_opens() {
         let drive = Screen::open();
         drive.controller.borrow_mut().prefs.drive_grid = false;
         drive.controller.borrow_mut().select_drive_view("projects");
@@ -4080,25 +4080,54 @@ mod tests {
         let listed = || drive.controller.borrow().drive_state.listed.clone();
         let here = listed();
 
-        drive.click(1300.0, 66.0);
-        drive.click(1320.0, 250.0);
-        assert_ne!(bridge.get_kind_filter(), "", "the menu should be pressed");
-        assert!(bridge.get_searching());
-
-        bridge.invoke_pick_filter("kind".into(), 5);
-        assert_eq!(bridge.get_kind_filter(), "PDFs");
+        drive.click(1276.0, 24.0);
+        drive.click(1240.0, 118.0);
+        assert_eq!(bridge.get_kind_picked(), 5, "PDFs should be pressed");
         assert_eq!(listed(), ["handbook", "invoice"]);
-        bridge.invoke_pick_filter("size".into(), 1);
+        drive.click(1126.0, 366.0);
+        assert_eq!(bridge.get_size_picked(), 1, "the panel should stay open");
         assert_eq!(listed(), ["invoice"]);
+        assert_eq!(bridge.get_filter_count(), 2);
+        drive.key(slint::platform::Key::Escape);
         drive.key(slint::platform::Key::Home);
         assert_eq!(drive.cursor().as_deref(), Some("invoice"));
 
+        drive.click(1408.0, 67.0);
+        assert_eq!(bridge.get_size_picked(), 0, "its tag should be pressed");
+        assert_eq!(listed(), ["handbook", "invoice"]);
         bridge.invoke_clear_filters();
         assert_eq!(listed(), here);
         bridge.invoke_pick_filter("kind".into(), 5);
         bridge.invoke_select_view("projects".into());
-        assert_eq!(bridge.get_kind_filter(), "");
+        assert_eq!(bridge.get_filter_count(), 0);
         assert_eq!(listed(), here);
+    }
+
+    #[test]
+    fn where_to_search_is_picked_in_the_empty_box_which_then_takes_the_text() {
+        let drive = Screen::open();
+        drive.controller.borrow_mut().select_drive_view("projects");
+        drive.settle();
+        let bridge = drive.ui.global::<DriveBridge>();
+        assert!(bridge.get_search_everywhere());
+
+        drive.controller.borrow().focus_drive_search();
+        // Until the box has widened.
+        drive.settle();
+        drive.settle();
+        drive.click(800.0, 24.0);
+        // The window reports a click on the menu as one outside the box.
+        let shell = drive.ui.global::<ShellBridge>();
+        shell.set_click_x(850.0);
+        shell.set_click_y(89.0);
+        shell.set_click_count(shell.get_click_count() + 1);
+        drive.click(850.0, 89.0);
+        assert!(
+            !bridge.get_search_everywhere(),
+            "the menu should be pressed"
+        );
+        drive.key("b");
+        assert_eq!(bridge.get_query(), "b");
     }
 
     /// Fills the open folder with files named by number.
@@ -4192,8 +4221,8 @@ mod tests {
         });
 
         drive.settle();
-        drive.click(927.0, 24.0);
-        drive.click(930.0, 61.0);
+        drive.click(847.0, 24.0);
+        drive.click(850.0, 61.0);
 
         assert!(started.get(), "the menu entry should be pressed");
         assert_eq!(

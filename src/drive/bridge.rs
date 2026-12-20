@@ -11,6 +11,7 @@ use super::filters::{Filter, Filters};
 use super::model::{sorted_column, Info, Snapshot, SORTS};
 use crate::app::keyed_model::KeyedModel;
 use crate::app::menu::ticked;
+use crate::app::models::strings;
 use crate::app::selection::Selection;
 use crate::bookmarks::bridge::tone;
 use crate::{
@@ -62,6 +63,9 @@ impl DriveView {
         bridge.set_crumbs(view.crumbs.model());
         bridge.set_trash(view.trash.model());
         bridge.set_transfers(view.transfers.model());
+        bridge.set_kind_options(strings(Filter::Kind.labels()));
+        bridge.set_date_options(strings(Filter::Date.labels()));
+        bridge.set_size_options(strings(Filter::Size.labels()));
         view
     }
 
@@ -158,7 +162,6 @@ impl DriveView {
         bridge.set_trash_count(trash_count);
         bridge.set_empty_text(snapshot.empty_text.as_str().into());
         bridge.set_empty_detail(snapshot.empty_detail.as_str().into());
-        bridge.set_searching(snapshot.searching);
         bridge.set_selected_count(selection.picked.len() as i32);
     }
 
@@ -230,25 +233,11 @@ impl DriveView {
         bridge.set_sort_down(down);
     }
 
-    /// The filter menus, with what is picked ticked and written on their buttons.
     pub fn show_filters(&self, ui: &AppWindow, filters: &Filters) {
         let bridge = ui.global::<DriveBridge>();
-        let show = |filter: Filter| {
-            let picked = filters.picked(filter);
-            let labels = filter.labels();
-            let value = if picked == 0 { "" } else { labels[picked] };
-            let entries = labels.iter().enumerate();
-            let items = ticked(entries.map(|(at, label)| (label, at == picked)));
-            (items, SharedString::from(value))
-        };
-        let (items, value) = show(Filter::Kind);
-        bridge.set_kind_items(items);
-        bridge.set_kind_filter(value);
-        let (items, value) = show(Filter::Date);
-        bridge.set_date_items(items);
-        bridge.set_date_filter(value);
-        let (items, value) = show(Filter::Size);
-        bridge.set_size_items(items);
-        bridge.set_size_filter(value);
+        let picked = |filter| filters.picked(filter) as i32;
+        bridge.set_kind_picked(picked(Filter::Kind));
+        bridge.set_date_picked(picked(Filter::Date));
+        bridge.set_size_picked(picked(Filter::Size));
     }
 }

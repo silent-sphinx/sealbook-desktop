@@ -139,6 +139,8 @@ pub struct TrashItem {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
     pub title: String,
+    /// The collection a search can keep to, empty outside one.
+    pub search_place: String,
     pub rows: Vec<RowData>,
     pub collections: Vec<CollectionData>,
     pub archived_collections: Vec<CollectionData>,
@@ -676,6 +678,10 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         BookmarkView::Trash => ("Trash".to_string(), false),
         BookmarkView::Collection(id) => (name_in(&collections, id), away.contains(id)),
     };
+    let search_place = match inputs.view {
+        BookmarkView::Collection(_) => title.clone(),
+        _ => String::new(),
+    };
     if searching && *inputs.view != BookmarkView::Trash {
         let quoted = format!("\u{201c}{}\u{201d}", inputs.query.trim());
         title = if mixed {
@@ -694,6 +700,7 @@ pub fn build(inputs: &Inputs) -> Snapshot {
 
     Snapshot {
         title,
+        search_place,
         all_count: live.iter().filter(|entry| in_all(&home(entry))).count() as i32,
         // A tag found only on archived bookmarks would filter to nothing.
         tags: tag_counts(

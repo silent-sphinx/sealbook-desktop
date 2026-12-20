@@ -266,10 +266,10 @@ export component BookmarksScreen inherits Rectangle {
                             edited(text) => {
                                 BookmarksBridge.set-search(text);
                             }
-                            scopes: ["Collection", "Everywhere"];
-                            scope: BookmarksBridge.search-everywhere ? 1 : 0;
-                            scope-picked(index) => {
-                                BookmarksBridge.set-search-scope(index == 1);
+                            place: BookmarksBridge.search-place;
+                            everywhere: BookmarksBridge.search-everywhere;
+                            scope-picked(everywhere) => {
+                                BookmarksBridge.set-search-scope(everywhere);
                             }
                             leads-down: true;
                             leave-down => {
