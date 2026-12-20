@@ -7,6 +7,7 @@ use sealbook_core::{
     CoreNoteAttachment,
 };
 
+use super::filters::{Filter, Filters, Limits};
 use super::model::*;
 
 const NOW: &str = "2026-12-01T10:00:00Z";
@@ -84,6 +85,7 @@ fn build_with(
         expanded,
         query,
         search_in_folder: false,
+        limits: &Limits::default(),
         sort,
     })
 }
@@ -307,6 +309,7 @@ fn a_search_in_the_current_folder_keeps_to_it_and_the_folders_inside() {
             expanded: &none,
             query: "receipt",
             search_in_folder,
+            limits: &Limits::default(),
             sort: "name",
         })
     };
@@ -326,6 +329,95 @@ fn a_search_in_the_current_folder_keeps_to_it_and_the_folders_inside() {
     let top = search(DriveView::default(), true);
     assert_eq!(top.rows.len(), 5);
     assert_eq!(top.title, "Search: receipt");
+}
+
+#[test]
+fn filters_narrow_a_search_and_find_things_without_one() {
+    let root = default_drive_folder_id();
+    let folders = [
+        folder("a", "Taxes", None),
+        folder("b", "Receipts 2026", Some("a")),
+    ];
+    let files = [
+        file("x", "receipt.pdf", "b", 5_000_000, false),
+        file("y", "receipt.jpg", "a", 2_000, false),
+        file("z", "manual.pdf", &root, 2_000, false),
+    ];
+    let files: Vec<&CoreDriveFile> = files.iter().collect();
+    let folders: Vec<&CoreDriveFolder> = folders.iter().collect();
+    let none = HashSet::new();
+    let now = "2026-12-20T10:00:00Z[UTC]".parse().unwrap();
+    let search = |query: &str, search_in_folder: bool, picks: &[(Filter, &str)]| {
+        let mut filters = Filters::default();
+        for (filter, label) in picks {
+            let entry = filter.labels().iter().position(|each| each == label);
+            filters.pick(*filter, entry.unwrap());
+        }
+        super::model::build(&Inputs {
+            files: &files,
+            folders: &folders,
+            hidden: &none,
+            trash: &[],
+            view: &DriveView::Folder("a".into()),
+            expanded: &none,
+            query,
+            search_in_folder,
+            limits: &filters.limits(&now),
+            sort: "name",
+        })
+    };
+    let pdfs = (Filter::Kind, "PDFs");
+
+    let all = search("", false, &[pdfs]);
+    assert_eq!(names(&all), ["manual.pdf", "receipt.pdf"]);
+    assert_eq!(all.rows[1].place, "Drive / Taxes / Receipts 2026");
+    assert_eq!(all.title, "Search");
+    assert!(all.searching);
+    let here = search("", true, &[pdfs]);
+    assert_eq!(names(&here), ["receipt.pdf"]);
+    assert_eq!(here.title, "Search in Taxes");
+
+    assert_eq!(names(&search("rece", false, &[pdfs])), ["receipt.pdf"]);
+    let small = (Filter::Size, "Under 1 MB");
+    assert_eq!(names(&search("rece", false, &[small])), ["receipt.jpg"]);
+    let nothing = search("rece", false, &[pdfs, small]);
+    assert!(nothing.rows.is_empty());
+    assert_eq!(nothing.empty_detail, "Clear the filters to see more.");
+
+    let of_folders = search("", false, &[(Filter::Kind, "Folders")]);
+    assert_eq!(names(&of_folders), ["Receipts 2026", "Taxes"]);
+    let recent = (Filter::Date, "Last 30 days");
+    assert_eq!(search("", false, &[recent]).rows.len(), 5);
+    assert!(search("", false, &[(Filter::Date, "Today")])
+        .rows
+        .is_empty());
+
+    assert!(!search(" ", false, &[]).searching);
+}
+
+#[test]
+fn every_kind_a_file_can_have_is_in_the_type_menu() {
+    for (name, label) in [
+        ("a.png", "Images"),
+        ("a.mp4", "Videos"),
+        ("a.mp3", "Audio"),
+        ("a.pdf", "PDFs"),
+        ("a.docx", "Documents"),
+        ("a.csv", "Spreadsheets"),
+        ("a.key", "Presentations"),
+        ("a.md", "Text files"),
+        ("a.zip", "Archives"),
+        ("a.bin", "Other files"),
+        ("a", "Other files"),
+    ] {
+        let now = "2026-12-20T10:00:00Z[UTC]".parse().unwrap();
+        for (entry, each) in Filter::Kind.labels().iter().enumerate().skip(1) {
+            let mut filters = Filters::default();
+            filters.pick(Filter::Kind, entry);
+            let allowed = filters.limits(&now).allow(kind_label(name), 1, Some(1));
+            assert_eq!(allowed, *each == label, "{name} {each}");
+        }
+    }
 }
 
 #[test]

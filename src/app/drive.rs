@@ -3541,6 +3541,22 @@ fn files_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 }
             }
         }
+        71 => {
+            bridge.invoke_pick_filter("kind".into(), 2);
+            bridge.invoke_pick_filter("date".into(), 1);
+            bridge.invoke_set_grid(false);
+            report("images from today");
+        }
+        72 => {
+            let _ = save(ui, dir, "files-16-filters");
+            bridge.invoke_set_grid(true);
+            bridge.invoke_pick_filter("size".into(), 5);
+            report("images from today over 1 GB");
+        }
+        73 => {
+            bridge.invoke_clear_filters();
+            report("filters cleared");
+        }
         74 => {
             report("same name uploaded");
             bridge.invoke_commit_rename(row_id("sunset (2)"), "sunset.png".into());

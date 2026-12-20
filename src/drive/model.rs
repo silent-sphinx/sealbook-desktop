@@ -12,6 +12,7 @@ use sealbook_vault::transfers::safe_file_name;
 use crate::app::tree::{self, inherited_colours, Forest};
 use crate::contacts::books::PALETTE;
 use crate::display::{counted, format_timestamp, name_key};
+use crate::drive::filters::Limits;
 use crate::media::{self, MediaKind};
 
 /// Sort keys and what the menu calls them. Folders always come first.
@@ -140,6 +141,8 @@ pub struct Snapshot {
     pub root_file_count: i32,
     pub empty_text: String,
     pub empty_detail: String,
+    /// The rows are what a search found, not what the folder holds.
+    pub searching: bool,
 }
 
 pub struct Inputs<'a> {
@@ -152,6 +155,8 @@ pub struct Inputs<'a> {
     pub query: &'a str,
     /// Keeps a search to the open folder and the folders inside it.
     pub search_in_folder: bool,
+    /// What else a search is narrowed by. Enough to search by with no text.
+    pub limits: &'a Limits,
     pub sort: &'a str,
 }
 
@@ -290,6 +295,9 @@ fn extension(name: &str) -> String {
         .map(|(_, extension)| extension.to_ascii_lowercase())
         .unwrap_or_default()
 }
+
+/// What a folder's kind is called, beside those of `kind_label`.
+const FOLDER_KIND: &str = "Folder";
 
 /// What to call a file by its extension. The stored mime type is whatever the
 /// uploading device said, so it is not trusted to decide anything.
@@ -553,7 +561,8 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         .map_or_else(|| "Drive".to_string(), |crumb| crumb.name.clone());
 
     let needle = inputs.query.trim().to_lowercase();
-    if !needle.is_empty() {
+    snapshot.searching = !needle.is_empty() || inputs.limits.any();
+    if snapshot.searching {
         let scoped = inputs.search_in_folder && current != root;
         let inside: HashSet<String> = if scoped {
             sealbook_core::subtree_ids(&pairs(inputs.folders, inputs.hidden), &current)
@@ -574,13 +583,23 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             .iter()
             .map(|(id, _)| id)
             .filter(|id| !scoped || (**id != current && inside.contains(*id)))
-            .filter(|id| known[*id].name.to_lowercase().contains(&needle))
+            .filter(|id| {
+                let folder = known[*id];
+                let changed = seconds(folder.updated_at.as_deref());
+                folder.name.to_lowercase().contains(&needle)
+                    && inputs.limits.allow(FOLDER_KIND, changed, None)
+            })
             .collect();
         let matched: Vec<&CoreDriveFile> = visible_files
             .iter()
             .copied()
             .filter(|file| !scoped || inside.contains(place_in(file, &known, &root)))
-            .filter(|file| file.name.to_lowercase().contains(&needle))
+            .filter(|file| {
+                let size = Some(byte_size(file));
+                let kind = kind_label(&file.name);
+                file.name.to_lowercase().contains(&needle)
+                    && inputs.limits.allow(kind, changed_at(file), size)
+            })
             .collect();
         for id in sorted_folders(matched_folders, &known, inputs.sort) {
             snapshot.rows.push(RowData {
@@ -594,15 +613,17 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             snapshot.rows.push(file_row(file, place));
         }
         snapshot.title = if scoped {
-            format!(
-                "Search in {}: {}",
-                known[&current].name,
-                inputs.query.trim()
-            )
+            format!("Search in {}", known[&current].name)
         } else {
-            format!("Search: {}", inputs.query.trim())
+            "Search".into()
         };
+        if !needle.is_empty() {
+            snapshot.title += &format!(": {}", inputs.query.trim());
+        }
         snapshot.empty_text = "Nothing matches".into();
+        if inputs.limits.any() {
+            snapshot.empty_detail = "Clear the filters to see more.".into();
+        }
         return snapshot;
     }
 
@@ -643,7 +664,7 @@ fn folder_row(
         id: id.to_string(),
         name: folder.name.clone(),
         is_folder: true,
-        kind: "Folder".into(),
+        kind: FOLDER_KIND.into(),
         size: count_text(items),
         modified: folder
             .updated_at

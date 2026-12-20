@@ -21,6 +21,15 @@ export global DriveBridge {
     in-out property <string> query;
     // False while a search keeps to the open folder and the folders inside it.
     in property <bool> search-everywhere: true;
+    // The rows are what a search found, by its text, the filters or both.
+    in property <bool> searching;
+    // What each filter can be set to, and what it is, "" while it is off.
+    in property <[MenuItem]> kind-items;
+    in property <string> kind-filter;
+    in property <[MenuItem]> date-items;
+    in property <string> date-filter;
+    in property <[MenuItem]> size-items;
+    in property <string> size-filter;
     in property <[MenuItem]> sort-items;
     // The table column the order goes by: "name", "kind", "size" or "modified".
     in property <string> sort-column;
@@ -88,6 +97,9 @@ export global DriveBridge {
     // A table heading was pressed: goes by that column, or reverses it.
     callback sort-by(string);
     callback set-search-scope(bool);
+    // Takes "kind", "date" or "size", and the entry of its menu.
+    callback pick-filter(string, int);
+    callback clear-filters();
     callback set-grid(bool);
 
     callback upload-files();

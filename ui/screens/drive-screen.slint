@@ -25,6 +25,7 @@ import { DragGhost } from "../components/drag-ghost.slint";
 import { DriveInfoPane } from "../components/drive-info.slint";
 import { Strip } from "../components/strip.slint";
 import { Icon } from "../components/icon.slint";
+import { DriveFilters, SearchPlace } from "../components/drive-filters.slint";
 import { NameInput } from "../components/sidebar-parts.slint";
 
 component TransferControls inherits Rectangle {
@@ -593,9 +594,27 @@ export component DriveScreen inherits Rectangle {
                     }
                 }
 
-                if !root.in-trash && DriveBridge.query == "": VerticalLayout {
-                    Crumbs { }
-                    HDivider { }
+                if !root.in-trash: Rectangle {
+                    height: 37px;
+                    HorizontalLayout {
+                        // Placed by hand so a long path never sizes the pane.
+                        x: 0;
+                        width: parent.width;
+                        padding-right: 12px;
+                        spacing: 12px;
+                        if !DriveBridge.searching: Crumbs { }
+                        if DriveBridge.searching: SearchPlace {
+                            folder: DriveBridge.crumbs.length == 0 ? "" : DriveBridge.crumbs[DriveBridge.crumbs.length - 1].name;
+                        }
+                        DriveFilters {
+                            finished => {
+                                keys.focus();
+                            }
+                        }
+                    }
+                    HDivider {
+                        y: parent.height - 1px;
+                    }
                 }
 
                 if !root.in-trash && DriveBridge.adding-under == "here": NewFolderRow {

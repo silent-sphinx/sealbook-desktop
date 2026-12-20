@@ -38,6 +38,7 @@ use crate::display::counted;
 use crate::drive::actions::{self, DriveAction, FolderSubject};
 use crate::drive::bridge::{shown_tone, Shown};
 use crate::drive::fetches::Fetches;
+use crate::drive::filters::{Filter, Filters};
 use crate::drive::left_out::LeftOut;
 use crate::drive::model::{self, DriveView, TrashItem, SORTS};
 use crate::drive::thumbnail;
@@ -86,6 +87,7 @@ pub struct DriveState {
     query: String,
     /// Keeps a search to the open folder and the folders inside it.
     search_in_folder: bool,
+    filters: Filters,
     expanded: HashSet<String>,
     /// The folder the sidebar was last opened to, so it opens once for each visit
     /// and a folder above it can still be closed.
@@ -411,6 +413,7 @@ impl Controller {
             expanded: &state.expanded,
             query: &state.query,
             search_in_folder: state.search_in_folder,
+            limits: &state.filters.limits(&crate::tasks::model::now()),
             sort,
         });
         let trash_count = data.trash.len() as i32;
@@ -496,6 +499,7 @@ impl Controller {
             },
         );
         self.drive.show_sorts(&ui, sort);
+        self.drive.show_filters(&ui, &state.filters);
         let bridge = ui.global::<DriveBridge>();
         bridge.set_info_open(info_open);
         if let Some(info) = &info {
@@ -798,6 +802,7 @@ impl Controller {
             state.adding_under.clear();
         }
         state.query.clear();
+        state.filters = Filters::default();
         state.selection.clear();
         state.cursor.clear();
         state.inspected = None;
@@ -843,6 +848,18 @@ impl Controller {
 
     fn set_drive_search_scope(&mut self, everywhere: bool) {
         self.drive_state.search_in_folder = !everywhere;
+        self.refresh_drive();
+    }
+
+    fn pick_drive_filter(&mut self, key: &str, entry: usize) {
+        if let Some(filter) = Filter::from_key(key) {
+            self.drive_state.filters.pick(filter, entry);
+            self.refresh_drive();
+        }
+    }
+
+    fn clear_drive_filters(&mut self) {
+        self.drive_state.filters = Filters::default();
         self.refresh_drive();
     }
 
@@ -2328,6 +2345,7 @@ impl Controller {
             }
             // Search results would hide the folder once it is made.
             self.drive_state.query.clear();
+            self.drive_state.filters = Filters::default();
         } else if under != "top" {
             self.drive_state.expanded.insert(under.clone());
         }
@@ -3132,6 +3150,9 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_sort_by, |c, column| c.sort_drive_by(&column));
     on!(on_set_search_scope, |c, everywhere| c
         .set_drive_search_scope(everywhere));
+    on!(on_pick_filter, |c, key, entry| c
+        .pick_drive_filter(&key, slint_index(entry)));
+    on!(on_clear_filters, |c| c.clear_drive_filters());
     on!(on_set_grid, |c, grid| c.set_drive_grid(grid));
     on!(on_upload_files, |c| c.pick_files_to_upload());
     on!(on_upload_folder, |c| c.pick_folder_to_upload());
@@ -4000,6 +4021,37 @@ mod tests {
         drive.settle();
         drive.key("q");
         assert_eq!(drive.ui.global::<DriveBridge>().get_query(), "q");
+    }
+
+    #[test]
+    fn a_filter_picked_by_click_lasts_until_it_is_cleared_or_a_folder_opens() {
+        let drive = Screen::open();
+        drive.controller.borrow_mut().prefs.drive_grid = false;
+        drive.controller.borrow_mut().select_drive_view("projects");
+        drive.settle();
+        let bridge = drive.ui.global::<DriveBridge>();
+        let listed = || drive.controller.borrow().drive_state.listed.clone();
+        let here = listed();
+
+        drive.click(1300.0, 66.0);
+        drive.click(1320.0, 250.0);
+        assert_ne!(bridge.get_kind_filter(), "", "the menu should be pressed");
+        assert!(bridge.get_searching());
+
+        bridge.invoke_pick_filter("kind".into(), 5);
+        assert_eq!(bridge.get_kind_filter(), "PDFs");
+        assert_eq!(listed(), ["handbook", "invoice"]);
+        bridge.invoke_pick_filter("size".into(), 1);
+        assert_eq!(listed(), ["invoice"]);
+        drive.key(slint::platform::Key::Home);
+        assert_eq!(drive.cursor().as_deref(), Some("invoice"));
+
+        bridge.invoke_clear_filters();
+        assert_eq!(listed(), here);
+        bridge.invoke_pick_filter("kind".into(), 5);
+        bridge.invoke_select_view("projects".into());
+        assert_eq!(bridge.get_kind_filter(), "");
+        assert_eq!(listed(), here);
     }
 
     /// Fills the open folder with files named by number.
