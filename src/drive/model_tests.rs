@@ -4,8 +4,8 @@ use crate::media::MediaKind;
 use jiff::tz::TimeZone;
 use sealbook_core::{
     default_drive_folder_id, drive_file_parse, drive_file_write, drive_folder_parse,
-    drive_folder_write, CoreDriveFile, CoreDriveFileDraft, CoreDriveFolder, CoreDriveFolderDraft,
-    CoreNoteAttachment,
+    drive_folder_write, file_kind_label, CoreDriveFile, CoreDriveFileDraft, CoreDriveFolder,
+    CoreDriveFolderDraft, CoreNoteAttachment,
 };
 
 use super::filters::{Filter, Filters, Limits};
@@ -419,7 +419,9 @@ fn every_kind_a_file_can_have_is_in_the_type_menu() {
         for (entry, each) in Filter::Kind.labels().iter().enumerate().skip(1) {
             let mut filters = Filters::default();
             filters.pick(Filter::Kind, entry);
-            let allowed = filters.limits(&now).allow(kind_label(name), 1, Some(1));
+            let allowed = filters
+                .limits(&now)
+                .allow(file_kind_label(name), 1, Some(1));
             assert_eq!(allowed, *each == label, "{name} {each}");
         }
     }
@@ -462,30 +464,12 @@ fn moving_a_folder_offers_neither_itself_nor_what_is_inside_it() {
 }
 
 #[test]
-fn sizes_read_as_decimal_units_and_names_are_judged_by_extension() {
+fn sizes_read_as_decimal_units() {
     assert_eq!(format_size(0), "0 B");
     assert_eq!(format_size(999), "999 B");
     assert_eq!(format_size(1_500), "1.5 KB");
     assert_eq!(format_size(250_000_000), "250 MB");
     assert_eq!(format_size(4_294_967_296), "4.3 GB");
-    assert_eq!(kind_label("Holiday.JPG"), "Image");
-    assert_eq!(kind_label("camera.NEF"), "Image");
-    assert_eq!(kind_label("noextension"), "File");
-    assert!(runs_programs("setup.EXE") && runs_programs("run.sh"));
-    assert!(!runs_programs("photo.png"));
-    // A name cannot pass as one type by looking like it.
-    assert!(runs_programs("photo.png.command"));
-    assert!(runs_programs("x.tool") && runs_programs("setup.JS"));
-}
-
-#[test]
-fn a_name_that_changes_on_disk_is_judged_by_what_it_becomes() {
-    let long = format!("{}.command.{}", "a".repeat(112), "x".repeat(20));
-    for name in ["run.command.", "run.command  ", long.as_str()] {
-        assert!(!runs_programs(name));
-        assert!(opens_as_program(name), "{name}");
-    }
-    assert!(!opens_as_program("photo.png."));
 }
 
 #[test]

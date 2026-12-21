@@ -7,9 +7,9 @@ use std::collections::{HashMap, HashSet};
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use sealbook_core::{
-    ancestor_ids, default_drive_folder_id, resolved_parents, CoreDriveFile, CoreDriveFolder,
+    ancestor_ids, default_drive_folder_id, file_kind_label, resolved_parents, CoreDriveFile,
+    CoreDriveFolder,
 };
-use sealbook_vault::transfers::safe_file_name;
 
 use crate::app::tree::{self, inherited_colours, Forest};
 use crate::contacts::books::PALETTE;
@@ -300,92 +300,8 @@ fn extension(name: &str) -> String {
         .unwrap_or_default()
 }
 
-/// What a folder's kind is called, beside those of `kind_label`.
+/// What a folder's kind is called, beside those of `file_kind_label`.
 const FOLDER_KIND: &str = "Folder";
-
-/// What to call a file by its extension. The stored mime type is whatever the
-/// uploading device said, so it is not trusted to decide anything.
-pub fn kind_label(name: &str) -> &'static str {
-    match extension(name).as_str() {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "heic" | "tiff" | "svg" | "nef" => {
-            "Image"
-        }
-        "pdf" => "PDF",
-        "mp4" | "mov" | "mkv" | "avi" | "webm" | "m4v" => "Video",
-        "mp3" | "wav" | "flac" | "m4a" | "ogg" | "aac" | "opus" | "amr" => "Audio",
-        "zip" | "gz" | "tar" | "7z" | "rar" | "bz2" | "xz" | "dmg" | "iso" => "Archive",
-        "doc" | "docx" | "odt" | "rtf" | "pages" => "Document",
-        "xls" | "xlsx" | "ods" | "csv" | "numbers" => "Spreadsheet",
-        "ppt" | "pptx" | "odp" | "key" => "Presentation",
-        "txt" | "md" | "log" | "json" | "xml" | "yaml" | "yml" | "toml" | "rs" | "py" | "html"
-        | "css" => "Text",
-        "" => "File",
-        _ => "File",
-    }
-}
-
-/// Whether opening the file would run a program, which the person is asked
-/// about first. Chosen by extension, never by the stored mime type.
-pub fn runs_programs(name: &str) -> bool {
-    matches!(
-        extension(name).as_str(),
-        "app"
-            | "command"
-            | "sh"
-            | "exe"
-            | "bat"
-            | "cmd"
-            | "msi"
-            | "jar"
-            | "apk"
-            | "pkg"
-            | "scr"
-            | "com"
-            | "ps1"
-            | "vbs"
-            | "workflow"
-            | "action"
-            | "terminal"
-            | "appimage"
-            | "run"
-            | "dmg"
-            | "deb"
-            | "rpm"
-            | "lnk"
-            | "desktop"
-            | "url"
-            | "webloc"
-            | "tool"
-            | "mpkg"
-            | "prefpane"
-            | "fileloc"
-            | "inetloc"
-            | "js"
-            | "jse"
-            | "vbe"
-            | "wsf"
-            | "wsh"
-            | "hta"
-            | "reg"
-            | "cpl"
-            | "pif"
-            | "msp"
-            | "msix"
-            | "msixbundle"
-            | "appx"
-            | "appxbundle"
-            | "application"
-            | "scf"
-            | "jnlp"
-            | "psm1"
-    )
-}
-
-/// `runs_programs` for the name the copy on disk will have, which loses trailing
-/// dots and spaces and is cut when long.
-pub fn opens_as_program(name: &str) -> bool {
-    runs_programs(&safe_file_name(name))
-}
 
 fn moment(stamp: Option<&str>) -> Option<Timestamp> {
     stamp
@@ -407,7 +323,7 @@ fn file_row(file: &CoreDriveFile, place: String, zone: &TimeZone) -> RowData {
         id: file.id.clone(),
         name: file.name.clone(),
         is_folder: false,
-        kind: kind_label(&file.name).to_string(),
+        kind: file_kind_label(&file.name).to_string(),
         size: format_size(size),
         modified: moment_text(last_stamp(file), zone),
         place,
@@ -448,8 +364,8 @@ fn sorted_files<'a>(mut files: Vec<&'a CoreDriveFile>, sort: &str) -> Vec<&'a Co
     files.sort_by_cached_key(|file| name_key(&file.name));
     match sort {
         "name-desc" => files.reverse(),
-        "kind" => files.sort_by_key(|file| kind_label(&file.name)),
-        "kind-desc" => files.sort_by_key(|file| Reverse(kind_label(&file.name))),
+        "kind" => files.sort_by_key(|file| file_kind_label(&file.name)),
+        "kind-desc" => files.sort_by_key(|file| Reverse(file_kind_label(&file.name))),
         "newest" => files.sort_by_cached_key(|file| Reverse(changed_at(file))),
         "oldest" => files.sort_by_cached_key(|file| changed_at(file)),
         "largest" => files.sort_by_key(|file| Reverse(byte_size(file))),
@@ -607,7 +523,7 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             .filter(|file| !scoped || inside.contains(place_in(file, &known, &root)))
             .filter(|file| {
                 let size = Some(byte_size(file));
-                let kind = kind_label(&file.name);
+                let kind = file_kind_label(&file.name);
                 file.name.to_lowercase().contains(&needle)
                     && inputs.limits.allow(kind, changed_at(file), size)
             })
@@ -924,7 +840,7 @@ pub fn info(
         }),
         [id] => {
             if let Some(file) = live_files.iter().find(|file| file.id == *id) {
-                let kind = kind_label(&file.name);
+                let kind = file_kind_label(&file.name);
                 let place = container_of(file, &known);
                 let mut facts = vec![("Kind", kind.to_string())];
                 if let Some(entry) = &file.file {
