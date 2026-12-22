@@ -637,13 +637,13 @@ export enum NoteTableAction {
     insert-row, delete-row, insert-column, delete-column, merge, split, fill, height, align, delete,
 }
 
-export struct OverviewStat {
-    // The feature the tile opens.
-    key: string,
+export enum SearchKind { contact, event, note, bookmark, task, file, chat }
+
+// A kind of record the search bar can keep to, and how many there are.
+export struct OverviewScope {
+    kind: SearchKind,
     label: string,
-    value: int,
-    detail: string,
-    warn: bool,
+    count: int,
 }
 
 export struct OverviewEvent {
@@ -651,6 +651,7 @@ export struct OverviewEvent {
     day: string,
     title: string,
     time: string,
+    now: bool,
     has-color: bool,
     color: color,
 }
@@ -681,23 +682,31 @@ export struct OverviewDate {
     avatar: AvatarData,
 }
 
-// A recent note or bookmark.
+// A recent note, bookmark or file.
 export struct OverviewRecent {
+    kind: SearchKind,
     id: string,
     title: string,
     detail: string,
     date: string,
 }
 
-export enum SearchKind { contact, event, note, bookmark, task, file, chat }
+// A line split around what a search matched in it. All of it is `rest` when nothing did.
+export struct MarkedText {
+    lead: string,
+    hit: string,
+    rest: string,
+}
 
-// One result in the search palette. `heading` is set on the first row of each group.
+// One search result. `heading` is set on the first row of each group.
 export struct SearchRow {
     kind: SearchKind,
     id: string,
     heading: string,
     title: string,
+    marked-title: MarkedText,
     snippet: string,
+    marked-snippet: MarkedText,
     detail: string,
 }
 

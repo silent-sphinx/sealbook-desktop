@@ -1,0 +1,266 @@
+import { Theme } from "../theme.slint";
+import { MarkedText, SearchRow, SearchKind } from "../models.slint";
+import { SearchBridge } from "../globals/search.slint";
+import { Icon } from "icon.slint";
+import { EmptyState } from "empty-state.slint";
+import { SectionLabel } from "section-label.slint";
+
+export component KindIcon inherits Icon {
+    in property <SearchKind> kind;
+
+    source: root.kind == SearchKind.contact ? @image-url("../../assets/icons/user.svg")
+        : root.kind == SearchKind.event ? @image-url("../../assets/icons/calendar.svg")
+        : root.kind == SearchKind.note ? @image-url("../../assets/icons/page.svg")
+        : root.kind == SearchKind.bookmark ? @image-url("../../assets/icons/bookmark.svg")
+        : root.kind == SearchKind.file ? @image-url("../../assets/icons/file.svg")
+        : root.kind == SearchKind.chat ? @image-url("../../assets/icons/mail.svg")
+        : @image-url("../../assets/icons/tasks.svg");
+}
+
+// One line with what matched picked out. Only the part after the match gives way to a narrow row.
+component MarkedLine inherits HorizontalLayout {
+    in property <MarkedText> line;
+    in property <color> tone;
+    in property <length> font-size;
+    in property <int> font-weight: 400;
+
+    if root.line.lead != "": Text {
+        text: root.line.lead;
+        color: root.tone;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+    }
+    if root.line.hit != "": Text {
+        text: root.line.hit;
+        color: Theme.accent-ink;
+        font-size: root.font-size;
+        font-weight: Theme.weight-semibold;
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.line.rest;
+        color: root.tone;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        overflow: elide;
+    }
+}
+
+component ResultRow inherits VerticalLayout {
+    in property <SearchRow> result;
+    in property <bool> current;
+    callback pointed();
+    callback picked();
+    callback reveal(length, length);
+
+    // Follows the arrow keys. A row under the pointer is in view already, and scrolling it would move it away.
+    changed current => {
+        if self.current && !touch.has-hover {
+            root.reveal(root.y, root.height);
+        }
+    }
+
+    if root.result.heading != "": HorizontalLayout {
+        height: 30px;
+        padding-left: 10px;
+        SectionLabel {
+            text: root.result.heading;
+        }
+    }
+
+    Rectangle {
+        height: root.result.snippet == "" ? 38px : 50px;
+        border-radius: Theme.radius-md;
+        background: root.current ? Theme.accent-soft : transparent;
+        accessible-role: button;
+        accessible-label: root.result.title;
+        accessible-description: root.result.detail;
+        accessible-action-default => {
+            root.picked();
+        }
+
+        HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 10px;
+            KindIcon {
+                kind: root.result.kind;
+                size: 16px;
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                MarkedLine {
+                    line: root.result.marked-title;
+                    tone: Theme.text;
+                    font-size: Theme.text-sm;
+                    font-weight: Theme.weight-medium;
+                }
+                if root.result.snippet != "": MarkedLine {
+                    line: root.result.marked-snippet;
+                    tone: root.current ? Theme.mute-strong : Theme.mute;
+                    font-size: Theme.text-xs;
+                }
+            }
+            if root.result.detail != "": Text {
+                max-width: 180px;
+                text: root.result.detail;
+                color: root.current ? Theme.mute-strong : Theme.mute;
+                font-size: Theme.text-2xs;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            // Only a moving pointer takes the highlight, so rows that arrive under a still one leave it alone.
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.move {
+                    root.pointed();
+                }
+            }
+            clicked => {
+                root.picked();
+            }
+        }
+    }
+}
+
+// The results under a search field, or what to say when there are none.
+export component SearchResults inherits Rectangle {
+    public function to-top() {
+        list.content-y = 0px;
+    }
+
+    if SearchBridge.rows.length == 0: EmptyState {
+        icon: @image-url("../../assets/icons/search.svg");
+        title: SearchBridge.empty-title;
+        detail: SearchBridge.empty-detail;
+    }
+
+    list := Flickable {
+        content-height: results.preferred-height;
+
+        results := VerticalLayout {
+            width: list.width;
+            height: self.preferred-height;
+            alignment: start;
+            padding: 8px;
+            spacing: 2px;
+
+            for row[index] in SearchBridge.rows: ResultRow {
+                result: row;
+                current: index == SearchBridge.cursor;
+                pointed => {
+                    SearchBridge.point(index);
+                }
+                picked => {
+                    SearchBridge.pick(index);
+                }
+                reveal(top, tall) => {
+                    // The first row goes right to the top, so its group's heading shows.
+                    list.content-y = index == 0 ? 0px
+                        : clamp(list.content-y, -top, list.height - top - tall - 8px);
+                }
+            }
+        }
+    }
+}
+
+// The text of a search over the vault: typing searches, the arrow keys move the
+// highlight and Enter opens it. The host draws the box around it.
+export component SearchEntry inherits HorizontalLayout {
+    in property <string> placeholder;
+    in property <length> font-size: Theme.text-base;
+    out property <bool> focused: input.has-focus;
+    callback edited();
+    callback escaped();
+    public function focus-entry() {
+        input.focus();
+    }
+    public function rest() {
+        input.clear-focus();
+    }
+
+    spacing: 10px;
+
+    Rectangle {
+        horizontal-stretch: 1;
+        clip: true;
+        Text {
+            width: 100%;
+            height: 100%;
+            visible: input.text == "";
+            text: root.placeholder;
+            color: Theme.mute;
+            font-size: root.font-size;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        FocusScope {
+            capture-key-pressed(event) => {
+                if event.text == Key.UpArrow {
+                    SearchBridge.move-cursor(-1);
+                    return accept;
+                }
+                if event.text == Key.DownArrow {
+                    SearchBridge.move-cursor(1);
+                    return accept;
+                }
+                reject
+            }
+            // The input passes Escape up to here.
+            key-pressed(event) => {
+                if event.text == Key.Escape {
+                    root.escaped();
+                    return accept;
+                }
+                reject
+            }
+            input := TextInput {
+                width: 100%;
+                height: 100%;
+                text <=> SearchBridge.query;
+                color: Theme.text;
+                font-size: root.font-size;
+                vertical-alignment: center;
+                single-line: true;
+                selection-background-color: Theme.accent-soft;
+                selection-foreground-color: Theme.text;
+                accessible-label: "Search everything";
+                edited => {
+                    root.edited();
+                    SearchBridge.edited(self.text);
+                }
+                accepted => {
+                    SearchBridge.pick(SearchBridge.cursor);
+                }
+            }
+        }
+    }
+    if SearchBridge.query != "": Rectangle {
+        width: 20px;
+        accessible-role: button;
+        accessible-label: "Clear the search";
+        accessible-action-default => {
+            SearchBridge.query = "";
+            SearchBridge.edited("");
+        }
+        Icon {
+            source: @image-url("../../assets/icons/close.svg");
+            size: 14px;
+            tint: cross.has-hover ? Theme.text : Theme.mute;
+        }
+        cross := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                SearchBridge.query = "";
+                SearchBridge.edited("");
+                input.focus();
+            }
+        }
+    }
+}

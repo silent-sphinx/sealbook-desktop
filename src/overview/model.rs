@@ -6,12 +6,12 @@ use std::collections::{HashMap, HashSet};
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::{Span, Timestamp, Zoned};
+use jiff::{SignedDuration, Span, Timestamp, Zoned};
 use sealbook_core::{
-    contact_dates_between, resolve_collection_id, task_agenda, CoreBookmark, CoreContact,
-    CoreContactDateKind, CoreDriveFile, CoreNote, CoreTask,
+    contact_dates_between, resolve_collection_id, task_agenda, CoreBookmark, CoreCalendarEvent,
+    CoreContact, CoreContactDateKind, CoreDriveFile, CoreNote, CoreSearchKind, CoreTask,
 };
-use sealbook_vault::calendar::{agenda_days, AgendaDay, AgendaEntry};
+use sealbook_vault::calendar::{agenda_days, is_calendar_visible, AgendaDay, AgendaEntry};
 
 use crate::app::live_view::LiveView;
 use crate::bookmarks::model::host;
@@ -22,10 +22,10 @@ use crate::tasks::model::{agenda_items, due_label};
 
 pub const AGENDA_DAYS: usize = 7;
 const DATES_WINDOW: i64 = 30;
-const AGENDA_LIMIT: usize = 10;
+const AGENDA_LIMIT: usize = 8;
 const TASK_LIMIT: usize = 8;
-const DATES_LIMIT: usize = 6;
-const RECENT_LIMIT: usize = 5;
+const DATES_LIMIT: usize = 3;
+const RECENT_LIMIT: usize = 6;
 
 const WEEKDAYS: [&str; 7] = [
     "Sunday",
@@ -116,14 +116,12 @@ pub struct Features {
     pub chats: bool,
 }
 
+/// A kind of record the search bar can keep to, and how many there are.
 #[derive(Clone, Debug, PartialEq)]
-pub struct StatData {
-    /// The feature the tile opens.
-    pub key: &'static str,
+pub struct ScopeData {
+    pub kind: CoreSearchKind,
     pub label: &'static str,
-    pub value: usize,
-    pub detail: String,
-    pub warn: bool,
+    pub count: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -133,8 +131,11 @@ pub struct EventRowData {
     /// The day the row is listed under, `YYYY-MM-DD`.
     pub day: String,
     pub title: String,
+    /// The start on today and tomorrow, the weekday after that.
     pub time: String,
     pub color: Option<String>,
+    /// Under way at this moment.
+    pub now: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -167,9 +168,10 @@ pub struct DateRowData {
     pub avatar: AvatarData,
 }
 
-/// A recent note or bookmark.
+/// A recent note, bookmark or file.
 #[derive(Clone, Debug, PartialEq)]
 pub struct RecentRowData {
+    pub kind: CoreSearchKind,
     pub id: String,
     pub title: String,
     pub detail: String,
@@ -180,16 +182,17 @@ pub struct RecentRowData {
 pub struct Overview {
     pub greeting: String,
     pub date_line: String,
-    pub stats: Vec<StatData>,
+    /// What the day holds, in a few words. `summary_warn` follows it in red.
+    pub summary: String,
+    pub summary_warn: String,
+    pub scopes: Vec<ScopeData>,
     pub days: Vec<DayData>,
     pub more_events: usize,
     pub task_groups: Vec<TaskGroupData>,
     pub more_tasks: usize,
     pub dates: Vec<DateRowData>,
     pub more_dates: usize,
-    pub notes: Vec<RecentRowData>,
-    pub bookmarks: Vec<RecentRowData>,
-    pub files: Vec<RecentRowData>,
+    pub recent: Vec<RecentRowData>,
 }
 
 /// A date on a contact that comes round soon.
@@ -304,14 +307,6 @@ fn day_and_month(day: Date) -> String {
     format!("{} {}", day.day(), &month(day)[..3])
 }
 
-fn day_heading(day: Date, today: Date) -> String {
-    match days_between(today, day) {
-        0 => "Today".into(),
-        1 => "Tomorrow".into(),
-        _ => format!("{} {}", weekday(day), day_and_month(day)),
-    }
-}
-
 fn when_away(date: &UpcomingDate<'_>) -> String {
     match date.days_away {
         0 => "Today".into(),
@@ -331,37 +326,141 @@ fn date_detail(date: &UpcomingDate<'_>) -> String {
     }
 }
 
-/// Today's rows are kept even when there are none, so the card can say so; later
-/// days appear only with something on them, until the row limit is used up.
-fn agenda_card(agenda: &[AgendaDay], today: Date) -> (Vec<DayData>, usize) {
-    let mut room = AGENDA_LIMIT;
-    let mut days = Vec::new();
-    for (index, day) in agenda.iter().enumerate() {
-        let shown: &[AgendaEntry] = &day.entries[..day.entries.len().min(room)];
-        room -= shown.len();
-        if index > 0 && shown.is_empty() {
-            continue;
-        }
-        let heading = day
-            .day
-            .parse::<Date>()
-            .map_or_else(|_| day.day.clone(), |date| day_heading(date, today));
-        days.push(DayData {
-            heading,
-            rows: shown
-                .iter()
-                .map(|entry| EventRowData {
-                    event_id: entry.event_id.clone(),
-                    day: day.day.clone(),
-                    title: entry.title.clone(),
-                    time: entry.time.clone().unwrap_or_else(|| "All day".into()),
-                    color: entry.color.clone(),
-                })
-                .collect(),
+/// How long a timed event lasts. None for one with no end.
+fn length_of(event: &CoreCalendarEvent) -> Option<SignedDuration> {
+    let start: Timestamp = event.start.parse().ok()?;
+    let end: Timestamp = event.end.as_deref()?.parse().ok()?;
+    Some(end.duration_since(start))
+}
+
+/// Whether an event listed under `today` is under way at `now`. An entry's time is
+/// in the event's own zone, or the calendar's when it names none.
+fn is_under_way(
+    entry: &AgendaEntry,
+    event: Option<&CoreCalendarEvent>,
+    today: Date,
+    now: Timestamp,
+    calendar_zone: &str,
+) -> bool {
+    let started = || {
+        let event = event?;
+        let (hour, minute) = entry.time.as_deref()?.split_once(':')?;
+        let start = today
+            .at(hour.parse().ok()?, minute.parse().ok()?, 0, 0)
+            .in_tz(event.timezone.as_deref().unwrap_or(calendar_zone))
+            .ok()?
+            .timestamp();
+        Some(now >= start && now.duration_since(start) < length_of(event)?)
+    };
+    started().unwrap_or(false)
+}
+
+/// The weekday the occurrence runs until, when it covers more than one day and
+/// ends inside the agenda. One that reaches its last day may go on beyond it.
+fn runs_until(agenda: &[AgendaDay], from: usize, id: &str) -> Option<&'static str> {
+    let last = (from..agenda.len())
+        .take_while(|&index| agenda[index].entries.iter().any(|entry| entry.id == id))
+        .last()?;
+    if last == from || last + 1 == agenda.len() {
+        return None;
+    }
+    agenda[last].day.parse().ok().map(weekday)
+}
+
+/// Today is kept even with nothing on it, so the column can say so. After tomorrow
+/// each event is listed once, on its first day, and not at all when it is already
+/// above: a daily event would otherwise fill the column.
+fn agenda_sections(agenda: &[AgendaDay], under_way: impl Fn(&AgendaEntry) -> bool) -> Vec<DayData> {
+    let row = |day: &AgendaDay, entry: &AgendaEntry| EventRowData {
+        event_id: entry.event_id.clone(),
+        day: day.day.clone(),
+        title: entry.title.clone(),
+        time: entry.time.clone().unwrap_or_else(|| "All day".into()),
+        color: entry.color.clone(),
+        now: false,
+    };
+    let mut seen = HashSet::new();
+    let mut sections = Vec::new();
+    for (heading, day) in ["Today", "Tomorrow"].into_iter().zip(agenda) {
+        let rows = day
+            .entries
+            .iter()
+            .map(|entry| {
+                seen.insert(entry.event_id.as_str());
+                EventRowData {
+                    now: heading == "Today" && under_way(entry),
+                    ..row(day, entry)
+                }
+            })
+            .collect();
+        sections.push(DayData {
+            heading: heading.into(),
+            rows,
         });
     }
-    let total: usize = agenda.iter().map(|day| day.entries.len()).sum();
+    let mut later = Vec::new();
+    for (index, day) in agenda.iter().enumerate().skip(2) {
+        for entry in &day.entries {
+            if !seen.insert(entry.event_id.as_str()) {
+                continue;
+            }
+            let mut row = row(day, entry);
+            if let Ok(date) = day.day.parse::<Date>() {
+                row.time = weekday(date)[..3].into();
+            }
+            if let Some(until) = runs_until(agenda, index, &entry.id) {
+                row.title = format!("{}, until {until}", row.title);
+            }
+            later.push(row);
+        }
+    }
+    sections.push(DayData {
+        heading: "Next 7 days".into(),
+        rows: later,
+    });
+    sections
+}
+
+/// Cuts the sections to the rows there is room for, and counts the rest.
+fn fit_agenda(sections: Vec<DayData>) -> (Vec<DayData>, usize) {
+    let total: usize = sections.iter().map(|day| day.rows.len()).sum();
+    let mut room = AGENDA_LIMIT;
+    let days = sections
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, mut day)| {
+            day.rows.truncate(room);
+            room -= day.rows.len();
+            (index == 0 || !day.rows.is_empty()).then_some(day)
+        })
+        .collect();
     (days, total - (AGENDA_LIMIT - room))
+}
+
+/// What today's calendar comes down to: the event under way, the next one, or that
+/// there is none left.
+fn day_in_brief(today: &[EventRowData], clock: &str) -> String {
+    let timed = |row: &&EventRowData| row.time.contains(':');
+    if let Some(row) = today.iter().find(|row| row.now) {
+        format!("{} is on now", row.title)
+    } else if let Some(row) = today
+        .iter()
+        .filter(timed)
+        .find(|row| row.time.as_str() > clock)
+    {
+        format!("{} is at {}", row.title, row.time)
+    } else if today.iter().any(|row| timed(&row)) {
+        "Nothing else scheduled today".into()
+    } else if let Some(row) = today.first() {
+        format!("{} is on today", row.title)
+    } else {
+        "Nothing scheduled today".into()
+    }
+}
+
+fn tasks_are(count: usize, state: &str) -> String {
+    let verb = if count == 1 { "is" } else { "are" };
+    format!("{} {verb} {state}", counted(count, "task"))
 }
 
 struct DueTasks {
@@ -418,23 +517,15 @@ fn due_tasks(tasks: &[&CoreTask], today: Date, now_local: &str) -> DueTasks {
     }
 }
 
-/// The local day an RFC 3339 instant falls on.
-fn local_day(value: Option<&str>, zone: &TimeZone) -> Option<Date> {
-    instant(value).map(|moment| moment.to_zoned(zone.clone()).date())
-}
-
-fn short_date(value: Option<&str>, zone: &TimeZone) -> String {
-    local_day(value, zone)
-        .map(day_and_month)
-        .unwrap_or_default()
-}
-
-/// A tile's subline, blank when there is nothing to report: a row of zeros is only noise.
-fn unless_none(count: usize, line: impl FnOnce() -> String) -> String {
-    if count > 0 {
-        line()
-    } else {
-        String::new()
+/// `Today`, `Yesterday`, then `1 Dec`.
+fn changed_on(moment: Option<Timestamp>, zone: &TimeZone, today: Date) -> String {
+    let Some(day) = moment.map(|moment| moment.to_zoned(zone.clone()).date()) else {
+        return String::new();
+    };
+    match days_between(day, today) {
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
+        _ => day_and_month(day),
     }
 }
 
@@ -462,64 +553,16 @@ pub fn build(
         ..Overview::default()
     };
 
-    if features.calendar {
-        let agenda = agenda_days(
-            inputs.events.iter().copied(),
-            &inputs.calendars,
-            &today.to_string(),
-            calendar_zone,
-            AGENDA_DAYS,
-        );
-        let on_today = agenda.first().map_or(0, |day| day.entries.len());
-        let in_week: HashSet<&str> = agenda
-            .iter()
-            .flat_map(|day| day.entries.iter().map(|entry| entry.id.as_str()))
-            .collect();
-        overview.stats.push(StatData {
-            key: "calendar",
-            label: "Today",
-            value: on_today,
-            detail: unless_none(in_week.len(), || {
-                format!("{} in {AGENDA_DAYS} days", counted(in_week.len(), "event"))
-            }),
-            warn: false,
-        });
-        (overview.days, overview.more_events) = agenda_card(&agenda, today);
-    }
-
-    if features.tasks {
-        let now_local = now.strftime("%Y-%m-%dT%H:%M").to_string();
-        let due = due_tasks(&inputs.tasks, today, &now_local);
-        overview.stats.push(StatData {
-            key: "tasks",
-            label: "Open tasks",
-            value: inputs.tasks.iter().filter(|task| !task.done).count(),
-            detail: if due.overdue > 0 {
-                format!("{} overdue", due.overdue)
-            } else {
-                unless_none(due.today, || format!("{} due today", due.today))
-            },
-            warn: due.overdue > 0,
-        });
-        overview.task_groups = due.groups;
-        overview.more_tasks = due.more;
-    }
-
     if features.contacts {
         let dates = upcoming_dates(&inputs.contacts, today);
-        let this_week = dates.iter().filter(|date| date.days_away < 7).count();
-        overview.stats.push(StatData {
-            key: "contacts",
+        overview.scopes.push(ScopeData {
+            kind: CoreSearchKind::Contact,
             label: "Contacts",
-            value: inputs
+            count: inputs
                 .contacts
                 .iter()
                 .filter(|contact| !contact.archived)
                 .count(),
-            detail: unless_none(this_week, || {
-                format!("{} this week", counted(this_week, "date"))
-            }),
-            warn: false,
         });
         overview.more_dates = dates.len().saturating_sub(DATES_LIMIT);
         overview.dates = dates
@@ -536,131 +579,172 @@ pub fn build(
             .collect();
     }
 
-    if features.notes {
-        let edited_today = inputs
-            .notes
+    if features.calendar {
+        let agenda = agenda_days(
+            inputs.events.iter().copied(),
+            &inputs.calendars,
+            &today.to_string(),
+            calendar_zone,
+            AGENDA_DAYS,
+        );
+        let hidden: HashSet<&str> = inputs
+            .calendars
             .iter()
-            .filter(|note| local_day(note.updated_at.as_deref(), zone) == Some(today))
-            .count();
-        overview.stats.push(StatData {
-            key: "notes",
-            label: "Notes",
-            value: inputs.notes.len(),
-            detail: unless_none(edited_today, || format!("{edited_today} edited today")),
-            warn: false,
-        });
-        overview.notes = recent_notes(&inputs.notes, RECENT_LIMIT)
-            .into_iter()
-            .map(|note| {
-                let text = one_line(&preview(&note.body));
-                RecentRowData {
-                    id: note.id.clone(),
-                    title: if note.title.is_empty() {
-                        "Untitled note".into()
-                    } else {
-                        note.title.clone()
-                    },
-                    detail: if text.is_empty() {
-                        "Empty note".into()
-                    } else {
-                        text
-                    },
-                    date: short_date(
-                        note.updated_at.as_deref().or(note.created_at.as_deref()),
-                        zone,
-                    ),
-                }
-            })
+            .filter(|calendar| !is_calendar_visible(calendar))
+            .map(|calendar| calendar.id.as_str())
             .collect();
+        overview.scopes.push(ScopeData {
+            kind: CoreSearchKind::Event,
+            label: "Events",
+            count: inputs
+                .events
+                .iter()
+                .filter(|event| {
+                    !event
+                        .calendar_id
+                        .as_deref()
+                        .is_some_and(|id| hidden.contains(id))
+                })
+                .count(),
+        });
+        let sections = agenda_sections(&agenda, |entry| {
+            let event = inputs
+                .events
+                .iter()
+                .copied()
+                .find(|event| event.id == entry.event_id);
+            is_under_way(entry, event, today, now.timestamp(), calendar_zone)
+        });
+        if let Some(first) = sections.first() {
+            let here = now.in_tz(calendar_zone).unwrap_or_else(|_| now.clone());
+            overview.summary = day_in_brief(&first.rows, &here.strftime("%H:%M").to_string());
+        }
+        (overview.days, overview.more_events) = fit_agenda(sections);
+    }
+
+    let mut recent: Vec<(Option<Timestamp>, RecentRowData)> = Vec::new();
+
+    if features.notes {
+        overview.scopes.push(ScopeData {
+            kind: CoreSearchKind::Note,
+            label: "Notes",
+            count: inputs.notes.len(),
+        });
+        recent.extend(
+            recent_notes(&inputs.notes, RECENT_LIMIT)
+                .into_iter()
+                .map(|note| {
+                    let text = one_line(&preview(&note.body));
+                    let changed =
+                        instant(note.updated_at.as_deref().or(note.created_at.as_deref()));
+                    let row = RecentRowData {
+                        kind: CoreSearchKind::Note,
+                        id: note.id.clone(),
+                        title: if note.title.is_empty() {
+                            "Untitled note".into()
+                        } else {
+                            note.title.clone()
+                        },
+                        detail: if text.is_empty() {
+                            "Empty note".into()
+                        } else {
+                            text
+                        },
+                        date: changed_on(changed, zone, today),
+                    };
+                    (changed, row)
+                }),
+        );
     }
 
     if features.bookmarks {
-        let week_ago = now
-            .timestamp()
-            .checked_sub(Span::new().hours(7 * 24))
-            .unwrap_or(Timestamp::MIN);
-        let this_week = inputs
-            .bookmarks
-            .iter()
-            .filter(|bookmark| {
-                instant(bookmark.created_at.as_deref()).is_some_and(|at| at >= week_ago)
-            })
-            .count();
-        overview.stats.push(StatData {
-            key: "bookmarks",
+        overview.scopes.push(ScopeData {
+            kind: CoreSearchKind::Bookmark,
             label: "Bookmarks",
-            value: inputs.bookmarks.len(),
-            detail: unless_none(this_week, || format!("{this_week} saved this week")),
-            warn: false,
+            count: inputs.bookmarks.len(),
         });
-        overview.bookmarks = recent_bookmarks(&inputs.bookmarks, RECENT_LIMIT)
-            .into_iter()
-            .map(|bookmark| RecentRowData {
-                id: bookmark.id.clone(),
-                title: bookmark.title.clone(),
-                detail: host(&bookmark.url),
-                date: short_date(
-                    bookmark
-                        .created_at
-                        .as_deref()
-                        .or(bookmark.updated_at.as_deref()),
-                    zone,
-                ),
-            })
-            .collect();
+        recent.extend(
+            recent_bookmarks(&inputs.bookmarks, RECENT_LIMIT)
+                .into_iter()
+                .map(|bookmark| {
+                    let changed = instant(
+                        bookmark
+                            .created_at
+                            .as_deref()
+                            .or(bookmark.updated_at.as_deref()),
+                    );
+                    let row = RecentRowData {
+                        kind: CoreSearchKind::Bookmark,
+                        id: bookmark.id.clone(),
+                        title: bookmark.title.clone(),
+                        detail: host(&bookmark.url),
+                        date: changed_on(changed, zone, today),
+                    };
+                    (changed, row)
+                }),
+        );
+    }
+
+    if features.tasks {
+        let now_local = now.strftime("%Y-%m-%dT%H:%M").to_string();
+        let due = due_tasks(&inputs.tasks, today, &now_local);
+        overview.scopes.push(ScopeData {
+            kind: CoreSearchKind::Task,
+            label: "Tasks",
+            count: inputs.tasks.iter().filter(|task| !task.done).count(),
+        });
+        let joined = if overview.summary.is_empty() {
+            String::new()
+        } else {
+            format!("{}, and ", overview.summary)
+        };
+        if due.overdue > 0 {
+            overview.summary = joined;
+            overview.summary_warn = tasks_are(due.overdue, "overdue");
+        } else if due.today > 0 {
+            overview.summary = joined + &tasks_are(due.today, "due today");
+        }
+        overview.task_groups = due.groups;
+        overview.more_tasks = due.more;
     }
 
     if features.drive {
-        let week_ago = now
-            .timestamp()
-            .checked_sub(Span::new().hours(7 * 24))
-            .unwrap_or(Timestamp::MIN);
-        let this_week = inputs
-            .drive_files
-            .iter()
-            .filter(|file| instant(file.created_at.as_deref()).is_some_and(|at| at >= week_ago))
-            .count();
-        overview.stats.push(StatData {
-            key: "drive",
+        overview.scopes.push(ScopeData {
+            kind: CoreSearchKind::File,
             label: "Files",
-            value: inputs.drive_files.len(),
-            detail: unless_none(this_week, || format!("{this_week} added this week")),
-            warn: false,
+            count: inputs.drive_files.len(),
         });
-        overview.files = recent_files(&inputs.drive_files, RECENT_LIMIT)
-            .into_iter()
-            .map(|file| RecentRowData {
-                id: file.id.clone(),
-                title: file.name.clone(),
-                detail: crate::drive::model::format_size(
-                    file.file.as_ref().map_or(0, |entry| entry.byte_size),
-                ),
-                date: short_date(
-                    file.updated_at.as_deref().or(file.created_at.as_deref()),
-                    zone,
-                ),
-            })
-            .collect();
+        recent.extend(
+            recent_files(&inputs.drive_files, RECENT_LIMIT)
+                .into_iter()
+                .map(|file| {
+                    let changed =
+                        instant(file.updated_at.as_deref().or(file.created_at.as_deref()));
+                    let row = RecentRowData {
+                        kind: CoreSearchKind::File,
+                        id: file.id.clone(),
+                        title: file.name.clone(),
+                        detail: crate::drive::model::format_size(
+                            file.file.as_ref().map_or(0, |entry| entry.byte_size),
+                        ),
+                        date: changed_on(changed, zone, today),
+                    };
+                    (changed, row)
+                }),
+        );
     }
 
     if features.chats {
-        let messages: u64 = inputs
-            .chats
-            .iter()
-            .map(|chat| u64::from(chat.message_count))
-            .sum();
-        overview.stats.push(StatData {
-            key: "chats",
-            label: "Conversations",
-            value: inputs.chats.len(),
-            detail: if messages > 0 {
-                format!("{messages} messages archived")
-            } else {
-                String::new()
-            },
-            warn: false,
+        overview.scopes.push(ScopeData {
+            kind: CoreSearchKind::Chat,
+            label: "Messages",
+            count: inputs.chats.len(),
         });
     }
+
+    recent.sort_by_key(|(changed, _)| std::cmp::Reverse(*changed));
+    recent.truncate(RECENT_LIMIT);
+    overview.recent = recent.into_iter().map(|(_, row)| row).collect();
 
     overview
 }

@@ -1,12 +1,12 @@
-//! What the search palette searches and the rows it lists. Matching, ranking
+//! What search covers and the rows it lists. Matching, ranking
 //! and snippets are core's [`VaultIndex`].
 
 use std::collections::HashSet;
 
 use sealbook_core::{
-    resolve_address_book_id, resolve_collection_id, resolve_notebook_id, resolve_task_list_id,
-    CoreAccountSettings, CoreBookName, CoreContactSource, CoreSearchContainer, CoreSearchHit,
-    CoreSearchKind, CoreSearchSource, VaultIndex,
+    name_key, resolve_address_book_id, resolve_collection_id, resolve_notebook_id,
+    resolve_task_list_id, CoreAccountSettings, CoreBookName, CoreContactSource,
+    CoreSearchContainer, CoreSearchHit, CoreSearchKind, CoreSearchSource, VaultIndex,
 };
 
 use crate::app::live_view::LiveView;
@@ -14,6 +14,11 @@ use crate::{bookmarks, notes, tasks};
 
 /// Results listed per kind.
 pub const PER_KIND: u32 = 5;
+/// Results listed when search keeps to one kind.
+pub const PER_SCOPE: u32 = 30;
+/// A match further into a line than this is left unmarked: the part before it
+/// cannot be shortened, so it would push the match out of the row.
+const MARK_WITHIN: usize = 44;
 
 #[derive(Default)]
 struct Indexed {
@@ -179,6 +184,56 @@ pub fn build_index(inputs: &LiveView, settings: &CoreAccountSettings) -> VaultIn
     )
 }
 
+/// A line split around what matched in it. All of it is `rest` when nothing did.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Marked {
+    pub lead: String,
+    pub hit: String,
+    pub rest: String,
+}
+
+/// Splits `text` around the first of the query's words found in it, with case and
+/// accents folded as core folds them to match.
+pub fn mark(text: &str, query: &str) -> Marked {
+    let whole = || Marked {
+        rest: text.to_string(),
+        ..Marked::default()
+    };
+    // Folding can change a character's length, so each folded byte keeps the
+    // place of the character it came from.
+    let mut folded = String::new();
+    let mut origin = Vec::new();
+    for (at, c) in text.char_indices() {
+        let piece = name_key(c.encode_utf8(&mut [0; 4]));
+        origin.extend(std::iter::repeat_n(at, piece.len()));
+        folded.push_str(&piece);
+    }
+    let query = name_key(query);
+    let Some((from, length)) = query
+        .split_whitespace()
+        .filter_map(|word| Some((folded.find(word)?, word.len())))
+        .min_by_key(|&(from, length)| (from, std::cmp::Reverse(length)))
+    else {
+        return whole();
+    };
+    let start = origin[from];
+    let last = origin[from + length - 1];
+    // With any accent stored after the last letter, which folds to nothing.
+    let end = text[last..]
+        .char_indices()
+        .skip(1)
+        .find(|(_, c)| !name_key(c.encode_utf8(&mut [0; 4])).is_empty())
+        .map_or(text.len(), |(at, _)| last + at);
+    if text[..start].chars().count() > MARK_WITHIN {
+        return whole();
+    }
+    Marked {
+        lead: text[..start].to_string(),
+        hit: text[start..end].to_string(),
+        rest: text[end..].to_string(),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RowData {
     pub kind: CoreSearchKind,
@@ -186,7 +241,9 @@ pub struct RowData {
     /// The group's name on its first row, empty on the rest.
     pub heading: &'static str,
     pub title: String,
+    pub marked_title: Marked,
     pub snippet: String,
+    pub marked_snippet: Marked,
     pub detail: String,
 }
 
@@ -202,9 +259,13 @@ fn heading(kind: CoreSearchKind) -> &'static str {
     }
 }
 
-/// The palette's rows, in the order core ranked the hits. An event shows its
+/// The rows to list, in the order core ranked the hits. An event shows its
 /// date, which core leaves to the host's time zone.
-pub fn rows(hits: &[CoreSearchHit], event_date: impl Fn(&str) -> Option<String>) -> Vec<RowData> {
+pub fn rows(
+    hits: &[CoreSearchHit],
+    query: &str,
+    event_date: impl Fn(&str) -> Option<String>,
+) -> Vec<RowData> {
     let mut last = None;
     hits.iter()
         .map(|hit| {
@@ -212,12 +273,15 @@ pub fn rows(hits: &[CoreSearchHit], event_date: impl Fn(&str) -> Option<String>)
             let date = (hit.kind == CoreSearchKind::Event)
                 .then(|| event_date(&hit.id))
                 .flatten();
+            let snippet = hit.snippet.clone().unwrap_or_default();
             RowData {
                 kind: hit.kind,
                 id: hit.id.clone(),
                 heading: if first { heading(hit.kind) } else { "" },
                 title: hit.title.clone(),
-                snippet: hit.snippet.clone().unwrap_or_default(),
+                marked_title: mark(&hit.title, query),
+                marked_snippet: mark(&snippet, query),
+                snippet,
                 detail: date.or_else(|| hit.context.clone()).unwrap_or_default(),
             }
         })

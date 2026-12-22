@@ -1,0 +1,306 @@
+import { Theme } from "../theme.slint";
+import { SearchRow, SearchKind, OverviewScope } from "../models.slint";
+import { SearchBridge } from "../globals/search.slint";
+import { Icon } from "icon.slint";
+import { Activate } from "activate.slint";
+import { FocusRing } from "focus-ring.slint";
+import { Centred } from "centred.slint";
+import { HDivider, VDivider } from "divider.slint";
+import { SearchEntry, SearchResults, KindIcon } from "search-parts.slint";
+
+component ScopeChip inherits Rectangle {
+    in property <string> text;
+    // Left out when negative.
+    in property <int> count: -1;
+    in property <bool> active;
+    callback clicked();
+
+    width: content.preferred-width;
+    height: 28px;
+    border-radius: self.height / 2;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent-line : Theme.divider;
+    background: root.active ? Theme.popover : touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: "Search in: " + root.text;
+    accessible-checkable: true;
+    accessible-checked: root.active;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    // The tint goes on a solid ground, as the page's glow under it would leave the text too faint.
+    if root.active: Rectangle {
+        border-radius: root.border-radius;
+        background: Theme.accent-soft;
+    }
+
+    content := HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        spacing: 6px;
+        Text {
+            text: root.text;
+            color: root.active ? Theme.accent-ink : Theme.mute-strong;
+            font-size: Theme.text-xs;
+            font-weight: Theme.weight-medium;
+            vertical-alignment: center;
+        }
+        if root.count >= 0: Text {
+            text: root.count;
+            color: Theme.mute-strong;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+        }
+    }
+
+    Activate {
+        radius: root.border-radius;
+        activated => {
+            root.clicked();
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// What the search bar keeps to: everything, or one kind of record.
+export component ScopeChips inherits HorizontalLayout {
+    in property <[OverviewScope]> scopes;
+    in property <bool> counted;
+    callback picked();
+
+    alignment: start;
+    spacing: 8px;
+
+    ScopeChip {
+        text: "Everything";
+        active: !SearchBridge.scoped;
+        clicked => {
+            SearchBridge.scope-to(false, SearchKind.contact);
+            root.picked();
+        }
+    }
+    for scope in root.scopes: ScopeChip {
+        text: scope.label;
+        count: root.counted ? scope.count : -1;
+        active: SearchBridge.scoped && SearchBridge.scope == scope.kind;
+        clicked => {
+            SearchBridge.scope-to(true, scope.kind);
+            root.picked();
+        }
+    }
+}
+
+export component SearchBar inherits Rectangle {
+    in property <string> placeholder;
+    public function focus-entry() {
+        entry.focus-entry();
+    }
+
+    height: 56px;
+    border-radius: Theme.radius-2xl;
+    border-width: 1px;
+    border-color: entry.focused ? Theme.accent-dim : Theme.divider-strong;
+    background: Theme.surface;
+
+    if entry.focused: FocusRing {
+        field-width: parent.width;
+        field-height: parent.height;
+        border-radius: Theme.radius-2xl + 2px;
+    }
+
+    TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            entry.focus-entry();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 14px;
+        Icon {
+            source: @image-url("../../assets/icons/search.svg");
+            size: 20px;
+            tint: Theme.accent;
+        }
+        entry := SearchEntry {
+            horizontal-stretch: 1;
+            placeholder: root.placeholder;
+            font-size: Theme.text-lg;
+            escaped => {
+                SearchBridge.close();
+                self.rest();
+            }
+        }
+        if SearchBridge.query == "": Centred {
+            Rectangle {
+                width: key.preferred-width + 14px;
+                height: 24px;
+                border-radius: Theme.radius-md;
+                border-width: 1px;
+                border-color: Theme.divider-strong;
+                key := Text {
+                    text: SearchBridge.shortcut;
+                    color: Theme.mute;
+                    font-size: Theme.text-xs;
+                }
+            }
+        }
+    }
+}
+
+component OpenButton inherits Rectangle {
+    callback clicked();
+
+    height: 34px;
+    border-radius: Theme.radius-lg;
+    background: touch.pressed ? Theme.accent-dim : touch.has-hover ? Theme.accent-hover : Theme.accent;
+    accessible-role: button;
+    accessible-label: "Open";
+    accessible-action-default => {
+        root.clicked();
+    }
+    Text {
+        text: "Open";
+        color: Theme.on-accent;
+        font-size: Theme.text-sm;
+        font-weight: Theme.weight-semibold;
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// The highlighted result, larger.
+component Preview inherits VerticalLayout {
+    in property <SearchRow> result;
+
+    width: 250px;
+    padding: 20px;
+    padding-top: 24px;
+    spacing: 12px;
+
+    HorizontalLayout {
+        alignment: start;
+        Rectangle {
+            width: 44px;
+            height: 44px;
+            border-radius: Theme.radius-xl;
+            background: Theme.accent-soft;
+            KindIcon {
+                kind: root.result.kind;
+                size: 22px;
+                tint: Theme.accent;
+            }
+        }
+    }
+    Text {
+        text: root.result.title;
+        color: Theme.text;
+        font-size: Theme.text-lg;
+        font-weight: Theme.weight-semibold;
+        wrap: word-wrap;
+        max-height: 88px;
+        overflow: elide;
+    }
+    if root.result.snippet != "": Text {
+        text: root.result.snippet;
+        color: Theme.mute-strong;
+        font-size: Theme.text-sm;
+        wrap: word-wrap;
+    }
+    if root.result.detail != "": Text {
+        text: root.result.detail;
+        color: Theme.mute;
+        font-size: Theme.text-xs;
+        wrap: word-wrap;
+    }
+    Rectangle {
+        vertical-stretch: 1;
+    }
+    OpenButton {
+        clicked => {
+            SearchBridge.pick(SearchBridge.cursor);
+        }
+    }
+}
+
+component KeyHint inherits Text {
+    color: Theme.mute;
+    font-size: Theme.text-2xs;
+    vertical-alignment: center;
+}
+
+// What the bar found, hanging under it over the rest of the page.
+export component SearchDrop inherits Rectangle {
+    in property <[OverviewScope]> scopes;
+    // A scope was picked, which took the keyboard from the bar.
+    callback scoped();
+    property <string> query: SearchBridge.query;
+    changed query => {
+        results.to-top();
+    }
+
+    border-radius: Theme.radius-2xl;
+    border-width: 1px;
+    border-color: Theme.divider-strong;
+    background: Theme.popover;
+    drop-shadow-color: Theme.shadow-dialog-color;
+    drop-shadow-blur: Theme.shadow-dialog-blur;
+    drop-shadow-offset-y: Theme.shadow-dialog-offset;
+    clip: true;
+
+    // Keeps a press between the rows from reaching the page.
+    TouchArea { }
+
+    VerticalLayout {
+        HorizontalLayout {
+            height: 52px;
+            padding: 12px;
+            ScopeChips {
+                scopes: root.scopes;
+                picked => {
+                    results.to-top();
+                    root.scoped();
+                }
+            }
+        }
+        HDivider { }
+        HorizontalLayout {
+            vertical-stretch: 1;
+            results := SearchResults {
+                horizontal-stretch: 1;
+            }
+            if SearchBridge.rows.length > 0: VDivider { }
+            if SearchBridge.rows.length > 0: Preview {
+                result: SearchBridge.rows[SearchBridge.cursor];
+            }
+        }
+        HDivider { }
+        HorizontalLayout {
+            height: 34px;
+            padding-left: 18px;
+            alignment: start;
+            spacing: 18px;
+            KeyHint {
+                text: "\u{2191}\u{2193} to move";
+            }
+            KeyHint {
+                text: "Enter to open";
+            }
+            KeyHint {
+                text: "Esc to clear";
+            }
+        }
+    }
+}

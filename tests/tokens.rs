@@ -280,6 +280,47 @@ fn text_is_readable_on_every_background_it_is_used_on() {
     assert!(low.is_empty(), "{low:#?}");
 }
 
+/// The Overview adds a disc of its own behind the greeting and the search scopes.
+#[test]
+fn text_is_readable_on_the_overviews_own_glow() {
+    let theme = fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/theme.slint")).unwrap();
+    let strong = factor(&theme, "mute-strong: text.mix(mute, ");
+    let soft = factor(&theme, "accent-soft: accent.with-alpha(");
+    let hero = factor(&theme, "accent-glow: accent.with-alpha(");
+    let glow = 1.0 - (1.0 - 0.045) * (1.0 - 0.055) * (1.0 - hero);
+
+    let palette = theme_palette();
+    let mut low = Vec::new();
+    for (dark, table) in [
+        (true, &accents::ACCENTS_DARK),
+        (false, &accents::ACCENTS_LIGHT),
+    ] {
+        let pick = |name: &str| {
+            let (on_dark, on_light) = palette[name];
+            channels(if dark { on_dark } else { on_light })
+        };
+        for (name, pair) in table {
+            let accent = channels(pair.base);
+            let ink = channels(if dark { pair.base } else { pair.dim });
+            let page = over(accent, glow, pick("bg"));
+            let chip = over(accent, soft, pick("popover"));
+            let mute_strong = over(pick("text"), strong, pick("mute"));
+            for (what, text, under) in [
+                ("mute-strong", mute_strong, page),
+                ("danger-ink", pick("danger_ink"), page),
+                ("accent-ink on a chosen scope", ink, chip),
+                ("mute-strong on a chosen scope", mute_strong, chip),
+            ] {
+                let ratio = contrast(text, under);
+                if ratio < 4.5 {
+                    low.push(format!("{name} (dark: {dark}) {what} at {ratio:.2}:1"));
+                }
+            }
+        }
+    }
+    assert!(low.is_empty(), "{low:#?}");
+}
+
 /// The plain accent and red fall short as text on a tint, so text takes the ink.
 #[test]
 fn text_uses_the_ink_colours() {

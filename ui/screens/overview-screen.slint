@@ -1,84 +1,16 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { OverviewBridge } from "../globals/overview.slint";
+import { SearchBridge } from "../globals/search.slint";
 import { SettingsBridge } from "../globals/settings.slint";
-import { OverviewStat, OverviewRecent } from "../models.slint";
+import { SearchKind, OverviewDate, OverviewRecent } from "../models.slint";
 import { Avatar } from "../components/avatar.slint";
-import { Icon } from "../components/icon.slint";
+import { Orb } from "../components/glow.slint";
 import { Centred } from "../components/centred.slint";
-import { OverviewCard, OverviewRow, OverviewHeading, OverviewQuiet, OverviewLink } from "../components/overview-card.slint";
-
-component StatTile inherits Rectangle {
-    in property <OverviewStat> stat;
-    in property <image> icon;
-    callback clicked();
-
-    horizontal-stretch: 1;
-    min-width: 0px;
-    preferred-width: 0px;
-    border-radius: Theme.radius-lg;
-    border-width: 1px;
-    border-color: touch.has-hover ? Theme.divider-strong : Theme.divider;
-    background: touch.has-hover ? Theme.surface : Theme.panel-tint;
-    accessible-role: button;
-    accessible-label: root.stat.label + ": " + root.stat.value
-        + (root.stat.detail == "" ? "" : ", " + root.stat.detail);
-    accessible-action-default => {
-        root.clicked();
-    }
-
-    content := VerticalLayout {
-        padding: 12px;
-        spacing: 4px;
-        // One tile's detail may wrap, and the numbers still have to line up.
-        alignment: start;
-        HorizontalLayout {
-            spacing: 6px;
-            Icon {
-                source: root.icon;
-                size: 14px;
-                tint: Theme.mute;
-            }
-            Text {
-                horizontal-stretch: 1;
-                text: root.stat.label;
-                color: Theme.mute;
-                font-size: Theme.text-xs;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-        }
-        number := Text {
-            text: root.stat.value;
-            color: Theme.text;
-            font-size: Theme.text-xl;
-            font-weight: Theme.weight-semibold;
-        }
-        Text {
-            text: root.stat.detail;
-            color: root.stat.warn ? Theme.danger-ink : Theme.mute;
-            font-size: Theme.text-2xs;
-            font-weight: root.stat.warn ? Theme.weight-medium : 400;
-            wrap: word-wrap;
-        }
-    }
-
-    // Level with the number, so it takes no room from the label.
-    Icon {
-        x: parent.width - self.width - 12px;
-        y: content.y + number.y + (number.height - self.height) / 2;
-        source: @image-url("../../assets/icons/chevron.svg");
-        size: 12px;
-        tint: touch.has-hover ? Theme.text : Theme.mute;
-    }
-
-    touch := TouchArea {
-        mouse-cursor: pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
-}
+import { HDivider } from "../components/divider.slint";
+import { KindIcon } from "../components/search-parts.slint";
+import { SearchBar, SearchDrop, ScopeChips } from "../components/overview-search.slint";
+import { OverviewColumn, OverviewRow, OverviewHeading, OverviewQuiet, OverviewLink } from "../components/overview-card.slint";
 
 // A title over a muted line, filling the row.
 component TwoLines inherits VerticalLayout {
@@ -97,34 +29,15 @@ component TwoLines inherits VerticalLayout {
     Text {
         text: root.detail;
         color: Theme.mute;
-        font-size: Theme.text-2xs;
+        font-size: Theme.text-xs;
         overflow: elide;
     }
 }
 
 component Aside inherits Text {
     color: Theme.mute;
-    font-size: Theme.text-2xs;
+    font-size: Theme.text-xs;
     vertical-alignment: center;
-}
-
-component RecentRows inherits VerticalLayout {
-    in property <[OverviewRecent]> rows;
-    callback opened(string);
-
-    for item in root.rows: OverviewRow {
-        label: item.title;
-        clicked => {
-            root.opened(item.id);
-        }
-        TwoLines {
-            title: item.title;
-            detail: item.detail;
-        }
-        Aside {
-            text: item.date;
-        }
-    }
 }
 
 component MoreLink inherits HorizontalLayout {
@@ -141,275 +54,388 @@ component MoreLink inherits HorizontalLayout {
     }
 }
 
-// The landing page: every feature that is on, at a glance.
+component ComingUp inherits OverviewColumn {
+    title: "Coming up";
+    open-label: "Calendar";
+    opened => {
+        OverviewBridge.open-feature("calendar");
+    }
+
+    for day in OverviewBridge.days: VerticalLayout {
+        OverviewHeading {
+            text: day.heading;
+        }
+        if day.rows.length == 0: OverviewQuiet {
+            text: "Nothing scheduled.";
+        }
+        for event in day.rows: OverviewRow {
+            label: event.title;
+            marked: event.now;
+            clicked => {
+                OverviewBridge.open-event(event.id, event.day);
+            }
+            Aside {
+                width: 42px;
+                text: event.time;
+            }
+            Centred {
+                Rectangle {
+                    width: 4px;
+                    height: 16px;
+                    border-radius: self.width / 2;
+                    background: event.has-color ? event.color : Theme.accent;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: event.title;
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if event.now: Aside {
+                text: "Now";
+                color: Theme.accent-ink;
+                font-weight: Theme.weight-semibold;
+            }
+        }
+    }
+    if OverviewBridge.more-events > 0: MoreLink {
+        text: OverviewBridge.more-events + (OverviewBridge.more-events == 1 ? " more event" : " more events");
+        clicked => {
+            OverviewBridge.open-feature("calendar");
+        }
+    }
+}
+
+component DueSoon inherits OverviewColumn {
+    title: "Due soon";
+    open-label: "Tasks";
+    opened => {
+        OverviewBridge.open-feature("tasks");
+    }
+
+    if OverviewBridge.task-groups.length == 0: OverviewQuiet {
+        text: "Nothing due in the next 7 days.";
+    }
+    for group in OverviewBridge.task-groups: VerticalLayout {
+        OverviewHeading {
+            text: group.label;
+            warn: group.overdue;
+        }
+        for task in group.rows: OverviewRow {
+            label: task.title;
+            clicked => {
+                OverviewBridge.open-task(task.id);
+            }
+            Centred {
+                Rectangle {
+                    width: 14px;
+                    height: 14px;
+                    border-radius: self.height / 2;
+                    border-width: 1px;
+                    border-color: group.overdue ? Theme.danger : Theme.mute;
+                }
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: task.title;
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Aside {
+                text: task.due;
+                color: group.overdue ? Theme.danger-ink : Theme.mute;
+            }
+        }
+    }
+    if OverviewBridge.more-tasks > 0: MoreLink {
+        text: OverviewBridge.more-tasks + (OverviewBridge.more-tasks == 1 ? " more task" : " more tasks");
+        clicked => {
+            OverviewBridge.open-feature("tasks");
+        }
+    }
+}
+
+component LeftOff inherits OverviewColumn {
+    title: "Pick up where you left off";
+
+    function open(item: OverviewRecent) {
+        if item.kind == SearchKind.note {
+            OverviewBridge.open-note(item.id);
+        } else if item.kind == SearchKind.bookmark {
+            OverviewBridge.open-bookmark(item.id);
+        } else {
+            OverviewBridge.open-file(item.id);
+        }
+    }
+
+    if OverviewBridge.recent.length == 0: OverviewQuiet {
+        text: "What you write, save and upload shows up here.";
+    }
+    VerticalLayout {
+        for item in OverviewBridge.recent: OverviewRow {
+            label: item.title;
+            min-height: 48px;
+            clicked => {
+                root.open(item);
+            }
+            Centred {
+                Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: Theme.radius-lg;
+                    background: Theme.hover;
+                    KindIcon {
+                        kind: item.kind;
+                        tint: Theme.mute-strong;
+                    }
+                }
+            }
+            TwoLines {
+                title: item.title;
+                detail: item.detail;
+            }
+            Aside {
+                text: item.date;
+            }
+        }
+    }
+}
+
+component DateCell inherits OverviewRow {
+    in property <OverviewDate> date;
+
+    horizontal-stretch: 1;
+    preferred-width: 0px;
+    min-width: 0px;
+    max-width: 340px;
+    min-height: 48px;
+    label: root.date.name;
+    clicked => {
+        OverviewBridge.open-contact(root.date.contact-id);
+    }
+    Centred {
+        Avatar {
+            data: root.date.avatar;
+            size: 32px;
+        }
+    }
+    TwoLines {
+        title: root.date.name;
+        detail: root.date.detail;
+    }
+    Aside {
+        text: root.date.when;
+        color: root.date.today ? Theme.accent-ink : Theme.mute;
+        font-weight: root.date.today ? Theme.weight-medium : 400;
+    }
+}
+
+component DatesStrip inherits HorizontalLayout {
+    padding: 8px;
+    padding-left: 22px;
+    padding-right: 22px;
+    spacing: 16px;
+
+    Text {
+        text: "Birthdays and dates";
+        color: Theme.text;
+        font-size: Theme.text-sm;
+        font-weight: Theme.weight-semibold;
+        vertical-alignment: center;
+    }
+    if OverviewBridge.dates.length == 0: Text {
+        height: 32px;
+        horizontal-stretch: 1;
+        text: "Nothing in the next 30 days.";
+        color: Theme.mute;
+        font-size: Theme.text-xs;
+        vertical-alignment: center;
+    }
+    for date in OverviewBridge.dates: DateCell {
+        date: date;
+    }
+    // Keeps one or two dates by the title, where three fill the strip.
+    if OverviewBridge.dates.length == 1 || OverviewBridge.dates.length == 2: Rectangle { }
+    if OverviewBridge.more-dates > 0: Centred {
+        OverviewLink {
+            text: OverviewBridge.more-dates + " more";
+            clicked => {
+                OverviewBridge.open-feature("contacts");
+            }
+        }
+    }
+}
+
+// The landing page: search over the whole vault, then what is coming up and what changed lately.
 export component OverviewScreen inherits Rectangle {
-    property <int> columns: self.width >= 1200px ? 3 : 2;
-    // Where each card falls in the grid, closing up over the ones switched off.
-    property <int> agenda-slot: 0;
-    property <int> tasks-slot: SettingsBridge.show-calendar ? 1 : 0;
-    property <int> dates-slot: tasks-slot + (SettingsBridge.show-tasks ? 1 : 0);
-    property <int> notes-slot: dates-slot + (SettingsBridge.show-contacts ? 1 : 0);
-    property <int> bookmarks-slot: notes-slot + (SettingsBridge.show-notes ? 1 : 0);
-    property <int> files-slot: bookmarks-slot + (SettingsBridge.show-bookmarks ? 1 : 0);
+    property <bool> searching: SearchBridge.in-bar;
+    property <length> bar-width: min(740px, root.width - 80px);
+    property <bool> has-recent: SettingsBridge.show-notes || SettingsBridge.show-bookmarks || SettingsBridge.show-drive;
+    property <bool> has-columns: SettingsBridge.show-calendar || SettingsBridge.show-tasks || root.has-recent;
+    property <int> bar-request: SearchBridge.bar-request;
+    changed bar-request => {
+        scroll.content-y = 0px;
+        bar.focus-entry();
+    }
+    // The results hang under the bar, so it comes to the top to make room for them.
+    changed searching => {
+        if root.searching {
+            scroll.content-y = 0px;
+        }
+    }
+
+    // Behind the greeting, over the window's own backdrop.
+    Rectangle {
+        clip: true;
+        Orb {
+            tint: Theme.accent-glow;
+            size: root.width * 0.9;
+            cx: root.width / 2;
+            cy: 0px;
+        }
+    }
 
     scroll := ScrollView {
-        HorizontalLayout {
-            width: scroll.visible-width;
-            alignment: center;
+        content-width: self.visible-width;
+        content-height: max(self.visible-height, page.preferred-height);
 
-            VerticalLayout {
-                width: min(1150px, scroll.visible-width);
-                padding: 24px;
-                spacing: 20px;
+        Rectangle {
+            page := VerticalLayout {
+                width: 100%;
+                y: 0;
+                height: self.preferred-height;
+                // A short window gives the space to the page.
+                padding-top: root.height < 760px ? 32px : 64px;
+                padding-bottom: 32px;
                 alignment: start;
 
-                VerticalLayout {
-                    spacing: 3px;
-                    Text {
-                        text: OverviewBridge.greeting;
-                        color: Theme.text;
-                        font-size: Theme.text-xl;
-                        font-weight: Theme.weight-semibold;
+                Text {
+                    text: OverviewBridge.date-line;
+                    color: Theme.mute-strong;
+                    font-size: Theme.text-sm;
+                    horizontal-alignment: center;
+                }
+                Rectangle { height: 6px; }
+                Text {
+                    text: OverviewBridge.greeting;
+                    color: Theme.text;
+                    font-size: Theme.text-title;
+                    font-weight: Theme.weight-semibold;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+                Rectangle { height: 8px; }
+                HorizontalLayout {
+                    height: 20px;
+                    padding-left: 40px;
+                    padding-right: 40px;
+                    alignment: center;
+                    if OverviewBridge.summary != "": Text {
+                        text: OverviewBridge.summary + (OverviewBridge.summary-warn == "" ? "." : "");
+                        color: Theme.mute-strong;
+                        font-size: Theme.text-base;
+                        vertical-alignment: center;
                         overflow: elide;
                     }
-                    Text {
-                        text: OverviewBridge.date-line;
-                        color: Theme.mute;
-                        font-size: Theme.text-sm;
+                    if OverviewBridge.summary-warn != "": Text {
+                        text: OverviewBridge.summary-warn + ".";
+                        color: Theme.danger-ink;
+                        font-size: Theme.text-base;
+                        font-weight: Theme.weight-medium;
+                        vertical-alignment: center;
                     }
                 }
-
+                Rectangle { height: 26px; }
+                // Holds the bar's place, which is drawn last so that its results lie over the page.
+                bar-place := Rectangle {
+                    height: bar.height;
+                }
+                Rectangle { height: 16px; }
                 HorizontalLayout {
-                    spacing: 12px;
-                    for stat in OverviewBridge.stats: StatTile {
-                        stat: stat;
-                        icon: stat.key == "calendar" ? @image-url("../../assets/icons/calendar.svg")
-                            : stat.key == "tasks" ? @image-url("../../assets/icons/tasks.svg")
-                            : stat.key == "contacts" ? @image-url("../../assets/icons/user.svg")
-                            : stat.key == "notes" ? @image-url("../../assets/icons/page.svg")
-                            : stat.key == "drive" ? @image-url("../../assets/icons/folder.svg")
-                            : stat.key == "chats" ? @image-url("../../assets/icons/mail.svg")
-                            : @image-url("../../assets/icons/bookmark.svg");
-                        clicked => {
-                            OverviewBridge.open-feature(stat.key);
+                    alignment: center;
+                    opacity: root.searching ? 0.35 : 1;
+                    ScopeChips {
+                        scopes: OverviewBridge.scopes;
+                        counted: true;
+                        picked => {
+                            bar.focus-entry();
                         }
                     }
                 }
+                Rectangle { height: root.height < 760px ? 24px : 36px; }
 
-                // Columns rather than a grid, so a short card is not stretched to its neighbour.
                 HorizontalLayout {
-                    spacing: 16px;
+                    alignment: center;
+                    opacity: root.searching ? 0.35 : 1;
+                    if root.has-columns || SettingsBridge.show-contacts: Rectangle {
+                        width: min(1200px, root.width - 80px);
+                        border-radius: Theme.radius-2xl;
+                        border-width: 1px;
+                        border-color: Theme.divider;
+                        background: Theme.panel-tint;
 
-                    for column in root.columns: VerticalLayout {
-                        horizontal-stretch: 1;
-                        min-width: 0px;
-                        preferred-width: 0px;
-                        alignment: start;
-                        spacing: 16px;
-
-                        if SettingsBridge.show-calendar && mod(root.agenda-slot, root.columns) == column: OverviewCard {
-                            title: "Coming up";
-                            icon: @image-url("../../assets/icons/calendar.svg");
-                            open-label: "Calendar";
-                            opened => {
-                                OverviewBridge.open-feature("calendar");
-                            }
-
-                            for day in OverviewBridge.days: VerticalLayout {
-                                OverviewHeading {
-                                    text: day.heading;
+                        VerticalLayout {
+                            if root.has-columns: HorizontalLayout {
+                                if SettingsBridge.show-calendar: ComingUp { }
+                                if SettingsBridge.show-tasks: DueSoon {
+                                    ruled: SettingsBridge.show-calendar;
                                 }
-                                if day.rows.length == 0: OverviewQuiet {
-                                    text: "Nothing scheduled.";
-                                }
-                                for event in day.rows: OverviewRow {
-                                    label: event.title;
-                                    clicked => {
-                                        OverviewBridge.open-event(event.id, event.day);
-                                    }
-                                    Centred {
-                                        Rectangle {
-                                            width: 4px;
-                                            height: 16px;
-                                            border-radius: self.width / 2;
-                                            background: event.has-color ? event.color : Theme.accent;
-                                        }
-                                    }
-                                    Text {
-                                        horizontal-stretch: 1;
-                                        text: event.title;
-                                        color: Theme.text;
-                                        font-size: Theme.text-sm;
-                                        vertical-alignment: center;
-                                        overflow: elide;
-                                    }
-                                    Aside {
-                                        text: event.time;
-                                    }
+                                if root.has-recent: LeftOff {
+                                    ruled: SettingsBridge.show-calendar || SettingsBridge.show-tasks;
                                 }
                             }
-                            if OverviewBridge.more-events > 0: MoreLink {
-                                text: OverviewBridge.more-events + (OverviewBridge.more-events == 1 ? " more event" : " more events");
-                                clicked => {
-                                    OverviewBridge.open-feature("calendar");
-                                }
-                            }
-                        }
-
-                        if SettingsBridge.show-tasks && mod(root.tasks-slot, root.columns) == column: OverviewCard {
-                            title: "Due soon";
-                            icon: @image-url("../../assets/icons/tasks.svg");
-                            open-label: "Tasks";
-                            opened => {
-                                OverviewBridge.open-feature("tasks");
-                            }
-
-                            if OverviewBridge.task-groups.length == 0: OverviewQuiet {
-                                text: "Nothing due in the next 7 days.";
-                            }
-                            for group in OverviewBridge.task-groups: VerticalLayout {
-                                OverviewHeading {
-                                    text: group.label;
-                                    warn: group.overdue;
-                                }
-                                for task in group.rows: OverviewRow {
-                                    label: task.title;
-                                    clicked => {
-                                        OverviewBridge.open-task(task.id);
-                                    }
-                                    Centred {
-                                        Rectangle {
-                                            width: 14px;
-                                            height: 14px;
-                                            border-radius: self.height / 2;
-                                            border-width: 1px;
-                                            border-color: group.overdue ? Theme.danger : Theme.divider-strong;
-                                        }
-                                    }
-                                    Text {
-                                        horizontal-stretch: 1;
-                                        text: task.title;
-                                        color: Theme.text;
-                                        font-size: Theme.text-sm;
-                                        vertical-alignment: center;
-                                        overflow: elide;
-                                    }
-                                    Aside {
-                                        text: task.due;
-                                        color: group.overdue ? Theme.danger-ink : Theme.mute;
-                                    }
-                                }
-                            }
-                            if OverviewBridge.more-tasks > 0: MoreLink {
-                                text: OverviewBridge.more-tasks + (OverviewBridge.more-tasks == 1 ? " more task" : " more tasks");
-                                clicked => {
-                                    OverviewBridge.open-feature("tasks");
-                                }
-                            }
-                        }
-
-                        if SettingsBridge.show-contacts && mod(root.dates-slot, root.columns) == column: OverviewCard {
-                            title: "Birthdays and dates";
-                            icon: @image-url("../../assets/icons/user.svg");
-                            open-label: "Contacts";
-                            opened => {
-                                OverviewBridge.open-feature("contacts");
-                            }
-
-                            if OverviewBridge.dates.length == 0: OverviewQuiet {
-                                text: "No birthdays or anniversaries in the next 30 days.";
-                            }
-                            VerticalLayout {
-                                for date in OverviewBridge.dates: OverviewRow {
-                                    label: date.name;
-                                    clicked => {
-                                        OverviewBridge.open-contact(date.contact-id);
-                                    }
-                                    Centred {
-                                        Avatar {
-                                            data: date.avatar;
-                                            size: 28px;
-                                            font-size: Theme.text-2xs;
-                                        }
-                                    }
-                                    TwoLines {
-                                        title: date.name;
-                                        detail: date.detail;
-                                    }
-                                    Aside {
-                                        text: date.when;
-                                        color: date.today ? Theme.accent-ink : Theme.mute;
-                                    }
-                                }
-                            }
-                            if OverviewBridge.more-dates > 0: MoreLink {
-                                text: OverviewBridge.more-dates + (OverviewBridge.more-dates == 1 ? " more date" : " more dates");
-                                clicked => {
-                                    OverviewBridge.open-feature("contacts");
-                                }
-                            }
-                        }
-
-                        if SettingsBridge.show-notes && mod(root.notes-slot, root.columns) == column: OverviewCard {
-                            title: "Recent notes";
-                            icon: @image-url("../../assets/icons/page.svg");
-                            open-label: "Notes";
-                            opened => {
-                                OverviewBridge.open-feature("notes");
-                            }
-
-                            if OverviewBridge.notes.length == 0: OverviewQuiet {
-                                text: "No notes yet.";
-                            }
-                            RecentRows {
-                                rows: OverviewBridge.notes;
-                                opened(id) => {
-                                    OverviewBridge.open-note(id);
-                                }
-                            }
-                        }
-
-                        if SettingsBridge.show-bookmarks && mod(root.bookmarks-slot, root.columns) == column: OverviewCard {
-                            title: "Recent bookmarks";
-                            icon: @image-url("../../assets/icons/bookmark.svg");
-                            open-label: "Bookmarks";
-                            opened => {
-                                OverviewBridge.open-feature("bookmarks");
-                            }
-
-                            if OverviewBridge.bookmarks.length == 0: OverviewQuiet {
-                                text: "No bookmarks yet.";
-                            }
-                            RecentRows {
-                                rows: OverviewBridge.bookmarks;
-                                opened(id) => {
-                                    OverviewBridge.open-bookmark(id);
-                                }
-                            }
-                        }
-
-                        if SettingsBridge.show-drive && mod(root.files-slot, root.columns) == column: OverviewCard {
-                            title: "Recent files";
-                            icon: @image-url("../../assets/icons/folder.svg");
-                            open-label: "Drive";
-                            opened => {
-                                OverviewBridge.open-feature("drive");
-                            }
-
-                            if OverviewBridge.files.length == 0: OverviewQuiet {
-                                text: "No files yet.";
-                            }
-                            RecentRows {
-                                rows: OverviewBridge.files;
-                                opened(id) => {
-                                    OverviewBridge.open-file(id);
-                                }
-                            }
+                            if root.has-columns && SettingsBridge.show-contacts: HDivider { }
+                            if SettingsBridge.show-contacts: DatesStrip { }
                         }
                     }
                 }
             }
+
+            // A press away from the results ends the search.
+            if root.searching: TouchArea {
+                clicked => {
+                    SearchBridge.close();
+                }
+                // The page stays put under the results.
+                scroll-event(event) => {
+                    accept
+                }
+            }
+
+            if root.searching: drop := SearchDrop {
+                x: bar.x;
+                y: bar.y + bar.height + 8px;
+                width: bar.width;
+                height: clamp(root.height - self.y - 16px, 260px, 588px);
+                scopes: OverviewBridge.scopes;
+                scoped => {
+                    bar.focus-entry();
+                }
+            }
+
+            // Over the results, whose shadow would otherwise fall on it.
+            bar := SearchBar {
+                x: (parent.width - self.width) / 2;
+                y: bar-place.y;
+                width: root.bar-width;
+                placeholder: SearchBridge.scoped ? "Search " + root.scope-name() : "Search everything in your vault";
+            }
         }
+    }
+
+    pure function scope-name() -> string {
+        SearchBridge.scope == SearchKind.contact ? "contacts"
+            : SearchBridge.scope == SearchKind.event ? "events"
+            : SearchBridge.scope == SearchKind.note ? "notes"
+            : SearchBridge.scope == SearchKind.bookmark ? "bookmarks"
+            : SearchBridge.scope == SearchKind.task ? "tasks"
+            : SearchBridge.scope == SearchKind.file ? "files"
+            : "messages"
     }
 
     init => {

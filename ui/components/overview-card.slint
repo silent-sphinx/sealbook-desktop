@@ -34,32 +34,35 @@ export component OverviewLink inherits Rectangle {
     }
 }
 
-// A summary card for one feature. The rows go in `@children`.
-export component OverviewCard inherits Rectangle {
+// One column of the Overview's panel, titled. The rows go in `@children`.
+export component OverviewColumn inherits Rectangle {
     in property <string> title;
-    in property <image> icon;
+    // Where the title's link leads. Empty for a column that gathers several features.
     in property <string> open-label;
+    // Ruled off from the column before it.
+    in property <bool> ruled;
     callback opened();
 
-    border-radius: Theme.radius-lg;
-    border-width: 1px;
-    border-color: Theme.divider;
-    background: Theme.panel-tint;
+    horizontal-stretch: 1;
+    min-width: 0px;
+    preferred-width: 0px;
+
+    if root.ruled: Rectangle {
+        x: 0;
+        width: 1px;
+        background: Theme.divider;
+    }
 
     VerticalLayout {
-        padding: 12px;
-        spacing: 8px;
+        padding: 14px;
+        padding-top: 16px;
+        spacing: 6px;
         alignment: start;
 
         HorizontalLayout {
+            height: 20px;
             padding-left: 8px;
             padding-right: 8px;
-            spacing: 8px;
-            Icon {
-                source: root.icon;
-                size: 16px;
-                tint: Theme.mute;
-            }
             Text {
                 horizontal-stretch: 1;
                 text: root.title;
@@ -69,7 +72,7 @@ export component OverviewCard inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            OverviewLink {
+            if root.open-label != "": OverviewLink {
                 text: root.open-label;
                 chevron: true;
                 clicked => {
@@ -82,14 +85,16 @@ export component OverviewCard inherits Rectangle {
     }
 }
 
-// One pressable line of a card.
+// One pressable line of the panel.
 export component OverviewRow inherits Rectangle {
     in property <string> label;
+    // Picked out from its neighbours.
+    in property <bool> marked;
     callback clicked();
 
     min-height: max(34px, content.preferred-height);
     border-radius: Theme.radius-lg;
-    background: touch.has-hover ? Theme.row-hover : transparent;
+    background: touch.has-hover ? Theme.row-hover : root.marked ? Theme.selected-row : transparent;
     accessible-role: button;
     accessible-label: root.label;
     accessible-action-default => {
@@ -119,6 +124,7 @@ export component OverviewHeading inherits HorizontalLayout {
 
     padding-left: 8px;
     padding-right: 8px;
+    padding-top: 4px;
     padding-bottom: 2px;
     SectionLabel {
         text: root.text;

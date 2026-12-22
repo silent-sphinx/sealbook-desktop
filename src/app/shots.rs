@@ -206,69 +206,67 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
 }
 
 /// `sealbook-desktop --overview-shots <dir>` writes the Overview on the demo
-/// data, in dark and light, at the default and the narrowest window width.
+/// data, in dark and light, at the default and the narrowest window size: as it
+/// opens, scrolled to its end, and with its search bar in use.
 pub fn overview(
     ui: &AppWindow,
     dir: PathBuf,
     controller: &Shared,
 ) -> Result<(), slint::PlatformError> {
-    std::fs::create_dir_all(&dir)
-        .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
-    let steps: Vec<(bool, &'static str, f32, f32)> = [true, false]
-        .into_iter()
-        .flat_map(|dark| {
-            [("wide", 1470.0, 812.0), ("narrow", 1100.0, 640.0)]
-                .map(|(name, width, height)| (dark, name, width, height))
-        })
-        .collect();
-    let weak = ui.as_weak();
-    let controller = controller.clone();
-    let mut steps = steps.into_iter();
-    let mut pending: Option<String> = None;
-    let mut scrolled = false;
-    let timer = slint::Timer::default();
-    timer.start(
-        slint::TimerMode::Repeated,
-        Duration::from_millis(500),
-        move || {
-            let Some(ui) = weak.upgrade() else { return };
-            if let Some(name) = pending.take() {
-                slint::platform::update_timers_and_animations();
-                if let Err(error) = save(&ui, &dir, &name) {
-                    eprintln!("{error}");
-                }
-                // The cards below the fold, once each size has been shot from the top.
-                scrolled = !scrolled;
-                if scrolled {
-                    ui.window()
-                        .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
-                            position: slint::LogicalPosition::new(500.0, 400.0),
-                            delta_x: 0.0,
-                            delta_y: -3000.0,
-                        });
-                    pending = Some(format!("{name}-scrolled"));
-                    return;
-                }
+    use crate::{SearchBridge, SearchKind, ShellBridge};
+
+    const VIEWS: [&str; 5] = ["", "-scrolled", "-search", "-search-tasks", "-search-none"];
+    let mut list = Vec::new();
+    for dark in [true, false] {
+        for (size, width, height) in [("wide", 1470.0, 812.0), ("narrow", 1100.0, 640.0)] {
+            for view in VIEWS {
+                list.push((dark, size, width, height, view));
             }
-            let Some((dark, name, width, height)) = steps.next() else {
-                let _ = slint::quit_event_loop();
-                return;
-            };
-            // Back to the top: the last shot left the page scrolled.
-            ui.window()
-                .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
-                    position: slint::LogicalPosition::new(500.0, 400.0),
-                    delta_x: 0.0,
-                    delta_y: 3000.0,
-                });
+        }
+    }
+    let controller = controller.clone();
+    shoot_each(
+        ui,
+        dir,
+        list,
+        BEAT,
+        1,
+        move |ui, (dark, size, width, height, view)| {
+            ui.global::<ShellBridge>().set_route(crate::Route::Overview);
             ui.window().set_size(slint::LogicalSize::new(width, height));
-            theme::apply(&ui, dark, super::accents::DEFAULT_ACCENT);
+            theme::apply(ui, dark, super::accents::DEFAULT_ACCENT);
             controller.borrow_mut().set_dark(dark);
+            let search = ui.global::<SearchBridge>();
+            search.invoke_close();
             let _ = ui.window().take_snapshot();
-            pending = Some(format!("{}-{name}", if dark { "dark" } else { "light" }));
+            let scroll = |by: f32| {
+                ui.window()
+                    .dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                        position: slint::LogicalPosition::new(500.0, 400.0),
+                        delta_x: 0.0,
+                        delta_y: by,
+                    });
+            };
+            scroll(3000.0);
+            let query = match view {
+                "-search" | "-search-tasks" => "se",
+                "-search-none" => "zzzz",
+                _ => "",
+            };
+            if view == "-scrolled" {
+                scroll(-3000.0);
+            }
+            if !query.is_empty() {
+                search.invoke_show();
+                search.set_query(query.into());
+                search.invoke_edited(query.into());
+            }
+            if view == "-search-tasks" {
+                search.invoke_scope_to(true, SearchKind::Task);
+            }
+            shot_name(dark, &format!("{size}{view}"))
         },
-    );
-    ui.run()
+    )
 }
 
 /// `sealbook-desktop --calendar-shots <dir>` writes each calendar view, the
@@ -884,6 +882,9 @@ pub fn search(
             ui.window().set_size(slint::LogicalSize::new(width, height));
             theme::apply(ui, dark, super::accents::DEFAULT_ACCENT);
             controller.borrow_mut().set_dark(dark);
+            // The Overview has a bar of its own in place of the palette.
+            ui.global::<crate::ShellBridge>()
+                .set_route(crate::Route::Contacts);
             let bridge = ui.global::<SearchBridge>();
             bridge.invoke_close();
             bridge.invoke_show();
