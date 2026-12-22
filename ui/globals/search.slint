@@ -1,8 +1,16 @@
-import { SearchRow } from "../models.slint";
+import { SearchRow, SearchKind } from "../models.slint";
 
-// The search palette over the whole vault. The host builds the index while it is open and drops it on close.
+// Search over the whole vault, in the palette and in the Overview's bar. The host builds the index while one of them is searching and drops it after.
 export global SearchBridge {
+    // The palette is up.
     in property <bool> open;
+    // The Overview's bar holds a query.
+    in property <bool> in-bar;
+    // Raised to put the keyboard in the Overview's bar.
+    in property <int> bar-request;
+    // The one kind the Overview's bar keeps to, while `scoped`.
+    in property <bool> scoped;
+    in property <SearchKind> scope;
     in-out property <string> query;
     in property <[SearchRow]> rows;
     // The highlighted row, which Enter opens.
@@ -17,5 +25,6 @@ export global SearchBridge {
     callback move-cursor(int);
     callback point(int);
     callback pick(int);
+    callback scope-to(bool, SearchKind);
     callback close();
 }

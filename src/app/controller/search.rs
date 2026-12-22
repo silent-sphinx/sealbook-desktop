@@ -1,5 +1,5 @@
-//! The search palette: an index over the whole vault, kept only while the
-//! palette is open, and what picking a result opens.
+//! Search over the whole vault, in the palette and in the Overview's own bar: an
+//! index kept only while one of them is searching, and what picking a result opens.
 
 use std::time::Duration;
 
@@ -8,8 +8,9 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 
 use super::calendar::short_date;
 use super::{slint_index, with_controller, Controller, Nav, Shared};
-use crate::search::model::{self, RowData, PER_KIND};
-use crate::{AppWindow, AuthBridge, AuthStep, Route, SearchBridge, SearchKind, SearchRow};
+use crate::search::bridge::{core_kind, kind, row};
+use crate::search::model::{self, PER_KIND, PER_SCOPE};
+use crate::{AppWindow, AuthBridge, AuthStep, Route, SearchBridge, SearchRow, ShellBridge};
 
 /// How long changes are gathered before the index is built again, so a sync
 /// arriving in pieces builds it once.
@@ -17,32 +18,16 @@ const REBUILD_AFTER: Duration = Duration::from_millis(300);
 
 #[derive(Default)]
 pub struct SearchState {
-    /// Some exactly while the palette is open: it holds decrypted text.
+    /// Some exactly while the palette is open or the Overview's bar holds a query:
+    /// it holds decrypted text.
     index: Option<VaultIndex>,
     query: String,
+    /// The one kind the Overview's bar keeps to.
+    scope: Option<CoreSearchKind>,
     hits: Vec<CoreSearchHit>,
     cursor: usize,
     /// Running while a change waits to be indexed.
     rebuild: slint::Timer,
-}
-
-fn row(data: RowData) -> SearchRow {
-    SearchRow {
-        kind: match data.kind {
-            CoreSearchKind::Contact => SearchKind::Contact,
-            CoreSearchKind::Event => SearchKind::Event,
-            CoreSearchKind::Note => SearchKind::Note,
-            CoreSearchKind::Bookmark => SearchKind::Bookmark,
-            CoreSearchKind::Task => SearchKind::Task,
-            CoreSearchKind::File => SearchKind::File,
-            CoreSearchKind::Chat => SearchKind::Chat,
-        },
-        id: data.id.into(),
-        heading: data.heading.into(),
-        title: data.title.into(),
-        snippet: data.snippet.into(),
-        detail: data.detail.into(),
-    }
 }
 
 impl Controller {
@@ -57,22 +42,30 @@ impl Controller {
             && ui.global::<AuthBridge>().get_step() == AuthStep::Main
             && !ui.get_dialog_showing()
         {
-            match ui.global::<crate::ShellBridge>().get_route() {
-                crate::Route::Notes => self.open_find(),
-                crate::Route::Drive => self.focus_drive_search(),
+            match ui.global::<ShellBridge>().get_route() {
+                Route::Notes => self.open_find(),
+                Route::Drive => self.focus_drive_search(),
                 _ => {}
             }
         }
     }
 
+    /// Opens the palette, or goes to the Overview's bar where that is on screen.
     /// Does nothing before sign-in, over a dialog, or when already open.
     pub(crate) fn open_search(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        if self.search.index.is_some()
-            || ui.global::<AuthBridge>().get_step() != AuthStep::Main
+        if ui.global::<AuthBridge>().get_step() != AuthStep::Main
             || self.status.first_read()
             || ui.get_dialog_showing()
         {
+            return;
+        }
+        if ui.global::<ShellBridge>().get_route() == Route::Overview {
+            let bridge = ui.global::<SearchBridge>();
+            bridge.set_bar_request(bridge.get_bar_request() + 1);
+            return;
+        }
+        if self.search.index.is_some() {
             return;
         }
         self.search = SearchState {
@@ -90,13 +83,15 @@ impl Controller {
         let Some(ui) = self.ui.upgrade() else { return };
         let bridge = ui.global::<SearchBridge>();
         bridge.set_open(false);
+        bridge.set_in_bar(false);
+        bridge.set_scoped(false);
         bridge.set_query("".into());
         bridge.set_rows(ModelRc::default());
         bridge.set_empty_title("".into());
         bridge.set_empty_detail("".into());
     }
 
-    /// Has an open palette search the vault again shortly.
+    /// Has a search under way look through the vault again shortly.
     pub(super) fn refresh_search_soon(&mut self) {
         if self.search.index.is_none() || self.search.rebuild.running() {
             return;
@@ -135,7 +130,14 @@ impl Controller {
         let Some(index) = &self.search.index else {
             return;
         };
-        self.search.hits = index.search(&self.search.query, PER_KIND);
+        self.search.hits = match self.search.scope {
+            None => index.search(&self.search.query, PER_KIND),
+            Some(kind) => {
+                let mut hits = index.search(&self.search.query, PER_SCOPE);
+                hits.retain(|hit| hit.kind == kind);
+                hits
+            }
+        };
         self.search.cursor = 0;
     }
 
@@ -149,7 +151,7 @@ impl Controller {
             .map(|hit| hit.id.as_str())
             .collect();
         let days = self.event_search_days(&events);
-        let rows: Vec<SearchRow> = model::rows(&self.search.hits, |id| {
+        let rows: Vec<SearchRow> = model::rows(&self.search.hits, &self.search.query, |id| {
             days.get(id).map(|day| short_date(day))
         })
         .into_iter()
@@ -173,7 +175,34 @@ impl Controller {
     }
 
     fn set_search_query(&mut self, query: String) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let bridge = ui.global::<SearchBridge>();
         self.search.query = query;
+        if !bridge.get_open() {
+            // The Overview's bar, which is on screen whether or not it is in use.
+            let searching = !self.search.query.trim().is_empty();
+            if !searching {
+                self.search.index = None;
+                self.search.hits.clear();
+                self.search.rebuild.stop();
+            } else if self.search.index.is_none() {
+                self.search.index = Some(self.build_search_index());
+            }
+            bridge.set_in_bar(searching);
+        }
+        self.run_search();
+        self.show_search_results();
+    }
+
+    /// Keeps the Overview's bar to one kind, or lets it look everywhere.
+    fn set_search_scope(&mut self, scope: Option<CoreSearchKind>) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let bridge = ui.global::<SearchBridge>();
+        bridge.set_scoped(scope.is_some());
+        if let Some(scope) = scope {
+            bridge.set_scope(kind(scope));
+        }
+        self.search.scope = scope;
         self.run_search();
         self.show_search_results();
     }
@@ -246,6 +275,9 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_move_cursor, |c, delta| c.move_search_cursor(delta));
     on!(on_point, |c, index| c.set_search_cursor(slint_index(index)));
     on!(on_pick, |c, index| c.pick_search_hit(slint_index(index)));
+    on!(on_scope_to, |c, scoped, kind| {
+        c.set_search_scope(scoped.then(|| core_kind(kind)));
+    });
     on!(on_close, |c| c.close_search());
 }
 
@@ -292,12 +324,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn an_open_search_picks_up_a_change_a_moment_later() {
-        let (_screen, ui) = headless_window();
+    fn demo_controller(ui: &AppWindow) -> Shared {
         ui.global::<AuthBridge>().set_step(AuthStep::Main);
         let controller = Rc::new(RefCell::new(Controller::new(
-            &ui,
+            ui,
             Source::Demo(Box::new(crate::demo::data())),
             None,
             None,
@@ -305,6 +335,72 @@ mod tests {
             false,
         )));
         install(&controller);
+        controller
+    }
+
+    #[test]
+    fn on_the_overview_search_goes_to_its_bar_and_keeps_no_index_until_typed_in() {
+        let (_screen, ui) = headless_window();
+        let controller = demo_controller(&ui);
+        let bridge = ui.global::<SearchBridge>();
+        ui.global::<ShellBridge>().set_route(Route::Overview);
+        let holds_index = || controller.borrow().search.index.is_some();
+
+        let asked = bridge.get_bar_request();
+        controller.borrow_mut().open_search();
+        assert_eq!(bridge.get_bar_request(), asked + 1);
+        assert!(!bridge.get_open());
+        assert!(!holds_index());
+
+        controller.borrow_mut().set_search_query("standup".into());
+        assert!(bridge.get_in_bar());
+        assert!(holds_index());
+        assert!(!controller.borrow().search.hits.is_empty());
+
+        controller.borrow_mut().set_search_query(" ".into());
+        assert!(!bridge.get_in_bar());
+        assert!(!holds_index());
+        assert!(controller.borrow().search.hits.is_empty());
+    }
+
+    #[test]
+    fn a_scope_keeps_the_bar_to_one_kind_until_the_search_is_closed() {
+        let (_screen, ui) = headless_window();
+        let controller = demo_controller(&ui);
+        let bridge = ui.global::<SearchBridge>();
+        let kinds = || -> Vec<CoreSearchKind> {
+            let mut kinds: Vec<_> = controller
+                .borrow()
+                .search
+                .hits
+                .iter()
+                .map(|hit| hit.kind)
+                .collect();
+            kinds.dedup();
+            kinds
+        };
+        controller.borrow_mut().set_search_query("e".into());
+        assert!(kinds().len() > 1);
+
+        controller
+            .borrow_mut()
+            .set_search_scope(Some(CoreSearchKind::Task));
+        assert!(bridge.get_scoped());
+        assert_eq!(kinds(), [CoreSearchKind::Task]);
+
+        controller.borrow_mut().close_search();
+        assert!(!bridge.get_scoped());
+        assert!(!bridge.get_in_bar());
+        assert!(controller.borrow().search.index.is_none());
+        controller.borrow_mut().set_search_query("e".into());
+        assert!(kinds().len() > 1);
+    }
+
+    #[test]
+    fn an_open_search_picks_up_a_change_a_moment_later() {
+        let (_screen, ui) = headless_window();
+        let controller = demo_controller(&ui);
+        ui.global::<ShellBridge>().set_route(Route::Contacts);
         let found = || controller.borrow().search.hits.len();
         controller.borrow_mut().open_search();
         controller

@@ -1,19 +1,20 @@
-import { OverviewStat, OverviewDay, OverviewTaskGroup, OverviewDate, OverviewRecent } from "../models.slint";
+import { OverviewScope, OverviewDay, OverviewTaskGroup, OverviewDate, OverviewRecent } from "../models.slint";
 
 // What the Overview shows: what is coming up and what changed lately. Read-only; every row opens its item where it is edited.
 export global OverviewBridge {
     in property <string> greeting;
     in property <string> date-line;
-    in property <[OverviewStat]> stats;
+    // What the day holds, as one sentence. `summary-warn` ends it in red.
+    in property <string> summary;
+    in property <string> summary-warn;
+    in property <[OverviewScope]> scopes;
     in property <[OverviewDay]> days;
     in property <int> more-events;
     in property <[OverviewTaskGroup]> task-groups;
     in property <int> more-tasks;
     in property <[OverviewDate]> dates;
     in property <int> more-dates;
-    in property <[OverviewRecent]> notes;
-    in property <[OverviewRecent]> bookmarks;
-    in property <[OverviewRecent]> files;
+    in property <[OverviewRecent]> recent;
 
     // The screen has come into view, so the day and the overdue line are brought up to date.
     callback shown();

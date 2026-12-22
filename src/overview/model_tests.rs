@@ -1,12 +1,12 @@
 //! The cases of sealbook-web `src/lib/overview.test.ts` (its agenda cases are
-//! sealbook-vault's), then the grouping and counts the view does there.
+//! sealbook-vault's), then the grouping, counts and wording of this screen.
 
 use jiff::civil::date;
 use sealbook_core::{
-    address_book_parse, bookmark_collection_parse, bookmark_parse, contact_parse,
+    address_book_parse, bookmark_collection_parse, bookmark_parse, calendar_parse, contact_parse,
     default_drive_folder_id, drive_file_parse, drive_file_write, event_parse, note_parse,
     notebook_parse, task_list_parse, task_parse, CoreCalendarEvent, CoreContactDate, CoreDriveFile,
-    CoreDriveFileDraft, CoreNoteAttachment,
+    CoreDriveFileDraft, CoreNoteAttachment, CoreRecurrence, CoreRecurrenceFrequency,
 };
 
 use super::*;
@@ -218,8 +218,8 @@ fn today_is_listed_even_when_empty_and_later_days_only_when_busy() {
         .iter()
         .map(|day| (day.heading.as_str(), day.rows.len()))
         .collect();
-    assert_eq!(headings, [("Today", 0), ("Monday 23 Nov", 1)]);
-    assert_eq!(overview.days[1].rows[0].time, "All day");
+    assert_eq!(headings, [("Today", 0), ("Next 7 days", 1)]);
+    assert_eq!(overview.days[1].rows[0].time, "Mon");
     assert_eq!(overview.days[1].rows[0].day, "2026-11-23");
     assert_eq!(overview.date_line, "Saturday 21 November 2026");
 }
@@ -239,10 +239,146 @@ fn the_agenda_stops_at_its_limit_and_counts_the_rest() {
     };
     let overview = build(&inputs, everything(), &now(), ZONE);
     let shown: Vec<usize> = overview.days.iter().map(|day| day.rows.len()).collect();
-    assert_eq!(shown, [8, 2]);
-    assert_eq!(overview.more_events, 5);
-    assert_eq!(overview.stats[0].value, 8);
-    assert_eq!(overview.stats[0].detail, "15 events in 7 days");
+    assert_eq!(shown, [8]);
+    assert_eq!(overview.more_events, 7);
+}
+
+fn timed(id: &str, start: &str, end: &str) -> CoreCalendarEvent {
+    let mut event = event(id, start);
+    event.end = Some(end.into());
+    event
+}
+
+fn with_events(events: &[CoreCalendarEvent], at: Zoned) -> Overview {
+    let inputs = LiveView {
+        events: events.iter().collect(),
+        ..LiveView::default()
+    };
+    build(&inputs, everything(), &at, ZONE)
+}
+
+#[test]
+fn after_tomorrow_an_event_is_listed_once_and_says_how_long_it_runs() {
+    let mut standup = timed("Standup", "2026-11-21T09:00:00Z", "2026-11-21T09:15:00Z");
+    standup.recurrence = Some(CoreRecurrence {
+        frequency: CoreRecurrenceFrequency::Daily,
+        interval: None,
+        until: None,
+        count: None,
+        weekdays: Vec::new(),
+        day_of_month: None,
+        nth_weekday: None,
+        extra: None,
+    });
+    let mut trip = event("Trip", "2026-11-23");
+    trip.end = Some("2026-11-25".into());
+    let mut long = event("Long", "2026-11-24");
+    long.end = Some("2026-12-24".into());
+    let overview = with_events(&[standup, trip, long], now());
+    let rows: Vec<Vec<(&str, &str)>> = overview
+        .days
+        .iter()
+        .map(|day| {
+            day.rows
+                .iter()
+                .map(|row| (row.time.as_str(), row.title.as_str()))
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            vec![("09:00", "Standup")],
+            vec![("09:00", "Standup")],
+            vec![("Mon", "Trip, until Wednesday"), ("Tue", "Long")],
+        ]
+    );
+    assert_eq!(overview.more_events, 0);
+}
+
+#[test]
+fn an_event_is_marked_only_while_it_is_under_way() {
+    let at = |hour, minute| {
+        today()
+            .at(hour, minute, 0, 0)
+            .to_zoned(TimeZone::UTC)
+            .expect("a real time")
+    };
+    let mut abroad = timed("Abroad", "2026-11-21T14:00:00Z", "2026-11-21T15:00:00Z");
+    abroad.timezone = Some("America/New_York".into());
+    let events = [
+        timed("Review", "2026-11-21T10:00:00Z", "2026-11-21T11:00:00Z"),
+        event("Open ended", "2026-11-21T12:00:00Z"),
+        abroad,
+        event("Holiday", "2026-11-21"),
+    ];
+    let under_way = |at: Zoned| -> Vec<String> {
+        with_events(&events, at).days[0]
+            .rows
+            .iter()
+            .filter(|row| row.now)
+            .map(|row| row.title.clone())
+            .collect()
+    };
+    assert!(under_way(at(9, 59)).is_empty());
+    assert_eq!(under_way(at(10, 0)), ["Review"]);
+    assert_eq!(under_way(at(10, 59)), ["Review"]);
+    assert!(under_way(at(11, 0)).is_empty());
+    assert!(under_way(at(12, 30)).is_empty());
+    assert_eq!(under_way(at(14, 30)), ["Abroad"]);
+}
+
+#[test]
+fn the_summary_says_what_is_on_and_what_is_late() {
+    let review = || timed("Review", "2026-11-21T10:00:00Z", "2026-11-21T11:00:00Z");
+    let said = |events: &[CoreCalendarEvent], tasks: &[CoreTask], hour| {
+        let inputs = LiveView {
+            events: events.iter().collect(),
+            tasks: tasks.iter().collect(),
+            ..LiveView::default()
+        };
+        let at = today()
+            .at(hour, 30, 0, 0)
+            .to_zoned(TimeZone::UTC)
+            .expect("a real time");
+        let overview = build(&inputs, everything(), &at, ZONE);
+        (overview.summary, overview.summary_warn)
+    };
+    let plain = |text: &str| (text.to_string(), String::new());
+    assert_eq!(said(&[], &[], 9), plain("Nothing scheduled today"));
+    assert_eq!(said(&[review()], &[], 9), plain("Review is at 10:00"));
+    assert_eq!(said(&[review()], &[], 10), plain("Review is on now"));
+    assert_eq!(
+        said(&[review()], &[], 12),
+        plain("Nothing else scheduled today")
+    );
+    assert_eq!(
+        said(&[event("Holiday", "2026-11-21")], &[], 9),
+        plain("Holiday is on today")
+    );
+    assert_eq!(
+        said(&[], &[task("now", Some("2026-11-21"), false)], 9),
+        plain("Nothing scheduled today, and 1 task is due today")
+    );
+    let late = [
+        task("a", Some("2026-11-19"), false),
+        task("b", Some("2026-11-20"), false),
+    ];
+    assert_eq!(
+        said(&[review()], &late, 10),
+        (
+            "Review is on now, and ".to_string(),
+            "2 tasks are overdue".to_string()
+        )
+    );
+}
+
+fn count_of(overview: &Overview, kind: CoreSearchKind) -> Option<usize> {
+    overview
+        .scopes
+        .iter()
+        .find(|scope| scope.kind == kind)
+        .map(|scope| scope.count)
 }
 
 fn task(id: &str, due: Option<&str>, done: bool) -> CoreTask {
@@ -282,15 +418,12 @@ fn due_tasks_are_grouped_limited_and_counted() {
         ]
     );
     assert_eq!(overview.more_tasks, 3);
-    let stat = &overview.stats[1];
-    assert_eq!(
-        (stat.value, stat.detail.as_str(), stat.warn),
-        (13, "1 overdue", true)
-    );
+    assert_eq!(count_of(&overview, CoreSearchKind::Task), Some(13));
+    assert_eq!(overview.summary_warn, "1 task is overdue");
 }
 
 #[test]
-fn the_stats_count_what_changed_lately_and_dates_are_worded() {
+fn what_changed_lately_is_gathered_newest_first_and_dates_are_worded() {
     let contacts = [birthday("Ada", "1990-11-21"), birthday("Bo", "--12-15")];
     let mut note = note_parse("n", "{}");
     note.updated_at = Some("2026-11-21T08:00:00Z".into());
@@ -298,30 +431,15 @@ fn the_stats_count_what_changed_lately_and_dates_are_worded() {
         bookmark("new", "2026-11-18T00:00:00Z"),
         bookmark("old", "2026-10-01T00:00:00Z"),
     ];
+    let file = drive_file("f", "f.txt", "2026-11-20T00:00:00Z", 1);
     let inputs = LiveView {
         contacts: contacts.iter().collect(),
         notes: vec![&note],
         bookmarks: bookmarks.iter().collect(),
+        drive_files: vec![&file],
         ..LiveView::default()
     };
     let overview = build(&inputs, everything(), &now(), ZONE);
-    let details: Vec<&str> = overview
-        .stats
-        .iter()
-        .map(|stat| stat.detail.as_str())
-        .collect();
-    assert_eq!(
-        details,
-        [
-            "",
-            "",
-            "1 date this week",
-            "1 edited today",
-            "1 saved this week",
-            "",
-            "",
-        ]
-    );
     let dates: Vec<(&str, &str, bool)> = overview
         .dates
         .iter()
@@ -334,9 +452,22 @@ fn the_stats_count_what_changed_lately_and_dates_are_worded() {
             ("Birthday", "15 Dec", false)
         ]
     );
-    assert_eq!(overview.notes[0].title, "Untitled note");
-    assert_eq!(overview.notes[0].detail, "Empty note");
-    assert_eq!(overview.notes[0].date, "21 Nov");
+    let recent: Vec<(CoreSearchKind, &str, &str)> = overview
+        .recent
+        .iter()
+        .map(|row| (row.kind, row.id.as_str(), row.date.as_str()))
+        .collect();
+    assert_eq!(
+        recent,
+        [
+            (CoreSearchKind::Note, "n", "Today"),
+            (CoreSearchKind::File, "f", "Yesterday"),
+            (CoreSearchKind::Bookmark, "new", "18 Nov"),
+            (CoreSearchKind::Bookmark, "old", "1 Oct"),
+        ]
+    );
+    assert_eq!(overview.recent[0].title, "Untitled note");
+    assert_eq!(overview.recent[0].detail, "Empty note");
 }
 
 #[test]
@@ -349,13 +480,13 @@ fn a_recent_notes_preview_stays_on_one_line() {
     };
     let overview = build(&inputs, everything(), &now(), ZONE);
     assert_eq!(
-        overview.notes[0].detail,
+        overview.recent[0].detail,
         "Field notes, A paragraph. Oats, Milk"
     );
 }
 
 #[test]
-fn a_feature_that_is_off_has_no_tile_and_an_empty_card() {
+fn a_feature_that_is_off_cannot_be_searched_and_has_an_empty_column() {
     let tasks = [task("now", Some("2026-11-21"), false)];
     let inputs = LiveView {
         tasks: tasks.iter().collect(),
@@ -366,16 +497,16 @@ fn a_feature_that_is_off_has_no_tile_and_an_empty_card() {
         ..everything()
     };
     let overview = build(&inputs, features, &now(), ZONE);
-    let keys: Vec<&str> = overview.stats.iter().map(|stat| stat.key).collect();
+    let labels: Vec<&str> = overview.scopes.iter().map(|scope| scope.label).collect();
     assert_eq!(
-        keys,
+        labels,
         [
-            "calendar",
-            "contacts",
-            "notes",
-            "bookmarks",
-            "drive",
-            "chats"
+            "Contacts",
+            "Events",
+            "Notes",
+            "Bookmarks",
+            "Files",
+            "Messages"
         ]
     );
     assert!(overview.task_groups.is_empty());
@@ -452,8 +583,23 @@ fn records_in_archived_or_hidden_containers_are_left_out() {
             })
         })
         .collect();
+    let calendars = [
+        calendar_parse("open", "{}"),
+        flags(calendar_parse("shelf", "{}"), |c| c.archived = true),
+        flags(calendar_parse("quiet", "{}"), |c| c.hide_from_all = true),
+    ];
+    let events: Vec<CoreCalendarEvent> = ["open", "shelf", "quiet"]
+        .into_iter()
+        .map(|home| {
+            flags(event(home, "2026-11-21"), |e| {
+                e.calendar_id = Some(home.into())
+            })
+        })
+        .collect();
     let inputs = LiveView {
         contacts: contacts.iter().collect(),
+        calendars: calendars.iter().collect(),
+        events: events.iter().collect(),
         books: books.iter().collect(),
         tasks: tasks.iter().collect(),
         task_lists: lists.iter().collect(),
@@ -464,21 +610,21 @@ fn records_in_archived_or_hidden_containers_are_left_out() {
         ..LiveView::default()
     };
     let overview = build(&inputs, everything(), &now(), ZONE);
-    let values: Vec<(&str, usize)> = overview
-        .stats
+    let counts: Vec<(&str, usize)> = overview
+        .scopes
         .iter()
-        .map(|stat| (stat.key, stat.value))
+        .map(|scope| (scope.label, scope.count))
         .collect();
     assert_eq!(
-        values,
+        counts,
         [
-            ("calendar", 0),
-            ("tasks", 1),
-            ("contacts", 1),
-            ("notes", 1),
-            ("bookmarks", 1),
-            ("drive", 0),
-            ("chats", 0),
+            ("Contacts", 1),
+            ("Events", 1),
+            ("Notes", 1),
+            ("Bookmarks", 1),
+            ("Tasks", 1),
+            ("Files", 0),
+            ("Messages", 0),
         ]
     );
     let task_ids: Vec<&str> = overview
@@ -493,14 +639,18 @@ fn records_in_archived_or_hidden_containers_are_left_out() {
         .map(|date| date.contact_id.as_str())
         .collect();
     assert_eq!(date_ids, ["open"]);
-    let note_ids: Vec<&str> = overview.notes.iter().map(|row| row.id.as_str()).collect();
-    assert_eq!(note_ids, ["open"]);
-    let bookmark_ids: Vec<&str> = overview
-        .bookmarks
+    let recent: Vec<(CoreSearchKind, &str)> = overview
+        .recent
         .iter()
-        .map(|row| row.id.as_str())
+        .map(|row| (row.kind, row.id.as_str()))
         .collect();
-    assert_eq!(bookmark_ids, ["open"]);
+    assert_eq!(
+        recent,
+        [
+            (CoreSearchKind::Note, "open"),
+            (CoreSearchKind::Bookmark, "open")
+        ]
+    );
 }
 
 fn drive_file(id: &str, name: &str, updated: &str, size: u64) -> CoreDriveFile {
@@ -540,15 +690,10 @@ fn recent_files_are_the_latest_changed_with_their_size() {
     };
     let overview = build(&inputs, everything(), &now(), ZONE);
     let rows: Vec<(&str, &str)> = overview
-        .files
+        .recent
         .iter()
         .map(|row| (row.id.as_str(), row.detail.as_str()))
         .collect();
     assert_eq!(rows, [("new", "2.0 KB"), ("old", "10 B")]);
-    let tile = overview
-        .stats
-        .iter()
-        .find(|stat| stat.key == "drive")
-        .unwrap();
-    assert_eq!((tile.label, tile.value), ("Files", 2));
+    assert_eq!(count_of(&overview, CoreSearchKind::File), Some(2));
 }

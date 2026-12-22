@@ -2,13 +2,14 @@
 
 use slint::{Color, ComponentHandle, SharedString};
 
-use super::model::{DateRowData, DayData, Overview, RecentRowData, StatData, TaskGroupData};
+use super::model::{DateRowData, DayData, Overview, RecentRowData, ScopeData, TaskGroupData};
 use crate::app::models::vec_model;
 use crate::calendar::bridge::hex_color;
 use crate::contacts::bridge::{avatar, PhotoCache};
+use crate::search::bridge::kind;
 use crate::{
     AppWindow, OverviewBridge, OverviewDate, OverviewDay, OverviewEvent, OverviewRecent,
-    OverviewStat, OverviewTask, OverviewTaskGroup,
+    OverviewScope, OverviewTask, OverviewTaskGroup,
 };
 use slint::{Rgba8Pixel, SharedPixelBuffer};
 
@@ -28,13 +29,11 @@ fn text(value: &str) -> SharedString {
     value.into()
 }
 
-fn stat(data: &StatData) -> OverviewStat {
-    OverviewStat {
-        key: text(data.key),
+fn scope(data: &ScopeData) -> OverviewScope {
+    OverviewScope {
+        kind: kind(data.kind),
         label: text(data.label),
-        value: count(data.value),
-        detail: text(&data.detail),
-        warn: data.warn,
+        count: count(data.count),
     }
 }
 
@@ -49,6 +48,7 @@ fn day(data: &DayData) -> OverviewDay {
                     day: text(&row.day),
                     title: text(&row.title),
                     time: text(&row.time),
+                    now: row.now,
                     has_color: row.color.is_some(),
                     color: row.color.as_deref().map_or(Color::default(), hex_color),
                 })
@@ -76,6 +76,7 @@ fn task_group(data: &TaskGroupData) -> OverviewTaskGroup {
 
 fn recent(data: &RecentRowData) -> OverviewRecent {
     OverviewRecent {
+        kind: kind(data.kind),
         id: text(&data.id),
         title: text(&data.title),
         detail: text(&data.detail),
@@ -128,7 +129,9 @@ impl OverviewView {
         let bridge = ui.global::<OverviewBridge>();
         bridge.set_greeting(text(&overview.greeting));
         bridge.set_date_line(text(&overview.date_line));
-        bridge.set_stats(vec_model(overview.stats.iter().map(stat).collect()));
+        bridge.set_summary(text(&overview.summary));
+        bridge.set_summary_warn(text(&overview.summary_warn));
+        bridge.set_scopes(vec_model(overview.scopes.iter().map(scope).collect()));
         bridge.set_days(vec_model(overview.days.iter().map(day).collect()));
         bridge.set_more_events(count(overview.more_events));
         bridge.set_task_groups(vec_model(
@@ -137,9 +140,7 @@ impl OverviewView {
         bridge.set_more_tasks(count(overview.more_tasks));
         bridge.set_dates(vec_model(dates));
         bridge.set_more_dates(count(overview.more_dates));
-        bridge.set_notes(vec_model(overview.notes.iter().map(recent).collect()));
-        bridge.set_bookmarks(vec_model(overview.bookmarks.iter().map(recent).collect()));
-        bridge.set_files(vec_model(overview.files.iter().map(recent).collect()));
+        bridge.set_recent(vec_model(overview.recent.iter().map(recent).collect()));
         self.shown = Some((overview, dark));
     }
 }

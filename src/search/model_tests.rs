@@ -266,7 +266,9 @@ fn each_group_is_headed_once_and_an_event_shows_its_date() {
         hit(CoreSearchKind::Event, "e2", Some("Work")),
         hit(CoreSearchKind::Note, "n", Some("Kitchen")),
     ];
-    let rows = rows(&hits, |id| (id == "e1").then(|| "10 Nov 2026".to_string()));
+    let rows = rows(&hits, "", |id| {
+        (id == "e1").then(|| "10 Nov 2026".to_string())
+    });
     let shown: Vec<(&str, &str)> = rows
         .iter()
         .map(|row| (row.heading, row.detail.as_str()))
@@ -287,4 +289,40 @@ fn the_highlight_wraps_at_both_ends() {
     assert_eq!(step(2, 3, 1), 0);
     assert_eq!(step(0, 3, -1), 2);
     assert_eq!(step(0, 0, 1), 0);
+}
+
+#[test]
+fn a_match_is_marked_whatever_its_case_and_accents() {
+    let split = |text: &str, query: &str| {
+        let line = mark(text, query);
+        assert_eq!(format!("{}{}{}", line.lead, line.hit, line.rest), text);
+        (line.lead, line.hit)
+    };
+    let marked = |lead: &str, hit: &str| (lead.to_string(), hit.to_string());
+    assert_eq!(split("Owen Marsh", "mar"), marked("Owen ", "Mar"));
+    assert_eq!(
+        split("Caf\u{e9} Zo\u{eb}", "zoe"),
+        marked("Caf\u{e9} ", "Zo\u{eb}")
+    );
+    // A letter and its accent stored apart.
+    assert_eq!(
+        split("Cafe\u{301} bar", "bar"),
+        marked("Cafe\u{301} ", "bar")
+    );
+    assert_eq!(split("Cafe\u{301} bar", "cafe"), marked("", "Cafe\u{301}"));
+    assert_eq!(split("\u{130}stanbul", "stan"), marked("\u{130}", "stan"));
+    // The word that comes first in the line, not in the query.
+    assert_eq!(split("Seminar plan", "plan sem"), marked("", "Sem"));
+    // Matched on something the line does not show.
+    assert_eq!(split("Staff handbook", "example"), marked("", ""));
+    assert_eq!(split("Staff handbook", "  "), marked("", ""));
+    assert_eq!(split("", "a"), marked("", ""));
+}
+
+#[test]
+fn a_match_far_into_a_line_is_left_unmarked() {
+    let near = format!("{} end", "a".repeat(MARK_WITHIN - 1));
+    let far = format!("{} end", "a".repeat(MARK_WITHIN));
+    assert_eq!(mark(&near, "end").hit, "end");
+    assert_eq!(mark(&far, "end").hit, "");
 }

@@ -4626,7 +4626,7 @@ fn calendar_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
 }
 
 fn overview_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
-    use crate::{NotesBridge, OverviewBridge};
+    use crate::{NotesBridge, OverviewBridge, SearchBridge};
 
     let overview = ui.global::<OverviewBridge>();
     let shell = ui.global::<ShellBridge>();
@@ -4641,10 +4641,10 @@ fn overview_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             .unwrap_or(today)
     };
     let report = |label: &str| {
-        let stats: Vec<String> = overview
-            .get_stats()
+        let scopes: Vec<String> = overview
+            .get_scopes()
             .iter()
-            .map(|stat| format!("{} {} ({})", stat.label, stat.value, stat.detail))
+            .map(|scope| format!("{} {}", scope.label, scope.count))
             .collect();
         let events: Vec<String> = overview
             .get_days()
@@ -4673,17 +4673,17 @@ fn overview_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             .iter()
             .map(|date| format!("{} {} {}", date.name, date.detail, date.when))
             .collect();
-        let recent = |rows: slint::ModelRc<crate::OverviewRecent>| -> Vec<String> {
-            rows.iter()
-                .map(|row| format!("{} [{}]", row.title, row.detail))
-                .collect()
-        };
+        let recent: Vec<String> = overview
+            .get_recent()
+            .iter()
+            .map(|row| format!("{:?} {} [{}]", row.kind, row.title, row.detail))
+            .collect();
         println!(
-            "drive: {label}: {:?} / {:?}\n  stats {stats:?}\n  events {events:?}\n  due {due:?}\n  dates {dates:?}\n  notes {:?}\n  bookmarks {:?}",
+            "drive: {label}: {:?} / {:?} / {:?} {:?}\n  scopes {scopes:?}\n  events {events:?}\n  due {due:?}\n  dates {dates:?}\n  recent {recent:?}",
             overview.get_greeting(),
             overview.get_date_line(),
-            recent(overview.get_notes()),
-            recent(overview.get_bookmarks()),
+            overview.get_summary(),
+            overview.get_summary_warn(),
         );
     };
     let task_id = |title: &str| drive_task_row(&tasks, title);
@@ -4758,14 +4758,52 @@ fn overview_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         5 => {
             report("filled");
             let _ = save(ui, dir, "o2-filled");
-            // A real pointer press on the "Open tasks" tile, at the default window width.
-            click_at(ui, 542.0, 131.0);
+            // Real pointer presses from here, at the default window size. First the bar itself.
+            click_at(ui, 765.0, 210.0);
         }
         6 => {
+            let search = ui.global::<SearchBridge>();
+            let bar = |label: &str| {
+                println!(
+                    "drive: {label}: {:?} in the bar {} palette {} rows {}",
+                    search.get_query(),
+                    search.get_in_bar(),
+                    search.get_open(),
+                    search.get_rows().row_count()
+                );
+            };
+            type_keys(ui, "taxes");
+            let _ = save(ui, dir, "o2-search");
+            bar("typed after a click on the bar");
+            click_at(ui, 683.0, 272.0);
+            let _ = save(ui, dir, "o2-search-notes");
+            bar("only notes");
+            click_at(ui, 837.0, 272.0);
+            let _ = save(ui, dir, "o2-search-tasks");
+            bar("only tasks");
+            type_keys(ui, "z");
+            bar("typed after picking a scope");
+            press_key(ui, &[], slint::platform::Key::Escape);
+            let _ = save(ui, dir, "o2-search-escaped");
+            bar("escape");
+            click_at(ui, 765.0, 210.0);
+            type_keys(ui, "taxes");
+            let _ = save(ui, dir, "o2-search-again");
+            bar("typed again");
+            click_at(ui, 180.0, 300.0);
+            let _ = save(ui, dir, "o2-search-away");
+            bar("a press on the page");
+            click_at(ui, 765.0, 210.0);
+            type_keys(ui, "taxes");
+            let _ = save(ui, dir, "o2-search-row");
+            click_at(ui, 600.0, 356.0);
             println!(
-                "drive: tile click went to Tasks: {}",
-                shell.get_route() == Route::Tasks
+                "drive: result click: on Tasks {} detail {:?} still searching {}",
+                shell.get_route() == Route::Tasks,
+                tasks.get_detail().title,
+                search.get_in_bar()
             );
+            tasks.invoke_close_detail();
             back();
         }
         7 => overview.invoke_open_task(overview_task("File taxes")),
@@ -4814,7 +4852,11 @@ fn overview_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             back();
         }
         13 => {
-            let id = overview.get_notes().row_data(0).map(|note| note.id);
+            let id = overview
+                .get_recent()
+                .iter()
+                .find(|row| row.kind == crate::SearchKind::Note)
+                .map(|note| note.id);
             overview.invoke_open_note(id.unwrap_or_default());
         }
         14 => {
@@ -4877,9 +4919,9 @@ fn search_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
             .map(|row| format!("{:?} {} [{}]", row.kind, row.title, row.detail))
             .collect()
     };
-    // Opens the palette from the Overview and types into it.
+    // Opens the palette, from a screen with no search bar of its own, and types into it.
     let find = |text: &str| {
-        shell.set_route(Route::Overview);
+        shell.set_route(Route::Settings);
         search.invoke_show();
         type_keys(ui, text);
     };
@@ -4928,7 +4970,7 @@ fn search_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         }
         // The field takes focus a moment after the palette appears.
         14 => {
-            shell.set_route(Route::Overview);
+            shell.set_route(Route::Settings);
             search.invoke_show();
         }
         15 => {}
