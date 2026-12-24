@@ -1,13 +1,142 @@
 import { Theme } from "../theme.slint";
+import { Activate } from "activate.slint";
 import { Icon } from "icon.slint";
+import { Spinner } from "spinner.slint";
 
-// The auth screens' larger field: a leading icon, a focus ring and, for passwords, a show/hide toggle.
-export component AuthField inherits VerticalLayout {
+// The box around an auth field: its border, and a ring while it has the keyboard or holds a mistake.
+component FieldBox inherits Rectangle {
+    in property <bool> focused;
+    in property <bool> invalid;
+    in property <bool> enabled: true;
+    callback pressed();
+
+    border-radius: Theme.radius-xl;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: root.invalid ? Theme.danger : root.focused ? Theme.accent : area.has-hover ? Theme.line-light.mix(Theme.mute, 0.6) : Theme.line-light;
+    opacity: root.enabled ? 1 : 0.6;
+    animate border-color, background { duration: 160ms; }
+
+    Rectangle {
+        x: -4px;
+        y: -4px;
+        width: parent.width + 8px;
+        height: parent.height + 8px;
+        border-radius: Theme.radius-xl + 4px;
+        border-width: 4px;
+        border-color: root.invalid ? Theme.danger.with-alpha(0.14) : Theme.accent.with-alpha(root.focused ? 0.2 : 0);
+        animate border-color { duration: 200ms; }
+    }
+
+    area := TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            root.pressed();
+        }
+    }
+
+    @children
+}
+
+// Focuses a field a moment after it is made, as it is not yet in the window at that point.
+// Decided once, so text typed later cannot call the keyboard back.
+component FocusSoon inherits Rectangle {
+    in property <bool> wanted;
+    callback focus-now();
+    property <bool> waiting;
+
+    width: 0px;
+    height: 0px;
+    init => {
+        root.waiting = root.wanted;
+    }
+
+    Timer {
+        interval: 20ms;
+        running: root.waiting;
+        triggered => {
+            root.waiting = false;
+            root.focus-now();
+        }
+    }
+}
+
+component FieldLabel inherits Text {
+    color: Theme.text;
+    font-size: Theme.text-sm;
+    font-weight: Theme.weight-medium;
+}
+
+component InnerButton inherits Rectangle {
     in property <string> label;
-    in property <string> placeholder;
     in property <image> icon;
+    in property <bool> filled;
+    in property <bool> busy;
+    in property <bool> enabled: true;
+    callback clicked();
+
+    property <bool> live: root.enabled && !root.busy;
+    property <bool> hot: touch.has-hover && root.live;
+
+    width: 34px;
+    height: 34px;
+    border-radius: Theme.radius-lg;
+    background: root.filled ? (touch.pressed ? Theme.accent-dim : root.hot ? Theme.accent-hover : Theme.accent) : root.hot ? Theme.hover : transparent;
+    animate background { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.live;
+    accessible-action-default => {
+        root.press();
+    }
+
+    function press() {
+        if root.live {
+            root.clicked();
+        }
+    }
+
+    if root.busy: Spinner {
+        tint: Theme.on-accent;
+    }
+
+    if !root.busy: Icon {
+        source: root.icon;
+        size: 16px;
+        tint: root.filled ? Theme.on-accent : root.hot ? Theme.text : Theme.mute;
+    }
+
+    Activate {
+        enabled: root.live;
+        ring: root.filled ? Theme.text : Theme.accent;
+        activated => {
+            root.press();
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.live;
+        mouse-cursor: pointer;
+        clicked => {
+            root.press();
+        }
+    }
+}
+
+// The auth screens' larger field: a focus ring and, for passwords, a show/hide toggle. It can hold its own submit button.
+export component AuthField inherits VerticalLayout {
+    // Shown above the field, or as its placeholder when `compact`.
+    in property <string> label;
+    in property <bool> compact;
+    in property <string> placeholder;
     in property <bool> password;
     in property <bool> enabled: true;
+    in property <bool> invalid;
+    // Whether typing goes here as soon as the field appears.
+    in property <bool> autofocus;
+    // The label of a submit button inside the field; empty for none.
+    in property <string> submit-label;
+    in property <bool> busy;
     in-out property <string> text <=> input.text;
     callback accepted();
 
@@ -15,51 +144,30 @@ export component AuthField inherits VerticalLayout {
 
     spacing: 7px;
 
-    Text {
+    if !root.compact: FieldLabel {
         text: root.label;
-        color: input.has-focus ? Theme.text : Theme.mute;
-        font-size: Theme.text-xs;
-        font-weight: Theme.weight-medium;
-        animate color { duration: 160ms; }
     }
 
-    Rectangle {
+    FieldBox {
         height: 44px;
-        border-radius: Theme.radius-xl;
-        background: Theme.surface;
-        border-width: 1px;
-        border-color: input.has-focus ? Theme.accent : area.has-hover ? Theme.line-light.mix(Theme.mute, 0.6) : Theme.line-light;
-        opacity: root.enabled ? 1 : 0.6;
-        animate border-color, background { duration: 160ms; }
-
-        Rectangle {
-            x: -4px;
-            y: -4px;
-            width: parent.width + 8px;
-            height: parent.height + 8px;
-            border-radius: Theme.radius-xl + 4px;
-            border-width: 4px;
-            border-color: Theme.accent.with-alpha(input.has-focus ? 0.2 : 0);
-            animate border-color { duration: 200ms; }
+        focused: input.has-focus;
+        invalid: root.invalid;
+        enabled: root.enabled;
+        pressed => {
+            input.focus();
         }
 
-        area := TouchArea {
-            mouse-cursor: MouseCursor.text;
-            clicked => {
+        FocusSoon {
+            wanted: root.autofocus;
+            focus-now => {
                 input.focus();
             }
         }
 
         HorizontalLayout {
             padding-left: 14px;
-            padding-right: root.password ? 6px : 14px;
-            spacing: 10px;
-
-            Icon {
-                source: root.icon;
-                size: 16px;
-                tint: input.has-focus ? Theme.accent : Theme.faint;
-            }
+            padding-right: root.password || root.submit-label != "" ? 5px : 14px;
+            spacing: 4px;
 
             viewport := Rectangle {
                 horizontal-stretch: 1;
@@ -71,7 +179,7 @@ export component AuthField inherits VerticalLayout {
                     width: parent.width;
                     height: parent.height;
                     visible: input.text == "";
-                    text: root.placeholder;
+                    text: root.compact ? root.label : root.placeholder;
                     color: Theme.mute;
                     font-size: Theme.text-sm;
                     vertical-alignment: center;
@@ -84,6 +192,7 @@ export component AuthField inherits VerticalLayout {
                     x: min(0px, max(viewport.width - self.width, self.scroll));
                     width: max(viewport.width, self.preferred-width + self.text-cursor-width);
                     height: parent.height;
+                    accessible-label: root.label;
                     enabled: root.enabled;
                     input-type: root.password && !root.revealed ? InputType.password : InputType.text;
                     color: Theme.text;
@@ -102,28 +211,109 @@ export component AuthField inherits VerticalLayout {
                 }
             }
 
-            if root.password: Rectangle {
-                width: 32px;
+            if root.password: VerticalLayout {
+                alignment: center;
 
-                Rectangle {
-                    width: 30px;
-                    height: 30px;
-                    border-radius: Theme.radius-lg;
-                    background: eye.has-hover ? Theme.hover : transparent;
-                    animate background { duration: 120ms; }
-                }
-
-                Icon {
-                    source: root.revealed ? @image-url("../../assets/icons/eye-off.svg") : @image-url("../../assets/icons/eye.svg");
-                    size: 16px;
-                    tint: eye.has-hover ? Theme.text : Theme.mute;
-                }
-
-                eye := TouchArea {
-                    mouse-cursor: pointer;
+                InnerButton {
+                    label: root.revealed ? "Hide password" : "Show password";
+                    icon: root.revealed ? @image-url("../../assets/icons/eye-off.svg") : @image-url("../../assets/icons/eye.svg");
                     clicked => {
                         root.revealed = !root.revealed;
                     }
+                }
+            }
+
+            if root.submit-label != "": VerticalLayout {
+                alignment: center;
+
+                InnerButton {
+                    label: root.submit-label;
+                    icon: @image-url("../../assets/icons/arrow-right.svg");
+                    filled: true;
+                    busy: root.busy;
+                    enabled: root.enabled;
+                    clicked => {
+                        root.accepted();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A field for text that runs over several lines, with a note at the end of its label's line.
+export component AuthTextArea inherits VerticalLayout {
+    in property <string> label;
+    in property <string> note;
+    in property <string> placeholder;
+    in property <bool> enabled: true;
+    in property <bool> autofocus;
+    in-out property <string> text <=> input.text;
+
+    spacing: 7px;
+
+    HorizontalLayout {
+        FieldLabel {
+            text: root.label;
+            horizontal-stretch: 1;
+        }
+
+        Text {
+            text: root.note;
+            color: Theme.mute;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+        }
+    }
+
+    FieldBox {
+        height: 88px;
+        focused: input.has-focus;
+        enabled: root.enabled;
+        pressed => {
+            input.focus();
+        }
+
+        FocusSoon {
+            wanted: root.autofocus;
+            focus-now => {
+                input.focus();
+            }
+        }
+
+        viewport := Rectangle {
+            x: 14px;
+            y: 11px;
+            width: parent.width - 28px;
+            height: parent.height - 22px;
+            clip: true;
+
+            Text {
+                width: parent.width;
+                height: parent.height;
+                visible: input.text == "";
+                text: root.placeholder;
+                color: Theme.mute;
+                font-size: Theme.text-sm;
+                wrap: word-wrap;
+            }
+
+            input := TextInput {
+                // Shifted to keep the cursor in view, as in AuthField.
+                property <length> scroll;
+                y: min(0px, max(viewport.height - self.height, self.scroll));
+                width: parent.width;
+                height: max(viewport.height, self.preferred-height);
+                accessible-label: root.label;
+                enabled: root.enabled;
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                wrap: word-wrap;
+                single-line: false;
+                selection-background-color: Theme.accent-soft;
+                selection-foreground-color: Theme.text;
+                cursor-position-changed(position) => {
+                    self.scroll = max(-position.y, min(self.y, viewport.height - position.y - 20px));
                 }
             }
         }

@@ -8,9 +8,12 @@ export global AuthBridge {
     // Prefill from the accounts already on this device.
     in property <string> server-hint;
     in property <string> username-hint;
+    // The same account as the lock screen shows it: the username's first letter, and the server without the usual https.
+    in property <string> initial;
+    in property <string> server-label;
     // Whether an account is already on this device. The device holds one account at a time, so adding another means signing out first.
     in property <bool> has-accounts;
-    // The new recovery phrase, one "n. word" per entry, what to tell the user about it, and which words the check asks for.
+    // The new recovery phrase, one word per entry, what to tell the user about it, and which words the check asks for.
     in property <[string]> phrase-words;
     in property <string> phrase-intro;
     in property <[string]> check-labels;
@@ -18,6 +21,8 @@ export global AuthBridge {
     in property <string> phrase-note;
     // The phrase typed or imported on the recover form. Held here so an import can fill it in.
     in-out property <string> recover-phrase;
+    // How many words of a phrase the text holds, which may be a pasted recovery file.
+    pure callback count-words(string) -> int;
     // The pairing code another signed-in device types or scans, and its QR.
     in property <string> join-code;
     in property <image> join-qr;
@@ -33,7 +38,8 @@ export global AuthBridge {
     callback finish-join(string);
     // A self-hosted server's certificate, shown for a yes or a no.
     in property <string> trust-server;
-    in property <string> trust-fingerprint;
+    // One byte to an entry.
+    in property <[string]> trust-fingerprint;
     // True when the server was trusted before with a different certificate.
     in property <bool> trust-changed;
     // True when the new certificate is from a public authority; trusting it

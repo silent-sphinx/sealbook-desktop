@@ -104,6 +104,18 @@ pub fn remove_saved_account(root: &Path, account: &AccountEntry) -> Result<(), S
     }
 }
 
+/// The server as the lock screen names it. Plain http stays in view.
+fn server_label(server: &str) -> &str {
+    server.strip_prefix("https://").unwrap_or(server)
+}
+
+pub(crate) fn show_account(bridge: &AuthBridge<'_>, server: &str, username: &str) {
+    bridge.set_server_hint(server.into());
+    bridge.set_server_label(server_label(server).into());
+    bridge.set_username_hint(username.into());
+    bridge.set_initial(crate::display::initials(username).into());
+}
+
 /// The first screen: unlocking the account already on this device, or adding
 /// one when there is none. `prefer` picks the account to unlock.
 pub fn show_home(ui: &AppWindow, data_root: &std::path::Path, prefer: Option<&AccountEntry>) {
@@ -113,8 +125,7 @@ pub fn show_home(ui: &AppWindow, data_root: &std::path::Path, prefer: Option<&Ac
         .and_then(|wanted| accounts.iter().find(|a| a.account_id == wanted.account_id))
         .or_else(|| accounts.first());
     if let Some(account) = chosen {
-        bridge.set_server_hint(account.server.as_str().into());
-        bridge.set_username_hint(account.username.as_str().into());
+        show_account(&bridge, &account.server, &account.username);
     }
     bridge.set_has_accounts(chosen.is_some());
     bridge.set_touch_id_ready(chosen.is_some_and(|account| touch_id_ready(data_root, account)));
@@ -273,7 +284,7 @@ impl Auth {
             PhraseFor::Recovery => RECOVER_INTRO,
         };
         let positions = phrase_check_positions(registered.phrase.split_whitespace().count());
-        let words = crate::recovery::numbered_words(&registered.phrase);
+        let words = crate::recovery::bare_words(&registered.phrase);
         self.pending = Some(Pending {
             state: registered.state,
             password,
@@ -447,6 +458,9 @@ fn sign_in(
             {
                 auth.borrow()
                     .drop_touch_id(&account, "The saved password no longer works.");
+            }
+            Ok(Err(VaultError::Store(StoreError::WrongPassword))) => {
+                auth.borrow().fail("That password is not right. Try again.")
             }
             Ok(Err(error)) => auth.borrow().fail(&describe(&error)),
             Err(_) => auth
@@ -781,7 +795,7 @@ fn offer_trust(auth: &Shared, server: &str, retry: Retry) {
                     bridge.set_busy(false);
                     bridge.set_error("".into());
                     bridge.set_trust_server(server.as_str().into());
-                    bridge.set_trust_fingerprint(fingerprint_lines(&print).into());
+                    bridge.set_trust_fingerprint(strings(print.split(':')));
                     bridge.set_trust_changed(changed);
                     bridge.set_trust_public(public);
                     bridge.set_step(AuthStep::Trust);
@@ -795,17 +809,6 @@ fn offer_trust(auth: &Shared, server: &str, retry: Retry) {
                 .fail("Checking the server stopped unexpectedly."),
         }
     });
-}
-
-/// The fingerprint in two lines of whole bytes, so wrapping never splits a byte
-/// across lines while it is being compared with the server's.
-pub(crate) fn fingerprint_lines(print: &str) -> String {
-    let bytes: Vec<&str> = print.split(':').collect();
-    if bytes.len() < 2 {
-        return print.to_owned();
-    }
-    let half = bytes.len().div_ceil(2);
-    format!("{}\n{}", bytes[..half].join(":"), bytes[half..].join(":"))
 }
 
 fn trust_server(auth: &Shared) {
@@ -1017,6 +1020,7 @@ pub fn wire(ui: &AppWindow, auth: &Shared) {
     bridge.on_import_phrase(move || import_phrase(&shared));
     let shared = Rc::clone(auth);
     bridge.on_sign_out(move || sign_out(&shared));
+    bridge.on_count_words(|text| flows::count_phrase_words(&text) as i32);
 }
 
 #[cfg(test)]
@@ -1033,17 +1037,9 @@ mod tests {
     }
 
     #[test]
-    fn a_fingerprint_breaks_between_bytes_halfway() {
-        let print = (0..32)
-            .map(|i| format!("{i:02X}"))
-            .collect::<Vec<_>>()
-            .join(":");
-        let lines = fingerprint_lines(&print);
-        let (first, second) = lines.split_once('\n').unwrap();
-        assert_eq!(first.split(':').count(), 16);
-        assert_eq!(second.split(':').count(), 16);
-        assert_eq!(lines.replace('\n', ":"), print);
-        assert_eq!(fingerprint_lines("AB"), "AB");
+    fn the_lock_screen_hides_https_but_never_plain_http() {
+        assert_eq!(server_label("https://example.com:8443"), "example.com:8443");
+        assert_eq!(server_label("http://nas.local"), "http://nas.local");
     }
 
     #[test]

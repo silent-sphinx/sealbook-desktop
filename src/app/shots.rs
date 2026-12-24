@@ -131,6 +131,25 @@ pub fn run(ui: &AppWindow, dir: PathBuf, controller: &Shared) -> Result<(), slin
     ui.run()
 }
 
+fn press_key(ui: &AppWindow, key: slint::platform::Key) {
+    use slint::platform::WindowEvent;
+    let text = slint::SharedString::from(key);
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+fn click(ui: &AppWindow, x: f32, y: f32) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let position = slint::LogicalPosition::new(x, y);
+    let button = PointerEventButton::Left;
+    ui.window()
+        .dispatch_event(WindowEvent::PointerPressed { position, button });
+    ui.window()
+        .dispatch_event(WindowEvent::PointerReleased { position, button });
+}
+
 /// `sealbook-desktop --auth-shots <dir>` fills each auth step with sample text and
 /// writes it in light and dark, then exits. Nothing reaches a vault or a server.
 pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
@@ -142,15 +161,9 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
         "meadow", "ember", "falcon", "tundra", "violet", "cobalt", "summit", "willow", "copper",
         "glacier", "saffron", "beacon", "thistle", "marble", "raven",
     ];
-    auth.set_server_hint("https://sealbook.example.com".into());
-    auth.set_username_hint("alex".into());
+    crate::auth::screen::show_account(&auth, "https://sealbook.example.com", "alex");
     auth.set_has_accounts(true);
-    auth.set_phrase_words(strings(
-        WORDS
-            .iter()
-            .enumerate()
-            .map(|(index, word)| format!("{}. {word}", index + 1)),
-    ));
+    auth.set_phrase_words(strings(WORDS));
     auth.set_phrase_intro(
         "Write these 24 words down and keep them somewhere safe. They are the only way back in if you forget your password.".into(),
     );
@@ -161,12 +174,10 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
     }
     auth.set_trust_server("sealbook.example.com:8443".into());
     auth.set_cleartext_server("http://sealbook.example.com:8443".into());
-    auth.set_trust_fingerprint(
-        crate::auth::screen::fingerprint_lines(
-            "4F:2A:9C:11:E0:7B:3D:58:C6:90:AB:12:7E:44:D1:0F:66:B8:2C:93:5A:E7:01:CD:48:F3:9E:20:BB:71:0A:D5",
-        )
-        .into(),
-    );
+    auth.set_trust_fingerprint(strings(
+            "4F:2A:9C:11:E0:7B:3D:58:C6:90:AB:12:7E:44:D1:0F:66:B8:2C:93:5A:E7:01:CD:48:F3:9E:20:BB:71:0A:D5"
+                .split(':'),
+    ));
 
     let steps: Vec<(&'static str, AuthStep, bool)> = vec![
         ("unlock", AuthStep::Unlock, false),
@@ -181,7 +192,15 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
         ("cleartext", AuthStep::Cleartext, false),
         ("phrase", AuthStep::Phrase, false),
         ("check", AuthStep::Check, false),
+        ("trust-changed", AuthStep::Trust, false),
+        ("unlock-wrong-password", AuthStep::Unlock, true),
+        ("unlock-sign-out", AuthStep::Unlock, false),
+        ("signin-small", AuthStep::Signin, true),
+        ("recover-small", AuthStep::Recover, true),
+        ("phrase-small", AuthStep::Phrase, false),
+        ("trust-changed-small", AuthStep::Trust, false),
     ];
+    let full_size = ui.window().size().to_logical(ui.window().scale_factor());
     // Long enough for each step's entrance animation to finish before the snapshot.
     let beat = Duration::from_millis(1200);
     shoot_each(
@@ -190,16 +209,33 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
         both_themes(&steps),
         beat,
         0,
-        |ui, (dark, (name, step, error))| {
+        move |ui, (dark, (name, step, error))| {
             theme::apply(ui, dark, super::accents::DEFAULT_ACCENT);
             let auth = ui.global::<AuthBridge>();
-            auth.set_error(if error {
+            ui.window().set_size(if name.ends_with("-small") {
+                slint::LogicalSize::new(1100.0, 640.0)
+            } else {
+                full_size
+            });
+            auth.set_trust_changed(name.starts_with("trust-changed"));
+            auth.set_error(if name == "unlock-wrong-password" {
+                "That password is not right. Try again.".into()
+            } else if error {
                 "Could not reach the server. Check the address and try again.".into()
             } else {
                 "".into()
             });
             auth.set_touch_id_ready(name == "unlock-touch-id");
             auth.set_step(step);
+            // The question is the screen's own state, so it is opened and closed as a person would.
+            match name {
+                "unlock" => press_key(ui, slint::platform::Key::Escape),
+                "unlock-sign-out" => {
+                    let _ = ui.window().take_snapshot();
+                    click(ui, full_size.width - 80.0, full_size.height - 28.0);
+                }
+                _ => {}
+            }
             shot_name(dark, name)
         },
     )

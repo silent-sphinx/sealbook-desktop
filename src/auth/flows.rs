@@ -177,6 +177,18 @@ pub struct Recovery {
     pub password: Zeroizing<String>,
 }
 
+/// The phrase in what was typed. Text pasted from a recovery file holds the
+/// numbered words among the rest.
+fn phrase_in(text: &str) -> Zeroizing<String> {
+    crate::recovery::sheet::words_from(text)
+        .unwrap_or_else(|_| Zeroizing::new(text.split_whitespace().collect::<Vec<_>>().join(" ")))
+}
+
+/// How many words of a phrase have been typed so far.
+pub fn count_phrase_words(text: &str) -> usize {
+    phrase_in(text).split_whitespace().count()
+}
+
 pub fn validate_recovery(
     server: &str,
     username: &str,
@@ -185,10 +197,7 @@ pub fn validate_recovery(
     confirm: &str,
 ) -> Result<Recovery, String> {
     let new_password = validate_new_account(server, username, password, confirm)?;
-    // Text pasted from a recovery file holds the numbered words among the rest.
-    let phrase = crate::recovery::sheet::words_from(phrase).unwrap_or_else(|_| {
-        Zeroizing::new(phrase.split_whitespace().collect::<Vec<_>>().join(" "))
-    });
+    let phrase = phrase_in(phrase);
     if phrase.is_empty() {
         return Err("Enter your recovery phrase.".into());
     }
@@ -407,6 +416,15 @@ mod tests {
         );
         assert!(validate_new_account("example.com", " ", strong, strong).is_err());
         assert!(validate_new_account("", "ada", strong, strong).is_err());
+    }
+
+    #[test]
+    fn typed_and_pasted_phrase_words_are_counted() {
+        assert_eq!(count_phrase_words(" "), 0);
+        assert_eq!(count_phrase_words("  one two\n three "), 3);
+        let words = crate::recovery::sheet::tests::words();
+        let file = crate::recovery::sheet::text(&words, crate::recovery::sheet::tests::date());
+        assert_eq!(count_phrase_words(&file), 24);
     }
 
     #[test]

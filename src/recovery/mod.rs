@@ -99,6 +99,11 @@ pub fn numbered_words(phrase: &str) -> Vec<SharedString> {
         .collect()
 }
 
+/// The words alone, for a screen that numbers them itself.
+pub fn bare_words(phrase: &str) -> Vec<SharedString> {
+    phrase.split_whitespace().map(SharedString::from).collect()
+}
+
 /// The words of a phrase, for handing to `save` on another task.
 pub fn owned_words(phrase: &str) -> Zeroizing<Vec<String>> {
     Zeroizing::new(phrase.split_whitespace().map(str::to_owned).collect())

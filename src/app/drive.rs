@@ -126,8 +126,7 @@ fn word_at(words: &[String], label: &str) -> String {
     let number: usize = label.trim_start_matches("Word ").parse().unwrap_or(0);
     words
         .get(number.wrapping_sub(1))
-        .and_then(|entry| entry.split_once(". "))
-        .map(|(_, word)| word.to_string())
+        .cloned()
         .unwrap_or_default()
 }
 
@@ -227,7 +226,10 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                     println!(
                         "drive: trust prompt for {} fingerprint {} changed {}",
                         auth.get_trust_server(),
-                        auth.get_trust_fingerprint(),
+                        auth.get_trust_fingerprint()
+                            .iter()
+                            .collect::<Vec<_>>()
+                            .join(":"),
                         auth.get_trust_changed()
                     );
                     let _ = save(&ui, &plan.dir, "1b-trust");
