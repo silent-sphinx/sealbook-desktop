@@ -1,4 +1,11 @@
-export enum AuthStep { signin, unlock, register, recover, joinwait, joinpassword, trust, cleartext, phrase, check, main }
+export enum AuthStep { server, signin, unlock, register, recover, joinwait, joinpassword, trust, cleartext, phrase, check, main }
+
+// One thing a server check found out, such as its version.
+export struct ServerFact {
+    label: string,
+    value: string,
+    warning: bool,
+}
 
 // Adding an account to this device (pair, create or recover), unlocking one already here. Signing in to an account is not the same as unlocking the vault. The host owns every decision; this carries what to show and what was asked.
 export global AuthBridge {
@@ -8,9 +15,20 @@ export global AuthBridge {
     // Prefill from the accounts already on this device.
     in property <string> server-hint;
     in property <string> username-hint;
-    // The same account as the lock screen shows it: the username's first letter, and the server without the usual https.
+    // The username's first letter, for the lock screen.
     in property <string> initial;
+    // The server as it is typed on the server page, and as the forms send it.
+    in-out property <string> server;
+    // The same server as the other screens show it, without the usual https.
     in property <string> server-label;
+    // The address that last passed the check. It counts only while `server` still says the same.
+    in property <string> checked-server;
+    out property <bool> server-ready: self.checked-server != "" && self.server == self.checked-server;
+    // What the check found: each fact, anything worth a warning, and the version alone (empty if the server does not report one).
+    in property <[ServerFact]> server-facts;
+    in property <[string]> server-warnings;
+    in property <string> server-version;
+    callback check-server(string);
     // Whether an account is already on this device. The device holds one account at a time, so adding another means signing out first.
     in property <bool> has-accounts;
     // The new recovery phrase, one word per entry, what to tell the user about it, and which words the check asks for.

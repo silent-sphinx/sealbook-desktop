@@ -259,6 +259,106 @@ component Card inherits Rectangle {
     border-color: Theme.line-light;
 }
 
+// The server the form below will use, with the way back to the page that sets it.
+component ChosenServer inherits Rectangle {
+    // An account already here is tied to its server, so there is nothing to change.
+    in property <bool> fixed;
+
+    height: 60px;
+    border-radius: Theme.radius-xl;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: Theme.line;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 10px;
+        spacing: 14px;
+
+        Icon {
+            source: @image-url("../../assets/icons/server.svg");
+            size: 18px;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 3px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: AuthBridge.server-label;
+                color: Theme.text;
+                font-size: Theme.text-sm;
+                font-weight: Theme.weight-semibold;
+                overflow: elide;
+            }
+
+            if AuthBridge.server-ready && AuthBridge.server-version != "": Text {
+                text: "Sealbook " + AuthBridge.server-version;
+                color: Theme.mute;
+                font-size: Theme.text-xs;
+                overflow: elide;
+            }
+        }
+
+        if !root.fixed: Centred {
+            AuthButton {
+                kind: AuthButtonKind.link;
+                text: "Change";
+                enabled: !AuthBridge.busy;
+                clicked => {
+                    AuthBridge.show-step(AuthStep.server);
+                }
+            }
+        }
+    }
+}
+
+// What the check found out about the server.
+component ServerReport inherits Card {
+    VerticalLayout {
+        padding: 16px;
+        spacing: 11px;
+
+        HorizontalLayout {
+            spacing: 9px;
+
+            Icon {
+                source: @image-url("../../assets/icons/check.svg");
+                size: 16px;
+                tint: Theme.success;
+            }
+
+            Text {
+                text: "Sealbook server found";
+                color: Theme.success;
+                font-size: Theme.text-sm;
+                font-weight: Theme.weight-semibold;
+                horizontal-stretch: 1;
+            }
+        }
+
+        for fact in AuthBridge.server-facts: HorizontalLayout {
+            spacing: 12px;
+
+            Text {
+                width: 96px;
+                text: fact.label;
+                color: Theme.mute;
+                font-size: Theme.text-sm;
+            }
+
+            Text {
+                text: fact.value;
+                color: fact.warning ? Theme.danger-ink : Theme.text;
+                font-size: Theme.text-sm;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+        }
+    }
+}
+
 // A short line with an icon, for lists of what a choice means.
 component Point inherits HorizontalLayout {
     in property <string> text;
@@ -384,7 +484,7 @@ export component AuthScreen inherits Rectangle {
     clip: true;
     animate background { duration: 250ms; }
 
-    in-out property <string> server: AuthBridge.server-hint;
+    in-out property <string> server <=> AuthBridge.server;
     in-out property <string> username;
     in-out property <string> password;
     in-out property <string> confirm;
@@ -404,7 +504,7 @@ export component AuthScreen inherits Rectangle {
     property <bool> by-touch-id;
 
     // A short form in the middle, or the explanation beside a longer one.
-    property <bool> narrow: AuthBridge.step == AuthStep.unlock || AuthBridge.step == AuthStep.signin || AuthBridge.step == AuthStep.joinpassword;
+    property <bool> narrow: AuthBridge.step == AuthStep.server || AuthBridge.step == AuthStep.unlock || AuthBridge.step == AuthStep.signin || AuthBridge.step == AuthStep.joinpassword;
     // Steps whose two sides are read together, rather than from the top.
     property <bool> facing: AuthBridge.step == AuthStep.joinwait || AuthBridge.step == AuthStep.trust || AuthBridge.step == AuthStep.cleartext;
     property <length> form-width: AuthBridge.step == AuthStep.unlock ? (root.confirming-sign-out ? 420px : 320px)
@@ -425,6 +525,12 @@ export component AuthScreen inherits Rectangle {
         root.by-touch-id = false;
         if AuthBridge.step == AuthStep.unlock {
             AuthBridge.unlock(AuthBridge.server-hint, AuthBridge.username-hint, root.password);
+        } else if AuthBridge.step == AuthStep.server {
+            if AuthBridge.server-ready {
+                AuthBridge.show-step(AuthStep.signin);
+            } else {
+                AuthBridge.check-server(root.server);
+            }
         } else if AuthBridge.step == AuthStep.signin {
             AuthBridge.join(root.server, root.username);
         } else if AuthBridge.step == AuthStep.joinpassword {
@@ -439,6 +545,9 @@ export component AuthScreen inherits Rectangle {
     }
 
     pure function heading(step: AuthStep) -> string {
+        if step == AuthStep.server {
+            return "Connect to your server";
+        }
         if step == AuthStep.signin {
             return "Sign in to Sealbook";
         }
@@ -471,11 +580,14 @@ export component AuthScreen inherits Rectangle {
     }
 
     pure function blurb(step: AuthStep) -> string {
+        if step == AuthStep.server {
+            return "Enter the address of the Sealbook server that holds your account, or that will hold your new one.";
+        }
         if step == AuthStep.signin {
             return "You will approve this device from one that is already signed in.";
         }
         if step == AuthStep.register {
-            return "Choose your server, a username and a strong password.";
+            return "Choose a username and a strong password.";
         }
         if step == AuthStep.recover {
             return "Use your 24-word recovery phrase and choose a new password.";
@@ -668,7 +780,6 @@ export component AuthScreen inherits Rectangle {
                                         enabled: !AuthBridge.busy;
                                         clicked => {
                                             root.password = "";
-                                            root.server = AuthBridge.server-hint;
                                             root.username = AuthBridge.username-hint;
                                             AuthBridge.show-step(AuthStep.recover);
                                         }
@@ -677,25 +788,57 @@ export component AuthScreen inherits Rectangle {
                             }
                         }
 
-                        if step == AuthStep.signin || step == AuthStep.joinpassword: Heading {
+                        if step == AuthStep.server || step == AuthStep.signin || step == AuthStep.joinpassword: Heading {
                             title: root.heading(step);
                             text: root.blurb(step);
+                        }
+
+                        if step == AuthStep.server: VerticalLayout {
+                            spacing: 16px;
+
+                            AuthField {
+                                label: "Server address";
+                                placeholder: "sealbook.example.com";
+                                autofocus: true;
+                                text <=> root.server;
+                                enabled: !AuthBridge.busy;
+                                invalid: AuthBridge.error != "";
+                                accepted => {
+                                    root.submit();
+                                }
+                            }
+
+                            if AuthBridge.error != "": Notice {
+                                text: AuthBridge.error;
+                            }
+
+                            if AuthBridge.server-ready: ServerReport { }
+
+                            if AuthBridge.server-ready && AuthBridge.server-warnings.length > 0: VerticalLayout {
+                                spacing: 10px;
+
+                                for warning in AuthBridge.server-warnings: Notice {
+                                    text: warning;
+                                }
+                            }
+
+                            AuthButton {
+                                text: AuthBridge.busy ? "Checking..." : AuthBridge.server-ready ? "Continue" : "Connect";
+                                busy: AuthBridge.busy;
+                                clicked => {
+                                    root.submit();
+                                }
+                            }
                         }
 
                         if step == AuthStep.signin: VerticalLayout {
                             spacing: 16px;
 
-                            AuthField {
-                                label: "Server";
-                                placeholder: "sealbook.example.com";
-                                autofocus: root.server == "";
-                                text <=> root.server;
-                                enabled: !AuthBridge.busy;
-                            }
+                            ChosenServer { }
 
                             AuthField {
                                 label: "Username";
-                                autofocus: root.server != "";
+                                autofocus: true;
                                 text <=> root.username;
                                 enabled: !AuthBridge.busy;
                                 accepted => {
@@ -813,7 +956,7 @@ export component AuthScreen inherits Rectangle {
                                     ProgressStep {
                                         number: 1;
                                         label: "Account";
-                                        hint: "Server, username and password";
+                                        hint: "Username and password";
                                         done: root.progress > 0;
                                         current: root.progress == 0;
                                     }
@@ -932,38 +1075,26 @@ export component AuthScreen inherits Rectangle {
                                 if step == AuthStep.register: VerticalLayout {
                                     spacing: 18px;
 
-                                    AuthField {
-                                        label: "Server";
-                                        placeholder: "sealbook.example.com";
-                                        autofocus: root.server == "";
-                                        text <=> root.server;
-                                        enabled: !AuthBridge.busy;
-                                    }
+                                    ChosenServer { }
 
                                     AuthField {
                                         label: "Username";
-                                        autofocus: root.server != "";
+                                        autofocus: true;
                                         text <=> root.username;
                                         enabled: !AuthBridge.busy;
                                     }
                                 }
 
-                                if step == AuthStep.recover: HorizontalLayout {
-                                    spacing: 14px;
+                                if step == AuthStep.recover: VerticalLayout {
+                                    spacing: 18px;
 
-                                    AuthField {
-                                        width: (parent.width - 14px) / 2;
-                                        label: "Server";
-                                        placeholder: "sealbook.example.com";
-                                        autofocus: root.server == "";
-                                        text <=> root.server;
-                                        enabled: !AuthBridge.busy;
+                                    ChosenServer {
+                                        fixed: AuthBridge.has-accounts;
                                     }
 
                                     AuthField {
-                                        width: (parent.width - 14px) / 2;
                                         label: "Username";
-                                        autofocus: root.server != "" && root.username == "";
+                                        autofocus: root.username == "";
                                         text <=> root.username;
                                         enabled: !AuthBridge.busy;
                                     }
@@ -976,7 +1107,7 @@ export component AuthScreen inherits Rectangle {
                                         label: "Recovery phrase";
                                         placeholder: "Type or paste your words, in order";
                                         note: AuthBridge.count-words(root.phrase) + " of 24 words";
-                                        autofocus: root.server != "" && root.username != "";
+                                        autofocus: root.username != "";
                                         text <=> root.phrase;
                                         enabled: !AuthBridge.busy;
                                     }

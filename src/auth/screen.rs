@@ -14,18 +14,19 @@ use sealbook_core::{
 };
 use sealbook_vault::store::{self, Store, StoreError};
 use sealbook_vault::{AccountEntry, ServerTrust, VaultError, VaultHandle};
-use slint::{ComponentHandle, ModelRc, SharedString};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use zeroize::Zeroizing;
 
 use super::flows::{
     self, normalise_server, validate_new_account, validate_recovery, JoinOutcome, Registered,
+    ServerCheck, ServerReport,
 };
 use super::qr;
 use super::touch_id;
 use super::{hand_over, secret};
 use crate::app::models::strings;
 use crate::recovery::print::Printed;
-use crate::{AppWindow, AuthBridge, AuthStep};
+use crate::{AppWindow, AuthBridge, AuthStep, ServerFact};
 
 /// A registered account that has not yet proved its phrase was written down.
 /// The account exists on the server already; the device adopts it afterwards.
@@ -104,14 +105,53 @@ pub fn remove_saved_account(root: &Path, account: &AccountEntry) -> Result<(), S
     }
 }
 
-/// The server as the lock screen names it. Plain http stays in view.
+/// The server as the screens name it. Plain http stays in view.
 fn server_label(server: &str) -> &str {
     server.strip_prefix("https://").unwrap_or(server)
 }
 
+/// Shows what the check of `server` found and lets the forms use it. `pinned` is
+/// whether its certificate is trusted here rather than by a public authority.
+pub(crate) fn show_server(
+    bridge: &AuthBridge<'_>,
+    server: &str,
+    report: &ServerReport,
+    pinned: bool,
+) {
+    let fact = |label: &str, value: &str, warning: bool| ServerFact {
+        label: label.into(),
+        value: value.into(),
+        warning,
+    };
+    let version = report.version.as_deref();
+    let mut facts = vec![
+        fact("Version", version.unwrap_or("Not reported"), false),
+        fact("Protocol", &report.protocol, false),
+    ];
+    if server.starts_with("https://") {
+        facts.push(fact("Encryption", "TLS 1.3, post-quantum", false));
+        let vouched = if pinned {
+            "Trusted by you"
+        } else {
+            "Public authority"
+        };
+        facts.push(fact("Certificate", vouched, false));
+    } else {
+        facts.push(fact("Encryption", "None (plain http)", true));
+    }
+    bridge.set_server(server.into());
+    bridge.set_server_label(server_label(server).into());
+    bridge.set_server_version(version.unwrap_or_default().into());
+    bridge.set_server_facts(ModelRc::new(VecModel::from(facts)));
+    bridge.set_server_warnings(strings(&report.warnings));
+    bridge.set_checked_server(server.into());
+}
+
 pub(crate) fn show_account(bridge: &AuthBridge<'_>, server: &str, username: &str) {
     bridge.set_server_hint(server.into());
+    bridge.set_server(server.into());
     bridge.set_server_label(server_label(server).into());
+    bridge.set_checked_server("".into());
     bridge.set_username_hint(username.into());
     bridge.set_initial(crate::display::initials(username).into());
 }
@@ -133,7 +173,7 @@ pub fn show_home(ui: &AppWindow, data_root: &std::path::Path, prefer: Option<&Ac
     bridge.set_step(if chosen.is_some() {
         AuthStep::Unlock
     } else {
-        AuthStep::Signin
+        AuthStep::Server
     });
 }
 
@@ -508,6 +548,52 @@ fn unlock_with_touch_id(auth: &Shared, server: &str, username: &str) {
     });
 }
 
+/// Finds out whether a usable Sealbook server is at `server`, before any form asks
+/// for an account on it.
+fn check_server(auth: &Shared, server: &str) {
+    let server = match normalise_server(server) {
+        Ok(server) => server,
+        Err(message) => return auth.borrow().fail(message),
+    };
+    if auth.borrow_mut().asks_about_cleartext(&server) {
+        return;
+    }
+    auth.borrow().start();
+    auth.borrow()
+        .with_bridge(|bridge| bridge.set_checked_server("".into()));
+    auth.borrow().use_server(&server);
+    let pinned = auth.borrow().trust.get();
+    let was_pinned = pinned.is_some();
+    let reply = flows::run({
+        let server = server.clone();
+        move || flows::check_server(server, pinned)
+    });
+    let auth = Rc::clone(auth);
+    let _ = slint::spawn_local(async move {
+        match reply.await {
+            Ok(Ok(ServerCheck::Usable(report))) => auth.borrow().with_bridge(|bridge| {
+                bridge.set_busy(false);
+                show_server(bridge, &server, &report, was_pinned);
+            }),
+            Ok(Ok(ServerCheck::Refused(message))) => auth.borrow().fail(&message),
+            Ok(Ok(ServerCheck::TimedOut)) => auth.borrow().fail(&format!(
+                "{server} took too long to answer. Check the address, and that the server is running."
+            )),
+            Ok(Err(error)) if needs_trust(&error, &server) => offer_trust(
+                &auth,
+                &server.clone(),
+                Box::new(move |auth| check_server(auth, &server)),
+            ),
+            Ok(Err(error)) => auth
+                .borrow()
+                .fail(&flows::server_check_failure(&error, &server)),
+            Err(_) => auth
+                .borrow()
+                .fail("Checking the server stopped unexpectedly."),
+        }
+    });
+}
+
 fn register(auth: &Shared, server: &str, username: &str, password: &str, confirm: &str) {
     let account = match validate_new_account(server, username, password, confirm) {
         Ok(account) => account,
@@ -752,10 +838,15 @@ fn finish_join(auth: &Shared, password: &str) {
     });
 }
 
+/// Whether the server's certificate was refused, which a person can overrule.
+fn needs_trust(error: &ClientError, server: &str) -> bool {
+    error.is_untrusted_certificate() && server.starts_with("https://")
+}
+
 /// Shows a failure, or, when the server's certificate was refused, offers to
 /// trust it and then runs `retry`.
 fn failed(auth: &Shared, error: ClientError, server: &str, retry: Retry) {
-    if !(error.is_untrusted_certificate() && server.starts_with("https://")) {
+    if !needs_trust(&error, server) {
         return auth.borrow().fail(&error.to_string());
     }
     offer_trust(auth, server, retry);
@@ -981,6 +1072,8 @@ pub fn wire(ui: &AppWindow, auth: &Shared) {
         unlock_with_touch_id(&shared, &server, &username);
     });
     let shared = Rc::clone(auth);
+    bridge.on_check_server(move |server| check_server(&shared, &server));
+    let shared = Rc::clone(auth);
     bridge.on_register(move |server, username, password, confirm| {
         register(&shared, &server, &username, &password, &confirm);
     });
@@ -1040,6 +1133,34 @@ mod tests {
     fn the_lock_screen_hides_https_but_never_plain_http() {
         assert_eq!(server_label("https://example.com:8443"), "example.com:8443");
         assert_eq!(server_label("http://nas.local"), "http://nas.local");
+    }
+
+    #[test]
+    fn a_checked_server_counts_only_while_the_address_is_unchanged() {
+        let (_screen, ui) = crate::app::controller::lock_tests::headless_window();
+        let bridge = ui.global::<AuthBridge>();
+        let root = std::env::temp_dir().join(format!("sealbook-server-{}", std::process::id()));
+        show_home(&ui, &root, None);
+        assert_eq!(bridge.get_step(), AuthStep::Server);
+        assert!(!bridge.get_server_ready());
+
+        let report = ServerReport {
+            version: None,
+            protocol: "sealbook-v2".into(),
+            warnings: Vec::new(),
+        };
+        show_server(&bridge, "https://example.com", &report, false);
+        assert!(bridge.get_server_ready());
+        assert_eq!(bridge.get_server_label(), "example.com");
+
+        bridge.set_server("https://example.org".into());
+        assert!(!bridge.get_server_ready());
+        bridge.set_server("https://example.com".into());
+        assert!(bridge.get_server_ready());
+
+        // The account's own server has not been checked by anyone.
+        show_account(&bridge, "https://example.com", "ada");
+        assert!(!bridge.get_server_ready());
     }
 
     #[test]

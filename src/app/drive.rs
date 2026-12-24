@@ -102,6 +102,8 @@ pub enum Mode {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
+    Server,
+    CheckingServer,
     Start,
     Submitted,
     Phrase,
@@ -135,7 +137,10 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
         .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
     let weak = ui.as_weak();
     let started = Instant::now();
-    let mut phase = Phase::Start;
+    let mut phase = match plan.mode {
+        Mode::Join | Mode::Recover | Mode::Register | Mode::Onboarding => Phase::Server,
+        _ => Phase::Start,
+    };
     let mut settled = 0;
     let mut cycle = 0;
     let mut script = 0;
@@ -192,6 +197,18 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                 plan.password.as_str().into(),
             );
             match phase {
+                Phase::Server => {
+                    let _ = save(&ui, &plan.dir, "0-server");
+                    auth.invoke_check_server(server);
+                    phase = Phase::CheckingServer;
+                }
+                Phase::CheckingServer if auth.get_server_ready() => {
+                    for fact in auth.get_server_facts().iter() {
+                        println!("drive: server {}: {}", fact.label, fact.value);
+                    }
+                    let _ = save(&ui, &plan.dir, "0c-server-found");
+                    phase = Phase::Start;
+                }
                 Phase::Start if plan.mode == Mode::Join => {
                     auth.set_step(AuthStep::Signin);
                     let _ = save(&ui, &plan.dir, "1-join");
@@ -222,7 +239,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                     auth.invoke_unlock(server, user, password);
                     phase = Phase::Submitted;
                 }
-                Phase::Submitted if auth.get_step() == AuthStep::Trust => {
+                Phase::CheckingServer | Phase::Submitted if auth.get_step() == AuthStep::Trust => {
                     println!(
                         "drive: trust prompt for {} fingerprint {} changed {}",
                         auth.get_trust_server(),
@@ -235,6 +252,7 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                     let _ = save(&ui, &plan.dir, "1b-trust");
                     auth.invoke_accept_trust();
                 }
+                Phase::CheckingServer => {}
                 Phase::Submitted => match auth.get_step() {
                     AuthStep::Phrase => phase = Phase::Phrase,
                     AuthStep::Joinwait => {

@@ -179,7 +179,21 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
                 .split(':'),
     ));
 
+    crate::auth::screen::show_server(
+        &auth,
+        "https://sealbook.example.com",
+        &crate::auth::flows::ServerReport {
+            version: Some("3.0.0".into()),
+            protocol: "sealbook-v2".into(),
+            warnings: Vec::new(),
+        },
+        false,
+    );
+
     let steps: Vec<(&'static str, AuthStep, bool)> = vec![
+        ("server", AuthStep::Server, false),
+        ("server-found", AuthStep::Server, false),
+        ("server-error", AuthStep::Server, true),
         ("unlock", AuthStep::Unlock, false),
         ("unlock-touch-id", AuthStep::Unlock, false),
         ("signin", AuthStep::Signin, false),
@@ -224,6 +238,12 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
                 "Could not reach the server. Check the address and try again.".into()
             } else {
                 "".into()
+            });
+            // The report shows only while the field still holds the address it is about.
+            auth.set_server(match name {
+                "server" => "".into(),
+                "server-error" => "sealbook.example.org".into(),
+                _ => auth.get_checked_server(),
             });
             auth.set_touch_id_ready(name == "unlock-touch-id");
             auth.set_step(step);
