@@ -3,6 +3,7 @@
 
 pub mod camera;
 pub mod flows;
+pub mod lock_name;
 pub mod qr;
 pub mod screen;
 pub mod touch_id;

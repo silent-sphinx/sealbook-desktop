@@ -1,53 +1,54 @@
 import { Theme } from "../theme.slint";
+import { Activate } from "activate.slint";
 import { Icon } from "icon.slint";
 import { Centred } from "centred.slint";
 import { Spinner } from "spinner.slint";
 
-export enum AuthButtonKind { primary, secondary, link }
+export enum AuthButtonKind { primary, secondary, danger, link }
 
-// The auth screens' buttons: a lifted gradient for the main action, an outlined one beside it, or a text link.
+// The auth screens' buttons: filled for the main action, outlined beside it, outlined in red for a risky one, or a text link.
 export component AuthButton inherits Rectangle {
     in property <string> text;
     in property <AuthButtonKind> kind: AuthButtonKind.primary;
     in property <bool> enabled: true;
     in property <bool> busy;
     in property <image> leading;
-    in property <image> trailing;
+    // A link that should not draw the eye.
+    in property <bool> quiet;
     callback clicked();
 
     property <bool> primary: root.kind == AuthButtonKind.primary;
+    property <bool> danger: root.kind == AuthButtonKind.danger;
+    property <bool> is-link: root.kind == AuthButtonKind.link;
     property <bool> live: root.enabled && !root.busy;
     property <bool> hot: touch.has-hover && root.live;
-    property <color> ink: root.primary ? Theme.on-accent : root.kind == AuthButtonKind.link ? (root.hot ? Theme.text : Theme.accent-ink) : Theme.text;
+    property <color> ink: root.primary ? Theme.on-accent : root.danger ? Theme.danger-ink : !root.is-link || root.hot ? Theme.text : root.quiet ? Theme.mute : Theme.accent-ink;
 
-    height: root.kind == AuthButtonKind.link ? 32px : 44px;
-    border-radius: Theme.radius-xl;
-    opacity: root.enabled || root.busy ? 1 : 0.5;
-    background: root.primary ? @linear-gradient(100deg, Theme.accent 0%, Theme.accent-alt 100%) : root.kind == AuthButtonKind.secondary ? (root.hot ? Theme.surface.mix(Theme.text, 0.94) : Theme.surface) : transparent;
-    border-width: root.kind == AuthButtonKind.secondary ? 1px : 0px;
-    border-color: root.hot ? Theme.line-light.mix(Theme.mute, 0.6) : Theme.line-light;
-    drop-shadow-color: root.primary ? Theme.accent.with-alpha(root.hot ? 0.45 : 0.25) : transparent;
-    drop-shadow-blur: root.hot ? 22px : 12px;
-    drop-shadow-offset-y: root.hot ? 7px : 3px;
-    transform-scale: touch.pressed && root.live ? 0.975 : 1;
-    animate drop-shadow-color, drop-shadow-blur, drop-shadow-offset-y, border-color, transform-scale {
-        duration: 180ms;
-        easing: ease-out;
+    height: root.is-link ? 32px : 44px;
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-enabled: root.live;
+    accessible-action-default => {
+        root.press();
     }
+    border-radius: root.is-link ? Theme.radius-lg : Theme.radius-xl;
+    opacity: root.enabled || root.busy ? 1 : 0.5;
+    background: root.primary ? (touch.pressed ? Theme.accent-dim : root.hot ? Theme.accent-hover : Theme.accent) : root.danger ? (root.hot ? Theme.danger-soft : transparent) : root.is-link ? transparent : root.hot ? Theme.surface.mix(Theme.text, 0.94) : Theme.surface;
+    border-width: root.primary || root.is-link ? 0px : 1px;
+    border-color: root.danger ? Theme.danger.with-alpha(root.hot ? 0.7 : 0.45) : root.hot ? Theme.line-light.mix(Theme.mute, 0.6) : Theme.line-light;
+    animate background, border-color { duration: 150ms; }
 
-    if root.primary: Rectangle {
-        width: parent.width;
-        height: parent.height;
-        border-radius: parent.border-radius;
-        background: #ffffff.with-alpha(root.hot ? 0.14 : 0);
-        animate background { duration: 180ms; }
+    function press() {
+        if root.live {
+            root.clicked();
+        }
     }
 
     HorizontalLayout {
         alignment: center;
         spacing: 8px;
-        padding-left: root.kind == AuthButtonKind.link ? 4px : 16px;
-        padding-right: root.kind == AuthButtonKind.link ? 4px : 16px;
+        padding-left: root.is-link ? 6px : 18px;
+        padding-right: root.is-link ? 6px : 18px;
 
         if root.busy: Centred {
             Spinner {
@@ -56,21 +57,26 @@ export component AuthButton inherits Rectangle {
         }
         if !root.busy && root.leading.width > 0: Icon {
             source: root.leading;
-            size: 15px;
+            size: root.is-link ? 15px : 16px;
             tint: root.ink;
         }
         Text {
             text: root.text;
             color: root.ink;
             font-size: Theme.text-sm;
-            font-weight: Theme.weight-semibold;
+            font-weight: root.is-link ? Theme.weight-medium : Theme.weight-semibold;
             vertical-alignment: center;
             animate color { duration: 150ms; }
         }
-        if root.trailing.width > 0: Icon {
-            source: root.trailing;
-            size: 15px;
-            tint: root.ink;
+    }
+
+    Activate {
+        enabled: root.live;
+        radius: root.border-radius;
+        // The accent would not show on a button filled with it.
+        ring: root.primary ? Theme.text : Theme.accent;
+        activated => {
+            root.press();
         }
     }
 
@@ -78,7 +84,7 @@ export component AuthButton inherits Rectangle {
         enabled: root.live;
         mouse-cursor: pointer;
         clicked => {
-            root.clicked();
+            root.press();
         }
     }
 }

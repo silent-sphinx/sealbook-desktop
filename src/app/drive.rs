@@ -102,6 +102,8 @@ pub enum Mode {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
+    Server,
+    CheckingServer,
     Start,
     Submitted,
     Phrase,
@@ -126,8 +128,7 @@ fn word_at(words: &[String], label: &str) -> String {
     let number: usize = label.trim_start_matches("Word ").parse().unwrap_or(0);
     words
         .get(number.wrapping_sub(1))
-        .and_then(|entry| entry.split_once(". "))
-        .map(|(_, word)| word.to_string())
+        .cloned()
         .unwrap_or_default()
 }
 
@@ -136,7 +137,10 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
         .map_err(|error| slint::PlatformError::Other(error.to_string()))?;
     let weak = ui.as_weak();
     let started = Instant::now();
-    let mut phase = Phase::Start;
+    let mut phase = match plan.mode {
+        Mode::Join | Mode::Recover | Mode::Register | Mode::Onboarding => Phase::Server,
+        _ => Phase::Start,
+    };
     let mut settled = 0;
     let mut cycle = 0;
     let mut script = 0;
@@ -193,6 +197,18 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                 plan.password.as_str().into(),
             );
             match phase {
+                Phase::Server => {
+                    let _ = save(&ui, &plan.dir, "0-server");
+                    auth.invoke_check_server(server);
+                    phase = Phase::CheckingServer;
+                }
+                Phase::CheckingServer if auth.get_server_ready() => {
+                    for fact in auth.get_server_facts().iter() {
+                        println!("drive: server {}: {}", fact.label, fact.value);
+                    }
+                    let _ = save(&ui, &plan.dir, "0c-server-found");
+                    phase = Phase::Start;
+                }
                 Phase::Start if plan.mode == Mode::Join => {
                     auth.set_step(AuthStep::Signin);
                     let _ = save(&ui, &plan.dir, "1-join");
@@ -223,16 +239,20 @@ pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
                     auth.invoke_unlock(server, user, password);
                     phase = Phase::Submitted;
                 }
-                Phase::Submitted if auth.get_step() == AuthStep::Trust => {
+                Phase::CheckingServer | Phase::Submitted if auth.get_step() == AuthStep::Trust => {
                     println!(
                         "drive: trust prompt for {} fingerprint {} changed {}",
                         auth.get_trust_server(),
-                        auth.get_trust_fingerprint(),
+                        auth.get_trust_fingerprint()
+                            .iter()
+                            .collect::<Vec<_>>()
+                            .join(":"),
                         auth.get_trust_changed()
                     );
                     let _ = save(&ui, &plan.dir, "1b-trust");
                     auth.invoke_accept_trust();
                 }
+                Phase::CheckingServer => {}
                 Phase::Submitted => match auth.get_step() {
                     AuthStep::Phrase => phase = Phase::Phrase,
                     AuthStep::Joinwait => {
@@ -466,9 +486,11 @@ fn onboarding_names(ui: &AppWindow) {
     }
 }
 
-/// Makes the choices a run checks: tasks off, detailed contacts, a container each.
+/// Makes the choices a run checks: a name, tasks off, detailed contacts, a
+/// container each.
 fn onboarding_choose(ui: &AppWindow) {
     let setup = ui.global::<OnboardingBridge>();
+    setup.invoke_set_display_name("Ada".into());
     setup.invoke_next();
     setup.invoke_set_feature("tasks".into(), false);
     setup.invoke_next();
@@ -490,6 +512,8 @@ fn onboarding_report(ui: &AppWindow, label: &str) {
 }
 
 fn onboarding_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
+    use crate::OverviewBridge;
+
     let setup = ui.global::<OnboardingBridge>();
     let shell = ui.global::<ShellBridge>();
     let unlock = || {
@@ -501,6 +525,10 @@ fn onboarding_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
     };
     let shot = |name: &str| {
         let _ = save(ui, &plan.dir, name);
+    };
+    let greeting = |label: &str| {
+        let text = ui.global::<OverviewBridge>().get_greeting();
+        println!("drive: {label}: greeting {text:?}");
     };
     match step {
         0 => {
@@ -566,6 +594,48 @@ fn onboarding_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
         32 => unlock(),
         42 => {
             onboarding_report(ui, "unlocked after finishing");
+            shell.set_route(Route::Overview);
+            ui.global::<OverviewBridge>().invoke_shown();
+        }
+        44 => {
+            greeting("with a name");
+            println!("drive: avatar {:?}", ui.get_account_initial());
+            shot("o4-greeting");
+            shell.set_route(Route::Settings);
+            let settings = ui.global::<SettingsBridge>();
+            settings.invoke_open_page(SettingsPage::Name);
+        }
+        46 => {
+            ui.global::<SettingsBridge>().invoke_set_lock_name(true);
+            shot("o5-name");
+            shell.invoke_lock();
+        }
+        49 => {
+            let auth = ui.global::<AuthBridge>();
+            println!(
+                "drive: lock screen shows {:?} avatar {:?}",
+                auth.get_shown_name(),
+                auth.get_initial()
+            );
+            shot("o7-lock-name");
+            unlock();
+        }
+        59 => {
+            ui.global::<SettingsBridge>()
+                .invoke_set_display_name("".into());
+        }
+        63 => {
+            shot("o6-name-removed");
+            shell.set_route(Route::Overview);
+            ui.global::<OverviewBridge>().invoke_shown();
+        }
+        65 => {
+            greeting("name removed");
+            shell.invoke_lock();
+        }
+        68 => {
+            let shown = ui.global::<AuthBridge>().get_shown_name();
+            println!("drive: name removed: lock screen shows {shown:?}");
             return true;
         }
         _ => {}

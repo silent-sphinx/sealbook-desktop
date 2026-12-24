@@ -4,7 +4,9 @@ use sealbook_client::{
     DEFAULT_ADDRESS_BOOK_NAME, DEFAULT_BOOKMARK_COLLECTION_NAME, DEFAULT_CALENDAR_NAME,
     DEFAULT_NOTEBOOK_NAME, DEFAULT_TASK_LIST_NAME,
 };
-use sealbook_core::{settings_with_feature, CoreAccountSettings, DEFAULT_DRIVE_FOLDER_NAME};
+use sealbook_core::{
+    normalize_display_name, settings_with_feature, CoreAccountSettings, DEFAULT_DRIVE_FOLDER_NAME,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Step {
@@ -147,6 +149,10 @@ impl Draft {
         self.settings = settings_with_feature(&self.settings, key, enabled);
     }
 
+    pub fn set_display_name(&mut self, name: &str) {
+        self.settings.display_name = normalize_display_name(name);
+    }
+
     pub fn set_detailed(&mut self, detailed: bool) {
         self.settings.contact_mode = if detailed { "detailed" } else { "basic" }.into();
     }
@@ -281,6 +287,16 @@ mod tests {
             draft.set_feature(key, false);
         }
         assert_eq!(draft.enabled().count(), 1);
+    }
+
+    #[test]
+    fn a_name_is_optional_and_can_be_taken_back() {
+        let mut draft = draft();
+        assert_eq!(draft.settings.display_name, None);
+        draft.set_display_name(" Ada ");
+        assert_eq!(draft.settings.display_name.as_deref(), Some("Ada"));
+        draft.set_display_name(" ");
+        assert_eq!(draft.settings.display_name, None);
     }
 
     #[test]

@@ -14,18 +14,18 @@ use sealbook_core::{
 };
 use sealbook_vault::store::{self, Store, StoreError};
 use sealbook_vault::{AccountEntry, ServerTrust, VaultError, VaultHandle};
-use slint::{ComponentHandle, ModelRc, SharedString};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use zeroize::Zeroizing;
 
 use super::flows::{
     self, normalise_server, validate_new_account, validate_recovery, JoinOutcome, Registered,
+    ServerCheck, ServerReport,
 };
 use super::qr;
-use super::touch_id;
-use super::{hand_over, secret};
+use super::{hand_over, lock_name, secret, touch_id};
 use crate::app::models::strings;
 use crate::recovery::print::Printed;
-use crate::{AppWindow, AuthBridge, AuthStep};
+use crate::{AppWindow, AuthBridge, AuthStep, ServerFact};
 
 /// A registered account that has not yet proved its phrase was written down.
 /// The account exists on the server already; the device adopts it afterwards.
@@ -104,6 +104,64 @@ pub fn remove_saved_account(root: &Path, account: &AccountEntry) -> Result<(), S
     }
 }
 
+/// The server as the screens name it. Plain http stays in view.
+fn server_label(server: &str) -> &str {
+    server.strip_prefix("https://").unwrap_or(server)
+}
+
+/// Shows what the check of `server` found and lets the forms use it. `pinned` is
+/// whether its certificate is trusted here rather than by a public authority.
+pub(crate) fn show_server(
+    bridge: &AuthBridge<'_>,
+    server: &str,
+    report: &ServerReport,
+    pinned: bool,
+) {
+    let fact = |label: &str, value: &str, warning: bool| ServerFact {
+        label: label.into(),
+        value: value.into(),
+        warning,
+    };
+    let version = report.version.as_deref();
+    let mut facts = vec![
+        fact("Version", version.unwrap_or("Not reported"), false),
+        fact("Protocol", &report.protocol, false),
+    ];
+    if server.starts_with("https://") {
+        facts.push(fact("Encryption", "TLS 1.3, post-quantum", false));
+        let vouched = if pinned {
+            "Trusted by you"
+        } else {
+            "Public authority"
+        };
+        facts.push(fact("Certificate", vouched, false));
+    } else {
+        facts.push(fact("Encryption", "None (plain http)", true));
+    }
+    bridge.set_server(server.into());
+    bridge.set_server_label(server_label(server).into());
+    bridge.set_server_facts(ModelRc::new(VecModel::from(facts)));
+    bridge.set_server_warnings(strings(&report.warnings));
+    bridge.set_checked_server(server.into());
+}
+
+/// `name` is shown in place of the username, if the person asked for that.
+pub(crate) fn show_account(
+    bridge: &AuthBridge<'_>,
+    server: &str,
+    username: &str,
+    name: Option<&str>,
+) {
+    let shown = name.unwrap_or(username);
+    bridge.set_server_hint(server.into());
+    bridge.set_server(server.into());
+    bridge.set_server_label(server_label(server).into());
+    bridge.set_checked_server("".into());
+    bridge.set_username_hint(username.into());
+    bridge.set_shown_name(shown.into());
+    bridge.set_initial(crate::display::initials(shown).into());
+}
+
 /// The first screen: unlocking the account already on this device, or adding
 /// one when there is none. `prefer` picks the account to unlock.
 pub fn show_home(ui: &AppWindow, data_root: &std::path::Path, prefer: Option<&AccountEntry>) {
@@ -113,8 +171,8 @@ pub fn show_home(ui: &AppWindow, data_root: &std::path::Path, prefer: Option<&Ac
         .and_then(|wanted| accounts.iter().find(|a| a.account_id == wanted.account_id))
         .or_else(|| accounts.first());
     if let Some(account) = chosen {
-        bridge.set_server_hint(account.server.as_str().into());
-        bridge.set_username_hint(account.username.as_str().into());
+        let name = lock_name::load(data_root, account);
+        show_account(&bridge, &account.server, &account.username, name.as_deref());
     }
     bridge.set_has_accounts(chosen.is_some());
     bridge.set_touch_id_ready(chosen.is_some_and(|account| touch_id_ready(data_root, account)));
@@ -122,7 +180,7 @@ pub fn show_home(ui: &AppWindow, data_root: &std::path::Path, prefer: Option<&Ac
     bridge.set_step(if chosen.is_some() {
         AuthStep::Unlock
     } else {
-        AuthStep::Signin
+        AuthStep::Server
     });
 }
 
@@ -273,7 +331,7 @@ impl Auth {
             PhraseFor::Recovery => RECOVER_INTRO,
         };
         let positions = phrase_check_positions(registered.phrase.split_whitespace().count());
-        let words = crate::recovery::numbered_words(&registered.phrase);
+        let words = crate::recovery::bare_words(&registered.phrase);
         self.pending = Some(Pending {
             state: registered.state,
             password,
@@ -448,6 +506,9 @@ fn sign_in(
                 auth.borrow()
                     .drop_touch_id(&account, "The saved password no longer works.");
             }
+            Ok(Err(VaultError::Store(StoreError::WrongPassword))) => {
+                auth.borrow().fail("That password is not right. Try again.")
+            }
             Ok(Err(error)) => auth.borrow().fail(&describe(&error)),
             Err(_) => auth
                 .borrow()
@@ -490,6 +551,52 @@ fn unlock_with_touch_id(auth: &Shared, server: &str, username: &str) {
                 }
             }
             Err(_) => auth.borrow().fail("Touch ID stopped unexpectedly."),
+        }
+    });
+}
+
+/// Finds out whether a usable Sealbook server is at `server`, before any form asks
+/// for an account on it.
+fn check_server(auth: &Shared, server: &str) {
+    let server = match normalise_server(server) {
+        Ok(server) => server,
+        Err(message) => return auth.borrow().fail(message),
+    };
+    if auth.borrow_mut().asks_about_cleartext(&server) {
+        return;
+    }
+    auth.borrow().start();
+    auth.borrow()
+        .with_bridge(|bridge| bridge.set_checked_server("".into()));
+    auth.borrow().use_server(&server);
+    let pinned = auth.borrow().trust.get();
+    let was_pinned = pinned.is_some();
+    let reply = flows::run({
+        let server = server.clone();
+        move || flows::check_server(server, pinned)
+    });
+    let auth = Rc::clone(auth);
+    let _ = slint::spawn_local(async move {
+        match reply.await {
+            Ok(Ok(ServerCheck::Usable(report))) => auth.borrow().with_bridge(|bridge| {
+                bridge.set_busy(false);
+                show_server(bridge, &server, &report, was_pinned);
+            }),
+            Ok(Ok(ServerCheck::Refused(message))) => auth.borrow().fail(&message),
+            Ok(Ok(ServerCheck::TimedOut)) => auth.borrow().fail(&format!(
+                "{server} took too long to answer. Check the address, and that the server is running."
+            )),
+            Ok(Err(error)) if needs_trust(&error, &server) => offer_trust(
+                &auth,
+                &server.clone(),
+                Box::new(move |auth| check_server(auth, &server)),
+            ),
+            Ok(Err(error)) => auth
+                .borrow()
+                .fail(&flows::server_check_failure(&error, &server)),
+            Err(_) => auth
+                .borrow()
+                .fail("Checking the server stopped unexpectedly."),
         }
     });
 }
@@ -738,10 +845,15 @@ fn finish_join(auth: &Shared, password: &str) {
     });
 }
 
+/// Whether the server's certificate was refused, which a person can overrule.
+fn needs_trust(error: &ClientError, server: &str) -> bool {
+    error.is_untrusted_certificate() && server.starts_with("https://")
+}
+
 /// Shows a failure, or, when the server's certificate was refused, offers to
 /// trust it and then runs `retry`.
 fn failed(auth: &Shared, error: ClientError, server: &str, retry: Retry) {
-    if !(error.is_untrusted_certificate() && server.starts_with("https://")) {
+    if !needs_trust(&error, server) {
         return auth.borrow().fail(&error.to_string());
     }
     offer_trust(auth, server, retry);
@@ -781,7 +893,7 @@ fn offer_trust(auth: &Shared, server: &str, retry: Retry) {
                     bridge.set_busy(false);
                     bridge.set_error("".into());
                     bridge.set_trust_server(server.as_str().into());
-                    bridge.set_trust_fingerprint(fingerprint_lines(&print).into());
+                    bridge.set_trust_fingerprint(strings(print.split(':')));
                     bridge.set_trust_changed(changed);
                     bridge.set_trust_public(public);
                     bridge.set_step(AuthStep::Trust);
@@ -795,17 +907,6 @@ fn offer_trust(auth: &Shared, server: &str, retry: Retry) {
                 .fail("Checking the server stopped unexpectedly."),
         }
     });
-}
-
-/// The fingerprint in two lines of whole bytes, so wrapping never splits a byte
-/// across lines while it is being compared with the server's.
-pub(crate) fn fingerprint_lines(print: &str) -> String {
-    let bytes: Vec<&str> = print.split(':').collect();
-    if bytes.len() < 2 {
-        return print.to_owned();
-    }
-    let half = bytes.len().div_ceil(2);
-    format!("{}\n{}", bytes[..half].join(":"), bytes[half..].join(":"))
 }
 
 fn trust_server(auth: &Shared) {
@@ -978,6 +1079,8 @@ pub fn wire(ui: &AppWindow, auth: &Shared) {
         unlock_with_touch_id(&shared, &server, &username);
     });
     let shared = Rc::clone(auth);
+    bridge.on_check_server(move |server| check_server(&shared, &server));
+    let shared = Rc::clone(auth);
     bridge.on_register(move |server, username, password, confirm| {
         register(&shared, &server, &username, &password, &confirm);
     });
@@ -1017,6 +1120,7 @@ pub fn wire(ui: &AppWindow, auth: &Shared) {
     bridge.on_import_phrase(move || import_phrase(&shared));
     let shared = Rc::clone(auth);
     bridge.on_sign_out(move || sign_out(&shared));
+    bridge.on_count_words(|text| flows::count_phrase_words(&text) as i32);
 }
 
 #[cfg(test)]
@@ -1033,17 +1137,62 @@ mod tests {
     }
 
     #[test]
-    fn a_fingerprint_breaks_between_bytes_halfway() {
-        let print = (0..32)
-            .map(|i| format!("{i:02X}"))
-            .collect::<Vec<_>>()
-            .join(":");
-        let lines = fingerprint_lines(&print);
-        let (first, second) = lines.split_once('\n').unwrap();
-        assert_eq!(first.split(':').count(), 16);
-        assert_eq!(second.split(':').count(), 16);
-        assert_eq!(lines.replace('\n', ":"), print);
-        assert_eq!(fingerprint_lines("AB"), "AB");
+    fn the_lock_screen_hides_https_but_never_plain_http() {
+        assert_eq!(server_label("https://example.com:8443"), "example.com:8443");
+        assert_eq!(server_label("http://nas.local"), "http://nas.local");
+    }
+
+    #[test]
+    fn a_checked_server_counts_only_while_the_address_is_unchanged() {
+        let (_screen, ui) = crate::app::controller::lock_tests::headless_window();
+        let bridge = ui.global::<AuthBridge>();
+        let root = std::env::temp_dir().join(format!("sealbook-server-{}", std::process::id()));
+        show_home(&ui, &root, None);
+        assert_eq!(bridge.get_step(), AuthStep::Server);
+        assert!(!bridge.get_server_ready());
+
+        let report = ServerReport {
+            version: None,
+            protocol: "sealbook-v2".into(),
+            warnings: Vec::new(),
+        };
+        show_server(&bridge, "https://example.com", &report, false);
+        assert!(bridge.get_server_ready());
+        assert_eq!(bridge.get_server_label(), "example.com");
+
+        bridge.set_server("https://example.org".into());
+        assert!(!bridge.get_server_ready());
+        bridge.set_server("https://example.com".into());
+        assert!(bridge.get_server_ready());
+
+        // The account's own server has not been checked by anyone.
+        show_account(&bridge, "https://example.com", "ada", None);
+        assert!(!bridge.get_server_ready());
+    }
+
+    #[test]
+    fn every_form_leads_back_to_the_server_page_unless_an_account_is_here() {
+        let (_screen, ui) = crate::app::controller::lock_tests::headless_window();
+        let bridge = ui.global::<AuthBridge>();
+        let weak = ui.as_weak();
+        bridge.on_show_step(move |step| {
+            weak.unwrap().global::<AuthBridge>().set_step(step);
+        });
+        let (width, height) = (1100.0, 640.0);
+        ui.window().set_size(slint::LogicalSize::new(width, height));
+        let click_link = |step| {
+            bridge.set_step(step);
+            let _ = ui.window().take_snapshot();
+            crate::app::shots::click(&ui, width - 60.0, height - 28.0);
+            bridge.get_step()
+        };
+
+        bridge.set_has_accounts(false);
+        for step in [AuthStep::Signin, AuthStep::Register, AuthStep::Recover] {
+            assert_eq!(click_link(step), AuthStep::Server, "{step:?}");
+        }
+        bridge.set_has_accounts(true);
+        assert_eq!(click_link(AuthStep::Recover), AuthStep::Recover);
     }
 
     #[test]

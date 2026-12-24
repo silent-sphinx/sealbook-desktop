@@ -66,8 +66,9 @@ impl Controller {
             &crate::tasks::model::now(),
             &self.calendar.prefs.zone(),
         );
-        if let Some(account) = &self.account {
-            overview.greeting = format!("{}, {}", overview.greeting, account.username);
+        let username = self.account.as_ref().map(|account| &account.username);
+        if let Some(name) = settings.display_name.as_ref().or(username) {
+            overview.greeting = format!("{}, {name}", overview.greeting);
         }
         self.overview.show(&ui, overview, self.dark);
         self.fetch_overview_photos();

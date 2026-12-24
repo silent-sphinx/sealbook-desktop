@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { ShellBridge } from "../globals/shell.slint";
+import { Activate } from "activate.slint";
 import { Icon } from "icon.slint";
 
 // System, light or dark, in the order the settings dialog lists them.
@@ -37,11 +38,25 @@ export component ThemeSwitch inherits Rectangle {
         y: 4px;
         width: root.cell;
         height: parent.height - 8px;
+        accessible-role: button;
+        accessible-label: i == 0 ? "Match the system" : i == 1 ? "Light" : "Dark";
+        accessible-checkable: true;
+        accessible-checked: i == root.index;
+        accessible-action-default => {
+            ShellBridge.set-theme-index(i);
+        }
 
         Icon {
             source: glyph;
             size: 15px;
             tint: i == root.index ? Theme.accent : touch.has-hover ? Theme.text : Theme.mute;
+        }
+
+        Activate {
+            radius: self.height / 2;
+            activated => {
+                ShellBridge.set-theme-index(i);
+            }
         }
 
         touch := TouchArea {

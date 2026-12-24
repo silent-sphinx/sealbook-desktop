@@ -81,6 +81,80 @@ fn nothing_pops_up_over_the_lock_screen() {
     assert!(picture() == before);
 }
 
+fn type_text(ui: &AppWindow, text: impl Into<slint::SharedString>) {
+    use slint::platform::WindowEvent;
+    let text = text.into();
+    ui.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    ui.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+}
+
+/// The lock screen as it is a moment after it appears.
+fn lock_screen() -> (Rc<MinimalSoftwareWindow>, AppWindow) {
+    let (screen, ui) = headless_window();
+    ui.show().unwrap();
+    screen.set_size(slint::PhysicalSize::new(1200, 800));
+    ui.window()
+        .dispatch_event(slint::platform::WindowEvent::WindowActiveChanged(true));
+    ui.global::<AuthBridge>().set_step(AuthStep::Unlock);
+    draw(&screen);
+    advance_time(std::time::Duration::from_millis(50));
+    (screen, ui)
+}
+
+fn draw(screen: &MinimalSoftwareWindow) {
+    let mut pixels = vec![Rgb8Pixel::default(); 1200 * 800];
+    screen.request_redraw();
+    screen.draw_if_needed(|renderer| {
+        renderer.render(&mut pixels, 1200);
+    });
+}
+
+#[test]
+fn the_password_can_be_typed_as_soon_as_the_app_locks() {
+    let (screen, ui) = lock_screen();
+    let auth = ui.global::<AuthBridge>();
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    auth.on_unlock({
+        let sent = sent.clone();
+        move |_, _, password| sent.borrow_mut().push(password.to_string())
+    });
+
+    type_text(&ui, "a");
+    type_text(&ui, slint::platform::Key::Return);
+    assert_eq!(*sent.borrow(), ["a"]);
+
+    // A refused password can be corrected without reaching for the mouse.
+    auth.set_busy(true);
+    draw(&screen);
+    auth.set_busy(false);
+    auth.set_error("That password is not right. Try again.".into());
+    draw(&screen);
+    type_text(&ui, "b");
+    type_text(&ui, slint::platform::Key::Return);
+    assert_eq!(*sent.borrow(), ["a", "ab"]);
+}
+
+#[test]
+fn the_lock_screen_buttons_work_from_the_keyboard() {
+    let (_screen, ui) = lock_screen();
+    let auth = ui.global::<AuthBridge>();
+    let shown = Rc::new(RefCell::new(Vec::new()));
+    auth.on_show_step({
+        let shown = shown.clone();
+        move |step| shown.borrow_mut().push(step)
+    });
+
+    // Past the show and unlock buttons inside the field.
+    for _ in 0..3 {
+        type_text(&ui, slint::platform::Key::Tab);
+    }
+    type_text(&ui, slint::platform::Key::Return);
+
+    assert_eq!(*shown.borrow(), [AuthStep::Recover]);
+}
+
 #[test]
 fn locking_leaves_nothing_open_for_the_next_unlock() {
     let (_screen, ui) = headless_window();
@@ -771,6 +845,51 @@ fn setup_comes_back_after_a_lock_until_it_is_skipped() {
     setup.invoke_skip();
     assert!(!setup.get_open());
     assert!(!crate::onboarding::is_pending(&root, &account));
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn locking_keeps_the_name_the_lock_screen_shows() {
+    let (_screen, ui) = headless_window();
+    let root = std::env::temp_dir().join(format!("sealbook-name-lock-{}", std::process::id()));
+    let account = AccountEntry {
+        account_id: new_id().parse().unwrap(),
+        server: "https://vault.example".into(),
+        username: "ada".into(),
+    };
+    std::fs::create_dir_all(sealbook_vault::store::Store::account_dir(
+        &root,
+        account.account_id,
+    ))
+    .unwrap();
+    std::fs::write(
+        root.join("accounts.json"),
+        serde_json::to_vec(&[&account]).unwrap(),
+    )
+    .unwrap();
+    let mut controller = Controller::new(
+        &ui,
+        Source::Live(Default::default()),
+        None,
+        Some(root.clone()),
+        ViewState::default(),
+        false,
+    );
+    controller.account = Some(account.clone());
+    let auth = ui.global::<AuthBridge>();
+
+    controller.on_vault_event(VaultEvent::Locked);
+    assert_eq!(auth.get_shown_name(), "ada");
+    assert_eq!(auth.get_initial(), "A");
+
+    crate::auth::lock_name::turn_on(&root, &account, Some("Grace Hopper")).unwrap();
+    controller.on_vault_event(VaultEvent::Locked);
+    controller.update_lock_name();
+    controller.on_vault_event(VaultEvent::Locked);
+    assert_eq!(auth.get_shown_name(), "Grace Hopper");
+    assert_eq!(auth.get_initial(), "GH");
+    assert_eq!(auth.get_username_hint(), "ada");
 
     std::fs::remove_dir_all(root).unwrap();
 }

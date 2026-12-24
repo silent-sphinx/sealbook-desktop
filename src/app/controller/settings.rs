@@ -10,11 +10,11 @@ use sealbook_core::{
     account_export_filename, account_export_parse, account_export_write, bookmark_export,
     bookmark_export_html, bookmark_import, bookmark_import_plan, default_address_book_id,
     default_bookmark_collection_id, default_task_list_id, device_entries, device_label_rename,
-    notes_import, notes_write_json, notes_write_markdown, settings_parse, settings_with_feature,
-    stale_device_labels, CoreAccountImport, CoreAccountSettings, CoreBookmarkCollectionDraft,
-    CoreBookmarkImport, CoreBookmarkImportOptions, CoreContactFile, CoreDeviceEntry,
-    CoreDeviceLabelObject, CoreNoteDraft, CoreNoteFileEntry, CoreNotebook, CorePayloadKind,
-    CoreTaskImport, CoreTaskListDraft, DEVICE_LABEL_CONTENT_TYPE,
+    normalize_display_name, notes_import, notes_write_json, notes_write_markdown, settings_parse,
+    settings_with_feature, stale_device_labels, CoreAccountImport, CoreAccountSettings,
+    CoreBookmarkCollectionDraft, CoreBookmarkImport, CoreBookmarkImportOptions, CoreContactFile,
+    CoreDeviceEntry, CoreDeviceLabelObject, CoreNoteDraft, CoreNoteFileEntry, CoreNotebook,
+    CorePayloadKind, CoreTaskImport, CoreTaskListDraft, DEVICE_LABEL_CONTENT_TYPE,
 };
 use sealbook_vault::edits::{new_id, NotebookEdit};
 use sealbook_vault::{store, trash, DeviceRoster, KeyChange, KeyChanged, VaultError, VaultModel};
@@ -25,7 +25,7 @@ use zeroize::Zeroizing;
 use super::tasks::{read_import, MAX_IMPORT_BYTES};
 use super::{sign_out, toast, with_controller, Controller, Shared, Source, CURRENT};
 use crate::app::menu::plain;
-use crate::auth::{flows, hand_over, secret, touch_id};
+use crate::auth::{flows, hand_over, lock_name, secret, touch_id};
 use crate::contacts::books;
 use crate::display::counted;
 use crate::files;
@@ -79,7 +79,7 @@ pub(super) struct SettingsState {
     bookmark_new_name: String,
     /// `None` makes a new list.
     task_target: Option<String>,
-    /// The demo account's switches, which have no vault to live in.
+    /// The demo account's switches and name, which have no vault to live in.
     demo_features: Option<CoreAccountSettings>,
 }
 
@@ -413,6 +413,7 @@ impl Controller {
             }
             SettingsPage::Data => self.cancel_account_import(),
             SettingsPage::Lock => self.show_touch_id(),
+            SettingsPage::Name => self.show_lock_name(),
             SettingsPage::About => self.show_server_trust(),
             _ => {}
         }
@@ -576,9 +577,61 @@ impl Controller {
             .as_ref()
             .map_or("demo", |account| account.username.as_str());
         self.with_settings(|bridge| bridge.set_username(name.into()));
-        if let (Some(ui), Some(first)) = (self.ui.upgrade(), name.chars().next()) {
-            ui.set_account_initial(first.to_uppercase().to_string().into());
+        let chosen = self.account_settings().display_name;
+        if let Some(ui) = self.ui.upgrade() {
+            let initials = crate::display::initials(chosen.as_deref().unwrap_or(name));
+            ui.set_account_initial(initials.into());
         }
+    }
+
+    /// Keeps the lock screen's copy of the name in step with the vault. A vault
+    /// with no settings object is locked or not read yet, and says nothing about
+    /// the name.
+    pub(super) fn update_lock_name(&self) {
+        let (Some(root), Some(account)) = (&self.data_root, &self.account) else {
+            return;
+        };
+        let settings = self.account_settings();
+        if settings.raw.is_empty() {
+            return;
+        }
+        if let Err(error) = lock_name::update(root, account, settings.display_name.as_deref()) {
+            toast(
+                &self.ui,
+                &format!("Could not update the name on the lock screen: {error}"),
+                true,
+            );
+        }
+    }
+
+    fn show_lock_name(&self) {
+        let on = match (&self.data_root, &self.account) {
+            (Some(root), Some(account)) => lock_name::is_on(root, account),
+            _ => false,
+        };
+        self.with_settings(|bridge| bridge.set_lock_name_on(on));
+    }
+
+    fn set_lock_name(&self, on: bool) {
+        let page = SettingsPage::Name;
+        let (Some(root), Some(account)) = (&self.data_root, &self.account) else {
+            return self.settings_notice(page, NoticeTone::Error, DEMO);
+        };
+        let name = self.account_settings().display_name;
+        let result = if on {
+            lock_name::turn_on(root, account, name.as_deref())
+        } else {
+            lock_name::turn_off(root, account)
+        };
+        match result {
+            Ok(()) => self.with_settings(|bridge| bridge.set_notice_text("".into())),
+            Err(error) => self.settings_notice(
+                page,
+                NoticeTone::Error,
+                &format!("Could not change the lock screen: {error}"),
+            ),
+        }
+        self.show_lock_name();
     }
 
     pub(super) fn account_settings(&self) -> CoreAccountSettings {
@@ -592,7 +645,8 @@ impl Controller {
         }
     }
 
-    /// The feature switches, the rail and the sidebar, which all follow the account.
+    /// The feature switches, the rail, the sidebar and the chosen name, which all
+    /// follow the account.
     pub(super) fn show_features(&mut self) {
         let settings = self.account_settings();
         let rows: Vec<FeatureRow> = model::features(&settings)
@@ -608,6 +662,7 @@ impl Controller {
         let on = |key| settings.is_enabled(key);
         self.with_settings(|bridge| {
             bridge.set_features(ModelRc::new(VecModel::from(rows)));
+            bridge.set_display_name(settings.display_name.clone().unwrap_or_default().into());
             bridge.set_show_contacts(on("contacts"));
             bridge.set_show_calendar(on("calendar"));
             bridge.set_show_notes(on("notes"));
@@ -674,6 +729,35 @@ impl Controller {
                     }
                     None => c.settings_notice(SettingsPage::Features, NoticeTone::Success, &done),
                 });
+            },
+        );
+    }
+
+    fn set_display_name(&mut self, typed: &str) {
+        let page = SettingsPage::Name;
+        let name = normalize_display_name(typed);
+        let done = match &name {
+            Some(name) => format!("Sealbook will call you {name}."),
+            None => "Name removed. Sealbook will use your username.".into(),
+        };
+        if self.vault.is_none() {
+            let mut next = self.account_settings();
+            next.display_name = name;
+            self.settings.demo_features = Some(next);
+            self.show_features();
+            self.show_username();
+            return self.settings_finished(page, Ok(done));
+        }
+        self.set_settings_busy(true);
+        self.write(
+            "save your name",
+            move |ctx| {
+                let mut next = ctx.model.settings().draft();
+                next.display_name = name;
+                Ok(vec![ctx.editor.settings(&next)?])
+            },
+            move |error| {
+                with_controller(|c| c.settings_finished(page, error.map_or(Ok(done), Err)));
             },
         );
     }
@@ -2312,6 +2396,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_turn_on_touch_id, |c, password| c
         .turn_on_touch_id(secret(&password)));
     on!(on_turn_off_touch_id, |c| c.turn_off_touch_id());
+    on!(on_set_display_name, |c, name| c.set_display_name(&name));
+    on!(on_set_lock_name, |c, on| c.set_lock_name(on));
     on!(on_set_feature, |c, key, enabled| c
         .set_feature(key.into(), enabled));
     on!(on_choose_import_book, |c, index| c

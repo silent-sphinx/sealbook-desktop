@@ -9,7 +9,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rustls_pki_types::CertificateDer;
-use sealbook_client::{ClientError, LocalState, SealbookClient, PAIR_POLL_INTERVAL_MS};
+use sealbook_client::{
+    evaluate_crypto_profile, ClientError, CryptoProfile, LocalState, SealbookClient, Severity,
+    PAIR_POLL_INTERVAL_MS,
+};
 use sealbook_core::strength::password_strength;
 use sealbook_core::PairJoinPoll;
 use sealbook_vault::AccountEntry;
@@ -96,6 +99,84 @@ fn client_for(
     }
 }
 
+/// How long a server has to answer the check.
+const SERVER_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// The longest version worth showing; anything longer is not one.
+const MAX_VERSION_LEN: usize = 32;
+
+/// What a server that this app can use says about itself.
+#[derive(Debug)]
+pub struct ServerReport {
+    /// `None` from a server too old to report it.
+    pub version: Option<String>,
+    pub protocol: String,
+    /// What is unusual about the server but does not stop it being used.
+    pub warnings: Vec<String>,
+}
+
+pub enum ServerCheck {
+    Usable(ServerReport),
+    /// A Sealbook server that this app must not use, and why.
+    Refused(String),
+    TimedOut,
+}
+
+/// Asks `server` what it is. Nothing about the person is sent.
+pub async fn check_server(
+    server: String,
+    pinned: Option<CertificateDer<'static>>,
+) -> Result<ServerCheck, ClientError> {
+    let client = client_for(&server, pinned)?;
+    match tokio::time::timeout(SERVER_CHECK_TIMEOUT, client.server_profile(&server)).await {
+        Ok(profile) => Ok(judge_server(profile?)),
+        Err(_) => Ok(ServerCheck::TimedOut),
+    }
+}
+
+fn judge_server(profile: CryptoProfile) -> ServerCheck {
+    let (fatal, warnings): (Vec<_>, Vec<_>) = evaluate_crypto_profile(&profile, None)
+        .into_iter()
+        .partition(|finding| finding.severity == Severity::Fatal);
+    if let Some(finding) = fatal.into_iter().next() {
+        return ServerCheck::Refused(finding.message);
+    }
+    ServerCheck::Usable(ServerReport {
+        version: profile.server_version.filter(|version| {
+            (1..=MAX_VERSION_LEN).contains(&version.len())
+                && version.chars().all(|c| c.is_ascii_graphic())
+        }),
+        protocol: profile.protocol.unwrap_or_default(),
+        warnings: warnings
+            .into_iter()
+            .map(|finding| finding.message)
+            .collect(),
+    })
+}
+
+/// Why the check of `server` failed, in words that say what to look at.
+pub fn server_check_failure(error: &ClientError, server: &str) -> String {
+    if matches!(error, ClientError::NotSealbook) {
+        return format!(
+            "Something answered at {server}, but it is not a Sealbook server. Check the address and port."
+        );
+    }
+    if error.is_refused_handshake() {
+        return format!(
+            "{server} does not offer the post-quantum encryption that Sealbook needs. If the server is behind a proxy, the proxy must pass the connection through untouched."
+        );
+    }
+    match error.http_status() {
+        Some(0) => format!(
+            "{server} could not be reached. Check the address, and that the server is running."
+        ),
+        Some(status) => {
+            format!("{server} answered with an error ({status}). Try again in a moment.")
+        }
+        None => error.to_string(),
+    }
+}
+
 /// What a new account's form asks for, checked before anything is sent.
 pub struct NewAccount {
     pub server: String,
@@ -177,6 +258,18 @@ pub struct Recovery {
     pub password: Zeroizing<String>,
 }
 
+/// The phrase in what was typed. Text pasted from a recovery file holds the
+/// numbered words among the rest.
+fn phrase_in(text: &str) -> Zeroizing<String> {
+    crate::recovery::sheet::words_from(text)
+        .unwrap_or_else(|_| Zeroizing::new(text.split_whitespace().collect::<Vec<_>>().join(" ")))
+}
+
+/// How many words of a phrase have been typed so far.
+pub fn count_phrase_words(text: &str) -> usize {
+    phrase_in(text).split_whitespace().count()
+}
+
 pub fn validate_recovery(
     server: &str,
     username: &str,
@@ -185,10 +278,7 @@ pub fn validate_recovery(
     confirm: &str,
 ) -> Result<Recovery, String> {
     let new_password = validate_new_account(server, username, password, confirm)?;
-    // Text pasted from a recovery file holds the numbered words among the rest.
-    let phrase = crate::recovery::sheet::words_from(phrase).unwrap_or_else(|_| {
-        Zeroizing::new(phrase.split_whitespace().collect::<Vec<_>>().join(" "))
-    });
+    let phrase = phrase_in(phrase);
     if phrase.is_empty() {
         return Err("Enter your recovery phrase.".into());
     }
@@ -324,6 +414,83 @@ mod tests {
         .unwrap()
     }
 
+    fn profile(changes: serde_json::Value) -> CryptoProfile {
+        let mut profile = serde_json::json!({
+            "protocol": "sealbook-v2",
+            "server_version": "3.0.0",
+            "tls_version": "TLS1.3",
+            "tls_kx_pq_required": true,
+            "hpke_ciphersuite": "hpke-xwing-draft06-sha256-chacha20poly1305",
+            "signature_algorithms": ["ML-DSA-65", "Ed25519"],
+            "object_aead": "XChaCha20-Poly1305-256",
+            "phrase_recovery_scheme": "hybrid-mldsa65-ed25519-v1",
+            "opaque_ksf": "argon2id-m65536-t3-p1",
+            "opaque_requires_device_proof": true,
+        });
+        for (key, value) in changes.as_object().unwrap() {
+            profile[key] = value.clone();
+        }
+        serde_json::from_value(profile).unwrap()
+    }
+
+    fn usable(changes: serde_json::Value) -> ServerReport {
+        match judge_server(profile(changes)) {
+            ServerCheck::Usable(report) => report,
+            ServerCheck::Refused(why) => panic!("refused: {why}"),
+            ServerCheck::TimedOut => panic!("timed out"),
+        }
+    }
+
+    #[test]
+    fn a_standard_server_is_usable_and_reports_its_version() {
+        let report = usable(serde_json::json!({}));
+        assert_eq!(report.version.as_deref(), Some("3.0.0"));
+        assert_eq!(report.protocol, "sealbook-v2");
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    }
+
+    #[test]
+    fn a_server_without_a_sensible_version_is_still_usable() {
+        for version in [
+            serde_json::Value::Null,
+            "".into(),
+            "3.0\n0".into(),
+            "9".repeat(33).into(),
+        ] {
+            let report = usable(serde_json::json!({ "server_version": version }));
+            assert_eq!(report.version, None);
+            assert!(report.warnings.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_server_speaking_another_protocol_is_refused_with_both_versions() {
+        let checked = judge_server(profile(serde_json::json!({ "protocol": "sealbook-v9" })));
+        let ServerCheck::Refused(why) = checked else {
+            panic!("not refused");
+        };
+        assert!(why.contains("sealbook-v9") && why.contains("sealbook-v2"));
+    }
+
+    #[test]
+    fn a_looser_server_is_usable_with_a_warning() {
+        let report = usable(serde_json::json!({ "opaque_requires_device_proof": false }));
+        assert_eq!(report.warnings.len(), 1);
+    }
+
+    #[test]
+    fn a_failed_check_says_what_kind_of_failure_it_was() {
+        let server = "https://example.com";
+        let message = server_check_failure(&ClientError::NotSealbook, server);
+        assert!(message.contains("not a Sealbook server"));
+        let down = ClientError::Status {
+            status: 502,
+            message: "<html></html>".into(),
+        };
+        let message = server_check_failure(&down, server);
+        assert!(message.contains("502") && !message.contains("<html>"));
+    }
+
     #[test]
     fn any_account_may_be_added_to_an_empty_install() {
         assert!(check_one_account(&[], "https://example.com", "ada").is_ok());
@@ -407,6 +574,15 @@ mod tests {
         );
         assert!(validate_new_account("example.com", " ", strong, strong).is_err());
         assert!(validate_new_account("", "ada", strong, strong).is_err());
+    }
+
+    #[test]
+    fn typed_and_pasted_phrase_words_are_counted() {
+        assert_eq!(count_phrase_words(" "), 0);
+        assert_eq!(count_phrase_words("  one two\n three "), 3);
+        let words = crate::recovery::sheet::tests::words();
+        let file = crate::recovery::sheet::text(&words, crate::recovery::sheet::tests::date());
+        assert_eq!(count_phrase_words(&file), 24);
     }
 
     #[test]

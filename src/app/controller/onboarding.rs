@@ -42,15 +42,8 @@ impl Controller {
             step: Step::Welcome,
             busy: false,
         });
-        let username = self
-            .account
-            .as_ref()
-            .map(|account| account.username.clone())
-            .unwrap_or_default();
-        self.with_onboarding(|bridge| {
-            bridge.set_username(username.into());
-            bridge.set_error("".into());
-        });
+        self.with_onboarding(|bridge| bridge.set_error("".into()));
+        self.show_onboarding_name();
         self.show_onboarding();
         self.with_onboarding(|bridge| bridge.set_open(true));
     }
@@ -63,6 +56,8 @@ impl Controller {
             bridge.set_open(false);
             bridge.set_sections(ModelRc::default());
             bridge.set_username("".into());
+            bridge.set_greeting_name("".into());
+            bridge.set_display_name("".into());
         });
     }
 
@@ -139,6 +134,25 @@ impl Controller {
         });
     }
 
+    /// Pushed only as the welcome step appears, so its text does not change
+    /// while the name is being typed.
+    fn show_onboarding_name(&self) {
+        let Some(wizard) = &self.onboarding else {
+            return;
+        };
+        let username = self
+            .account
+            .as_ref()
+            .map(|account| account.username.clone())
+            .unwrap_or_default();
+        let chosen = wizard.draft.settings.display_name.clone();
+        self.with_onboarding(|bridge| {
+            bridge.set_greeting_name(chosen.as_ref().unwrap_or(&username).into());
+            bridge.set_display_name(chosen.unwrap_or_default().into());
+            bridge.set_username(username.into());
+        });
+    }
+
     fn show_onboarding_names(&self) {
         let Some(wizard) = &self.onboarding else {
             return;
@@ -198,8 +212,10 @@ impl Controller {
         };
         wizard.step = to;
         self.with_onboarding(|bridge| bridge.set_error("".into()));
-        if to == Step::Containers {
-            self.show_onboarding_names();
+        match to {
+            Step::Welcome => self.show_onboarding_name(),
+            Step::Containers => self.show_onboarding_names(),
+            _ => {}
         }
         self.show_onboarding();
     }
@@ -300,6 +316,7 @@ fn writes(ctx: &EditContext<'_>, draft: &Draft) -> Result<Vec<PendingWrite>, Cor
     let mut settings = ctx.model.settings().draft();
     settings.features = draft.settings.features.clone();
     settings.contact_mode = draft.settings.contact_mode.clone();
+    settings.display_name = draft.settings.display_name.clone();
     let mut writes = vec![ctx.editor.settings(&settings)?];
     for (feature, name) in draft.containers() {
         let id = new_id();
@@ -355,6 +372,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_skip, |c| c.skip_onboarding());
     on!(on_set_feature, |c, key, enabled| c
         .edit_onboarding(|draft| draft.set_feature(&key, enabled)));
+    on!(on_set_display_name, |c, name| c
+        .edit_onboarding(|draft| draft.set_display_name(&name)));
     on!(on_set_detailed, |c, detailed| c
         .edit_onboarding(|draft| draft.set_detailed(detailed)));
     on!(on_add_name, |c, key| {
