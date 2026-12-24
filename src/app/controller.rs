@@ -643,6 +643,8 @@ impl Controller {
                 }
                 if changes.everything || changes.touches(CorePayloadKind::AccountSettings) {
                     self.show_features();
+                    self.show_username();
+                    self.update_lock_name();
                 }
                 if changes.everything || changes.touches(CorePayloadKind::DeviceLabel) {
                     self.show_devices();
@@ -2345,6 +2347,7 @@ pub fn signed_in(entry: AccountEntry) {
             let mut controller = controller.borrow_mut();
             controller.account = Some(entry);
             controller.show_username();
+            controller.update_lock_name();
             controller.offer_onboarding();
         }
     });

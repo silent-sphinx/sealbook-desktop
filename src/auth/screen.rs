@@ -22,8 +22,7 @@ use super::flows::{
     ServerCheck, ServerReport,
 };
 use super::qr;
-use super::touch_id;
-use super::{hand_over, secret};
+use super::{hand_over, lock_name, secret, touch_id};
 use crate::app::models::strings;
 use crate::recovery::print::Printed;
 use crate::{AppWindow, AuthBridge, AuthStep, ServerFact};
@@ -146,13 +145,21 @@ pub(crate) fn show_server(
     bridge.set_checked_server(server.into());
 }
 
-pub(crate) fn show_account(bridge: &AuthBridge<'_>, server: &str, username: &str) {
+/// `name` is shown in place of the username, if the person asked for that.
+pub(crate) fn show_account(
+    bridge: &AuthBridge<'_>,
+    server: &str,
+    username: &str,
+    name: Option<&str>,
+) {
+    let shown = name.unwrap_or(username);
     bridge.set_server_hint(server.into());
     bridge.set_server(server.into());
     bridge.set_server_label(server_label(server).into());
     bridge.set_checked_server("".into());
     bridge.set_username_hint(username.into());
-    bridge.set_initial(crate::display::initials(username).into());
+    bridge.set_shown_name(shown.into());
+    bridge.set_initial(crate::display::initials(shown).into());
 }
 
 /// The first screen: unlocking the account already on this device, or adding
@@ -164,7 +171,8 @@ pub fn show_home(ui: &AppWindow, data_root: &std::path::Path, prefer: Option<&Ac
         .and_then(|wanted| accounts.iter().find(|a| a.account_id == wanted.account_id))
         .or_else(|| accounts.first());
     if let Some(account) = chosen {
-        show_account(&bridge, &account.server, &account.username);
+        let name = lock_name::load(data_root, account);
+        show_account(&bridge, &account.server, &account.username, name.as_deref());
     }
     bridge.set_has_accounts(chosen.is_some());
     bridge.set_touch_id_ready(chosen.is_some_and(|account| touch_id_ready(data_root, account)));
@@ -1158,7 +1166,7 @@ mod tests {
         assert!(bridge.get_server_ready());
 
         // The account's own server has not been checked by anyone.
-        show_account(&bridge, "https://example.com", "ada");
+        show_account(&bridge, "https://example.com", "ada", None);
         assert!(!bridge.get_server_ready());
     }
 

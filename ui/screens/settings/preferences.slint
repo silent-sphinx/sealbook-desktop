@@ -2,9 +2,75 @@ import { Theme } from "../../theme.slint";
 import { ShellBridge } from "../../globals/shell.slint";
 import { SettingsBridge } from "../../globals/settings.slint";
 import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, SettingsButton, ButtonKind, ActionRow, PasswordField, Switch } from "../../components/settings-kit.slint";
+import { TextField } from "../../components/text-field.slint";
 import { Segmented } from "../../components/segmented.slint";
 import { Icon } from "../../components/icon.slint";
 import { Centred } from "../../components/centred.slint";
+
+component NameGroup inherits SettingsGroup {
+    title: "Your name";
+    description: "Optional, and shared with every device signed in to this account. It is encrypted like the rest of your vault. Leave it empty to be greeted by your username.";
+
+    function submit() {
+        if !SettingsBridge.busy {
+            SettingsBridge.set-display-name(name.text);
+        }
+    }
+
+    HorizontalLayout {
+        alignment: start;
+        VerticalLayout {
+            width: 384px;
+            spacing: 14px;
+            name := TextField {
+                label: "Name";
+                placeholder: SettingsBridge.username;
+                text: SettingsBridge.display-name;
+                accepted => {
+                    root.submit();
+                }
+            }
+            ActionRow {
+                SettingsButton {
+                    text: "Save name";
+                    kind: ButtonKind.primary;
+                    enabled: !SettingsBridge.busy && name.text != SettingsBridge.display-name;
+                    clicked => {
+                        root.submit();
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component NamePage inherits VerticalLayout {
+    spacing: 28px;
+
+    NameGroup { }
+
+    SettingsGroup {
+        title: "Lock screen";
+        divided: true;
+        description: "Kept on this device.";
+        SettingsList {
+            SettingsRow {
+                first: true;
+                label: "Show my name on the lock screen";
+                description: "Replaces your username there. A copy of your name is kept on this device without encryption, so anyone who can see the locked app can read it.";
+                Centred {
+                    Switch {
+                        label: "Show my name on the lock screen";
+                        checked: SettingsBridge.lock-name-on;
+                        toggled => {
+                            SettingsBridge.set-lock-name(!SettingsBridge.lock-name-on);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 export component FeaturesPage inherits SettingsGroup {
     title: "Enabled features";

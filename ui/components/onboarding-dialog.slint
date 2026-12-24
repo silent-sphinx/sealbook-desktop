@@ -101,13 +101,25 @@ export component OnboardingDialog inherits Modal {
                     if shown == OnboardingStep.welcome: VerticalLayout {
                         spacing: 14px;
                         Body {
-                            text: "Your account is ready" + (OnboardingBridge.username == "" ? "" : ", " + OnboardingBridge.username) + ". Everything you put in Sealbook is sealed on this device before it leaves, so the server stores your contacts, events and notes without ever being able to read them.";
+                            text: "Your account is ready" + (OnboardingBridge.greeting-name == "" ? "" : ", " + OnboardingBridge.greeting-name) + ". Everything you put in Sealbook is sealed on this device before it leaves, so the server stores your contacts, events and notes without ever being able to read them.";
                         }
                         Body {
                             text: "That is also why the recovery words you just wrote down matter: they are the only way back into the vault if you forget your password. Nobody can reset it for you.";
                         }
                         Body {
                             text: "The next few steps set up the parts you want to use. Every one of them can be changed later in Settings, so nothing here is final.";
+                        }
+                        TextField {
+                            label: "What should we call you? (optional)";
+                            placeholder: OnboardingBridge.username;
+                            text: OnboardingBridge.display-name;
+                            enabled: !OnboardingBridge.busy;
+                            edited(text) => {
+                                OnboardingBridge.set-display-name(text);
+                            }
+                            accepted => {
+                                OnboardingBridge.next();
+                            }
                         }
                     }
 

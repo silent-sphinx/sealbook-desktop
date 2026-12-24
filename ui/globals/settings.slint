@@ -1,6 +1,6 @@
 import { MenuItem } from "../models.slint";
 
-export enum SettingsPage { username, password, devices, recovery, data, signout, delete, features, appearance, lock, contacts, calendar, notes, bookmarks, tasks, about }
+export enum SettingsPage { username, password, devices, recovery, data, signout, delete, name, features, appearance, lock, contacts, calendar, notes, bookmarks, tasks, about }
 export enum SettingsModal { none, phrase, revoke, delete, export-bookmarks }
 export enum NoticeTone { success, warning, error }
 
@@ -13,6 +13,10 @@ export struct FeatureRow { key: string, label: string, description: string, enab
 export global SettingsBridge {
     in-out property <SettingsPage> page: SettingsPage.username;
     in property <string> username;
+    // What the person asked to be called, empty if they have not said.
+    in property <string> display-name;
+    // Whether this device keeps a copy of the name for its lock screen.
+    in property <bool> lock-name-on;
     in-out property <string> notice-text;
     in property <NoticeTone> notice-tone;
     in property <bool> busy;
@@ -111,6 +115,9 @@ export global SettingsBridge {
     callback cancel-account-import();
     callback run-account-import();
 
+    // An empty name goes back to the username.
+    callback set-display-name(string);
+    callback set-lock-name(bool);
     callback set-feature(string, bool);
 
     // Touch ID unlock, kept for this device. Both are false off a Mac.

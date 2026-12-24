@@ -850,6 +850,51 @@ fn setup_comes_back_after_a_lock_until_it_is_skipped() {
 }
 
 #[test]
+fn locking_keeps_the_name_the_lock_screen_shows() {
+    let (_screen, ui) = headless_window();
+    let root = std::env::temp_dir().join(format!("sealbook-name-lock-{}", std::process::id()));
+    let account = AccountEntry {
+        account_id: new_id().parse().unwrap(),
+        server: "https://vault.example".into(),
+        username: "ada".into(),
+    };
+    std::fs::create_dir_all(sealbook_vault::store::Store::account_dir(
+        &root,
+        account.account_id,
+    ))
+    .unwrap();
+    std::fs::write(
+        root.join("accounts.json"),
+        serde_json::to_vec(&[&account]).unwrap(),
+    )
+    .unwrap();
+    let mut controller = Controller::new(
+        &ui,
+        Source::Live(Default::default()),
+        None,
+        Some(root.clone()),
+        ViewState::default(),
+        false,
+    );
+    controller.account = Some(account.clone());
+    let auth = ui.global::<AuthBridge>();
+
+    controller.on_vault_event(VaultEvent::Locked);
+    assert_eq!(auth.get_shown_name(), "ada");
+    assert_eq!(auth.get_initial(), "A");
+
+    crate::auth::lock_name::turn_on(&root, &account, Some("Grace Hopper")).unwrap();
+    controller.on_vault_event(VaultEvent::Locked);
+    controller.update_lock_name();
+    controller.on_vault_event(VaultEvent::Locked);
+    assert_eq!(auth.get_shown_name(), "Grace Hopper");
+    assert_eq!(auth.get_initial(), "GH");
+    assert_eq!(auth.get_username_hint(), "ada");
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn setup_takes_typed_names_and_closes_on_escape() {
     use slint::platform::{Key, WindowEvent};
 

@@ -486,9 +486,11 @@ fn onboarding_names(ui: &AppWindow) {
     }
 }
 
-/// Makes the choices a run checks: tasks off, detailed contacts, a container each.
+/// Makes the choices a run checks: a name, tasks off, detailed contacts, a
+/// container each.
 fn onboarding_choose(ui: &AppWindow) {
     let setup = ui.global::<OnboardingBridge>();
+    setup.invoke_set_display_name("Ada".into());
     setup.invoke_next();
     setup.invoke_set_feature("tasks".into(), false);
     setup.invoke_next();
@@ -510,6 +512,8 @@ fn onboarding_report(ui: &AppWindow, label: &str) {
 }
 
 fn onboarding_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
+    use crate::OverviewBridge;
+
     let setup = ui.global::<OnboardingBridge>();
     let shell = ui.global::<ShellBridge>();
     let unlock = || {
@@ -521,6 +525,10 @@ fn onboarding_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
     };
     let shot = |name: &str| {
         let _ = save(ui, &plan.dir, name);
+    };
+    let greeting = |label: &str| {
+        let text = ui.global::<OverviewBridge>().get_greeting();
+        println!("drive: {label}: greeting {text:?}");
     };
     match step {
         0 => {
@@ -586,6 +594,48 @@ fn onboarding_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
         32 => unlock(),
         42 => {
             onboarding_report(ui, "unlocked after finishing");
+            shell.set_route(Route::Overview);
+            ui.global::<OverviewBridge>().invoke_shown();
+        }
+        44 => {
+            greeting("with a name");
+            println!("drive: avatar {:?}", ui.get_account_initial());
+            shot("o4-greeting");
+            shell.set_route(Route::Settings);
+            let settings = ui.global::<SettingsBridge>();
+            settings.invoke_open_page(SettingsPage::Name);
+        }
+        46 => {
+            ui.global::<SettingsBridge>().invoke_set_lock_name(true);
+            shot("o5-name");
+            shell.invoke_lock();
+        }
+        49 => {
+            let auth = ui.global::<AuthBridge>();
+            println!(
+                "drive: lock screen shows {:?} avatar {:?}",
+                auth.get_shown_name(),
+                auth.get_initial()
+            );
+            shot("o7-lock-name");
+            unlock();
+        }
+        59 => {
+            ui.global::<SettingsBridge>()
+                .invoke_set_display_name("".into());
+        }
+        63 => {
+            shot("o6-name-removed");
+            shell.set_route(Route::Overview);
+            ui.global::<OverviewBridge>().invoke_shown();
+        }
+        65 => {
+            greeting("name removed");
+            shell.invoke_lock();
+        }
+        68 => {
+            let shown = ui.global::<AuthBridge>().get_shown_name();
+            println!("drive: name removed: lock screen shows {shown:?}");
             return true;
         }
         _ => {}

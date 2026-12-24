@@ -16,6 +16,10 @@ export global OnboardingBridge {
     in property <bool> last;
     in property <bool> busy;
     in property <string> error;
+    // The name they chose, or their username until they choose one.
+    in property <string> greeting-name;
+    // What the name field starts from when the welcome step appears.
+    in property <string> display-name;
     in property <string> username;
     in property <string> finish-label;
     in property <[FeatureRow]> features;
@@ -26,6 +30,7 @@ export global OnboardingBridge {
     callback next();
     callback back();
     callback skip();
+    callback set-display-name(string);
     callback set-feature(string, bool);
     callback set-detailed(bool);
     callback add-name(string);

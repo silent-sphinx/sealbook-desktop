@@ -161,7 +161,7 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
         "meadow", "ember", "falcon", "tundra", "violet", "cobalt", "summit", "willow", "copper",
         "glacier", "saffron", "beacon", "thistle", "marble", "raven",
     ];
-    crate::auth::screen::show_account(&auth, "https://sealbook.example.com", "alex");
+    crate::auth::screen::show_account(&auth, "https://sealbook.example.com", "alex", None);
     auth.set_phrase_words(strings(WORDS));
     auth.set_phrase_intro(
         "Write these 24 words down and keep them somewhere safe. They are the only way back in if you forget your password.".into(),

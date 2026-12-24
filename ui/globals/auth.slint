@@ -15,7 +15,9 @@ export global AuthBridge {
     // Prefill from the accounts already on this device.
     in property <string> server-hint;
     in property <string> username-hint;
-    // The username's first letter, for the lock screen.
+    // Who the lock screen says it is for: their name if they asked for it there, else the username.
+    in property <string> shown-name;
+    // The initials of `shown-name`.
     in property <string> initial;
     // The server as it is typed on the server page, and as the forms send it.
     in-out property <string> server;

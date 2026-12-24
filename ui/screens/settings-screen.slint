@@ -8,7 +8,7 @@ import { VDivider, HDivider } from "../components/divider.slint";
 import { SidebarHeading } from "../components/sidebar-parts.slint";
 import { Callout, NoticeLine, Prose } from "../components/settings-kit.slint";
 import { UsernamePage, PasswordPage, DevicesPage, RecoveryPage, DataPage, SignOutPage, DeletePage } from "settings/account.slint";
-import { FeaturesPage, AppearancePage, LockPage } from "settings/preferences.slint";
+import { NamePage, FeaturesPage, AppearancePage, LockPage } from "settings/preferences.slint";
 import { AboutPage } from "settings/about.slint";
 import { ContactsPage, CalendarPage, NotesPage, BookmarksPage, TasksPage } from "settings/apps.slint";
 
@@ -76,6 +76,7 @@ export component SettingsScreen inherits Rectangle {
         : page == SettingsPage.data ? "Backup and restore"
         : page == SettingsPage.signout ? "Sign out"
         : page == SettingsPage.delete ? "Delete account"
+        : page == SettingsPage.name ? "Your name"
         : page == SettingsPage.features ? "Features"
         : page == SettingsPage.appearance ? "Appearance"
         : page == SettingsPage.lock ? "Auto-lock"
@@ -92,6 +93,7 @@ export component SettingsScreen inherits Rectangle {
         : page == SettingsPage.data ? "Download a decrypted copy of your whole vault, or restore one from a backup file."
         : page == SettingsPage.signout ? "Remove this device's keys from this computer."
         : page == SettingsPage.delete ? "Permanently erase your account and everything in it."
+        : page == SettingsPage.name ? "What Sealbook calls you when it greets you."
         : page == SettingsPage.features ? "Choose which parts of Sealbook this account uses."
         : page == SettingsPage.appearance ? "Choose how Sealbook looks."
         : page == SettingsPage.lock ? "Choose when the vault locks and how this device unlocks it."
@@ -102,8 +104,8 @@ export component SettingsScreen inherits Rectangle {
         : page == SettingsPage.about ? "The version you are running, and what it is built with."
         : "Move tasks in and out of Sealbook.";
     // These pages reach no server, or keep working from the saved copy.
-    private property <bool> local: page == SettingsPage.signout || page == SettingsPage.features || page == SettingsPage.appearance
-        || page == SettingsPage.lock || page == SettingsPage.contacts || page == SettingsPage.calendar
+    private property <bool> local: page == SettingsPage.signout || page == SettingsPage.name || page == SettingsPage.features
+        || page == SettingsPage.appearance || page == SettingsPage.lock || page == SettingsPage.contacts || page == SettingsPage.calendar
         || page == SettingsPage.notes || page == SettingsPage.bookmarks || page == SettingsPage.tasks
         || page == SettingsPage.about;
     private property <bool> server-only: !root.local && ShellBridge.banner-kind != BannerKind.none;
@@ -147,6 +149,7 @@ export component SettingsScreen inherits Rectangle {
                         NavRow { page: SettingsPage.delete; label: "Delete account"; icon: @image-url("../../assets/icons/trash.svg"); danger: true; }
 
                         NavHeading { text: "Preferences"; }
+                        NavRow { page: SettingsPage.name; label: "Your name"; icon: @image-url("../../assets/icons/user.svg"); }
                         NavRow { page: SettingsPage.features; label: "Features"; icon: @image-url("../../assets/icons/check.svg"); }
                         NavRow { page: SettingsPage.appearance; label: "Appearance"; icon: @image-url("../../assets/icons/sun.svg"); }
                         NavRow { page: SettingsPage.lock; label: "Auto-lock"; icon: @image-url("../../assets/icons/lock.svg"); }
@@ -228,6 +231,7 @@ export component SettingsScreen inherits Rectangle {
                                 if !root.server-only && shown == SettingsPage.data: DataPage { }
                                 if !root.server-only && shown == SettingsPage.delete: DeletePage { }
                                 if shown == SettingsPage.signout: SignOutPage { }
+                                if shown == SettingsPage.name: NamePage { }
                                 if shown == SettingsPage.features: FeaturesPage { }
                                 if shown == SettingsPage.appearance: AppearancePage { }
                                 if shown == SettingsPage.lock: LockPage { }
