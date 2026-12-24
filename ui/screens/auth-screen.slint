@@ -259,61 +259,6 @@ component Card inherits Rectangle {
     border-color: Theme.line-light;
 }
 
-// The server the form below will use, with the way back to the page that sets it.
-component ChosenServer inherits Rectangle {
-    // An account already here is tied to its server, so there is nothing to change.
-    in property <bool> fixed;
-
-    height: 60px;
-    border-radius: Theme.radius-xl;
-    background: Theme.panel;
-    border-width: 1px;
-    border-color: Theme.line;
-
-    HorizontalLayout {
-        padding-left: 16px;
-        padding-right: 10px;
-        spacing: 14px;
-
-        Icon {
-            source: @image-url("../../assets/icons/server.svg");
-            size: 18px;
-        }
-
-        VerticalLayout {
-            alignment: center;
-            spacing: 3px;
-            horizontal-stretch: 1;
-
-            Text {
-                text: AuthBridge.server-label;
-                color: Theme.text;
-                font-size: Theme.text-sm;
-                font-weight: Theme.weight-semibold;
-                overflow: elide;
-            }
-
-            if AuthBridge.server-ready && AuthBridge.server-version != "": Text {
-                text: "Sealbook " + AuthBridge.server-version;
-                color: Theme.mute;
-                font-size: Theme.text-xs;
-                overflow: elide;
-            }
-        }
-
-        if !root.fixed: Centred {
-            AuthButton {
-                kind: AuthButtonKind.link;
-                text: "Change";
-                enabled: !AuthBridge.busy;
-                clicked => {
-                    AuthBridge.show-step(AuthStep.server);
-                }
-            }
-        }
-    }
-}
-
 // What the check found out about the server.
 component ServerReport inherits Card {
     VerticalLayout {
@@ -834,8 +779,6 @@ export component AuthScreen inherits Rectangle {
                         if step == AuthStep.signin: VerticalLayout {
                             spacing: 16px;
 
-                            ChosenServer { }
-
                             AuthField {
                                 label: "Username";
                                 autofocus: true;
@@ -1072,32 +1015,18 @@ export component AuthScreen inherits Rectangle {
                                 alignment: root.facing ? LayoutAlignment.center : LayoutAlignment.start;
                                 spacing: 18px;
 
-                                if step == AuthStep.register: VerticalLayout {
-                                    spacing: 18px;
-
-                                    ChosenServer { }
-
-                                    AuthField {
-                                        label: "Username";
-                                        autofocus: true;
-                                        text <=> root.username;
-                                        enabled: !AuthBridge.busy;
-                                    }
+                                if step == AuthStep.register: AuthField {
+                                    label: "Username";
+                                    autofocus: true;
+                                    text <=> root.username;
+                                    enabled: !AuthBridge.busy;
                                 }
 
-                                if step == AuthStep.recover: VerticalLayout {
-                                    spacing: 18px;
-
-                                    ChosenServer {
-                                        fixed: AuthBridge.has-accounts;
-                                    }
-
-                                    AuthField {
-                                        label: "Username";
-                                        autofocus: root.username == "";
-                                        text <=> root.username;
-                                        enabled: !AuthBridge.busy;
-                                    }
+                                if step == AuthStep.recover: AuthField {
+                                    label: "Username";
+                                    autofocus: root.username == "";
+                                    text <=> root.username;
+                                    enabled: !AuthBridge.busy;
                                 }
 
                                 if step == AuthStep.recover: VerticalLayout {
@@ -1506,6 +1435,18 @@ export component AuthScreen inherits Rectangle {
                 font-size: Theme.text-xs;
                 vertical-alignment: center;
                 horizontal-stretch: 1;
+            }
+
+            // An account already on this device is tied to its server, so only signing out leads back there.
+            if !AuthBridge.has-accounts && (AuthBridge.step == AuthStep.signin || AuthBridge.step == AuthStep.register || AuthBridge.step == AuthStep.recover): Centred {
+                AuthButton {
+                    kind: AuthButtonKind.link;
+                    text: "Change server";
+                    enabled: !AuthBridge.busy;
+                    clicked => {
+                        AuthBridge.show-step(AuthStep.server);
+                    }
+                }
             }
 
             if AuthBridge.step == AuthStep.unlock && !root.confirming-sign-out: Centred {

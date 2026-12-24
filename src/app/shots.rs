@@ -140,7 +140,7 @@ fn press_key(ui: &AppWindow, key: slint::platform::Key) {
         .dispatch_event(WindowEvent::KeyReleased { text });
 }
 
-fn click(ui: &AppWindow, x: f32, y: f32) {
+pub(crate) fn click(ui: &AppWindow, x: f32, y: f32) {
     use slint::platform::{PointerEventButton, WindowEvent};
     let position = slint::LogicalPosition::new(x, y);
     let button = PointerEventButton::Left;
@@ -162,7 +162,6 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
         "glacier", "saffron", "beacon", "thistle", "marble", "raven",
     ];
     crate::auth::screen::show_account(&auth, "https://sealbook.example.com", "alex");
-    auth.set_has_accounts(true);
     auth.set_phrase_words(strings(WORDS));
     auth.set_phrase_intro(
         "Write these 24 words down and keep them somewhere safe. They are the only way back in if you forget your password.".into(),
@@ -232,6 +231,8 @@ pub fn auth(ui: &AppWindow, dir: PathBuf) -> Result<(), slint::PlatformError> {
                 full_size
             });
             auth.set_trust_changed(name.starts_with("trust-changed"));
+            // Recovery is reached both from the lock screen and with nothing saved here.
+            auth.set_has_accounts(name.starts_with("unlock") || name == "recover-small");
             auth.set_error(if name == "unlock-wrong-password" {
                 "That password is not right. Try again.".into()
             } else if error {

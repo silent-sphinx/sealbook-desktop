@@ -141,7 +141,6 @@ pub(crate) fn show_server(
     }
     bridge.set_server(server.into());
     bridge.set_server_label(server_label(server).into());
-    bridge.set_server_version(version.unwrap_or_default().into());
     bridge.set_server_facts(ModelRc::new(VecModel::from(facts)));
     bridge.set_server_warnings(strings(&report.warnings));
     bridge.set_checked_server(server.into());
@@ -1161,6 +1160,31 @@ mod tests {
         // The account's own server has not been checked by anyone.
         show_account(&bridge, "https://example.com", "ada");
         assert!(!bridge.get_server_ready());
+    }
+
+    #[test]
+    fn every_form_leads_back_to_the_server_page_unless_an_account_is_here() {
+        let (_screen, ui) = crate::app::controller::lock_tests::headless_window();
+        let bridge = ui.global::<AuthBridge>();
+        let weak = ui.as_weak();
+        bridge.on_show_step(move |step| {
+            weak.unwrap().global::<AuthBridge>().set_step(step);
+        });
+        let (width, height) = (1100.0, 640.0);
+        ui.window().set_size(slint::LogicalSize::new(width, height));
+        let click_link = |step| {
+            bridge.set_step(step);
+            let _ = ui.window().take_snapshot();
+            crate::app::shots::click(&ui, width - 60.0, height - 28.0);
+            bridge.get_step()
+        };
+
+        bridge.set_has_accounts(false);
+        for step in [AuthStep::Signin, AuthStep::Register, AuthStep::Recover] {
+            assert_eq!(click_link(step), AuthStep::Server, "{step:?}");
+        }
+        bridge.set_has_accounts(true);
+        assert_eq!(click_link(AuthStep::Recover), AuthStep::Recover);
     }
 
     #[test]

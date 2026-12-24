@@ -19,15 +19,14 @@ export global AuthBridge {
     in property <string> initial;
     // The server as it is typed on the server page, and as the forms send it.
     in-out property <string> server;
-    // The same server as the other screens show it, without the usual https.
+    // The same server as the lock screen shows it, without the usual https.
     in property <string> server-label;
     // The address that last passed the check. It counts only while `server` still says the same.
     in property <string> checked-server;
     out property <bool> server-ready: self.checked-server != "" && self.server == self.checked-server;
-    // What the check found: each fact, anything worth a warning, and the version alone (empty if the server does not report one).
+    // What the check found: each fact, and anything worth a warning.
     in property <[ServerFact]> server-facts;
     in property <[string]> server-warnings;
-    in property <string> server-version;
     callback check-server(string);
     // Whether an account is already on this device. The device holds one account at a time, so adding another means signing out first.
     in property <bool> has-accounts;
