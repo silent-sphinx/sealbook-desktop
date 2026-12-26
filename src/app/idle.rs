@@ -11,6 +11,7 @@ use slint::ComponentHandle;
 
 use super::click_away::Clicks;
 use super::controller::Shared;
+use super::secure_input;
 use super::shortcuts::Shortcuts;
 use crate::{AppWindow, AuthBridge, AuthStep, ShellBridge};
 
@@ -152,12 +153,16 @@ pub fn install(ui: &AppWindow, controller: &Shared, timeout: Option<Duration>) -
     let (hook_clock, hook_theme) = (Rc::clone(&clock), Rc::clone(&os_theme));
     let (weak, mut clicks) = (ui.as_weak(), Clicks::default());
     let (mut shortcuts, hook_controller) = (Shortcuts::default(), Rc::clone(controller));
+    let secure = secure_input::install(ui);
     ui.window().on_winit_window_event(move |window, event| {
         clicks.observe(&weak, window, event);
         if is_activity(event) {
             hook_clock
                 .borrow_mut()
                 .activity(Instant::now(), SystemTime::now());
+        }
+        if let winit::event::WindowEvent::Focused(focused) = event {
+            secure.window_focused(*focused);
         }
         if let winit::event::WindowEvent::ThemeChanged(theme) = event {
             hook_theme.set(Some(*theme == winit::window::Theme::Dark));

@@ -1037,6 +1037,7 @@ export component AuthScreen inherits Rectangle {
                                         placeholder: "Type or paste your words, in order";
                                         note: AuthBridge.count-words(root.phrase) + " of 24 words";
                                         autofocus: root.username != "";
+                                        secret: true;
                                         text <=> root.phrase;
                                         enabled: !AuthBridge.busy;
                                     }
@@ -1302,6 +1303,7 @@ export component AuthScreen inherits Rectangle {
                                         width: (parent.width - 28px) / 3;
                                         label: AuthBridge.check-labels[0];
                                         autofocus: true;
+                                        secret: true;
                                         text <=> root.word-a;
                                         enabled: !AuthBridge.busy;
                                     }
@@ -1309,6 +1311,7 @@ export component AuthScreen inherits Rectangle {
                                     AuthField {
                                         width: (parent.width - 28px) / 3;
                                         label: AuthBridge.check-labels[1];
+                                        secret: true;
                                         text <=> root.word-b;
                                         enabled: !AuthBridge.busy;
                                     }
@@ -1316,6 +1319,7 @@ export component AuthScreen inherits Rectangle {
                                     AuthField {
                                         width: (parent.width - 28px) / 3;
                                         label: AuthBridge.check-labels[2];
+                                        secret: true;
                                         text <=> root.word-c;
                                         enabled: !AuthBridge.busy;
                                         accepted => {

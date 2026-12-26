@@ -150,6 +150,7 @@ export component DialogHost inherits Rectangle {
                 spacing: 8px;
                 TextField {
                     label: ShellBridge.phrase-check-labels[0];
+                    secret: true;
                     text <=> root.check-a;
                     enabled: !ShellBridge.dialog-busy;
                     accepted => {
@@ -158,6 +159,7 @@ export component DialogHost inherits Rectangle {
                 }
                 TextField {
                     label: ShellBridge.phrase-check-labels[1];
+                    secret: true;
                     text <=> root.check-b;
                     enabled: !ShellBridge.dialog-busy;
                     accepted => {
@@ -166,6 +168,7 @@ export component DialogHost inherits Rectangle {
                 }
                 TextField {
                     label: ShellBridge.phrase-check-labels[2];
+                    secret: true;
                     text <=> root.check-c;
                     enabled: !ShellBridge.dialog-busy;
                     accepted => {

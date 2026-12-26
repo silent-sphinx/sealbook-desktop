@@ -43,7 +43,7 @@ thread_local! {
 }
 
 /// Moves the headless window's time on and fires the timers that fall due.
-pub(super) fn advance_time(by: std::time::Duration) {
+pub(crate) fn advance_time(by: std::time::Duration) {
     SKIPPED.set(SKIPPED.get() + by);
     slint::platform::update_timers_and_animations();
 }
@@ -103,7 +103,7 @@ fn lock_screen() -> (Rc<MinimalSoftwareWindow>, AppWindow) {
     (screen, ui)
 }
 
-fn draw(screen: &MinimalSoftwareWindow) {
+pub(crate) fn draw(screen: &MinimalSoftwareWindow) {
     let mut pixels = vec![Rgb8Pixel::default(); 1200 * 800];
     screen.request_redraw();
     screen.draw_if_needed(|renderer| {

@@ -14,6 +14,7 @@ pub mod live_view;
 pub mod menu;
 pub mod models;
 pub mod prefs;
+pub mod secure_input;
 pub mod selection;
 pub mod shortcuts;
 pub mod shots;

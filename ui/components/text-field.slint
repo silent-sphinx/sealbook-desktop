@@ -1,4 +1,5 @@
 import { FocusRing } from "focus-ring.slint";
+import { SecretFocus } from "secret-focus.slint";
 import { Theme } from "../theme.slint";
 
 // A labelled single-line field. std-widgets LineEdit can't take custom colours, so this wraps TextInput.
@@ -6,6 +7,8 @@ export component TextField inherits VerticalLayout {
     in property <string> label;
     in property <string> placeholder;
     in property <bool> password;
+    // Whether other programs must not read what is typed here.
+    in property <bool> secret: root.password;
     in property <bool> enabled: true;
     in-out property <string> text <=> input.text;
     out property <bool> has-focus: input.has-focus;
@@ -34,6 +37,10 @@ export component TextField inherits VerticalLayout {
         border-width: 1px;
         border-color: input.has-focus ? Theme.accent-dim : Theme.divider-strong;
         background: Theme.bg;
+
+        SecretFocus {
+            active: root.secret && input.has-focus;
+        }
 
         if input.has-focus: FocusRing {
             field-width: parent.width;
