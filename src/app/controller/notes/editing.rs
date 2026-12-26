@@ -39,7 +39,7 @@ mod find;
 use crate::app::controller::{toast, with_controller, Controller, Shared};
 use crate::contacts::attachments;
 use crate::contacts::bridge::decode_photo;
-use crate::notes::bridge::{column_edges, Photo};
+use crate::notes::bridge::{column_edges, photo_pixels, Photo};
 use crate::notes::editor::autosave::Autosave;
 use crate::notes::editor::doc::BlockKind;
 use crate::notes::editor::marks::{self, Mark};
@@ -309,6 +309,11 @@ impl Controller {
                 (entry.clone(), dragged.or(entry.display_width))
             })
             .collect();
+        // Photos of the note shown before are let go.
+        let holds = |id: &String| wanted.iter().any(|(entry, _)| entry.id == *id);
+        self.note_state.photos.retain(|id, _| holds(id));
+        self.note_state.requested.retain(holds);
+        let max_pixels = photo_pixels(wanted.len());
         for (entry, width) in wanted {
             self.note_state
                 .photos
@@ -318,7 +323,7 @@ impl Controller {
                     ..Default::default()
                 })
                 .width = width;
-            self.fetch_photo(entry);
+            self.fetch_photo(entry, max_pixels);
         }
 
         if let Some(editor) = self.body_editor() {

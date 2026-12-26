@@ -565,6 +565,8 @@ export struct NoteBlock {
     photo-failed: bool,
     // The width the photo was dragged to, or 0 for its own.
     photo-width: length,
+    // How wide the whole photo is, which may be more than is loaded of it.
+    photo-natural: length,
     alt: string,
     columns: int,
     // Each column's share of the table's width, 0 for one without.
