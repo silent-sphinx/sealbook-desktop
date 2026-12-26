@@ -397,6 +397,12 @@ component SignOutCard inherits Rectangle {
                     tint: Theme.success;
                     text: "You can add the account again by pairing with another device, or with your recovery phrase";
                 }
+
+                Point {
+                    icon: @image-url("../../assets/icons/info.svg");
+                    tint: Theme.warning;
+                    text: "This device stays on the account's device list. To remove it, revoke it from another device under Settings, Devices";
+                }
             }
 
             HorizontalLayout {
