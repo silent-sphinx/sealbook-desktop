@@ -70,9 +70,10 @@ pub(crate) mod settings;
 pub(crate) mod tasks;
 
 use super::accents::{ACCENTS_DARK, ACCENTS_LIGHT, DEFAULT_ACCENT};
+use super::device_settings::{self, DeviceSettings};
 use super::idle::{self, Idle};
 use super::menu::{self as menus, actions};
-use super::prefs::DevicePrefs;
+use super::prefs::{self, DevicePrefs};
 use super::status::Status;
 use super::theme::{self, ThemeMode};
 use super::trash_list;
@@ -225,7 +226,10 @@ pub struct Controller {
     network: network::NetworkState,
     settings: settings::SettingsState,
     dark: bool,
+    theme_mode: ThemeMode,
     prefs: DevicePrefs,
+    /// `prefs` and the calendar's are the open account's, so they may be saved over its record.
+    settings_loaded: bool,
     /// What the OS reports, tracked because Slint cannot hand it back once the palette is overridden.
     system_dark: bool,
     accent: String,
@@ -265,7 +269,7 @@ impl Controller {
             ui: ui.as_weak(),
             source,
             vault,
-            calendar: calendar::CalendarState::new(data_root.as_deref()),
+            calendar: calendar::CalendarState::new(),
             data_root,
             account: None,
             status: Status::default(),
@@ -305,7 +309,9 @@ impl Controller {
             network: network::NetworkState::default(),
             settings: settings::SettingsState::default(),
             dark,
+            theme_mode: ThemeMode::default(),
             prefs: DevicePrefs::default(),
+            settings_loaded: false,
             system_dark: dark,
             accent: DEFAULT_ACCENT.to_string(),
             idle: None,
@@ -318,9 +324,15 @@ impl Controller {
         }
     }
 
-    /// Hands over the device's saved choices and the idle timer they drive.
-    pub fn configure_device(&mut self, prefs: DevicePrefs, system_dark: bool, idle: Option<Idle>) {
-        self.prefs = prefs;
+    /// Hands over what is known before an unlock, and the idle timer the
+    /// settings drive once they are read.
+    pub fn configure_device(
+        &mut self,
+        theme_mode: ThemeMode,
+        system_dark: bool,
+        idle: Option<Idle>,
+    ) {
+        self.theme_mode = theme_mode;
         self.system_dark = system_dark;
         self.idle = idle;
         self.sync_task_zone();
@@ -329,7 +341,7 @@ impl Controller {
 
     pub fn system_theme_changed(&mut self, dark: bool) {
         self.system_dark = dark;
-        if self.prefs.theme == ThemeMode::System {
+        if self.theme_mode == ThemeMode::System {
             self.restyle();
         }
     }
@@ -337,7 +349,7 @@ impl Controller {
     /// Applies the theme mode and accent as they stand now.
     fn restyle(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let dark = self.prefs.theme.resolve(self.system_dark);
+        let dark = self.theme_mode.resolve(self.system_dark);
         theme::apply(&ui, dark, &self.accent);
         self.set_dark(dark);
         self.show_prefs();
@@ -347,7 +359,7 @@ impl Controller {
     /// empty key puts the chosen accent back.
     fn preview_accent(&self, key: &str) {
         let Some(ui) = self.ui.upgrade() else { return };
-        let dark = self.prefs.theme.resolve(self.system_dark);
+        let dark = self.theme_mode.resolve(self.system_dark);
         let key = if key.is_empty() { &self.accent } else { key };
         theme::apply(&ui, dark, key);
     }
@@ -371,7 +383,7 @@ impl Controller {
             .collect();
         let theme_index = [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark]
             .iter()
-            .position(|mode| *mode == self.prefs.theme)
+            .position(|mode| *mode == self.theme_mode)
             .unwrap_or(0);
         let lock_index = idle::CHOICES_MINUTES
             .iter()
@@ -387,14 +399,69 @@ impl Controller {
         });
     }
 
-    fn save_prefs(&self) {
+    /// Takes up the settings sealed with the account that is opening, or those
+    /// an older version left in plain files when it has none yet.
+    fn load_settings(&mut self, sealed: Option<Vec<u8>>) {
+        let settings = match (&sealed, &self.data_root) {
+            (Some(bytes), _) => DeviceSettings::from_bytes(bytes),
+            (None, Some(root)) => DeviceSettings::from_old_files(root),
+            (None, None) => DeviceSettings::default(),
+        };
+        self.prefs = settings.device;
+        self.calendar.prefs = settings.calendar;
+        self.settings_loaded = true;
+        self.apply_auto_lock();
+        self.sync_task_zone();
+        self.show_prefs();
+        self.show_calendar_settings();
+        self.calendar_view.reset();
+        if sealed.is_some() {
+            self.remove_old_settings();
+        } else {
+            self.store_settings(|controller| controller.remove_old_settings());
+        }
+    }
+
+    fn remove_old_settings(&mut self) {
         let Some(root) = &self.data_root else { return };
-        if let Err(error) = self.prefs.save(root) {
+        if let Err(error) = device_settings::remove_old_files(root, self.theme_mode) {
             toast(
                 &self.ui,
-                &format!("Could not save this setting: {error}"),
+                &format!("Could not remove the old settings files: {error}"),
                 true,
             );
+        }
+    }
+
+    pub(super) fn save_prefs(&self) {
+        self.store_settings(|_| {});
+    }
+
+    /// Seals every setting of this device, then runs `saved`.
+    fn store_settings(&self, saved: impl FnOnce(&mut Self) + 'static) {
+        let Some(vault) = self.vault.as_ref().filter(|_| self.settings_loaded) else {
+            return;
+        };
+        let settings = DeviceSettings {
+            device: self.prefs,
+            calendar: self.calendar.prefs.clone(),
+        };
+        let reply = vault.save_device_settings(settings.to_bytes());
+        let ui = self.ui.clone();
+        let _ = slint::spawn_local(async move {
+            match reply.await {
+                Ok(Ok(())) => with_controller(saved),
+                Ok(Err(VaultError::NotUnlocked)) | Err(_) => {}
+                Ok(Err(error)) => {
+                    toast(&ui, &format!("Could not save this setting: {error}"), true);
+                }
+            }
+        });
+    }
+
+    fn apply_auto_lock(&self) {
+        if let Some(idle) = &self.idle {
+            idle.timeout_changed(idle::timeout_from_minutes(self.prefs.auto_lock_minutes));
         }
     }
 
@@ -403,8 +470,16 @@ impl Controller {
         let Some(mode) = usize::try_from(index).ok().and_then(|i| modes.get(i)) else {
             return;
         };
-        self.prefs.theme = *mode;
-        self.save_prefs();
+        self.theme_mode = *mode;
+        if let Some(root) = &self.data_root {
+            if let Err(error) = prefs::save_theme(root, *mode) {
+                toast(
+                    &self.ui,
+                    &format!("Could not save this setting: {error}"),
+                    true,
+                );
+            }
+        }
         self.restyle();
     }
 
@@ -417,9 +492,7 @@ impl Controller {
         };
         self.prefs.auto_lock_minutes = *minutes;
         self.save_prefs();
-        if let Some(idle) = &self.idle {
-            idle.timeout_changed(idle::timeout_from_minutes(*minutes));
-        }
+        self.apply_auto_lock();
         self.show_prefs();
     }
 
@@ -567,6 +640,7 @@ impl Controller {
             self.show_drive_viewer_place();
         }
         match event {
+            VaultEvent::DeviceSettings(sealed) => self.load_settings(sealed),
             VaultEvent::Snapshot { model, changes, .. } => {
                 let accent = changes
                     .touches(CorePayloadKind::AccountSettings)
@@ -669,6 +743,7 @@ impl Controller {
                 // Before the model goes: the queue keeps firing without it.
                 self.reminders.locked();
                 self.drafts_checked = false;
+                self.settings_loaded = false;
                 // Dropping the answer declines a rotation that was waiting for it.
                 self.phrase_check = None;
                 self.forget_copied_phrase();

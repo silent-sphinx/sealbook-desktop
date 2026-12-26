@@ -97,7 +97,7 @@ impl Controller {
     }
 
     fn changed_calendar_prefs(&mut self) {
-        self.save_calendar_prefs();
+        self.save_prefs();
         self.show_calendar_settings();
         self.refill_reminders();
         self.calendar_view.reset();
@@ -158,7 +158,7 @@ impl Controller {
     /// A change to the date reminders touches nothing the calendar draws, so it
     /// saves and rebuilds the queue and leaves the grid alone.
     fn changed_date_reminders(&mut self) {
-        self.save_calendar_prefs();
+        self.save_prefs();
         self.show_calendar_settings();
         self.refill_reminders();
     }

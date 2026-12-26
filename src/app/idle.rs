@@ -131,18 +131,22 @@ fn is_activity(event: &winit::event::WindowEvent) -> bool {
 /// winit hook slot, so anything else that needs raw events has to go through here.
 pub struct Idle {
     clock: Rc<RefCell<IdleClock>>,
+    /// The timeout was given at start, for testing, and outranks the setting.
+    fixed: bool,
     _ticker: slint::Timer,
 }
 
 impl Idle {
     pub fn timeout_changed(&self, timeout: Option<Duration>) {
-        self.clock.borrow_mut().set_timeout(timeout);
+        if !self.fixed {
+            self.clock.borrow_mut().set_timeout(timeout);
+        }
     }
 }
 
-pub fn install(ui: &AppWindow, controller: &Shared, timeout: Option<Duration>) -> Idle {
+pub fn install(ui: &AppWindow, controller: &Shared, fixed: Option<Duration>) -> Idle {
     let clock = Rc::new(RefCell::new(IdleClock::new(
-        timeout,
+        fixed.or_else(|| timeout_from_minutes(Some(DEFAULT_MINUTES))),
         Instant::now(),
         SystemTime::now(),
     )));
@@ -202,6 +206,7 @@ pub fn install(ui: &AppWindow, controller: &Shared, timeout: Option<Duration>) -
 
     Idle {
         clock,
+        fixed: fixed.is_some(),
         _ticker: ticker,
     }
 }

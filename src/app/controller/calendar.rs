@@ -3,7 +3,6 @@
 
 use crate::DialogOwner;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
 use std::rc::Rc;
 
 use jiff::civil::Date;
@@ -69,9 +68,9 @@ pub struct CalendarState {
 }
 
 impl CalendarState {
-    pub fn new(data_root: Option<&Path>) -> Self {
+    pub fn new() -> Self {
         Self {
-            prefs: data_root.map(CalendarPrefs::load).unwrap_or_default(),
+            prefs: CalendarPrefs::default(),
             cursor: None,
             trash_open: false,
             editing: None,
@@ -87,12 +86,13 @@ impl CalendarState {
         }
     }
 
-    /// Drops what belongs to the session that just locked, keeping device prefs.
+    /// Drops what belongs to the session that just locked. The prefs stay until
+    /// the next unlock brings its own, since reminders go on while locked.
     pub fn locked(&mut self) {
         let prefs = std::mem::take(&mut self.prefs);
         *self = Self {
             prefs,
-            ..Self::new(None)
+            ..Self::new()
         };
     }
 }
@@ -1009,18 +1009,6 @@ impl Controller {
         calendars.into_iter().find(|c| c.id == id).cloned()
     }
 
-    pub(super) fn save_calendar_prefs(&self) {
-        if let Some(root) = &self.data_root {
-            if let Err(error) = self.calendar.prefs.save(root) {
-                toast(
-                    &self.ui,
-                    &format!("Could not save calendar settings: {error}"),
-                    true,
-                );
-            }
-        }
-    }
-
     /// Writes `calendar` with `change` applied, keeping every other field.
     fn change_calendar(
         &self,
@@ -1052,7 +1040,7 @@ impl Controller {
                 }
                 None => shown.push(id.to_string()),
             }
-            self.save_calendar_prefs();
+            self.save_prefs();
             self.refresh_calendar();
             return;
         }
@@ -1097,7 +1085,7 @@ impl Controller {
 
     fn toggle_task_overlay(&mut self) {
         self.calendar.prefs.task_overlay = !self.calendar.prefs.task_overlay;
-        self.save_calendar_prefs();
+        self.save_prefs();
         self.refresh_calendar();
     }
 
@@ -1267,7 +1255,7 @@ impl Controller {
         let before = self.calendar.prefs.shown_archived.len();
         self.calendar.prefs.shown_archived.retain(|s| s != id);
         if self.calendar.prefs.shown_archived.len() != before {
-            self.save_calendar_prefs();
+            self.save_prefs();
         }
     }
 

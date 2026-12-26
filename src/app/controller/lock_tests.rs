@@ -850,6 +850,53 @@ fn setup_comes_back_after_a_lock_until_it_is_skipped() {
 }
 
 #[test]
+fn a_plain_settings_file_cannot_change_what_the_vault_holds() {
+    use crate::app::device_settings::DeviceSettings;
+
+    let (_screen, ui) = headless_window();
+    let root = std::env::temp_dir().join(format!("sealbook-sealed-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut controller = Controller::new(
+        &ui,
+        Source::Live(Default::default()),
+        None,
+        Some(root.clone()),
+        ViewState::default(),
+        false,
+    );
+    controller.configure_device(ThemeMode::Dark, false, None);
+    let mut sealed = DeviceSettings::default();
+    sealed.device.auto_lock_minutes = Some(5);
+    sealed.device.chat_keep_downloaded = false;
+    sealed.calendar.week_start = 1;
+    let plain = root.join("device-prefs.json");
+    std::fs::write(&plain, r#"{"theme":"dark","autoLockMinutes":null}"#).unwrap();
+
+    controller.on_vault_event(VaultEvent::DeviceSettings(Some(sealed.to_bytes())));
+
+    assert_eq!(controller.prefs, sealed.device);
+    assert_eq!(controller.calendar.prefs, sealed.calendar);
+    let shell = ui.global::<ShellBridge>();
+    let label = shell
+        .get_auto_lock_labels()
+        .row_data(shell.get_auto_lock_index() as usize);
+    assert_eq!(label.as_deref(), Some("5 min"));
+    assert_eq!(
+        std::fs::read_to_string(&plain).unwrap(),
+        r#"{"theme":"dark"}"#
+    );
+
+    // Another account opens, with nothing sealed yet.
+    controller.on_vault_event(VaultEvent::Locked);
+    controller.on_vault_event(VaultEvent::DeviceSettings(None));
+    assert_eq!(controller.prefs, DevicePrefs::default());
+    assert_eq!(controller.calendar.prefs, Default::default());
+    assert_eq!(controller.theme_mode, ThemeMode::Dark);
+
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn locking_keeps_the_name_the_lock_screen_shows() {
     let (_screen, ui) = headless_window();
     let root = std::env::temp_dir().join(format!("sealbook-name-lock-{}", std::process::id()));

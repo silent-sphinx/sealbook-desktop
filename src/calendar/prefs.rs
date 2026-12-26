@@ -3,16 +3,9 @@
 //! drawn, which archived calendars are switched on for a look, whether
 //! reminders raise notifications, and whether the dates on contact cards do.
 
-use std::fs;
-use std::io;
-use std::path::{Path, PathBuf};
-
 use serde_json::{json, Value};
 
 use super::layout::WeekStart;
-use crate::files;
-
-const FILE_NAME: &str = "calendar-prefs.json";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CalendarPrefs {
@@ -61,21 +54,14 @@ pub fn system_timezone() -> String {
 }
 
 impl CalendarPrefs {
-    pub fn path(data_root: &Path) -> PathBuf {
-        data_root.join(FILE_NAME)
-    }
-
     /// The zone the calendar reads and writes times in.
     pub fn zone(&self) -> String {
         self.timezone.clone().unwrap_or_else(system_timezone)
     }
 
-    /// A damaged file or field reads as the default for that field.
-    pub fn parse(text: &str) -> Self {
+    /// A missing or damaged field reads as its default.
+    pub fn from_value(object: &Value) -> Self {
         let defaults = Self::default();
-        let Ok(Value::Object(object)) = serde_json::from_str::<Value>(text) else {
-            return defaults;
-        };
         let week_start = match object.get("weekStart").and_then(Value::as_u64) {
             Some(1) => 1,
             _ => 0,
@@ -119,13 +105,7 @@ impl CalendarPrefs {
         }
     }
 
-    pub fn load(data_root: &Path) -> Self {
-        fs::read_to_string(Self::path(data_root))
-            .map(|text| Self::parse(&text))
-            .unwrap_or_default()
-    }
-
-    pub fn to_json(&self) -> String {
+    pub fn to_value(&self) -> Value {
         json!({
             "weekStart": self.week_start,
             "timezone": self.timezone,
@@ -136,17 +116,16 @@ impl CalendarPrefs {
             "dateLeadDays": self.date_lead_days,
             "dateMinutes": self.date_minutes,
         })
-        .to_string()
-    }
-
-    pub fn save(&self, data_root: &Path) -> io::Result<()> {
-        files::write_atomically(&Self::path(data_root), self.to_json().as_bytes())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(text: &str) -> CalendarPrefs {
+        CalendarPrefs::from_value(&serde_json::from_str(text).unwrap())
+    }
 
     #[test]
     fn round_trips() {
@@ -160,38 +139,23 @@ mod tests {
             date_lead_days: 7,
             date_minutes: 18 * 60,
         };
-        assert_eq!(CalendarPrefs::parse(&prefs.to_json()), prefs);
+        assert_eq!(CalendarPrefs::from_value(&prefs.to_value()), prefs);
     }
 
     #[test]
     fn date_reminders_are_off_by_default_and_a_damaged_field_falls_back() {
         assert!(!CalendarPrefs::default().date_reminders);
-        let odd =
-            CalendarPrefs::parse(r#"{"dateReminders":true,"dateLeadDays":3,"dateMinutes":99999}"#);
+        let odd = parse(r#"{"dateReminders":true,"dateLeadDays":3,"dateMinutes":99999}"#);
         assert!(odd.date_reminders);
         assert_eq!(odd.date_lead_days, 0);
         assert_eq!(odd.date_minutes, 9 * 60);
-        assert!(!CalendarPrefs::parse(r#"{"notifications":false}"#).date_reminders);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_saved_file_is_closed_to_other_users() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("sealbook-calendar-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        CalendarPrefs::default().save(&dir).unwrap();
-        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&dir), 0o700);
-        assert_eq!(mode(&CalendarPrefs::path(&dir)), 0o600);
-        fs::remove_dir_all(&dir).unwrap();
+        assert!(!parse(r#"{"notifications":false}"#).date_reminders);
     }
 
     #[test]
     fn damage_falls_back_per_field() {
-        assert_eq!(CalendarPrefs::parse("nope"), CalendarPrefs::default());
-        let odd =
-            CalendarPrefs::parse(r#"{"weekStart":5,"timezone":"Mars/Base","taskOverlay":false}"#);
+        assert_eq!(parse("null"), CalendarPrefs::default());
+        let odd = parse(r#"{"weekStart":5,"timezone":"Mars/Base","taskOverlay":false}"#);
         assert_eq!(odd.week_start, 0);
         assert_eq!(odd.timezone, None);
         assert!(!odd.task_overlay);

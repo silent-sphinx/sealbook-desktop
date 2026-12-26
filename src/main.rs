@@ -35,7 +35,6 @@ use std::time::Duration;
 
 use app::controller::{self, Controller, Source};
 use app::idle;
-use app::prefs::DevicePrefs;
 use app::theme;
 use contacts::model::{View, ViewState};
 use sealbook_core::CoreDeviceKind;
@@ -168,11 +167,11 @@ fn main() -> Result<(), slint::PlatformError> {
         Some((vault, root))
     };
     let vault = session.as_ref().map(|(vault, _)| vault.clone());
-    let prefs = session
+    let theme_mode = session
         .as_ref()
-        .map(|(_, root)| DevicePrefs::load(root))
+        .map(|(_, root)| app::prefs::load_theme(root))
         .unwrap_or_default();
-    let dark = prefs.theme.resolve(system_dark);
+    let dark = theme_mode.resolve(system_dark);
     theme::apply(&ui, dark, app::accents::DEFAULT_ACCENT);
 
     let controller = if demo {
@@ -209,12 +208,10 @@ fn main() -> Result<(), slint::PlatformError> {
             .flatten()
             .and_then(|text| text.to_str()?.parse::<u64>().ok())
             .map(Duration::from_secs);
-        let timeout =
-            override_timeout.or_else(|| idle::timeout_from_minutes(prefs.auto_lock_minutes));
-        let idle = idle::install(&ui, &controller, timeout);
+        let idle = idle::install(&ui, &controller, override_timeout);
         controller
             .borrow_mut()
-            .configure_device(prefs, system_dark, Some(idle));
+            .configure_device(theme_mode, system_dark, Some(idle));
         app::system_lock::install(&ui, &controller);
         // Before the event loop runs, which is when the app finishes launching.
         #[cfg(target_os = "macos")]
