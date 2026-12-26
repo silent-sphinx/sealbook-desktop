@@ -203,7 +203,10 @@ fn main() -> Result<(), slint::PlatformError> {
     controller.borrow_mut().refresh_all();
     // Demo data has no vault to lock and no device prefs to keep.
     if vault.is_some() {
-        let override_timeout = flag_value("--auto-lock-seconds")
+        // For testing only: in a release it would let whatever starts the app keep the vault open.
+        let override_timeout = cfg!(debug_assertions)
+            .then(|| flag_value("--auto-lock-seconds"))
+            .flatten()
             .and_then(|text| text.to_str()?.parse::<u64>().ok())
             .map(Duration::from_secs);
         let timeout =
