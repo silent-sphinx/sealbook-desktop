@@ -132,6 +132,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 dir
             }
         };
+        app::device_settings::restrict_old_files(&root);
         // For a self-hosted server whose certificate is not from a public authority.
         let pinned = match flag_value("--server-cert") {
             Some(path) => {

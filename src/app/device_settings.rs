@@ -15,6 +15,30 @@ use crate::calendar::prefs::CalendarPrefs;
 /// Where older versions kept the calendar settings, open to any program.
 const OLD_CALENDAR_FILE: &str = "calendar-prefs.json";
 
+/// Closes the app's own files in `data_root` to other users. Older versions left
+/// them open, and the folder itself may be one the person chose, which is not
+/// the app's to change. Best effort: not every volume keeps permissions.
+#[cfg(unix)]
+pub fn restrict_old_files(data_root: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    for path in [
+        data_root.join("accounts.json"),
+        data_root.join("trusted-servers.json"),
+        data_root.join(OLD_CALENDAR_FILE),
+        prefs::path(data_root),
+    ] {
+        // Following a link would change a file somewhere else.
+        if fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        }
+    }
+}
+
+/// Windows has no mode to set: the files take the folder's permissions.
+#[cfg(not(unix))]
+pub fn restrict_old_files(_data_root: &Path) {}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DeviceSettings {
     pub device: DevicePrefs,
@@ -152,6 +176,34 @@ mod tests {
         fs::remove_file(prefs::path(&root)).unwrap();
         remove_old_files(&root, ThemeMode::Dark).unwrap();
         assert!(!prefs::path(&root).exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn files_an_older_version_left_open_are_closed_and_others_left_alone() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!("sealbook-open-files-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let open = |name: &str| {
+            let path = root.join(name);
+            fs::write(&path, "{}").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+            path
+        };
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        let ours = ["accounts.json", "device-prefs.json", OLD_CALENDAR_FILE].map(open);
+        let theirs = ["notes.txt", "elsewhere.json"].map(open);
+        std::os::unix::fs::symlink(&theirs[1], root.join("trusted-servers.json")).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+
+        restrict_old_files(&root);
+
+        assert_eq!(ours.map(|path| mode(&path)), [0o600; 3]);
+        assert_eq!(theirs.map(|path| mode(&path)), [0o644; 2]);
+        assert_eq!(mode(&root), 0o755);
         fs::remove_dir_all(root).unwrap();
     }
 }
