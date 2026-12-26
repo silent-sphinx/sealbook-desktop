@@ -1691,7 +1691,7 @@ impl Controller {
             self.drive_state.pending = Some(Pending::Open(id));
             self.show_drive_confirm(
                 "Open this file?",
-                "This kind of file can run programs on your computer. Only open it if you trust where it came from.",
+                "This kind of file can run programs or change settings on your computer. Only open it if you trust where it came from.",
                 "Open anyway",
             );
         } else {
@@ -1984,7 +1984,7 @@ impl Controller {
                         }
                         toast(
                             &ui,
-                            "This file can run programs. Open it from the file list to confirm, or download it.",
+                            "This file can run programs or change settings. Open it from the file list to confirm, or download it.",
                             true,
                         );
                         return;
