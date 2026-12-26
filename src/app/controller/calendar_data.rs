@@ -779,6 +779,7 @@ impl Controller {
             return;
         }
         let check = vault.check_password(hand_over(password));
+        let session = self.session();
         self.change_data(|data| {
             data.busy = true;
             data.notice = None;
@@ -805,7 +806,7 @@ impl Controller {
             else {
                 return;
             };
-            let result = file.write(text.as_bytes()).await;
+            let result = super::export::write_export(&session, &file, &text).await;
             with_controller(|c| {
                 let notice = match result {
                     Ok(()) => (

@@ -1,5 +1,6 @@
 //! Exporting a note, and where imported ones can go.
 
+use super::super::export::write_export;
 use super::*;
 
 impl Controller {
@@ -23,7 +24,7 @@ impl Controller {
         }
         let name = model::file_name_for(&note.title);
         let text = model::single_export(&note);
-        let ui = self.ui.clone();
+        let (ui, session) = (self.ui.clone(), self.session());
         let _ = slint::spawn_local(async move {
             let Some(file) = rfd::AsyncFileDialog::new()
                 .set_title("Export note")
@@ -33,7 +34,7 @@ impl Controller {
             else {
                 return;
             };
-            match file.write(text.as_bytes()).await {
+            match write_export(&session, &file, &text).await {
                 Ok(()) => toast(&ui, &format!("Exported \"{}\".", file.file_name()), false),
                 Err(error) => toast(&ui, &format!("Export failed: {error}"), true),
             }

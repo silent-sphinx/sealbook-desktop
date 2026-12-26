@@ -53,6 +53,7 @@ mod drafts;
 mod drag;
 mod drive;
 mod duplicates;
+mod export;
 mod external_link;
 mod live;
 #[cfg(test)]
@@ -174,6 +175,8 @@ pub struct Controller {
     ui: slint::Weak<AppWindow>,
     source: Source,
     vault: Option<VaultHandle>,
+    /// Replaced at every lock; see `export::Session`.
+    session: Rc<()>,
     data_root: Option<PathBuf>,
     account: Option<AccountEntry>,
     status: Status,
@@ -269,6 +272,7 @@ impl Controller {
             ui: ui.as_weak(),
             source,
             vault,
+            session: Rc::default(),
             calendar: calendar::CalendarState::new(),
             data_root,
             account: None,
@@ -740,6 +744,7 @@ impl Controller {
                 self.open_pending_reminder();
             }
             VaultEvent::Locked => {
+                self.end_session();
                 // Before the model goes: the queue keeps firing without it.
                 self.reminders.locked();
                 self.drafts_checked = false;
@@ -966,6 +971,7 @@ impl Controller {
     }
 
     pub(super) fn lock(&mut self) {
+        self.end_session();
         // Queued ahead of the lock, so the vault still takes it.
         self.save_open_note();
         self.keep_drafts();

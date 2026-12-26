@@ -22,6 +22,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use super::export::{write_export, Session};
 use super::tasks::{read_import, MAX_IMPORT_BYTES};
 use super::{sign_out, toast, with_controller, Controller, Shared, Source, CURRENT};
 use crate::app::menu::plain;
@@ -1106,6 +1107,7 @@ impl Controller {
             );
         };
         let check = vault.check_password(hand_over(password));
+        let session = self.session();
         self.set_settings_busy(true);
         let _ = slint::spawn_local(async move {
             let right = check.await.unwrap_or(false);
@@ -1124,7 +1126,7 @@ impl Controller {
                 }
             });
             match document {
-                Ok(document) => save_document(page, document).await,
+                Ok(document) => save_document(&session, page, document).await,
                 Err(message) => with_controller(|c| c.settings_finished(page, Err(message))),
             }
         });
@@ -1145,6 +1147,7 @@ impl Controller {
             return self.settings_notice(page, NoticeTone::Error, DEMO);
         };
         let check = vault.check_password(hand_over(password));
+        let session = self.session();
         self.set_settings_busy(true);
         let _ = slint::spawn_local(async move {
             if !check.await.unwrap_or(false) {
@@ -1176,6 +1179,7 @@ impl Controller {
                         ));
                     }
                     save_document(
+                        &session,
                         page,
                         Document {
                             name: account_export_filename(&export.account.username, &now[..10]),
@@ -2256,7 +2260,7 @@ fn today() -> String {
 
 /// Asks where to save `document` and ends the page's action. Cancelling the
 /// picker just frees the page.
-async fn save_document(page: SettingsPage, document: Document) {
+async fn save_document(session: &Session, page: SettingsPage, document: Document) {
     let Some(file) = rfd::AsyncFileDialog::new()
         .set_title("Export")
         .set_file_name(&document.name)
@@ -2266,8 +2270,7 @@ async fn save_document(page: SettingsPage, document: Document) {
         with_controller(|c| c.set_settings_busy(false));
         return;
     };
-    let result = file
-        .write(document.text.as_bytes())
+    let result = write_export(session, &file, &document.text)
         .await
         .map(|()| format!("{} as \"{}\".", document.done, file.file_name()))
         .map_err(|error| format!("Export failed: {error}"));
