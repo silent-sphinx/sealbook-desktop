@@ -2260,14 +2260,17 @@ fn reconnect(controller: &Shared, password: Zeroizing<String>) {
     });
 }
 
-fn rotate(controller: &Shared) {
+fn rotate(controller: &Shared, password: Zeroizing<String>) {
+    if password.is_empty() {
+        return;
+    }
     let reply = {
         let mut this = controller.borrow_mut();
         let Some(vault) = this.vault.clone() else {
             return;
         };
         this.dialog_working();
-        let change = this.confirmed_rotation(Vec::new());
+        let change = this.confirmed_rotation(password, Vec::new());
         vault.key_change(change)
     };
     let controller = Rc::clone(controller);
@@ -2287,7 +2290,7 @@ fn rotate(controller: &Shared) {
             }
             Ok(Err(error)) => {
                 if !this.rotation_refused(&error) {
-                    this.dialog_failed(&error.to_string());
+                    this.dialog_failed(&settings::describe(&error));
                 }
             }
             Err(_) => {
@@ -2395,7 +2398,7 @@ fn wire_shell(ui: &AppWindow, controller: &Shared) {
     let shared = Rc::clone(controller);
     shell.on_reconnect(move |password| reconnect(&shared, secret(&password)));
     let shared = Rc::clone(controller);
-    shell.on_rotate(move || rotate(&shared));
+    shell.on_rotate(move |password| rotate(&shared, secret(&password)));
     let shared = Rc::clone(controller);
     shell.on_sign_out(move || sign_out(&shared));
     let shared = Rc::clone(controller);

@@ -11,10 +11,11 @@ import { ConfirmDialog } from "confirm-dialog.slint";
 export component DialogHost inherits Rectangle {
     in-out property <string> password;
     in-out property <bool> copied;
-    // Forgets that the last phrase was copied once a new one is shown.
+    // Forgets that the last phrase was copied, and the password that asked for this one, once a new one is shown.
     property <string> first-word: ShellBridge.new-phrase-words.length > 0 ? ShellBridge.new-phrase-words[0] : "";
     changed first-word => {
         root.copied = false;
+        root.password = "";
     }
     in-out property <string> check-a;
     in-out property <string> check-b;
@@ -97,7 +98,7 @@ export component DialogHost inherits Rectangle {
             }
 
             Text {
-                text: ShellBridge.dialog == DialogKind.reconnect ? "Your session ended. Enter your password to carry on syncing. Your saved data is still here." : ShellBridge.dialog == DialogKind.certificate ? root.certificate-text : ShellBridge.dialog == DialogKind.rotation ? "This replaces the key that protects your data and issues a new recovery phrase. Your other devices pick it up on their own. It can take a moment." : ShellBridge.dialog == DialogKind.phrase ? (ShellBridge.phrase-checking ? "Type these words from the list you wrote down. If you cancel now, nothing is changed and your old phrase keeps working." : "Write these 24 words down, in order. They replace your old phrase, which stops working once you confirm them on the next step. They are shown once.") : "Choose where the selected contacts should go.";
+                text: ShellBridge.dialog == DialogKind.reconnect ? "Your session ended. Enter your password to carry on syncing. Your saved data is still here." : ShellBridge.dialog == DialogKind.certificate ? root.certificate-text : ShellBridge.dialog == DialogKind.rotation ? "This replaces the key that protects your data and issues a new recovery phrase. Your other devices pick it up on their own. It can take a moment. Enter your password to start." : ShellBridge.dialog == DialogKind.phrase ? (ShellBridge.phrase-checking ? "Type these words from the list you wrote down. If you cancel now, nothing is changed and your old phrase keeps working." : "Write these 24 words down, in order. They replace your old phrase, which stops working once you confirm them on the next step. They are shown once.") : "Choose where the selected contacts should go.";
                 color: Theme.mute;
                 font-size: Theme.text-sm;
                 wrap: word-wrap;
@@ -131,13 +132,17 @@ export component DialogHost inherits Rectangle {
                 }
             }
 
-            if ShellBridge.dialog == DialogKind.reconnect: TextField {
+            if ShellBridge.dialog == DialogKind.reconnect || ShellBridge.dialog == DialogKind.rotation: TextField {
                 label: "Password";
                 password: true;
                 text <=> root.password;
                 enabled: !ShellBridge.dialog-busy;
                 accepted => {
-                    ShellBridge.reconnect(root.password);
+                    if ShellBridge.dialog == DialogKind.rotation {
+                        ShellBridge.rotate(root.password);
+                    } else {
+                        ShellBridge.reconnect(root.password);
+                    }
                 }
             }
 
@@ -251,7 +256,7 @@ export component DialogHost inherits Rectangle {
                         } else if ShellBridge.dialog == DialogKind.certificate {
                             ShellBridge.accept-certificate();
                         } else if ShellBridge.dialog == DialogKind.rotation {
-                            ShellBridge.rotate();
+                            ShellBridge.rotate(root.password);
                         } else if ShellBridge.phrase-checking {
                             ShellBridge.confirm-phrase(root.check-a, root.check-b, root.check-c);
                         } else {

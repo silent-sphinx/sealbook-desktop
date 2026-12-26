@@ -11,6 +11,7 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use super::settings::describe;
 use super::{secret_clipboard, toast, with_controller, Controller};
 use crate::recovery::print::Printed;
 use crate::{DialogKind, ShellBridge};
@@ -26,8 +27,13 @@ pub(super) struct PhraseCheck {
 }
 
 impl Controller {
-    /// A rotation that waits for the person to confirm the new phrase.
-    pub(super) fn confirmed_rotation(&mut self, revoke: Vec<Uuid>) -> KeyChange {
+    /// A rotation that signs in with `password` and waits for the person to
+    /// confirm the new phrase.
+    pub(super) fn confirmed_rotation(
+        &mut self,
+        password: Zeroizing<String>,
+        revoke: Vec<Uuid>,
+    ) -> KeyChange {
         let (verdict, receiver) = oneshot::channel();
         self.phrase_check = Some(PhraseCheck {
             phrase: Zeroizing::default(),
@@ -45,7 +51,11 @@ impl Controller {
             }),
             verdict: receiver,
         };
-        KeyChange::Confirmed { revoke, gate }
+        KeyChange::Confirmed {
+            revoke,
+            password,
+            gate,
+        }
     }
 
     fn show_phrase_to_check(&mut self, phrase: Zeroizing<String>) {
@@ -224,7 +234,7 @@ impl Controller {
         let message = if declined {
             "Nothing was changed. Your old recovery phrase still works.".to_string()
         } else {
-            format!("The key was not rotated: {error}")
+            format!("The key was not rotated: {}", describe(error))
         };
         toast(&self.ui, &message, !declined);
         true
@@ -264,7 +274,9 @@ mod tests {
                       mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray";
 
     fn rotation_waiting(controller: &mut Controller) -> tokio::sync::oneshot::Receiver<bool> {
-        let KeyChange::Confirmed { gate, .. } = controller.confirmed_rotation(Vec::new()) else {
+        let KeyChange::Confirmed { gate, .. } =
+            controller.confirmed_rotation(Zeroizing::default(), Vec::new())
+        else {
             unreachable!("a confirmed rotation");
         };
         controller.show_phrase_to_check(Zeroizing::new(PHRASE.into()));
