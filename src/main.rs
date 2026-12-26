@@ -152,6 +152,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 pinned_certificate: trust.clone(),
                 device_kind: CoreDeviceKind::Desktop,
                 device_platform: platform_name().into(),
+                hardware: auth::enclave::hardware(),
                 timing: Timing::default(),
             },
             controller::event_sink(),
