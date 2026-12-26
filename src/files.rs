@@ -39,6 +39,14 @@ pub fn write_atomically(target: &Path, contents: &[u8]) -> io::Result<()> {
     fs::rename(staged, target)
 }
 
+/// Saves a file that came from outside the machine where the person chose, and
+/// marks it as such. One cut short is marked too, as it stays where it is.
+pub fn save_from_outside(target: &Path, contents: &[u8]) -> io::Result<()> {
+    let written = fs::write(target, contents);
+    quarantine(target);
+    written
+}
+
 /// Marks a file that came from outside the machine, or a folder and everything in
 /// it, so macOS asks before it runs a program or opens a document from one. Best effort: a volume without
 /// extended attributes just goes without.
@@ -135,6 +143,26 @@ mod tests {
             .unwrap();
         assert!(String::from_utf8_lossy(&out.stdout).contains("Sealbook"));
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_saved_from_outside_carries_the_mark() {
+        let path = temp("saved", b"what was there before");
+        save_from_outside(&path, b"new").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        let out = std::process::Command::new("/usr/bin/xattr")
+            .args(["-p", "com.apple.quarantine"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&out.stdout).contains("Sealbook"));
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_save_that_fails_says_so() {
+        assert!(save_from_outside(Path::new("/no/such/folder/file"), b"x").is_err());
     }
 
     #[cfg(target_os = "macos")]

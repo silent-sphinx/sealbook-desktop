@@ -1546,10 +1546,13 @@ impl Controller {
                 return;
             };
             let result = match vault.attachment(reference).await {
-                Ok(Ok(bytes)) => target
-                    .write(&bytes)
-                    .await
-                    .map_err(|error| error.to_string()),
+                Ok(Ok(bytes)) => {
+                    let path = target.path().to_path_buf();
+                    images::off_thread(move || files::save_from_outside(&path, &bytes))
+                        .await
+                        .unwrap_or_else(|| Err(std::io::Error::other("saving stopped")))
+                        .map_err(|error| error.to_string())
+                }
                 Ok(Err(error)) => Err(error.to_string()),
                 Err(_) => Err("The vault is not running.".into()),
             };
