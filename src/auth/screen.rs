@@ -1048,9 +1048,12 @@ fn sign_out(auth: &Shared) {
     };
     auth.borrow().start();
     // The vault should already be locked; this makes sure before its folder goes.
-    let reply = auth.borrow().vault.lock();
+    drop(auth.borrow().vault.lock());
+    let reply = auth.borrow().vault.end_saved_sessions(account.account_id);
     let auth = Rc::clone(auth);
     let _ = slint::spawn_local(async move {
+        // Failing leaves the sessions to expire, which must not keep the
+        // account on this device.
         let _ = reply.await;
         let removed = remove_saved_account(&root, &account);
         crate::app::controller::forget_reminders();

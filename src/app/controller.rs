@@ -2386,8 +2386,9 @@ fn rotate(controller: &Shared, password: Zeroizing<String>) {
 }
 
 /// Locks, then removes this device's saved copy of the account. The server
-/// keeps the data, so it can be joined or recovered again. The session is ended
-/// there too if it can be: signing out does not wait for it or depend on it.
+/// keeps the data, so it can be joined or recovered again. This device's sessions
+/// are ended there too, later if the server cannot be told now: signing out does
+/// not wait for it or depend on it.
 fn sign_out(controller: &Shared) {
     let (reply, account, root) = {
         let this = controller.borrow();
@@ -2397,13 +2398,16 @@ fn sign_out(controller: &Shared) {
             return;
         };
         this.dialog_working();
-        // Queued ahead of the lock. A server that cannot be told lets the
-        // session expire.
+        // For servers too old to end the saved sessions. Queued ahead of the lock.
         drop(vault.end_session());
-        (vault.lock(), account, root)
+        drop(vault.lock());
+        let reply = vault.end_saved_sessions(account.account_id);
+        (reply, account, root)
     };
     let controller = Rc::clone(controller);
     let _ = slint::spawn_local(async move {
+        // Failing leaves the sessions to expire, which must not keep the
+        // account on this device.
         let _ = reply.await;
         let removed = crate::auth::screen::remove_saved_account(&root, &account);
         let mut this = controller.borrow_mut();
