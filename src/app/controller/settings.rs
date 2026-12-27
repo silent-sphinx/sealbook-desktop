@@ -2255,7 +2255,7 @@ impl Controller {
 }
 
 fn today() -> String {
-    jiff::Zoned::now().date().to_string()
+    jiff::ZonedDateTime::now().date().to_string()
 }
 
 /// Asks where to save `document` and ends the page's action. Cancelling the

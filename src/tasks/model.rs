@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::RwLock;
 
 use jiff::tz::TimeZone;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use sealbook_core::{
     default_task_list_id, name_key, order_tasks, task_agenda, task_complete, task_export,
     task_list_can_move, task_list_tone, CorePayloadKind, CoreRecurrence, CoreRecurrenceFrequency,
@@ -354,8 +354,8 @@ pub fn zone() -> TimeZone {
 }
 
 /// The time now in the tasks' zone.
-pub fn now() -> Zoned {
-    Zoned::now().with_time_zone(zone())
+pub fn now() -> ZonedDateTime {
+    ZonedDateTime::now().with_time_zone(zone())
 }
 
 /// A stored due value in the local wall clock, as the recurrence rules want it:
@@ -371,7 +371,7 @@ fn due_local_in(due: &str, zone: &TimeZone) -> Option<String> {
     match due.parse::<jiff::Timestamp>() {
         Ok(moment) => Some(
             moment
-                .to_zoned(zone.clone())
+                .to_zoned_datetime(zone.clone())
                 .strftime("%Y-%m-%dT%H:%M")
                 .to_string(),
         ),
@@ -384,7 +384,7 @@ fn due_local_in(due: &str, zone: &TimeZone) -> Option<String> {
 /// skip or repeat resolves as a browser's `Date` does.
 pub(super) fn local_to_utc(local: &str, zone: &TimeZone) -> Option<String> {
     let wall: jiff::civil::DateTime = local.parse().ok()?;
-    let moment = wall.to_zoned(zone.clone()).ok()?.timestamp();
+    let moment = wall.to_zoned_datetime(zone.clone()).ok()?.timestamp();
     Some(moment.strftime("%Y-%m-%dT%H:%M:%S.000Z").to_string())
 }
 
@@ -397,7 +397,7 @@ fn due_millis(due: &str, zone: &TimeZone) -> Option<f64> {
     } else {
         local.parse::<jiff::civil::Date>().ok()?.at(0, 0, 0, 0)
     };
-    let moment = wall.to_zoned(zone.clone()).ok()?.timestamp();
+    let moment = wall.to_zoned_datetime(zone.clone()).ok()?.timestamp();
     Some(moment.as_millisecond() as f64)
 }
 

@@ -280,7 +280,7 @@ pub fn file_name_for(title: &str) -> String {
 
 fn local_day(stamp: Option<&str>) -> Option<jiff::civil::Date> {
     let stamp = stamp?.parse::<jiff::Timestamp>().ok()?;
-    Some(stamp.to_zoned(jiff::tz::TimeZone::system()).date())
+    Some(stamp.to_zoned_datetime(jiff::tz::TimeZone::system()).date())
 }
 
 /// A stored timestamp as a local date, or an empty string where there is none.
@@ -746,7 +746,7 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         .map(|(id, _, _)| data(id, 0))
         .collect();
 
-    let this_year = jiff::Zoned::now().year();
+    let this_year = jiff::ZonedDateTime::now().year();
     let row = |note: &CoreNote| {
         let book = &filed[note.id.as_str()];
         let preview = preview(&note.body);

@@ -17,10 +17,10 @@ fn today() -> Date {
     date(2026, 11, 21)
 }
 
-fn now() -> Zoned {
+fn now() -> ZonedDateTime {
     today()
         .at(9, 30, 0, 0)
-        .to_zoned(TimeZone::UTC)
+        .to_zoned_datetime(TimeZone::UTC)
         .expect("a real time")
 }
 
@@ -249,7 +249,7 @@ fn timed(id: &str, start: &str, end: &str) -> CoreCalendarEvent {
     event
 }
 
-fn with_events(events: &[CoreCalendarEvent], at: Zoned) -> Overview {
+fn with_events(events: &[CoreCalendarEvent], at: ZonedDateTime) -> Overview {
     let inputs = LiveView {
         events: events.iter().collect(),
         ..LiveView::default()
@@ -301,7 +301,7 @@ fn an_event_is_marked_only_while_it_is_under_way() {
     let at = |hour, minute| {
         today()
             .at(hour, minute, 0, 0)
-            .to_zoned(TimeZone::UTC)
+            .to_zoned_datetime(TimeZone::UTC)
             .expect("a real time")
     };
     let mut abroad = timed("Abroad", "2026-11-21T14:00:00Z", "2026-11-21T15:00:00Z");
@@ -312,7 +312,7 @@ fn an_event_is_marked_only_while_it_is_under_way() {
         abroad,
         event("Holiday", "2026-11-21"),
     ];
-    let under_way = |at: Zoned| -> Vec<String> {
+    let under_way = |at: ZonedDateTime| -> Vec<String> {
         with_events(&events, at).days[0]
             .rows
             .iter()
@@ -339,7 +339,7 @@ fn the_summary_says_what_is_on_and_what_is_late() {
         };
         let at = today()
             .at(hour, 30, 0, 0)
-            .to_zoned(TimeZone::UTC)
+            .to_zoned_datetime(TimeZone::UTC)
             .expect("a real time");
         let overview = build(&inputs, everything(), &at, ZONE);
         (overview.summary, overview.summary_warn)

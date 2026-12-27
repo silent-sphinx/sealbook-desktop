@@ -15,7 +15,7 @@ sealbook-vault = { path = "../sealbook/crates/sealbook-vault" }
 sealbook-core = { path = "../sealbook/crates/sealbook-core", features = ["strength"] }
 sealbook-client = { path = "../sealbook/crates/sealbook-client" }
 tokio = { version = "1", features = ["rt", "sync"] }
-jiff = "0.2"
+jiff = "1.1"
 rustls-pki-types = "1"
 base64 = "0.22"
 qrcode = { version = "0.14", default-features = false }

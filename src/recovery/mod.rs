@@ -22,7 +22,7 @@ pub fn saved_message(name: &str) -> String {
 
 /// Today's date, for the sheet's "Created" line.
 pub fn today() -> jiff::civil::Date {
-    jiff::Zoned::now().date()
+    jiff::ZonedDateTime::now().date()
 }
 
 /// Asks where to save the recovery file and writes it there, readable only by

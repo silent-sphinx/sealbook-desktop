@@ -1310,7 +1310,7 @@ fn tasks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     };
     let row = |title: &str| drive_task_row(&tasks, title);
     let list = |name: &str| drive_task_list(&tasks, name);
-    let today = jiff::Zoned::now().date().to_string();
+    let today = jiff::ZonedDateTime::now().date().to_string();
     let edit_form = |change: &dyn Fn(&mut crate::TaskForm)| {
         let mut form = tasks.get_form();
         change(&mut form);
@@ -4459,9 +4459,9 @@ fn type_text(ui: &AppWindow, text: &str) {
 
 /// A local day and `HH:MM`, `minutes` from now.
 fn minutes_ahead(minutes: i64) -> (String, String) {
-    let at = jiff::Zoned::now()
+    let at = jiff::ZonedDateTime::now()
         .checked_add(jiff::Span::new().minutes(minutes))
-        .unwrap_or_else(|_| jiff::Zoned::now());
+        .unwrap_or_else(|_| jiff::ZonedDateTime::now());
     (
         at.date().to_string(),
         format!("{:02}:{:02}", at.hour(), at.minute()),
@@ -4470,7 +4470,7 @@ fn minutes_ahead(minutes: i64) -> (String, String) {
 
 fn calendar_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     let calendar = ui.global::<CalendarBridge>();
-    let today = jiff::Zoned::now().date();
+    let today = jiff::ZonedDateTime::now().date();
     let key = |offset: i64| {
         today
             .checked_add(jiff::Span::new().days(offset))
@@ -4704,7 +4704,7 @@ fn overview_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     let calendar = ui.global::<CalendarBridge>();
     let tasks = ui.global::<TasksBridge>();
     let notes = ui.global::<NotesBridge>();
-    let today = jiff::Zoned::now().date();
+    let today = jiff::ZonedDateTime::now().date();
     let day = |offset: i64| {
         today
             .checked_add(jiff::Span::new().days(offset))
@@ -4981,7 +4981,7 @@ fn search_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     let tasks = ui.global::<TasksBridge>();
     let notes = ui.global::<NotesBridge>();
     let bookmarks = ui.global::<BookmarksBridge>();
-    let today = jiff::Zoned::now().date().to_string();
+    let today = jiff::ZonedDateTime::now().date().to_string();
     let listed = || -> Vec<String> {
         search
             .get_rows()

@@ -197,7 +197,7 @@ pub fn subtitle<'a>(
 
 /// "29 Sept 2026, 15:21", as the clock in `zone` read at that moment.
 pub fn format_timestamp(at: Timestamp, zone: &TimeZone) -> String {
-    let local = at.to_zoned(zone.clone());
+    let local = at.to_zoned_datetime(zone.clone());
     format!(
         "{} {} {}, {:02}:{:02}",
         local.day(),

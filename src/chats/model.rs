@@ -109,7 +109,7 @@ pub fn platform_choices(chats: &[&CoreChatConversation]) -> Vec<(String, String)
 /// an offset is already one.
 pub fn local_time(at: &str, zone: &TimeZone) -> Option<DateTime> {
     match at.parse::<Timestamp>() {
-        Ok(instant) => Some(instant.to_zoned(zone.clone()).datetime()),
+        Ok(instant) => Some(instant.to_zoned_datetime(zone.clone()).datetime()),
         Err(_) => at.parse().ok(),
     }
 }

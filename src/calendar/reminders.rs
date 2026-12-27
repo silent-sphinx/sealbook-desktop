@@ -115,8 +115,8 @@ pub fn due_alerts<'a>(
         .map(|c| c.id.as_str())
         .collect();
     let zone = TimeZone::get(timezone).unwrap_or(TimeZone::UTC);
-    let first = shift_days(from.to_zoned(zone.clone()).date(), -MAX_TRAIL_DAYS);
-    let last = shift_days(to.to_zoned(zone).date(), MAX_LEAD_DAYS);
+    let first = shift_days(from.to_zoned_datetime(zone.clone()).date(), -MAX_TRAIL_DAYS);
+    let last = shift_days(to.to_zoned_datetime(zone).date(), MAX_LEAD_DAYS);
     let wanted = events.into_iter().filter(|event| {
         !event.alerts.is_empty()
             && !event
@@ -189,8 +189,8 @@ pub fn date_alerts<'a>(
     let zone = TimeZone::get(timezone).unwrap_or(TimeZone::UTC);
     let lead = i64::from(lead_days);
     // A reminder in the window is for a date `lead` days after the day it fires on.
-    let first = shift_days(from.to_zoned(zone.clone()).date(), lead);
-    let last = shift_days(to.to_zoned(zone.clone()).date(), lead);
+    let first = shift_days(from.to_zoned_datetime(zone.clone()).date(), lead);
+    let last = shift_days(to.to_zoned_datetime(zone.clone()).date(), lead);
     let minutes = minutes.min(24 * 60 - 1);
     let (hour, minute) = ((minutes / 60) as i8, (minutes % 60) as i8);
     let mut alerts = Vec::new();
@@ -199,7 +199,10 @@ pub fn date_alerts<'a>(
             continue;
         };
         let fires = shift_days(day, -lead).at(hour, minute, 0, 0);
-        let Ok(at) = fires.to_zoned(zone.clone()).map(|zoned| zoned.timestamp()) else {
+        let Ok(at) = fires
+            .to_zoned_datetime(zone.clone())
+            .map(|zoned| zoned.timestamp())
+        else {
             continue;
         };
         if at <= from || at > to {

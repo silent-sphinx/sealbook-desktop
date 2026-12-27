@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use sealbook_core::{
     alert_label, alert_presets, default_calendar_id, CoreCalendar, CoreCalendarEvent, CoreTask,
     MAX_EVENT_ALERTS,
@@ -103,7 +103,7 @@ fn zone(name: &str) -> TimeZone {
 
 /// The calendar's clock: today and the minute of the day in its zone.
 fn clock(timezone: &str) -> (Date, i32) {
-    let now = Zoned::now().with_time_zone(zone(timezone));
+    let now = ZonedDateTime::now().with_time_zone(zone(timezone));
     (
         now.date(),
         i32::from(now.hour()) * 60 + i32::from(now.minute()),
