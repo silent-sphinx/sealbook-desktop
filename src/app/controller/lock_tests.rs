@@ -12,7 +12,7 @@ use slint::{ComponentHandle, Model, ModelRc};
 
 use super::*;
 use crate::contacts::edit::Relation;
-use crate::{AuthStep, BookmarksBridge, DialogBridge, DialogOwner};
+use crate::{AuthStep, BannerKind, BookmarksBridge, DialogBridge, DialogOwner, NoticeTone};
 
 /// A platform with no screen, so the real window can be built in a test.
 struct Headless(Rc<MinimalSoftwareWindow>);
@@ -76,9 +76,25 @@ fn nothing_pops_up_over_the_lock_screen() {
     let before = picture();
 
     // A task that finishes after the lock still raises its message.
-    toast(&ui.as_weak(), "Saved passport.pdf", false);
+    toast(&ui.as_weak(), "Saved passport.pdf", NoticeTone::Success);
 
     assert!(picture() == before);
+}
+
+#[test]
+fn the_banner_is_an_error_only_when_a_check_failed_or_sync_was_halted() {
+    let (_screen, ui) = headless_window();
+    let shell = ui.global::<ShellBridge>();
+    for (kind, tone) in [
+        (BannerKind::Offline, NoticeTone::Warning),
+        (BannerKind::SignIn, NoticeTone::Warning),
+        (BannerKind::Rotation, NoticeTone::Warning),
+        (BannerKind::Halted, NoticeTone::Error),
+        (BannerKind::Untrusted, NoticeTone::Error),
+    ] {
+        shell.set_banner_kind(kind);
+        assert_eq!(shell.get_banner_tone(), tone, "{kind:?}");
+    }
 }
 
 fn type_text(ui: &AppWindow, text: impl Into<slint::SharedString>) {
@@ -190,9 +206,9 @@ fn locking_leaves_nothing_open_for_the_next_unlock() {
     calendar.set_editor_open(true);
     calendar.set_editor_name("Health".into());
     calendar.set_search_query("dentist".into());
-    toast(&ui.as_weak(), "Saved passport.pdf", false);
+    toast(&ui.as_weak(), "Saved passport.pdf", NoticeTone::Success);
     ui.global::<crate::SettingsBridge>()
-        .set_modal(crate::SettingsModal::ExportBookmarks);
+        .set_modal(crate::SettingsModal::Confirm);
     assert!(ui.get_dialog_showing());
 
     controller.on_vault_event(VaultEvent::Locked);

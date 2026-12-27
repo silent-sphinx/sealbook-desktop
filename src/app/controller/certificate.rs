@@ -11,7 +11,7 @@ use slint::ComponentHandle;
 
 use super::{toast, Shared};
 use crate::auth::flows;
-use crate::{AppWindow, DialogKind, ShellBridge};
+use crate::{AppWindow, DialogKind, NoticeTone, ShellBridge};
 
 /// The certificate the dialog is asking about.
 pub(super) struct Presented {
@@ -42,10 +42,16 @@ fn review(controller: &Shared) {
                 return toast(
                     &this.ui,
                     &format!("Could not reach {server}: {error}"),
-                    true,
+                    NoticeTone::Error,
                 )
             }
-            Err(_) => return toast(&this.ui, "Checking the server stopped unexpectedly.", true),
+            Err(_) => {
+                return toast(
+                    &this.ui,
+                    "Checking the server stopped unexpectedly.",
+                    NoticeTone::Error,
+                )
+            }
         };
         let print = certificate_fingerprint(&presented.certificate);
         this.with_shell(|shell| {

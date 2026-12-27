@@ -10,6 +10,7 @@ import { NeedsServer, NoticeLine, Prose } from "../components/settings-kit.slint
 import { ProfilePage, DevicesPage, LeavePage, PasswordPage, RecoveryPage, DataPage } from "settings/account.slint";
 import { LockPage, AppearancePage, FeaturesPage } from "settings/preferences.slint";
 import { AboutPage } from "settings/about.slint";
+import { ServerPage } from "settings/server.slint";
 import { ContactsPage, CalendarPage, NotesPage, BookmarksPage, TasksPage } from "settings/apps.slint";
 
 component NavRow inherits Rectangle {
@@ -74,6 +75,7 @@ export component SettingsScreen inherits Rectangle {
         : page == SettingsPage.password ? "Password"
         : page == SettingsPage.lock ? "Lock and unlock"
         : page == SettingsPage.recovery ? "Recovery phrase"
+        : page == SettingsPage.server ? "Server certificate"
         : page == SettingsPage.appearance ? "Appearance"
         : page == SettingsPage.features ? "Features"
         : page == SettingsPage.data ? "Backup and restore"
@@ -89,6 +91,7 @@ export component SettingsScreen inherits Rectangle {
         : page == SettingsPage.password ? "Your password unlocks this device's keys. Changing it re-wraps them under the new one."
         : page == SettingsPage.lock ? "Choose when the vault locks, how this device unlocks it and what the lock screen shows."
         : page == SettingsPage.recovery ? "Your 24 recovery words are the way back in when no signed-in device is left."
+        : page == SettingsPage.server ? "The server this device connects to, and how it knows it has reached the right one."
         : page == SettingsPage.appearance ? "Choose how Sealbook looks."
         : page == SettingsPage.features ? "Choose which parts of Sealbook this account uses."
         : page == SettingsPage.data ? "Download a decrypted copy of your whole vault, or restore one from a backup file."
@@ -140,6 +143,7 @@ export component SettingsScreen inherits Rectangle {
                         NavRow { page: SettingsPage.password; label: "Password"; icon: @image-url("../../assets/icons/key.svg"); }
                         NavRow { page: SettingsPage.lock; label: "Lock and unlock"; icon: @image-url("../../assets/icons/lock.svg"); }
                         NavRow { page: SettingsPage.recovery; label: "Recovery phrase"; icon: @image-url("../../assets/icons/shield.svg"); }
+                        NavRow { page: SettingsPage.server; label: "Server certificate"; icon: @image-url("../../assets/icons/server.svg"); }
 
                         NavHeading { text: "General"; }
                         NavRow { page: SettingsPage.appearance; label: "Appearance"; icon: @image-url("../../assets/icons/sun.svg"); }
@@ -220,6 +224,7 @@ export component SettingsScreen inherits Rectangle {
                                 if !root.server-only && shown == SettingsPage.password: PasswordPage { }
                                 if shown == SettingsPage.lock: LockPage { }
                                 if !root.server-only && shown == SettingsPage.recovery: RecoveryPage { }
+                                if shown == SettingsPage.server: ServerPage { }
                                 if shown == SettingsPage.appearance: AppearancePage { }
                                 if shown == SettingsPage.features: FeaturesPage { }
                                 if !root.server-only && shown == SettingsPage.data: DataPage { }

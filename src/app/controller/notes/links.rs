@@ -15,7 +15,7 @@ impl Controller {
     /// Goes to a note from a link or a backlink, at its top.
     pub(super) fn follow_note_link(&mut self, id: &str) {
         if self.linked_note(id).is_none() {
-            toast(&self.ui, "That note is no longer there.", true);
+            toast(&self.ui, "That note is no longer there.", NoticeTone::Error);
             return;
         }
         self.focus_note(id.to_string());
@@ -31,7 +31,11 @@ impl Controller {
         }
         // Checked again here: the markup is the first guard, not the only one.
         let Some(url) = safe_href(url) else {
-            toast(&self.ui, "Only web and mail links can be opened.", true);
+            toast(
+                &self.ui,
+                "Only web and mail links can be opened.",
+                NoticeTone::Error,
+            );
             return;
         };
         self.ask_to_open(&url);

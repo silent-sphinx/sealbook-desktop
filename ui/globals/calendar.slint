@@ -1,4 +1,4 @@
-import { AccentOption } from "shell.slint";
+import { AccentOption, NoticeTone } from "shell.slint";
 import { BulkFields, BulkRow, CalCell, CalColumn, CalMiniMonth, CalendarItem, CalEntry, EventForm, TrashRow, MenuItem } from "../models.slint";
 
 // What the Calendar screen shows and the actions it can take. The host owns every decision.
@@ -134,7 +134,7 @@ export global CalendarBridge {
     in property <int> data-revision;
     in property <bool> data-busy;
     in property <string> data-notice;
-    in property <bool> data-notice-error;
+    in property <NoticeTone> data-notice-tone;
 
     in property <BulkFields> bulk;
     in property <[BulkRow]> bulk-rows;
@@ -178,5 +178,6 @@ export global CalendarBridge {
     callback name-import-calendar(string);
     callback run-import();
     callback choose-export(string, int);
-    callback run-export(string);
+    // Opens the password prompt first.
+    callback ask-export();
 }

@@ -241,7 +241,7 @@ fn text_is_readable_on_every_background_it_is_used_on() {
                 check("mute on a dialog or menu", pick("mute"), card);
             }
             for under in [page[0], page[1], popover] {
-                for text in ["danger_ink", "success", "warning"] {
+                for text in ["danger_ink", "success", "warning", "info"] {
                     check(text, pick(text), under);
                 }
                 check("accent-ink", ink, under);
@@ -264,7 +264,13 @@ fn text_is_readable_on_every_background_it_is_used_on() {
             }
             // A status colour on a wash of itself: callouts, chips and banners.
             for under in [bg, pick("panel"), popover] {
-                for (text, wash) in [("danger_ink", "danger"), ("success", "success")] {
+                for (text, wash) in [
+                    ("danger_ink", "danger"),
+                    ("danger_ink", "danger_ink"),
+                    ("success", "success"),
+                    ("warning", "warning"),
+                    ("info", "info"),
+                ] {
                     for alpha in [0.1, 0.12, 0.16] {
                         if wash == "success" && alpha > 0.12 {
                             continue;
@@ -412,6 +418,39 @@ fn slint_files(dir: &std::path::Path, found: &mut Vec<PathBuf>) {
             found.push(path);
         }
     }
+}
+
+/// A settings page asks for the account password in the prompt, and only once an action needs it.
+/// The one page with password fields of its own is where a new password is chosen.
+#[test]
+fn settings_pages_leave_the_password_to_the_prompt() {
+    let mut files = Vec::new();
+    slint_files(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/screens/settings"),
+        &mut files,
+    );
+    files.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("ui/components/calendar-data-dialog.slint"),
+    );
+    let mut labels = Vec::new();
+    for path in &files {
+        let source = fs::read_to_string(path).expect("a readable .slint file");
+        assert!(!source.contains("password: true"), "{}", path.display());
+        let lines: Vec<&str> = source.lines().map(str::trim).collect();
+        for pair in lines.windows(2) {
+            if pair[0].ends_with("PasswordField {") {
+                labels.push(pair[1].to_string());
+            }
+        }
+    }
+    labels.sort();
+    assert_eq!(
+        labels,
+        [
+            "label: \"Confirm new password\";",
+            "label: \"New password\";"
+        ]
+    );
 }
 
 /// Corners come from the `radius-*` tokens, or from the element's own size for circles and pills.

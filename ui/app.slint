@@ -70,8 +70,8 @@ export { Theme } from "theme.slint";
 export { ContactsBridge } from "globals/contacts.slint";
 export { DateBridge } from "globals/date.slint";
 export { AuthBridge, AuthStep, ServerFact } from "globals/auth.slint";
-export { ShellBridge, BannerKind, DialogKind, AccentOption, Route } from "globals/shell.slint";
-export { SettingsBridge, SettingsPage, SettingsModal, NoticeTone, DeviceRow, FeatureRow, ImportFolderRow } from "globals/settings.slint";
+export { ShellBridge, NoticeTone, BannerKind, DialogKind, AccentOption, Route } from "globals/shell.slint";
+export { SettingsBridge, SettingsPage, SettingsModal, DeviceRow, FeatureRow, ImportFolderRow } from "globals/settings.slint";
 export { TasksBridge } from "globals/tasks.slint";
 export { BookmarksBridge } from "globals/bookmarks.slint";
 export { DragBridge, DragSource } from "globals/drag.slint";
@@ -413,11 +413,6 @@ export component AppWindow inherits Window {
         }
     }
 
-    if AuthBridge.step == AuthStep.main && SettingsBridge.modal != SettingsModal.none: SettingsModals {
-        width: root.width;
-        height: root.height;
-    }
-
     if AuthBridge.step == AuthStep.main && AddDeviceBridge.open: AddDeviceModal {
         width: root.width;
         height: root.height;
@@ -451,6 +446,12 @@ export component AppWindow inherits Window {
     }
 
     if AuthBridge.step == AuthStep.main && CalendarBridge.data-open: CalendarDataDialog {
+        width: root.width;
+        height: root.height;
+    }
+
+    // After the calendar dialog, whose export asks for the password too.
+    if AuthBridge.step == AuthStep.main && SettingsBridge.modal != SettingsModal.none: SettingsModals {
         width: root.width;
         height: root.height;
     }

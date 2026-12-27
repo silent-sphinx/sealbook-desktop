@@ -1875,20 +1875,66 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
         }
         42 => {
             shot("s12-password");
-            settings.invoke_change_password(
-                plan.password.as_str().into(),
-                next_password.as_str().into(),
-                next_password.as_str().into(),
-            );
+            settings
+                .invoke_ask_password(next_password.as_str().into(), next_password.as_str().into());
+        }
+        43 => {
+            shot("s12b-password-prompt");
+            settings.invoke_confirm(plan.password.as_str().into());
         }
         58 => {
             report("password");
             shot("s13-password-done");
+            settings.invoke_open_page(SettingsPage::Server);
+        }
+        60 => {
+            println!(
+                "drive: server {} pinned {}",
+                settings.get_server_address(),
+                settings.get_server_pinned()
+            );
+            shot("s13b-server");
+            shell.invoke_set_theme_index(1);
+        }
+        62 => {
+            shot("s13c-server-light");
+            settings.invoke_open_page(SettingsPage::Leave);
+        }
+        64 => {
+            shot("s13d-leave-light");
+            settings.invoke_open_page(SettingsPage::Server);
+            settings.invoke_forget_pinned_certificate();
+        }
+        66 => {
+            report("certificate forgotten");
+            println!("drive: pinned {}", settings.get_server_pinned());
+            shot("s13e-forgotten-light");
+            settings.invoke_open_page(SettingsPage::Data);
+            settings.invoke_ask_account_export();
+        }
+        68 => {
+            shot("s13f-export-prompt-light");
+            settings.invoke_confirm("not the password".into());
+        }
+        78 => {
+            report("wrong export password");
+            shot("s13g-export-refused-light");
+            settings.invoke_close_modal();
+            shell.invoke_set_theme_index(2);
+            settings.invoke_open_page(SettingsPage::Lock);
+        }
+        80 => {
+            shot("s13h-touch-id");
+            settings.invoke_ask_touch_id();
+        }
+        82 => {
+            shot("s13i-touch-id-prompt");
+            settings.invoke_close_modal();
             settings.invoke_open_page(SettingsPage::Profile);
         }
         // The server allows only a few sign-ins a minute for one username.
-        230 => settings
-            .invoke_change_username(next_username.as_str().into(), next_password.as_str().into()),
+        230 => settings.invoke_ask_username(next_username.as_str().into()),
+        231 => settings.invoke_confirm(next_password.as_str().into()),
         246 => {
             report("username");
             shot("s14-username-done");
@@ -4666,10 +4712,18 @@ fn calendar_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         64 => {
             report("bulk stripped");
             calendar.invoke_select_data_tab(2);
-            calendar.invoke_run_export("not the password".into());
+            calendar.invoke_ask_export();
+            ui.global::<SettingsBridge>()
+                .invoke_confirm("not the password".into());
         }
         72 => {
-            report("wrong export password");
+            let settings = ui.global::<SettingsBridge>();
+            println!(
+                "drive: wrong export password: {:?}",
+                settings.get_modal_error()
+            );
+            let _ = save(ui, dir, "c6b-export-prompt");
+            settings.invoke_close_modal();
             let (text, name) = super::controller::drive_calendar_export();
             println!(
                 "drive: export {name}: {} events",

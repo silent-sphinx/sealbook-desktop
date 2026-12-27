@@ -25,7 +25,7 @@ use crate::tasks::bridge::{form_of, form_values, list_choice, row_height};
 use crate::tasks::bulk::{self, BulkEdit, RowAction, Selection};
 use crate::tasks::form::{parent_candidates, Editing, Values, WEEKLY};
 use crate::tasks::model::{self, ListAction, RowData, RowKind, Showing, TaskView};
-use crate::{AppWindow, Choice, DragBridge, TasksBridge};
+use crate::{AppWindow, Choice, DragBridge, NoticeTone, TasksBridge};
 
 /// The sidebar field naming a list: the one renamed, or the parent of a new one.
 #[derive(Default)]
@@ -741,9 +741,11 @@ impl Controller {
                     .collect()
             },
             move |error| match (error, rolled) {
-                (Some(error), _) => {
-                    toast(&ui, &format!("Could not update the task: {error}"), true)
-                }
+                (Some(error), _) => toast(
+                    &ui,
+                    &format!("Could not update the task: {error}"),
+                    NoticeTone::Error,
+                ),
                 (None, Some((message, before))) => later(move |controller| {
                     controller.offer_undo(
                         &message,
@@ -857,8 +859,14 @@ impl Controller {
                 Ok(writes)
             },
             move |error| match error {
-                Some(error) => toast(&ui, &format!("Could not change the tasks: {error}"), true),
-                None if skipped > 0 => toast(&ui, &bulk::skipped_note(skipped), true),
+                Some(error) => toast(
+                    &ui,
+                    &format!("Could not change the tasks: {error}"),
+                    NoticeTone::Error,
+                ),
+                None if skipped > 0 => {
+                    toast(&ui, &bulk::skipped_note(skipped), NoticeTone::Warning)
+                }
                 None => {}
             },
         );
@@ -938,7 +946,7 @@ impl Controller {
             toast(
                 &self.ui,
                 "The due date needs a day, a month and a year.",
-                true,
+                NoticeTone::Error,
             );
             return;
         }
@@ -1235,7 +1243,7 @@ impl Controller {
         drop(data);
         let plan = task_list_move_plan(&lists, &id, parent);
         if let Some(refusal) = plan.refusal {
-            toast(&self.ui, &refusal, true);
+            toast(&self.ui, &refusal, NoticeTone::Error);
             return;
         }
         self.write(

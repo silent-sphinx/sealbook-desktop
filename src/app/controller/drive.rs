@@ -44,7 +44,8 @@ use crate::drive::left_out::LeftOut;
 use crate::drive::model::{self, DriveView, TrashItem, SORTS};
 use crate::drive::thumbnail;
 use crate::{
-    images, AppWindow, Choice, DragBridge, DriveBridge, DriveTransfer, Route, ShellBridge,
+    images, AppWindow, Choice, DragBridge, DriveBridge, DriveTransfer, NoticeTone, Route,
+    ShellBridge,
 };
 use sealbook_client::UploadedAttachment;
 use uuid::Uuid;
@@ -360,8 +361,18 @@ impl BatchResult {
         sentences.join(" ")
     }
 
-    fn incomplete(&self) -> bool {
-        self.failed > 0 || self.folders_failed > 0
+    fn tone(&self) -> NoticeTone {
+        if self.failed == 0 && self.folders_failed == 0 {
+            if self.stopped {
+                NoticeTone::Info
+            } else {
+                NoticeTone::Success
+            }
+        } else if self.saved > 0 || (self.failed == 0 && self.folders_made > 0) {
+            NoticeTone::Warning
+        } else {
+            NoticeTone::Error
+        }
     }
 }
 
@@ -769,7 +780,7 @@ impl Controller {
             toast(
                 &self.ui,
                 &format!("{what} already in the drive and not uploaded again."),
-                false,
+                NoticeTone::Info,
             );
         }
         // Progress is the common case: leave the lists alone.
@@ -912,7 +923,11 @@ impl Controller {
     fn refuses_read_only(&self, ids: &[String]) -> bool {
         let read_only = ids.iter().any(|id| self.virtual_drive.ids.contains(id));
         if read_only {
-            toast(&self.ui, "The Messages folder is read-only.", true);
+            toast(
+                &self.ui,
+                "The Messages folder is read-only.",
+                NoticeTone::Info,
+            );
         }
         read_only
     }
@@ -929,7 +944,7 @@ impl Controller {
         if taken {
             let what = if is_folder { "folder" } else { "file" };
             let text = format!("There is already a {what} called \u{201c}{name}\u{201d} here.");
-            toast(&self.ui, &text, true);
+            toast(&self.ui, &text, NoticeTone::Error);
         }
         taken
     }
@@ -982,14 +997,18 @@ impl Controller {
 
     pub(super) fn can_transfer(&self) -> bool {
         if self.vault.is_none() {
-            toast(&self.ui, "This is demo data, so it can't be changed.", true);
+            toast(
+                &self.ui,
+                "This is demo data, so it can't be changed.",
+                NoticeTone::Info,
+            );
             return false;
         }
         if self.status.offline() {
             toast(
                 &self.ui,
                 "Files need the server. Try again once you are online.",
-                true,
+                NoticeTone::Warning,
             );
             return false;
         }
@@ -1007,7 +1026,7 @@ impl Controller {
             .held
             .whole(reference.attachment_id, reference.chunk_count);
         if !held {
-            toast(&self.ui, NOT_HELD, true);
+            toast(&self.ui, NOT_HELD, NoticeTone::Warning);
         }
         held
     }
@@ -1065,7 +1084,11 @@ impl Controller {
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned())
                         .unwrap_or_default();
-                    toast(&ui, &format!("Could not upload \"{name}\": {error}"), true);
+                    toast(
+                        &ui,
+                        &format!("Could not upload \"{name}\": {error}"),
+                        NoticeTone::Error,
+                    );
                 }
             }
         });
@@ -1110,7 +1133,11 @@ impl Controller {
                 unreadable: mut left_out,
             }) = listing
             else {
-                toast(&ui, &format!("Could not read \"{top_name}\"."), true);
+                toast(
+                    &ui,
+                    &format!("Could not read \"{top_name}\"."),
+                    NoticeTone::Error,
+                );
                 return;
             };
             // Nothing in the folder itself could be listed, so there is nothing to make.
@@ -1119,7 +1146,7 @@ impl Controller {
                     toast(
                         &ui,
                         &format!("Could not read \"{top_name}\": {reason}"),
-                        true,
+                        NoticeTone::Error,
                     );
                     return;
                 }
@@ -1158,7 +1185,11 @@ impl Controller {
             match reply.await {
                 Ok(Ok(_)) => {}
                 Ok(Err(error)) => {
-                    toast(&ui, &format!("Could not make the folders: {error}"), true);
+                    toast(
+                        &ui,
+                        &format!("Could not make the folders: {error}"),
+                        NoticeTone::Error,
+                    );
                     return;
                 }
                 Err(_) => return,
@@ -1189,7 +1220,7 @@ impl Controller {
                 toast(
                     &ui,
                     &format!("{skipped} link or special file(s) were left out."),
-                    false,
+                    NoticeTone::Warning,
                 );
             }
         });
@@ -1315,7 +1346,11 @@ impl Controller {
             },
             move |error| match error {
                 Some(_) => report(&ui, "copy it")(error),
-                None => toast(&ui, &format!("Copied to Drive.{}", renames.text()), false),
+                None => toast(
+                    &ui,
+                    &format!("Copied to Drive.{}", renames.text()),
+                    NoticeTone::Success,
+                ),
             },
         );
     }
@@ -1728,7 +1763,11 @@ impl Controller {
         drop(data);
         let size = entry.as_ref().map_or(0, |entry| entry.byte_size);
         let Some(reference) = entry.as_ref().and_then(reference_of) else {
-            toast(&self.ui, "This file cannot be opened on this device.", true);
+            toast(
+                &self.ui,
+                "This file cannot be opened on this device.",
+                NoticeTone::Error,
+            );
             return;
         };
         if !self.can_fetch(&reference) {
@@ -1957,7 +1996,11 @@ impl Controller {
             return;
         };
         let Some(reference) = file.file.as_ref().and_then(reference_of) else {
-            toast(&self.ui, "This file cannot be opened on this device.", true);
+            toast(
+                &self.ui,
+                "This file cannot be opened on this device.",
+                NoticeTone::Error,
+            );
             return;
         };
         if !self.can_fetch(&reference) {
@@ -1985,16 +2028,24 @@ impl Controller {
                         toast(
                             &ui,
                             "This file can run programs or change settings. Open it from the file list to confirm, or download it.",
-                            true,
+                            NoticeTone::Warning,
                         );
                         return;
                     }
                     if let Err(error) = open::that_detached(&path) {
-                        toast(&ui, &format!("Could not open the file: {error}"), true);
+                        toast(
+                            &ui,
+                            &format!("Could not open the file: {error}"),
+                            NoticeTone::Error,
+                        );
                     }
                 }
-                Ok(Err(error)) => toast(&ui, &format!("Could not open the file: {error}"), true),
-                Err(_) => toast(&ui, DOWNLOAD_STOPPED, false),
+                Ok(Err(error)) => toast(
+                    &ui,
+                    &format!("Could not open the file: {error}"),
+                    NoticeTone::Error,
+                ),
+                Err(_) => toast(&ui, DOWNLOAD_STOPPED, NoticeTone::Info),
             }
         });
     }
@@ -2011,7 +2062,7 @@ impl Controller {
             toast(
                 &self.ui,
                 "This file cannot be downloaded on this device.",
-                true,
+                NoticeTone::Error,
             );
             return;
         };
@@ -2104,22 +2155,26 @@ impl Controller {
                                 .file_name()
                                 .map(|name| name.to_string_lossy().into_owned())
                                 .unwrap_or(name);
-                            toast(&ui, &format!("Saved {saved}"), false);
+                            toast(&ui, &format!("Saved {saved}"), NoticeTone::Success);
                         }
                     }
                     Ok(Err(error)) => {
                         result.failed += 1;
                         if alone {
-                            toast(&ui, &format!("Could not save the file: {error}"), true);
+                            toast(
+                                &ui,
+                                &format!("Could not save the file: {error}"),
+                                NoticeTone::Error,
+                            );
                         }
                     }
                     Err(_) => result.stopped = true,
                 }
             }
             if !alone {
-                toast(&ui, &result.text(), result.incomplete());
+                toast(&ui, &result.text(), result.tone());
             } else if result.stopped {
-                toast(&ui, DOWNLOAD_STOPPED, false);
+                toast(&ui, DOWNLOAD_STOPPED, NoticeTone::Info);
             }
         });
     }
@@ -2162,11 +2217,15 @@ impl Controller {
             .collect();
         drop(data);
         if total == 0 && dirs.is_empty() {
-            toast(&self.ui, "There is nothing there to download.", false);
+            toast(
+                &self.ui,
+                "There is nothing there to download.",
+                NoticeTone::Info,
+            );
             return;
         }
         if offline && total > 0 && !jobs.iter().any(|(.., at_hand)| *at_hand) {
-            toast(&self.ui, NONE_HELD, true);
+            toast(&self.ui, NONE_HELD, NoticeTone::Warning);
             return;
         }
         let ui = self.ui.clone();
@@ -2188,7 +2247,7 @@ impl Controller {
                 toast(
                     &ui,
                     &format!("Downloading {} file(s)\u{2026}", jobs.len()),
-                    false,
+                    NoticeTone::Info,
                 );
             }
             let place = |segments: &[String]| {
@@ -2235,7 +2294,7 @@ impl Controller {
                     }
                 }
             }
-            toast(&ui, &result.text(), result.incomplete());
+            toast(&ui, &result.text(), result.tone());
         });
     }
 
@@ -2527,7 +2586,11 @@ impl Controller {
             move |error| match error {
                 Some(_) => report(&ui, "restore it")(error),
                 None if renames.all().is_empty() => {}
-                None => toast(&ui, &format!("Restored.{}", renames.text()), false),
+                None => toast(
+                    &ui,
+                    &format!("Restored.{}", renames.text()),
+                    NoticeTone::Success,
+                ),
             },
         );
     }
@@ -2560,7 +2623,11 @@ impl Controller {
             }
             Some(Wanted::Open(file)) => {
                 let Some((_, reference)) = self.drive_file_source(&file) else {
-                    toast(&self.ui, "This file is no longer in the drive.", true);
+                    toast(
+                        &self.ui,
+                        "This file is no longer in the drive.",
+                        NoticeTone::Error,
+                    );
                     return;
                 };
                 if self.can_fetch(&reference) {
@@ -2605,7 +2672,7 @@ impl Controller {
         if !saves.is_empty() {
             self.retry_saves(saves);
         } else if away {
-            toast(&self.ui, NONE_HELD, true);
+            toast(&self.ui, NONE_HELD, NoticeTone::Warning);
         }
     }
 
@@ -4433,7 +4500,11 @@ mod tests {
             unmade.text(),
             "Saved 3 file(s). 1 folder could not be made."
         );
-        assert!(unmade.incomplete());
+        assert_eq!(unmade.tone(), NoticeTone::Warning);
+        assert_eq!(files(3, 0, 3, false).tone(), NoticeTone::Success);
+        assert_eq!(files(3, 0, 10, true).tone(), NoticeTone::Info);
+        assert_eq!(files(2, 1, 3, false).tone(), NoticeTone::Warning);
+        assert_eq!(files(0, 3, 3, false).tone(), NoticeTone::Error);
     }
 
     #[test]

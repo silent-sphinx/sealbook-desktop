@@ -31,10 +31,7 @@ pub fn new_username(typed: &str, current: &str) -> Result<String, String> {
     Ok(name)
 }
 
-pub fn password_problem(current: &str, new: &str, confirm: &str, username: &str) -> Option<String> {
-    if current.is_empty() {
-        return Some("Enter your current password to confirm.".into());
-    }
+pub fn password_problem(new: &str, confirm: &str, username: &str) -> Option<String> {
     let strength = password_strength(new, username);
     if !strength.acceptable {
         let detail = strength
@@ -212,6 +209,14 @@ impl ContactFormat {
             "csv" => Self::Csv,
             "json" => Self::Json,
             _ => Self::Vcard,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Vcard => "vCard",
+            Self::Csv => "CSV",
+            Self::Json => "JSON",
         }
     }
 
@@ -472,10 +477,9 @@ mod tests {
     #[test]
     fn a_new_password_must_be_confirmed_strong_and_matching() {
         let good = "correct horse battery staple lamp";
-        assert_eq!(password_problem("old", good, good, "ada"), None);
-        assert!(password_problem("", good, good, "ada").is_some());
-        assert!(password_problem("old", "password", "password", "ada").is_some());
-        assert!(password_problem("old", good, "something else", "ada").is_some());
+        assert_eq!(password_problem(good, good, "ada"), None);
+        assert!(password_problem("password", "password", "ada").is_some());
+        assert!(password_problem(good, "something else", "ada").is_some());
     }
 
     #[test]

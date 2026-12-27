@@ -1,0 +1,15 @@
+import { Theme } from "../theme.slint";
+import { NoticeTone } from "../globals/shell.slint";
+
+// How a message looks for what it says. Android's `Tone` follows the same rule, so change both:
+// info explains and asks for nothing; success is done; warning has a consequence, was only partly done or
+// waits for the person; error failed, was refused, or did not pass a security check.
+export global Tones {
+    pure public function ink(tone: NoticeTone) -> color {
+        return tone == NoticeTone.error ? Theme.danger-ink : tone == NoticeTone.warning ? Theme.warning : tone == NoticeTone.success ? Theme.success : Theme.info;
+    }
+
+    pure public function icon(tone: NoticeTone) -> image {
+        return tone == NoticeTone.error ? @image-url("../../assets/icons/error.svg") : tone == NoticeTone.warning ? @image-url("../../assets/icons/alert.svg") : tone == NoticeTone.success ? @image-url("../../assets/icons/check.svg") : @image-url("../../assets/icons/info.svg");
+    }
+}

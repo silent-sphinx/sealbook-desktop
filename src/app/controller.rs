@@ -102,7 +102,7 @@ use crate::overview::bridge::OverviewView;
 use crate::tasks::bridge::TasksView;
 use crate::{
     AccentOption, AppWindow, AuthBridge, CalendarBridge, ContactsBridge, DialogKind, MenuItem,
-    Route, SettingsBridge, ShellBridge,
+    NoticeTone, Route, SettingsBridge, ShellBridge,
 };
 
 /// Somewhere to go that would drop an open draft, held while the person is
@@ -161,7 +161,7 @@ fn show_book_error(ui: &slint::Weak<AppWindow>, message: &str) {
     if bridge.get_book_editor_open() {
         bridge.set_book_error(message.into());
     } else {
-        toast(ui, message, true);
+        toast(ui, message, NoticeTone::Error);
     }
 }
 
@@ -432,7 +432,7 @@ impl Controller {
             toast(
                 &self.ui,
                 &format!("Could not remove the old settings files: {error}"),
-                true,
+                NoticeTone::Error,
             );
         }
     }
@@ -457,7 +457,11 @@ impl Controller {
                 Ok(Ok(())) => with_controller(saved),
                 Ok(Err(VaultError::NotUnlocked)) | Err(_) => {}
                 Ok(Err(error)) => {
-                    toast(&ui, &format!("Could not save this setting: {error}"), true);
+                    toast(
+                        &ui,
+                        &format!("Could not save this setting: {error}"),
+                        NoticeTone::Error,
+                    );
                 }
             }
         });
@@ -480,7 +484,7 @@ impl Controller {
                 toast(
                     &self.ui,
                     &format!("Could not save this setting: {error}"),
-                    true,
+                    NoticeTone::Error,
                 );
             }
         }
@@ -519,7 +523,11 @@ impl Controller {
             },
             move |error| {
                 if let Some(error) = error {
-                    toast(&ui, &format!("Could not change the accent: {error}"), true);
+                    toast(
+                        &ui,
+                        &format!("Could not change the accent: {error}"),
+                        NoticeTone::Error,
+                    );
                 }
             },
         );
@@ -546,7 +554,7 @@ impl Controller {
                     toast(
                         &ui,
                         &format!("Could not change the contact detail: {error}"),
-                        true,
+                        NoticeTone::Error,
                     );
                 }
             },
@@ -793,7 +801,7 @@ impl Controller {
                     }
                 }
             }
-            VaultEvent::Notice(message) => toast(&self.ui, &message, false),
+            VaultEvent::Notice(message) => toast(&self.ui, &message, NoticeTone::Warning),
             VaultEvent::Transfer(ref info) if info.direction == Direction::Import => {
                 self.on_chat_transfer(info.clone())
             }
@@ -1320,7 +1328,7 @@ impl Controller {
             toast(
                 &self.ui,
                 "Attachments need the server. Try again once you are online.",
-                true,
+                NoticeTone::Warning,
             );
             return;
         }
@@ -1563,8 +1571,16 @@ impl Controller {
                 Err(_) => Err("The vault is not running.".into()),
             };
             match result {
-                Ok(()) => toast(&ui, &format!("Saved {}", entry.filename), false),
-                Err(error) => toast(&ui, &format!("Could not save the file: {error}"), true),
+                Ok(()) => toast(
+                    &ui,
+                    &format!("Saved {}", entry.filename),
+                    NoticeTone::Success,
+                ),
+                Err(error) => toast(
+                    &ui,
+                    &format!("Could not save the file: {error}"),
+                    NoticeTone::Error,
+                ),
             }
         });
     }
@@ -1664,7 +1680,7 @@ impl Controller {
             return;
         };
         if card.trashed_at.is_some() || !card.readable {
-            toast(&self.ui, "This contact can't be edited.", true);
+            toast(&self.ui, "This contact can't be edited.", NoticeTone::Error);
             return;
         }
         self.editing = Some(Editing::open(card));
@@ -2040,7 +2056,7 @@ impl Controller {
             Ok(uri) => self.change_card(Change::Avatar(Some(uri))),
             Err(message) => {
                 eprintln!("set photo: {message}");
-                toast(&self.ui, &message, true);
+                toast(&self.ui, &message, NoticeTone::Error);
             }
         }
     }
@@ -2100,7 +2116,11 @@ impl Controller {
                     Ok(raw) => *slot = contact_parse(&selected, &raw),
                     Err(error) => {
                         eprintln!("unlink: {error}");
-                        toast(&self.ui, &format!("Could not unlink: {error}"), true);
+                        toast(
+                            &self.ui,
+                            &format!("Could not unlink: {error}"),
+                            NoticeTone::Error,
+                        );
                     }
                 }
                 self.refresh();
@@ -2133,7 +2153,7 @@ impl Controller {
                 self.refresh_draft();
             }
             Err(message) => {
-                toast(&self.ui, &message, true);
+                toast(&self.ui, &message, NoticeTone::Error);
                 reset_fields(&self.ui);
             }
         }
@@ -2187,7 +2207,11 @@ impl Controller {
                         }
                         self.finish_edit(id);
                     }
-                    Err(error) => toast(&self.ui, &format!("Could not save: {error}"), true),
+                    Err(error) => toast(
+                        &self.ui,
+                        &format!("Could not save: {error}"),
+                        NoticeTone::Error,
+                    ),
                 }
             }
             Source::Live(_) => {
@@ -2199,7 +2223,11 @@ impl Controller {
                     move |error| match error {
                         None => with_controller(|controller| controller.finish_edit(written)),
                         Some(message) => with_controller(|controller| {
-                            toast(&controller.ui, &format!("Could not save: {message}"), true);
+                            toast(
+                                &controller.ui,
+                                &format!("Could not save: {message}"),
+                                NoticeTone::Error,
+                            );
                         }),
                     },
                 );
@@ -2333,7 +2361,7 @@ fn reconnect(controller: &Shared, password: Zeroizing<String>) {
                         toast(
                             &this.ui,
                             &format!("Your password has changed. {note}"),
-                            false,
+                            NoticeTone::Warning,
                         );
                     }
                 }
@@ -2369,7 +2397,7 @@ fn rotate(controller: &Shared, password: Zeroizing<String>) {
                 toast(
                     &this.ui,
                     "The key was rotated and your new recovery phrase is in use.",
-                    false,
+                    NoticeTone::Success,
                 );
             }
             Ok(Err(error)) => {
@@ -2812,20 +2840,24 @@ pub fn drive_photo(bytes: &[u8]) {
 
 /// Shows a message at the bottom of the window and clears it after a few seconds.
 /// A newer message restarts the clock, so it is never cut short by an older one.
-pub fn toast(ui: &slint::Weak<AppWindow>, text: &str, error: bool) {
+pub fn toast(ui: &slint::Weak<AppWindow>, text: &str, tone: NoticeTone) {
     let Some(window) = ui.upgrade() else { return };
     let shell = window.global::<ShellBridge>();
     shell.set_toast_action_label("".into());
     shell.set_toast_text(text.into());
-    shell.set_toast_error(error);
-    hide_toast_after(ui, Duration::from_secs(if error { 7 } else { 4 }));
+    shell.set_toast_tone(tone);
+    let seconds = match tone {
+        NoticeTone::Info | NoticeTone::Success => 4,
+        NoticeTone::Warning | NoticeTone::Error => 7,
+    };
+    hide_toast_after(ui, Duration::from_secs(seconds));
 }
 
 /// A toast with a button, which `ShellBridge.toast-action` reports. It stays
 /// longer, to give time to press it.
 pub fn toast_with_action(ui: &slint::Weak<AppWindow>, text: &str, action: &str) {
     let Some(window) = ui.upgrade() else { return };
-    toast(ui, text, false);
+    toast(ui, text, NoticeTone::Success);
     window
         .global::<ShellBridge>()
         .set_toast_action_label(action.into());
@@ -2866,7 +2898,11 @@ fn report(
     let ui = ui.clone();
     move |error| {
         if let Some(error) = error {
-            toast(&ui, &format!("Could not {what}: {error}"), true);
+            toast(
+                &ui,
+                &format!("Could not {what}: {error}"),
+                NoticeTone::Error,
+            );
         }
     }
 }

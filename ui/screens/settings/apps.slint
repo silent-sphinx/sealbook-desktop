@@ -2,7 +2,7 @@ import { Theme } from "../../theme.slint";
 import { ShellBridge } from "../../globals/shell.slint";
 import { CalendarBridge } from "../../globals/calendar.slint";
 import { SettingsBridge, ImportFolderRow } from "../../globals/settings.slint";
-import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, SettingsButton, ButtonKind, Switch, ActionRow, Callout, PasswordField, Prose } from "../../components/settings-kit.slint";
+import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, SettingsButton, ButtonKind, Switch, ActionRow, Callout, Prose } from "../../components/settings-kit.slint";
 import { Segmented } from "../../components/segmented.slint";
 import { TextField } from "../../components/text-field.slint";
 import { Picker } from "../../components/picker.slint";
@@ -194,31 +194,26 @@ export component ContactsPage inherits VerticalLayout {
                 SettingsBridge.choose-export-book(index);
             }
         }
-        secret := PasswordField {
-            accepted => {
-                SettingsBridge.export-contacts(self.text, "vcf");
-            }
-        }
         ActionRow {
             SettingsButton {
                 text: "Export vCard...";
-                enabled: !SettingsBridge.busy && secret.text != "";
+                enabled: !SettingsBridge.busy;
                 clicked => {
-                    SettingsBridge.export-contacts(secret.text, "vcf");
+                    SettingsBridge.ask-contact-export("vcf");
                 }
             }
             SettingsButton {
                 text: "Export CSV...";
-                enabled: !SettingsBridge.busy && secret.text != "";
+                enabled: !SettingsBridge.busy;
                 clicked => {
-                    SettingsBridge.export-contacts(secret.text, "csv");
+                    SettingsBridge.ask-contact-export("csv");
                 }
             }
             SettingsButton {
                 text: "Export JSON...";
-                enabled: !SettingsBridge.busy && secret.text != "";
+                enabled: !SettingsBridge.busy;
                 clicked => {
-                    SettingsBridge.export-contacts(secret.text, "json");
+                    SettingsBridge.ask-contact-export("json");
                 }
             }
         }
@@ -376,20 +371,19 @@ export component NotesPage inherits VerticalLayout {
         title: "Export notes";
         divided: true;
         description: "Markdown puts every note in one readable file. JSON is a backup that also keeps your notebooks. Photos are not included, and neither file is encrypted.";
-        secret := PasswordField { }
         ActionRow {
             SettingsButton {
                 text: "Export Markdown...";
-                enabled: !SettingsBridge.busy && secret.text != "";
+                enabled: !SettingsBridge.busy;
                 clicked => {
-                    SettingsBridge.export-notes(secret.text, false);
+                    SettingsBridge.ask-notes-export(false);
                 }
             }
             SettingsButton {
                 text: "Export JSON...";
-                enabled: !SettingsBridge.busy && secret.text != "";
+                enabled: !SettingsBridge.busy;
                 clicked => {
-                    SettingsBridge.export-notes(secret.text, true);
+                    SettingsBridge.ask-notes-export(true);
                 }
             }
         }
@@ -553,8 +547,7 @@ export component BookmarksPage inherits VerticalLayout {
                 kind: ButtonKind.primary;
                 enabled: !SettingsBridge.busy && root.export-format >= 0;
                 clicked => {
-                    SettingsBridge.bookmark-export-html = root.export-format == 0;
-                    SettingsBridge.ask-bookmark-export();
+                    SettingsBridge.ask-bookmark-export(root.export-format == 0);
                 }
             }
         }
@@ -629,17 +622,12 @@ export component TasksPage inherits VerticalLayout {
                 SettingsBridge.choose-task-export(index);
             }
         }
-        secret := PasswordField {
-            accepted => {
-                SettingsBridge.export-tasks(self.text);
-            }
-        }
         ActionRow {
             SettingsButton {
                 text: "Export...";
-                enabled: !SettingsBridge.busy && secret.text != "";
+                enabled: !SettingsBridge.busy;
                 clicked => {
-                    SettingsBridge.export-tasks(secret.text);
+                    SettingsBridge.ask-task-export();
                 }
             }
         }

@@ -5,7 +5,7 @@ import { VDivider } from "divider.slint";
 import { SearchBridge } from "../globals/search.slint";
 import { AddDeviceBridge } from "../globals/add-device.slint";
 import { SettingsBridge } from "../globals/settings.slint";
-import { ShellBridge, BannerKind, DialogKind, Route } from "../globals/shell.slint";
+import { ShellBridge, BannerKind, DialogKind, NoticeTone, Route } from "../globals/shell.slint";
 
 component RailTooltip inherits Rectangle {
     in property <string> text;
@@ -152,7 +152,8 @@ export component NavRail inherits Rectangle {
     private property <bool> connected: ShellBridge.banner-kind == BannerKind.none;
     private property <string> sync-state: ShellBridge.outbox-failed > 0 ? "Some changes could not sync"
         : !root.connected ? "Not syncing" : ShellBridge.syncing ? "Syncing" : "Synced";
-    private property <brush> sync-tint: ShellBridge.outbox-failed > 0 || !root.connected ? Theme.danger
+    private property <brush> sync-tint: ShellBridge.outbox-failed > 0 || (!root.connected && ShellBridge.banner-tone == NoticeTone.error) ? Theme.danger
+        : !root.connected ? Theme.warning
         : ShellBridge.syncing ? Theme.accent : Theme.success;
 
     function open-account-menu() {

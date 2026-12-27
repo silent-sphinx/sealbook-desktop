@@ -1,5 +1,5 @@
 import { Theme } from "../../theme.slint";
-import { ShellBridge, BannerKind, DialogKind } from "../../globals/shell.slint";
+import { ShellBridge, BannerKind, DialogKind, NoticeTone } from "../../globals/shell.slint";
 import { SettingsBridge, DeviceRow } from "../../globals/settings.slint";
 import { AddDeviceBridge } from "../../globals/add-device.slint";
 import { SettingsGroup, SettingsList, SettingsRow, SettingsButton, ButtonKind, ActionRow, Callout, PasswordField, Prose, NeedsServer } from "../../components/settings-kit.slint";
@@ -15,7 +15,7 @@ component UsernameGroup inherits SettingsGroup {
 
     function submit() {
         if !SettingsBridge.busy {
-            SettingsBridge.change-username(name.text, secret.text);
+            SettingsBridge.ask-username(name.text);
         }
     }
 
@@ -32,18 +32,11 @@ component UsernameGroup inherits SettingsGroup {
                     root.submit();
                 }
             }
-            secret := PasswordField {
-                label: "Current password";
-                placeholder: "To confirm it is you";
-                accepted => {
-                    root.submit();
-                }
-            }
             ActionRow {
                 SettingsButton {
-                    text: SettingsBridge.busy ? "Updating..." : "Update username";
+                    text: SettingsBridge.busy ? "Updating..." : "Change username...";
                     kind: ButtonKind.primary;
-                    enabled: !SettingsBridge.busy && name.text != "" && secret.text != "";
+                    enabled: !SettingsBridge.busy && name.text != "";
                     clicked => {
                         root.submit();
                     }
@@ -73,7 +66,7 @@ export component PasswordPage inherits SettingsGroup {
 
     function submit() {
         if !SettingsBridge.busy {
-            SettingsBridge.change-password(current.text, next.text, confirm.text);
+            SettingsBridge.ask-password(next.text, confirm.text);
         }
     }
 
@@ -82,32 +75,23 @@ export component PasswordPage inherits SettingsGroup {
         VerticalLayout {
             width: 384px;
             spacing: 14px;
-            current := PasswordField {
-                label: "Current password";
-                placeholder: "";
-                accepted => {
-                    root.submit();
-                }
-            }
             next := PasswordField {
                 label: "New password";
-                placeholder: "";
                 accepted => {
                     root.submit();
                 }
             }
             confirm := PasswordField {
                 label: "Confirm new password";
-                placeholder: "";
                 accepted => {
                     root.submit();
                 }
             }
             ActionRow {
                 SettingsButton {
-                    text: SettingsBridge.busy ? "Updating..." : "Change password";
+                    text: SettingsBridge.busy ? "Updating..." : "Change password...";
                     kind: ButtonKind.primary;
-                    enabled: !SettingsBridge.busy && current.text != "" && next.text != "" && confirm.text != "";
+                    enabled: !SettingsBridge.busy && next.text != "" && confirm.text != "";
                     clicked => {
                         root.submit();
                     }
@@ -216,6 +200,7 @@ export component RecoveryPage inherits SettingsGroup {
     description: "This mints a new vault key and re-encrypts everything under it, so anyone who has seen the old words can no longer read your vault.";
 
     Callout {
+        tone: NoticeTone.warning;
         text: "Your previously saved words stop working as soon as the new ones are made. Have somewhere ready to write them down.";
     }
     ActionRow {
@@ -237,20 +222,15 @@ export component DataPage inherits VerticalLayout {
         description: "One JSON file holding everything in your vault: contacts and address books, calendars and events, notes and notebooks, bookmarks, tasks and your account preferences. The same file the Sealbook CLI writes.";
 
         Callout {
-            danger: true;
+            tone: NoticeTone.warning;
             text: "The file is decrypted. Anyone who opens it can read your whole vault, so keep it somewhere encrypted and delete it when you are done with it.";
-        }
-        secret := PasswordField {
-            accepted => {
-                SettingsBridge.export-account(self.text);
-            }
         }
         ActionRow {
             SettingsButton {
                 text: "Export...";
-                enabled: !SettingsBridge.busy && secret.text != "";
+                enabled: !SettingsBridge.busy;
                 clicked => {
-                    SettingsBridge.export-account(secret.text);
+                    SettingsBridge.ask-account-export();
                 }
             }
         }
@@ -279,6 +259,7 @@ export component DataPage inherits VerticalLayout {
             }
         }
         if SettingsBridge.import-picked && SettingsBridge.import-warning != "": Callout {
+            tone: NoticeTone.warning;
             text: SettingsBridge.import-warning;
         }
         if SettingsBridge.import-picked: HorizontalLayout {
@@ -332,7 +313,7 @@ component SignOutGroup inherits SettingsGroup {
     description: "Removes this device's keys from this computer. Your account and everything in it stays on the server.";
 
     Callout {
-        danger: true;
+        tone: SettingsBridge.only-device ? NoticeTone.warning : NoticeTone.info;
         text: SettingsBridge.only-device ? "This is the only device signed in to " + SettingsBridge.username + ". Your 24 recovery words are the only way back in, so make sure you have them before you sign out." : "To get back in you will need another device that is still signed in, or your 24 recovery words.";
     }
     ActionRow {

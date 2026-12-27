@@ -22,7 +22,7 @@ export component LinkDialog inherits Modal {
 
         Text {
             text: root.title;
-            color: root.warnings.length > 0 ? Theme.danger-ink : Theme.text;
+            color: root.warnings.length > 0 ? Theme.warning : Theme.text;
             font-size: Theme.text-base;
             font-weight: Theme.weight-semibold;
             wrap: word-wrap;
@@ -38,7 +38,7 @@ export component LinkDialog inherits Modal {
             background: Theme.surface;
             border-radius: Theme.radius-md;
             border-width: 1px;
-            border-color: root.warnings.length > 0 ? Theme.danger : Theme.divider-strong;
+            border-color: root.warnings.length > 0 ? Theme.warning : Theme.divider-strong;
 
             VerticalLayout {
                 padding: 12px;
@@ -68,7 +68,7 @@ export component LinkDialog inherits Modal {
         }
 
         for warning in root.warnings: Rectangle {
-            background: Theme.danger-soft;
+            background: Theme.warning.with-alpha(0.12);
             border-radius: Theme.radius-md;
 
             VerticalLayout {
@@ -76,7 +76,7 @@ export component LinkDialog inherits Modal {
 
                 Text {
                     text: warning;
-                    color: Theme.danger-ink;
+                    color: Theme.warning;
                     font-size: Theme.text-sm;
                     wrap: word-wrap;
                 }

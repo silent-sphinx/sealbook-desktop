@@ -31,7 +31,7 @@ use crate::contacts::books;
 use crate::display::counted;
 use crate::notes::bridge::colour;
 use crate::notes::model::payload_fits;
-use crate::{AccentOption, AppWindow, BookmarkForm, BookmarksBridge, Choice};
+use crate::{AccentOption, AppWindow, BookmarkForm, BookmarksBridge, Choice, NoticeTone};
 
 /// What the pane on the right is open on.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -190,7 +190,11 @@ fn report_keeping(
     let ui = ui.clone();
     move |error| {
         let Some(error) = error else { return };
-        toast(&ui, &format!("Could not {what}: {error}"), true);
+        toast(
+            &ui,
+            &format!("Could not {what}: {error}"),
+            NoticeTone::Error,
+        );
         with_controller(|c| c.reselect_bookmarks(ids));
     }
 }
@@ -773,7 +777,7 @@ impl Controller {
             toast(
                 &self.ui,
                 "Only http and https addresses can be opened.",
-                true,
+                NoticeTone::Error,
             );
             return;
         }
@@ -790,7 +794,7 @@ impl Controller {
             bridge.set_copy_text(bookmark.url.as_str().into());
             bridge.set_copy_request(bridge.get_copy_request() + 1);
         });
-        toast(&self.ui, "URL copied", false);
+        toast(&self.ui, "URL copied", NoticeTone::Success);
     }
 
     /// Applies `edit` to `ids` in one vault edit, saying how many were left

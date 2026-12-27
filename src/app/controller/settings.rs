@@ -17,7 +17,9 @@ use sealbook_core::{
     CorePayloadKind, CoreTaskImport, CoreTaskListDraft, DEVICE_LABEL_CONTENT_TYPE,
 };
 use sealbook_vault::edits::{new_id, NotebookEdit};
-use sealbook_vault::{store, trash, DeviceRoster, KeyChange, KeyChanged, VaultError, VaultModel};
+use sealbook_vault::{
+    store, trash, DeviceRoster, KeyChange, KeyChanged, VaultError, VaultHandle, VaultModel,
+};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -54,6 +56,7 @@ pub(super) const DEMO: &str = "This is demo data, so there is no account to chan
 pub(super) struct SettingsState {
     roster: Option<DeviceRoster>,
     revoking: Vec<Uuid>,
+    confirming: Option<Confirming>,
     import: Option<CoreAccountImport>,
     /// `None` is the default book.
     import_book: Option<String>,
@@ -82,6 +85,75 @@ pub(super) struct SettingsState {
     task_target: Option<String>,
     /// The demo account's switches and name, which have no vault to live in.
     demo_features: Option<CoreAccountSettings>,
+}
+
+/// What the password prompt goes ahead with once the password is right.
+#[derive(Clone)]
+pub(super) enum Confirming {
+    Username(String),
+    Password(Zeroizing<String>),
+    TouchId,
+    AccountExport,
+    ContactExport(model::ContactFormat),
+    NotesExport { json: bool },
+    BookmarkExport { html: bool },
+    TaskExport,
+    CalendarExport,
+}
+
+impl Confirming {
+    fn page(&self) -> SettingsPage {
+        match self {
+            Self::Username(_) => SettingsPage::Profile,
+            Self::Password(_) => SettingsPage::Password,
+            Self::TouchId => SettingsPage::Lock,
+            Self::AccountExport => SettingsPage::Data,
+            Self::ContactExport(_) => SettingsPage::Contacts,
+            Self::NotesExport { .. } => SettingsPage::Notes,
+            Self::BookmarkExport { .. } => SettingsPage::Bookmarks,
+            Self::TaskExport => SettingsPage::Tasks,
+            Self::CalendarExport => SettingsPage::Calendar,
+        }
+    }
+
+    /// The prompt's title, its explanation and the button that goes ahead.
+    fn prompt(&self) -> (&'static str, String, &'static str) {
+        let export = |title, format: &str| {
+            let body = format!(
+                "Enter your password to export as {format}. The file is not encrypted, so anyone who opens it can read it."
+            );
+            (title, body, "Export")
+        };
+        match self {
+            Self::Username(name) => (
+                "Change username",
+                format!("Enter your password to change your username to \"{name}\"."),
+                "Change username",
+            ),
+            Self::Password(_) => (
+                "Change password",
+                "Enter the password you use now to replace it with the new one.".into(),
+                "Change password",
+            ),
+            Self::TouchId => (
+                "Turn on Touch ID unlock",
+                "Enter your password to keep an encrypted copy of it on this Mac for your fingerprint to open.".into(),
+                "Turn on",
+            ),
+            Self::AccountExport => export("Export account data", "JSON"),
+            Self::ContactExport(format) => export("Export contacts", format.label()),
+            Self::NotesExport { json: true } => export("Export notes", "JSON"),
+            Self::NotesExport { json: false } => export("Export notes", "Markdown"),
+            Self::BookmarkExport { html: true } => export("Export bookmarks", "HTML"),
+            Self::BookmarkExport { html: false } => export("Export bookmarks", "JSON"),
+            Self::TaskExport => export("Export tasks", "JSON"),
+            Self::CalendarExport => (
+                "Export events",
+                "Enter your password to export these events. The file is not encrypted, so anyone who opens it can read it.".into(),
+                "Export",
+            ),
+        }
+    }
 }
 
 /// Notes read for import, not yet written.
@@ -270,6 +342,16 @@ struct Document {
     name: String,
     text: String,
     done: String,
+    tone: NoticeTone,
+}
+
+/// The tone of an import or export that is done, by whether it had to leave anything out.
+fn done_tone(left_some_out: bool) -> NoticeTone {
+    if left_some_out {
+        NoticeTone::Warning
+    } else {
+        NoticeTone::Success
+    }
 }
 
 pub(super) fn describe(error: &VaultError) -> String {
@@ -377,17 +459,28 @@ impl Controller {
             bridge.set_notice_tone(tone);
             bridge.set_notice_text(text.into());
         } else {
-            toast(&self.ui, text, tone == NoticeTone::Error);
+            toast(&self.ui, text, tone);
         }
     }
 
     /// Ends a page's action. Success also empties the page's fields.
     fn settings_finished(&mut self, page: SettingsPage, result: Result<String, String>) {
+        self.settings_finished_as(page, NoticeTone::Success, result);
+    }
+
+    /// Like `settings_finished`, for an action that can be done and still leave
+    /// something to say about it. `done` is the tone of its success.
+    fn settings_finished_as(
+        &mut self,
+        page: SettingsPage,
+        done: NoticeTone,
+        result: Result<String, String>,
+    ) {
         self.set_settings_busy(false);
         match result {
             Ok(text) => {
                 self.with_settings(|bridge| bridge.set_form_epoch(bridge.get_form_epoch() + 1));
-                self.settings_notice(page, NoticeTone::Success, &text);
+                self.settings_notice(page, done, &text);
             }
             Err(text) => self.settings_notice(page, NoticeTone::Error, &text),
         }
@@ -417,7 +510,7 @@ impl Controller {
                 self.show_touch_id();
                 self.show_lock_name();
             }
-            SettingsPage::About => self.show_server_trust(),
+            SettingsPage::Server => self.show_server_trust(),
             _ => {}
         }
         if page == SettingsPage::Calendar {
@@ -464,7 +557,7 @@ impl Controller {
         let _ = slint::spawn_local(async move {
             let result = reply.await;
             with_controller(|c| {
-                let page = SettingsPage::About;
+                let page = SettingsPage::Server;
                 let failed = match result {
                     Ok(Ok(())) => None,
                     Ok(Err(error)) => Some(error.to_string()),
@@ -489,23 +582,10 @@ impl Controller {
 
     fn turn_on_touch_id(&mut self, password: Zeroizing<String>) {
         let page = SettingsPage::Lock;
-        if password.is_empty() || self.settings_busy() {
-            return;
-        }
-        let (Some(vault), Some(root), Some(account)) =
-            (&self.vault, self.data_root.clone(), self.account.clone())
-        else {
-            return self.settings_notice(page, NoticeTone::Error, DEMO);
+        let (Some(root), Some(account)) = (self.data_root.clone(), self.account.clone()) else {
+            return self.set_settings_busy(false);
         };
-        let check = vault.check_password(hand_over(password.clone()));
-        self.set_settings_busy(true);
-        self.with_settings(|bridge| bridge.set_notice_text("".into()));
         let _ = slint::spawn_local(async move {
-            if !check.await.unwrap_or(false) {
-                return with_controller(|c| {
-                    c.settings_finished(page, Err("Wrong password.".into()));
-                });
-            }
             let result =
                 flows::run(move || async move { touch_id::turn_on(&root, &account, &password) })
                     .await
@@ -602,7 +682,7 @@ impl Controller {
             toast(
                 &self.ui,
                 &format!("Could not update the name on the lock screen: {error}"),
-                true,
+                NoticeTone::Error,
             );
         }
     }
@@ -618,7 +698,7 @@ impl Controller {
     fn set_lock_name(&self, on: bool) {
         let page = SettingsPage::Lock;
         let (Some(root), Some(account)) = (&self.data_root, &self.account) else {
-            return self.settings_notice(page, NoticeTone::Error, DEMO);
+            return self.settings_notice(page, NoticeTone::Info, DEMO);
         };
         let name = self.account_settings().display_name;
         let result = if on {
@@ -791,74 +871,72 @@ impl Controller {
         self.show_username();
     }
 
-    fn change_username(&mut self, typed: String, password: Zeroizing<String>) {
-        let page = SettingsPage::Profile;
+    fn ask_username(&mut self, typed: &str) {
         let current = self
             .account
             .as_ref()
             .map(|account| account.username.clone())
             .unwrap_or_default();
-        let name = match model::new_username(&typed, &current) {
-            Ok(name) => name,
-            Err(message) => return self.settings_notice(page, NoticeTone::Error, &message),
-        };
-        if password.is_empty() || self.settings_busy() {
-            return;
+        match model::new_username(typed, &current) {
+            Ok(name) => self.ask_to_confirm(Confirming::Username(name)),
+            Err(message) => {
+                self.settings_notice(SettingsPage::Profile, NoticeTone::Error, &message);
+            }
         }
-        let Some(vault) = &self.vault else {
-            return self.settings_notice(page, NoticeTone::Error, DEMO);
-        };
+    }
+
+    fn change_username(&mut self, vault: &VaultHandle, name: String, password: Zeroizing<String>) {
         let reply = vault.key_change(KeyChange::ChangeUsername {
             new: name.clone(),
             password,
         });
-        self.set_settings_busy(true);
         when_replied(reply, move |c, result| {
             c.refresh_account_entry();
+            if let Err(error) = result {
+                return c.modal_failed(&describe(&error));
+            }
+            c.confirmed();
             c.settings_finished(
-                page,
-                result
-                    .map(|_| format!("Username changed to \"{name}\"."))
-                    .map_err(|error| describe(&error)),
+                SettingsPage::Profile,
+                Ok(format!("Username changed to \"{name}\".")),
             );
         });
     }
 
-    fn change_password(
-        &mut self,
-        current: Zeroizing<String>,
-        new: Zeroizing<String>,
-        confirm: Zeroizing<String>,
-    ) {
-        let page = SettingsPage::Password;
+    fn ask_password(&mut self, new: Zeroizing<String>, repeated: &str) {
         let username = self
             .account
             .as_ref()
             .map(|account| account.username.clone())
             .unwrap_or_default();
-        if let Some(problem) = model::password_problem(&current, &new, &confirm, &username) {
-            return self.settings_notice(page, NoticeTone::Error, &problem);
+        match model::password_problem(&new, repeated, &username) {
+            Some(problem) => {
+                self.settings_notice(SettingsPage::Password, NoticeTone::Error, &problem);
+            }
+            None => self.ask_to_confirm(Confirming::Password(new)),
         }
-        if self.settings_busy() {
-            return;
-        }
-        let Some(vault) = &self.vault else {
-            return self.settings_notice(page, NoticeTone::Error, DEMO);
-        };
+    }
+
+    fn change_password(
+        &mut self,
+        vault: &VaultHandle,
+        current: Zeroizing<String>,
+        new: Zeroizing<String>,
+    ) {
         let reply = vault.key_change(KeyChange::ChangePassword { current, new });
-        self.set_settings_busy(true);
-        when_replied(reply, move |c, result| {
-            let result = result
-                .map(|_| {
-                    let mut text = "Password updated. Your other devices sign in with the new one."
-                        .to_string();
-                    if let Some(note) = c.forget_touch_id_password() {
-                        text = format!("{text} {note}");
-                    }
-                    text
-                })
-                .map_err(|error| describe(&error));
-            c.settings_finished(page, result);
+        when_replied(reply, |c, result| {
+            if let Err(error) = result {
+                return c.modal_failed(&describe(&error));
+            }
+            c.confirmed();
+            let mut tone = NoticeTone::Success;
+            let mut text =
+                "Password updated. Your other devices sign in with the new one.".to_string();
+            if let Some(note) = c.forget_touch_id_password() {
+                text = format!("{text} {note}");
+                tone = NoticeTone::Warning;
+            }
+            c.settings_finished_as(SettingsPage::Password, tone, Ok(text));
         });
     }
 
@@ -924,7 +1002,7 @@ impl Controller {
 
     fn rename_device(&mut self, id: String, name: String) {
         let Ok(device) = Uuid::parse_str(&id) else {
-            return self.settings_notice(SettingsPage::Devices, NoticeTone::Error, DEMO);
+            return self.settings_notice(SettingsPage::Devices, NoticeTone::Info, DEMO);
         };
         self.with_settings(|bridge| bridge.set_renaming_id("".into()));
         self.write(
@@ -964,7 +1042,7 @@ impl Controller {
             .filter(|device| id.is_empty() || device.device_id.to_string() == id)
             .collect();
         if targets.is_empty() {
-            return self.settings_notice(SettingsPage::Devices, NoticeTone::Error, DEMO);
+            return self.settings_notice(SettingsPage::Devices, NoticeTone::Info, DEMO);
         }
         let (title, body) = model::revoke_prompt(&targets);
         self.settings.revoking = targets.iter().map(|device| device.device_id).collect();
@@ -975,15 +1053,103 @@ impl Controller {
         self.open_settings_modal(SettingsModal::Revoke);
     }
 
-    pub(super) fn close_settings_modal(&self) {
+    pub(super) fn close_settings_modal(&mut self) {
         if !self.settings_busy() {
-            self.with_settings(|bridge| bridge.set_modal(SettingsModal::None));
+            self.confirmed();
         }
     }
 
     fn modal_failed(&self, message: &str) {
         self.set_settings_busy(false);
         self.with_settings(|bridge| bridge.set_modal_error(message.into()));
+    }
+
+    /// Asks for the password before `what`, or says why there is nothing to do.
+    pub(super) fn ask_to_confirm(&mut self, what: Confirming) {
+        if self.settings_busy() {
+            return;
+        }
+        if self.vault.is_none() {
+            return self.settings_notice(what.page(), NoticeTone::Info, DEMO);
+        }
+        let (title, body, action) = what.prompt();
+        self.with_settings(|bridge| {
+            bridge.set_confirm_title(title.into());
+            bridge.set_confirm_body(body.into());
+            bridge.set_confirm_action(action.into());
+        });
+        self.settings.confirming = Some(what);
+        self.open_settings_modal(SettingsModal::Confirm);
+    }
+
+    /// Answers the prompt. It stays up, with the reason, until the password is right.
+    fn confirm(&mut self, password: Zeroizing<String>) {
+        if password.is_empty() || self.settings_busy() {
+            return;
+        }
+        let (Some(vault), Some(what)) = (self.vault.clone(), self.settings.confirming.clone())
+        else {
+            return;
+        };
+        self.set_settings_busy(true);
+        self.with_settings(|bridge| bridge.set_modal_error("".into()));
+        match what {
+            Confirming::Username(name) => self.change_username(&vault, name, password),
+            Confirming::Password(new) => self.change_password(&vault, password, new),
+            what => {
+                let check = vault.check_password(hand_over(password.clone()));
+                let _ = slint::spawn_local(async move {
+                    let right = check.await.unwrap_or(false);
+                    with_controller(|c| {
+                        // Locking in the meantime withdrew the question.
+                        if c.settings.confirming.is_none() {
+                            return;
+                        }
+                        if !right {
+                            return c.modal_failed("Wrong password.");
+                        }
+                        c.confirmed();
+                        c.go_ahead(what, password);
+                    });
+                });
+            }
+        }
+    }
+
+    fn confirmed(&mut self) {
+        self.settings.confirming = None;
+        self.with_settings(|bridge| bridge.set_modal(SettingsModal::None));
+    }
+
+    /// Does what only needed the password checked on this device: writing
+    /// decrypted data to a file, or keeping the password for a fingerprint.
+    fn go_ahead(&mut self, what: Confirming, password: Zeroizing<String>) {
+        let page = what.page();
+        let document = match what {
+            Confirming::TouchId => return self.turn_on_touch_id(password),
+            Confirming::AccountExport => return self.export_account(),
+            Confirming::CalendarExport => {
+                self.set_settings_busy(false);
+                return self.save_calendar_export();
+            }
+            Confirming::ContactExport(format) => self.contacts_document(format),
+            Confirming::NotesExport { json } => self.notes_document(json),
+            Confirming::BookmarkExport { html } => self.bookmarks_document(html),
+            Confirming::TaskExport => self.tasks_document(),
+            Confirming::Username(_) | Confirming::Password(_) => return,
+        };
+        match document {
+            Ok(document) => {
+                let session = self.session();
+                let _ = slint::spawn_local(async move {
+                    save_document(&session, page, document).await;
+                });
+            }
+            Err(message) => {
+                self.set_settings_busy(false);
+                self.settings_notice(page, NoticeTone::Info, &message);
+            }
+        }
     }
 
     /// Rotates the key, revoking `revoke`. The vault signs in with the password
@@ -1088,7 +1254,7 @@ impl Controller {
             match result {
                 Ok(()) => {
                     {
-                        let controller = shared.borrow();
+                        let mut controller = shared.borrow_mut();
                         controller.set_settings_busy(false);
                         controller.close_settings_modal();
                     }
@@ -1100,74 +1266,13 @@ impl Controller {
         });
     }
 
-    /// Writing decrypted data to a file takes the password, checked on this
-    /// device. `make` runs only once it is right.
-    fn export_with_password(
-        &mut self,
-        page: SettingsPage,
-        password: Zeroizing<String>,
-        make: impl FnOnce(&Controller) -> Result<Document, String> + 'static,
-    ) {
-        if password.is_empty() || self.settings_busy() {
-            return;
-        }
-        let in_modal = self.export_modal_open();
-        let Some(vault) = &self.vault else {
-            self.close_settings_modal();
-            return self.settings_notice(
-                page,
-                NoticeTone::Error,
-                "This is demo data, so it can't be exported.",
-            );
-        };
-        let check = vault.check_password(hand_over(password));
-        let session = self.session();
-        self.set_settings_busy(true);
-        let _ = slint::spawn_local(async move {
-            let right = check.await.unwrap_or(false);
-            // A password popup stays up for another try.
-            if !right && in_modal {
-                with_controller(|c| c.modal_failed("Wrong password."));
-                return;
-            }
-            let mut document = Err("Wrong password.".to_string());
-            with_controller(|c| {
-                if right {
-                    if in_modal {
-                        c.with_settings(|bridge| bridge.set_modal(SettingsModal::None));
-                    }
-                    document = make(c);
-                }
-            });
-            match document {
-                Ok(document) => save_document(&session, page, document).await,
-                Err(message) => with_controller(|c| c.settings_finished(page, Err(message))),
-            }
-        });
-    }
-
-    fn export_modal_open(&self) -> bool {
-        self.ui.upgrade().is_some_and(|ui| {
-            ui.global::<SettingsBridge>().get_modal() == SettingsModal::ExportBookmarks
-        })
-    }
-
-    fn export_account(&mut self, password: Zeroizing<String>) {
+    fn export_account(&mut self) {
         let page = SettingsPage::Data;
-        if password.is_empty() || self.settings_busy() {
-            return;
-        }
         let Some(vault) = self.vault.clone() else {
-            return self.settings_notice(page, NoticeTone::Error, DEMO);
+            return self.set_settings_busy(false);
         };
-        let check = vault.check_password(hand_over(password));
         let session = self.session();
-        self.set_settings_busy(true);
         let _ = slint::spawn_local(async move {
-            if !check.await.unwrap_or(false) {
-                with_controller(|c| c.settings_finished(page, Err("Wrong password.".into())));
-                return;
-            }
             match vault
                 .export_account()
                 .await
@@ -1199,6 +1304,7 @@ impl Controller {
                             name: account_export_filename(&export.account.username, &now[..10]),
                             text: account_export_write(&export.account, &objects, unreadable, &now),
                             done,
+                            tone: done_tone(unreadable > 0),
                         },
                     )
                     .await;
@@ -1272,7 +1378,7 @@ impl Controller {
             Err(message) => return self.settings_notice(page, NoticeTone::Error, &message),
         };
         let Some(vault) = &self.vault else {
-            return self.settings_notice(page, NoticeTone::Error, DEMO);
+            return self.settings_notice(page, NoticeTone::Info, DEMO);
         };
         let overwrite = self
             .ui
@@ -1466,6 +1572,7 @@ impl Controller {
         if !file.skipped.is_empty() {
             done.push_str(&format!(" {} could not be read.", file.skipped.len()));
         }
+        let tone = done_tone(!file.skipped.is_empty());
         for draft in &mut drafts {
             draft.address_book_id.clone_from(&book);
         }
@@ -1473,7 +1580,7 @@ impl Controller {
         if drafts.is_empty() {
             return self.settings_notice(
                 page,
-                NoticeTone::Success,
+                NoticeTone::Info,
                 &format!("Nothing to import: all {held} are already in the address book."),
             );
         }
@@ -1493,37 +1600,35 @@ impl Controller {
             },
             move |error| {
                 with_controller(|c| {
-                    c.settings_finished(page, error.map_or(Ok(done), Err));
+                    c.settings_finished_as(page, tone, error.map_or(Ok(done), Err));
                 });
             },
         );
     }
 
-    fn export_contacts(&mut self, password: Zeroizing<String>, format: model::ContactFormat) {
-        let book = self.settings.export_book.clone();
-        self.export_with_password(SettingsPage::Contacts, password, move |c| {
-            let Source::Live(vault) = &c.source else {
-                return Err(DEMO.into());
-            };
-            let hidden = trash::hidden(vault);
-            let books: Vec<_> = vault.address_books().cloned().collect();
-            let now = jiff::Timestamp::now().to_string();
-            let (text, written) = model::contacts_export(
-                vault.contacts().filter(|card| !hidden.contains(&card.id)),
-                &books,
-                book.as_deref(),
-                format,
-                &now,
-            );
-            if written == 0 {
-                return Err("There are no contacts to export.".into());
-            }
-            Ok(Document {
-                name: format.file_name(&today()),
-                text,
-                done: format!("Exported {}", counted(written, "contact")),
-            })
-        });
+    fn contacts_document(&self, format: model::ContactFormat) -> Result<Document, String> {
+        let Source::Live(vault) = &self.source else {
+            return Err(DEMO.into());
+        };
+        let hidden = trash::hidden(vault);
+        let books: Vec<_> = vault.address_books().cloned().collect();
+        let now = jiff::Timestamp::now().to_string();
+        let (text, written) = model::contacts_export(
+            vault.contacts().filter(|card| !hidden.contains(&card.id)),
+            &books,
+            self.settings.export_book.as_deref(),
+            format,
+            &now,
+        );
+        if written == 0 {
+            return Err("There are no contacts to export.".into());
+        }
+        Ok(Document {
+            name: format.file_name(&today()),
+            text,
+            done: format!("Exported {}", counted(written, "contact")),
+            tone: NoticeTone::Success,
+        })
     }
 
     fn pick_bookmark_import(&mut self) {
@@ -1723,6 +1828,7 @@ impl Controller {
         if import.skipped > 0 {
             done.push_str(&format!(" {} could not be read.", import.skipped));
         }
+        let tone = done_tone(import.skipped > 0);
         self.cancel_bookmark_import();
         self.set_settings_busy(true);
         self.write(
@@ -1757,43 +1863,42 @@ impl Controller {
             },
             move |error| {
                 with_controller(|c| {
-                    c.settings_finished(page, error.map_or(Ok(done), Err));
+                    c.settings_finished_as(page, tone, error.map_or(Ok(done), Err));
                 });
             },
         );
     }
 
-    fn export_bookmarks(&mut self, password: Zeroizing<String>, html: bool) {
-        self.export_with_password(SettingsPage::Bookmarks, password, move |c| {
-            let Source::Live(vault) = &c.source else {
-                return Err(DEMO.into());
-            };
-            let hidden = trash::hidden(vault);
-            let bookmarks: Vec<_> = vault
-                .bookmarks()
-                .filter(|bookmark| !hidden.contains(&bookmark.id))
-                .cloned()
-                .collect();
-            let collections: Vec<_> = vault
-                .bookmark_collections()
-                .filter(|collection| !hidden.contains(&collection.id))
-                .cloned()
-                .collect();
-            if bookmarks.is_empty() {
-                return Err("There are no bookmarks to export.".into());
-            }
-            let (extension, text) = if html {
-                ("html", bookmark_export_html(&bookmarks, &collections))
-            } else {
-                let now = jiff::Timestamp::now().to_string();
-                ("json", bookmark_export(&bookmarks, &collections, &now))
-            };
-            Ok(Document {
-                name: format!("sealbook-bookmarks-{}.{extension}", today()),
-                text,
-                done: format!("Exported {}", counted(bookmarks.len(), "bookmark")),
-            })
-        });
+    fn bookmarks_document(&self, html: bool) -> Result<Document, String> {
+        let Source::Live(vault) = &self.source else {
+            return Err(DEMO.into());
+        };
+        let hidden = trash::hidden(vault);
+        let bookmarks: Vec<_> = vault
+            .bookmarks()
+            .filter(|bookmark| !hidden.contains(&bookmark.id))
+            .cloned()
+            .collect();
+        let collections: Vec<_> = vault
+            .bookmark_collections()
+            .filter(|collection| !hidden.contains(&collection.id))
+            .cloned()
+            .collect();
+        if bookmarks.is_empty() {
+            return Err("There are no bookmarks to export.".into());
+        }
+        let (extension, text) = if html {
+            ("html", bookmark_export_html(&bookmarks, &collections))
+        } else {
+            let now = jiff::Timestamp::now().to_string();
+            ("json", bookmark_export(&bookmarks, &collections, &now))
+        };
+        Ok(Document {
+            name: format!("sealbook-bookmarks-{}.{extension}", today()),
+            text,
+            done: format!("Exported {}", counted(bookmarks.len(), "bookmark")),
+            tone: NoticeTone::Success,
+        })
     }
 
     fn pick_notes_import(&mut self) {
@@ -1976,6 +2081,7 @@ impl Controller {
                 pending.too_large
             ));
         }
+        let tone = done_tone(pending.too_large > 0);
         let folders = pending.folders();
         self.cancel_notes_import();
         self.set_settings_busy(true);
@@ -2019,16 +2125,10 @@ impl Controller {
             },
             move |error| {
                 with_controller(|c| {
-                    c.settings_finished(page, error.map_or(Ok(done), Err));
+                    c.settings_finished_as(page, tone, error.map_or(Ok(done), Err));
                 });
             },
         );
-    }
-
-    fn export_notes(&mut self, password: Zeroizing<String>, json: bool) {
-        self.export_with_password(SettingsPage::Notes, password, move |c| {
-            c.notes_document(json)
-        });
     }
 
     fn notes_document(&self, json: bool) -> Result<Document, String> {
@@ -2072,22 +2172,23 @@ impl Controller {
             name,
             text,
             done: format!("Exported {}", counted(notes.len(), "note")),
+            tone: NoticeTone::Success,
         })
     }
 
-    fn export_tasks_from_settings(&mut self, password: Zeroizing<String>) {
-        let list = self.settings.task_export.clone();
-        self.export_with_password(SettingsPage::Tasks, password, move |c| {
-            let (text, written) = c.export_document(list.as_deref()).ok_or(DEMO)?;
-            if written == 0 {
-                return Err("No tasks to export in the selected list.".into());
-            }
-            Ok(Document {
-                name: format!("sealbook-tasks-{}.json", today()),
-                text,
-                done: format!("Exported {}", counted(written, "task")),
-            })
-        });
+    fn tasks_document(&self) -> Result<Document, String> {
+        let (text, written) = self
+            .export_document(self.settings.task_export.as_deref())
+            .ok_or(DEMO)?;
+        if written == 0 {
+            return Err("No tasks to export in the selected list.".into());
+        }
+        Ok(Document {
+            name: format!("sealbook-tasks-{}.json", today()),
+            text,
+            done: format!("Exported {}", counted(written, "task")),
+            tone: NoticeTone::Success,
+        })
     }
 
     pub(super) fn show_settings_task_lists(&mut self) {
@@ -2249,6 +2350,7 @@ impl Controller {
         if import.skipped > 0 {
             done.push_str(&format!(" {} without a title skipped.", import.skipped));
         }
+        let tone = done_tone(import.skipped > 0);
         self.set_settings_busy(true);
         self.import_tasks(import, list, new_list, move |error| {
             // A write can report from inside the call that made it.
@@ -2261,7 +2363,7 @@ impl Controller {
                             Ok(done)
                         }
                     };
-                    c.settings_finished(page, result);
+                    c.settings_finished_as(page, tone, result);
                 });
             });
         });
@@ -2288,7 +2390,7 @@ async fn save_document(session: &Session, page: SettingsPage, document: Document
         .await
         .map(|()| format!("{} as \"{}\".", document.done, file.file_name()))
         .map_err(|error| format!("Export failed: {error}"));
-    with_controller(|c| c.settings_finished(page, result));
+    with_controller(|c| c.settings_finished_as(page, document.tone, result));
 }
 
 /// The text a notes export would save, for the debug driver.
@@ -2374,14 +2476,22 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         }
     });
     on!(on_open_page, |c, page| c.open_settings_page(page));
-    on!(on_change_username, |c, name, password| c
-        .change_username(name.into(), secret(&password)));
-    on!(on_change_password, |c, current, new, confirm| c
-        .change_password(
-            secret(&current),
-            secret(&new),
-            secret(&confirm)
-        ));
+    on!(on_ask_username, |c, name| c.ask_username(&name));
+    on!(on_ask_password, |c, new, repeated| c
+        .ask_password(secret(&new), &repeated));
+    on!(on_ask_touch_id, |c| c.ask_to_confirm(Confirming::TouchId));
+    on!(on_ask_account_export, |c| c
+        .ask_to_confirm(Confirming::AccountExport));
+    on!(on_ask_contact_export, |c, format| c.ask_to_confirm(
+        Confirming::ContactExport(model::ContactFormat::from_key(&format))
+    ));
+    on!(on_ask_notes_export, |c, json| c
+        .ask_to_confirm(Confirming::NotesExport { json }));
+    on!(on_ask_bookmark_export, |c, html| c
+        .ask_to_confirm(Confirming::BookmarkExport { html }));
+    on!(on_ask_task_export, |c| c
+        .ask_to_confirm(Confirming::TaskExport));
+    on!(on_confirm, |c, password| c.confirm(secret(&password)));
     on!(on_rename_device, |c, id, name| c
         .rename_device(id.into(), name.into()));
     on!(on_ask_revoke, |c, id| c.ask_revoke(id.into()));
@@ -2395,13 +2505,9 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_delete_account, |c, name, password| c
         .delete_account(name.into(), secret(&password)));
     on!(on_close_modal, |c| c.close_settings_modal());
-    on!(on_export_account, |c, password| c
-        .export_account(secret(&password)));
     on!(on_pick_account_file, |c| c.pick_account_file());
     on!(on_cancel_account_import, |c| c.cancel_account_import());
     on!(on_run_account_import, |c| c.run_account_import());
-    on!(on_turn_on_touch_id, |c, password| c
-        .turn_on_touch_id(secret(&password)));
     on!(on_turn_off_touch_id, |c| c.turn_off_touch_id());
     on!(on_set_display_name, |c, name| c.set_display_name(&name));
     on!(on_set_lock_name, |c, on| c.set_lock_name(on));
@@ -2412,10 +2518,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_choose_export_book, |c, index| c
         .choose_export_book(index));
     on!(on_import_contacts, |c| c.pick_contact_import());
-    on!(on_export_contacts, |c, password, format| c.export_contacts(
-        secret(&password),
-        model::ContactFormat::from_key(&format)
-    ));
     on!(on_run_contact_import, |c, name| c.run_contact_import(&name));
     on!(on_cancel_contact_import, |c| c.cancel_contact_import());
     on!(on_import_bookmarks, |c| c.pick_bookmark_import());
@@ -2436,14 +2538,6 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_cancel_notes_import, |c| c.cancel_notes_import());
     on!(on_choose_notes_import_target, |c, index| c
         .choose_notes_import_target(index));
-    on!(on_export_notes, |c, password, json| c
-        .export_notes(secret(&password), json));
-    on!(on_ask_bookmark_export, |c| c
-        .open_settings_modal(SettingsModal::ExportBookmarks));
-    on!(on_export_bookmarks, |c, password, html| c
-        .export_bookmarks(secret(&password), html));
-    on!(on_export_tasks, |c, password| c
-        .export_tasks_from_settings(secret(&password)));
     on!(on_choose_task_export, |c, index| c
         .choose_task_export(index));
     on!(on_pick_task_file, |c| c.pick_task_file());
@@ -2455,7 +2549,73 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
 
 #[cfg(test)]
 mod tests {
+    use sealbook_vault::VaultEvent;
+
+    use super::super::lock_tests::{bare_controller, headless_window};
     use super::*;
+
+    #[test]
+    fn locking_withdraws_the_password_prompt() {
+        let (_screen, ui) = headless_window();
+        let mut controller = bare_controller(&ui);
+        controller.settings.confirming = Some(Confirming::Password(Zeroizing::new(
+            "a new password".into(),
+        )));
+        controller.open_settings_modal(SettingsModal::Confirm);
+
+        controller.on_vault_event(VaultEvent::Locked);
+
+        assert!(controller.settings.confirming.is_none());
+        assert_eq!(
+            ui.global::<SettingsBridge>().get_modal(),
+            SettingsModal::None
+        );
+    }
+
+    #[test]
+    fn cancelling_the_password_prompt_forgets_what_it_was_for() {
+        let (_screen, ui) = headless_window();
+        let mut controller = bare_controller(&ui);
+        controller.settings.confirming = Some(Confirming::TaskExport);
+        controller.open_settings_modal(SettingsModal::Confirm);
+
+        controller.set_settings_busy(true);
+        controller.close_settings_modal();
+        assert!(controller.settings.confirming.is_some(), "still checking");
+
+        controller.set_settings_busy(false);
+        controller.close_settings_modal();
+        assert!(controller.settings.confirming.is_none());
+    }
+
+    #[test]
+    fn demo_data_is_not_asked_for_a_password() {
+        let (_screen, ui) = headless_window();
+        let mut controller = bare_controller(&ui);
+        controller.ask_to_confirm(Confirming::AccountExport);
+
+        assert!(controller.settings.confirming.is_none());
+        assert_eq!(
+            ui.global::<SettingsBridge>().get_modal(),
+            SettingsModal::None
+        );
+    }
+
+    #[test]
+    fn an_unusable_name_or_password_is_refused_before_the_prompt() {
+        let (_screen, ui) = headless_window();
+        let mut controller = bare_controller(&ui);
+        let bridge = ui.global::<SettingsBridge>();
+        ui.global::<ShellBridge>().set_route(Route::Settings);
+
+        bridge.set_page(SettingsPage::Profile);
+        controller.ask_username("ab");
+        assert!(bridge.get_notice_text().contains("between 3 and 64"));
+
+        bridge.set_page(SettingsPage::Password);
+        controller.ask_password(Zeroizing::new("password".into()), "password");
+        assert!(bridge.get_notice_text().contains("too easy to guess"));
+    }
 
     fn rows(names: &[&str]) -> Vec<String> {
         preview_rows(names.iter().copied(), names.len())

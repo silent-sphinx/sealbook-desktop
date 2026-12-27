@@ -1,7 +1,7 @@
 import { Theme } from "../../theme.slint";
-import { ShellBridge } from "../../globals/shell.slint";
+import { NoticeTone, ShellBridge } from "../../globals/shell.slint";
 import { SettingsBridge } from "../../globals/settings.slint";
-import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, SettingsButton, ButtonKind, ActionRow, Callout, PasswordField, Switch } from "../../components/settings-kit.slint";
+import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, SettingsButton, ButtonKind, ActionRow, Callout, Switch } from "../../components/settings-kit.slint";
 import { TextField } from "../../components/text-field.slint";
 import { Segmented } from "../../components/segmented.slint";
 import { Icon } from "../../components/icon.slint";
@@ -171,57 +171,30 @@ component TouchIdGroup inherits SettingsGroup {
     description: SettingsBridge.touch-id-on ? "On for this Mac. Your password still works, and changing it or the fingerprints on this Mac turns this off."
         : "Opens the vault with your finger instead of your password. A copy of the password is kept on this Mac, encrypted so that it takes an enrolled fingerprint to read. Anyone whose fingerprint is enrolled on this Mac can unlock the vault.";
 
-    function submit() {
-        if !SettingsBridge.busy {
-            SettingsBridge.turn-on-touch-id(secret.text);
-        }
-    }
-
     Callout {
+        tone: NoticeTone.warning;
         text: "Malware on this Mac could show its own fingerprint prompt and use your finger to get your password. If a Touch ID prompt appears when you are not unlocking Sealbook, cancel it."
             + (SettingsBridge.touch-id-on ? "" : " Leave this off if that worries you more than typing your password.");
     }
 
-    if SettingsBridge.touch-id-on: HorizontalLayout {
+    HorizontalLayout {
         alignment: start;
-        SettingsButton {
+        if SettingsBridge.touch-id-on: SettingsButton {
             text: "Turn off Touch ID unlock";
             enabled: !SettingsBridge.busy;
             clicked => {
                 SettingsBridge.turn-off-touch-id();
             }
         }
-    }
-
-    // Hidden rather than built conditionally, so that `secret` can be read by name.
-    HorizontalLayout {
-        visible: !SettingsBridge.touch-id-on;
-        height: self.visible ? self.preferred-height : 0px;
-        alignment: start;
-        VerticalLayout {
-            width: 384px;
-            spacing: 14px;
-            secret := PasswordField {
-                label: "Password";
-                placeholder: "";
-                enabled: !SettingsBridge.touch-id-on && SettingsBridge.touch-id-available;
-                accepted => {
-                    root.submit();
-                }
-            }
-            ActionRow {
-                SettingsButton {
-                    text: SettingsBridge.busy ? "Waiting..." : "Turn on Touch ID unlock";
-                    kind: ButtonKind.primary;
-                    enabled: !SettingsBridge.busy && SettingsBridge.touch-id-available && secret.text != "";
-                    clicked => {
-                        root.submit();
-                    }
-                }
+        if !SettingsBridge.touch-id-on: SettingsButton {
+            text: SettingsBridge.busy ? "Waiting..." : "Turn on Touch ID unlock...";
+            kind: ButtonKind.primary;
+            enabled: !SettingsBridge.busy && SettingsBridge.touch-id-available;
+            clicked => {
+                SettingsBridge.ask-touch-id();
             }
         }
     }
-
 }
 
 export component LockPage inherits VerticalLayout {

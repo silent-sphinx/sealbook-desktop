@@ -9,7 +9,7 @@ use slint::{ComponentHandle, ModelRc};
 
 use super::{report, toast, Controller, Nav, Shared, Source};
 use crate::contacts::duplicates::{Apart, Review};
-use crate::{AppWindow, ContactsBridge};
+use crate::{AppWindow, ContactsBridge, NoticeTone};
 
 #[derive(Default)]
 pub struct DuplicateState {
@@ -44,7 +44,7 @@ impl Controller {
                 self.duplicates.review = Some(review);
                 self.show_duplicates();
             }
-            None => toast(&self.ui, "No duplicates found.", false),
+            None => toast(&self.ui, "No duplicates found.", NoticeTone::Info),
         }
     }
 
@@ -130,7 +130,7 @@ impl Controller {
         self.duplicates.apart.clone_from(review.apart());
         if review.is_empty() {
             self.duplicates.review = None;
-            toast(&self.ui, "No more duplicates.", false);
+            toast(&self.ui, "No more duplicates.", NoticeTone::Info);
         }
         self.show_duplicates();
     }
@@ -155,7 +155,11 @@ impl Controller {
             .as_ref()
             .is_some_and(|editing| editing.id == keep || editing.id == gone)
         {
-            toast(&self.ui, "Finish editing that contact first.", true);
+            toast(
+                &self.ui,
+                "Finish editing that contact first.",
+                NoticeTone::Warning,
+            );
             return;
         }
         let picked = self
@@ -180,7 +184,11 @@ impl Controller {
             "merge contacts",
             move |ctx| merge_contacts(&ctx.editor, ctx.model, &keep, &gone, ctx.now),
             move |error| match error {
-                None => toast(&ui, "Merged. The other card is in the trash.", false),
+                None => toast(
+                    &ui,
+                    "Merged. The other card is in the trash.",
+                    NoticeTone::Success,
+                ),
                 Some(error) => report(&ui, "merge them")(Some(error)),
             },
         );

@@ -630,6 +630,7 @@ export component DriveScreen inherits Rectangle {
 
                 if DriveBridge.notice != "": Strip {
                     text: DriveBridge.notice;
+                    warning: true;
                     action: "Dismiss";
                     acted => {
                         DriveBridge.dismiss-notice();

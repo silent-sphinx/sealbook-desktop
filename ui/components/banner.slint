@@ -1,20 +1,31 @@
 import { Theme } from "../theme.slint";
+import { Tones } from "tone.slint";
+import { Icon } from "icon.slint";
 import { BannerKind, DialogKind, ShellBridge } from "../globals/shell.slint";
 
 // A strip across the top of the window saying why sync is not running, with the one thing that can be done about it.
 export component Banner inherits Rectangle {
     height: 40px;
-    property <bool> danger: ShellBridge.banner-kind == BannerKind.halted || ShellBridge.banner-kind == BannerKind.untrusted;
-    background: root.danger ? Theme.danger.with-alpha(0.16) : Theme.accent-soft;
+    property <color> ink: Tones.ink(ShellBridge.banner-tone);
+    background: root.ink.with-alpha(0.16);
 
     HorizontalLayout {
         padding-left: 16px;
         padding-right: 12px;
         spacing: 12px;
 
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                size: 16px;
+                source: Tones.icon(ShellBridge.banner-tone);
+                tint: root.ink;
+            }
+        }
+
         Text {
             text: ShellBridge.banner-text;
-            color: root.danger ? Theme.danger-ink : Theme.text;
+            color: Theme.text;
             font-size: Theme.text-sm;
             vertical-alignment: center;
             overflow: elide;
