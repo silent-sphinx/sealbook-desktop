@@ -4,7 +4,8 @@ updates:
   #
   # There is no cargo entry: the app depends on ../sealbook by path, which
   # Dependabot cannot fetch from outside this repository, so its cargo updates
-  # fail. The audit workflow still reports advisories, and crates are bumped by hand.
+  # fail. The security updates workflow proposes fixes for vulnerable crates, and
+  # routine bumps are made by hand.
   - package-ecosystem: github-actions
     directory: /
     schedule:

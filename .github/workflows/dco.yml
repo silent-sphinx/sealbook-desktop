@@ -15,10 +15,10 @@ concurrency:
 # contributor certifies the Developer Certificate of Origin. See CONTRIBUTING.md.
 jobs:
   sign-off:
-    # Dependabot cannot sign off. The PR author is checked rather than the actor,
-    # so the exemption survives a maintainer pushing a rebase onto its branch.
-    # A skipped job still satisfies a required check.
-    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    # Dependabot and security-updates.yml cannot sign off. The PR author is checked
+    # rather than the actor, so the exemption survives a maintainer pushing a rebase
+    # onto the branch. A skipped job still satisfies a required check.
+    if: ${{ !contains(fromJSON('["dependabot[bot]", "github-actions[bot]"]'), github.event.pull_request.user.login) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

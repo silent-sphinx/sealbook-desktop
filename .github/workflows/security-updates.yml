@@ -1,0 +1,132 @@
+name: Security updates
+
+# Opens a pull request that moves vulnerable crates to a fixed version. This
+# stands in for Dependabot, which cannot fetch ../sealbook.
+#
+# Needs "Allow GitHub Actions to create and approve pull requests" in the
+# repository's Actions settings. The checks on the pull request wait for someone
+# to select "Approve workflows to run", because a workflow opened it.
+
+on:
+  schedule:
+    - cron: "43 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-updates
+
+# Actions are pinned to a commit, as in release.yml.
+
+env:
+  RUSTUP_TOOLCHAIN: "1.100.1"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  update:
+    name: Update vulnerable crates
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      changed: ${{ steps.update.outputs.changed }}
+    steps:
+      # The app depends on ../sealbook, so the two sit side by side.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: sealbook-desktop
+          persist-credentials: false
+
+      - id: sealbook
+        working-directory: sealbook-desktop
+        run: |
+          ref=$(tr -d '[:space:]' < .sealbook-ref)
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo ".sealbook-ref must hold a full commit SHA" >&2; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: silent-sphinx/sealbook
+          ref: ${{ steps.sealbook.outputs.ref }}
+          path: sealbook
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --version 0.23.0 --locked
+
+      - name: Update
+        id: update
+        working-directory: sealbook-desktop
+        run: |
+          mkdir "$RUNNER_TEMP/update"
+          scripts/update-vulnerable-crates.sh > "$RUNNER_TEMP/update/summary.md"
+          cat "$RUNNER_TEMP/update/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          cp Cargo.lock "$RUNNER_TEMP/update/"
+          if git diff --quiet -- Cargo.lock; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.update.outputs.changed == 'true'
+        with:
+          name: update
+          path: ${{ runner.temp }}/update
+          if-no-files-found: error
+
+  # Apart from the job above, which builds cargo-audit and its dependencies: that
+  # code must not be able to write to the repository.
+  propose:
+    name: Open a pull request
+    needs: update
+    if: needs.update.outputs.changed == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: update
+          path: ${{ runner.temp }}/update
+
+      - name: Push the update and open a pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: security-updates/cargo
+          TITLE: "chore(deps): update crates with known vulnerabilities"
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          cp "$RUNNER_TEMP/update/Cargo.lock" Cargo.lock
+          pr=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+
+          # An unchanged proposal is left alone, so its checks need no new approval.
+          if [[ -n "$pr" ]]; then
+            git fetch --depth 1 origin "$BRANCH"
+            if git diff --quiet FETCH_HEAD -- Cargo.lock; then
+              echo "#$pr already proposes this update."
+              exit 0
+            fi
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -m "$TITLE" -- Cargo.lock
+          git push --force origin "$BRANCH"
+          if [[ -n "$pr" ]]; then
+            gh pr edit "$pr" --body-file "$RUNNER_TEMP/update/summary.md"
+          else
+            gh pr create --base main --head "$BRANCH" --title "$TITLE" --body-file "$RUNNER_TEMP/update/summary.md"
+          fi
