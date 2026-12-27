@@ -1,6 +1,7 @@
 import { MenuItem } from "../models.slint";
 
-export enum SettingsPage { username, password, devices, recovery, data, signout, delete, name, features, appearance, lock, contacts, calendar, notes, bookmarks, tasks, about }
+// In the order the sidebar lists them, which Android's settings follow too.
+export enum SettingsPage { profile, devices, leave, password, lock, recovery, appearance, features, data, contacts, calendar, notes, bookmarks, tasks, about }
 export enum SettingsModal { none, phrase, revoke, delete, export-bookmarks }
 export enum NoticeTone { success, warning, error }
 
@@ -11,7 +12,7 @@ export struct FeatureRow { key: string, label: string, description: string, enab
 
 // What the Settings screen shows and asks for. The host owns every decision.
 export global SettingsBridge {
-    in-out property <SettingsPage> page: SettingsPage.username;
+    in-out property <SettingsPage> page: SettingsPage.profile;
     in property <string> username;
     // What the person asked to be called, empty if they have not said.
     in property <string> display-name;
@@ -22,6 +23,8 @@ export global SettingsBridge {
     in property <bool> busy;
     // Bumped after a form succeeds, so the page is rebuilt with empty fields.
     in property <int> form-epoch;
+    // The same for the name, which shares a page with the username form and must not empty it.
+    in property <int> name-epoch;
 
     in property <[DeviceRow]> devices;
     in property <bool> devices-loading;

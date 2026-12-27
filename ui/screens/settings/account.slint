@@ -1,15 +1,17 @@
 import { Theme } from "../../theme.slint";
-import { ShellBridge, DialogKind } from "../../globals/shell.slint";
+import { ShellBridge, BannerKind, DialogKind } from "../../globals/shell.slint";
 import { SettingsBridge, DeviceRow } from "../../globals/settings.slint";
 import { AddDeviceBridge } from "../../globals/add-device.slint";
-import { SettingsGroup, SettingsList, SettingsRow, SettingsButton, ButtonKind, ActionRow, Callout, PasswordField, Prose } from "../../components/settings-kit.slint";
+import { SettingsGroup, SettingsList, SettingsRow, SettingsButton, ButtonKind, ActionRow, Callout, PasswordField, Prose, NeedsServer } from "../../components/settings-kit.slint";
 import { TextField } from "../../components/text-field.slint";
 import { Checkbox } from "../../components/checkbox.slint";
 import { Centred } from "../../components/centred.slint";
+import { NameGroup } from "preferences.slint";
 
-export component UsernamePage inherits SettingsGroup {
+component UsernameGroup inherits SettingsGroup {
     title: "Change username";
-    description: "You sign in as " + SettingsBridge.username + ".";
+    divided: true;
+    description: "You sign in as " + SettingsBridge.username + ". Changing it keeps everything in your vault where it is.";
 
     function submit() {
         if !SettingsBridge.busy {
@@ -49,6 +51,20 @@ export component UsernamePage inherits SettingsGroup {
             }
         }
     }
+}
+
+export component ProfilePage inherits VerticalLayout {
+    private property <bool> offline: ShellBridge.banner-kind != BannerKind.none;
+    spacing: 28px;
+
+    // Each form has its own epoch, so that saving one leaves the other as typed.
+    for epoch in [SettingsBridge.name-epoch]: NameGroup { }
+    if root.offline: SettingsGroup {
+        title: "Change username";
+        divided: true;
+        NeedsServer { }
+    }
+    for epoch in root.offline ? [] : [SettingsBridge.form-epoch]: UsernameGroup { }
 }
 
 export component PasswordPage inherits SettingsGroup {
@@ -311,7 +327,7 @@ export component DataPage inherits VerticalLayout {
 
 }
 
-export component SignOutPage inherits SettingsGroup {
+component SignOutGroup inherits SettingsGroup {
     title: "Sign out of this device";
     description: "Removes this device's keys from this computer. Your account and everything in it stays on the server.";
 
@@ -329,9 +345,10 @@ export component SignOutPage inherits SettingsGroup {
     }
 }
 
-export component DeletePage inherits SettingsGroup {
+component DeleteGroup inherits SettingsGroup {
     title: "Delete account";
     danger: true;
+    divided: true;
     description: "Permanently erases your account, everything in your vault, your paired devices and your sessions from this server. This cannot be undone.";
 
     ActionRow {
@@ -344,4 +361,18 @@ export component DeletePage inherits SettingsGroup {
             }
         }
     }
+}
+
+export component LeavePage inherits VerticalLayout {
+    private property <bool> offline: ShellBridge.banner-kind != BannerKind.none;
+    spacing: 28px;
+
+    SignOutGroup { }
+    if root.offline: SettingsGroup {
+        title: "Delete account";
+        danger: true;
+        divided: true;
+        NeedsServer { }
+    }
+    if !root.offline: DeleteGroup { }
 }

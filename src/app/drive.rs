@@ -128,8 +128,9 @@ fn word_at(words: &[String], label: &str) -> String {
     let number: usize = label.trim_start_matches("Word ").parse().unwrap_or(0);
     words
         .get(number.wrapping_sub(1))
-        .cloned()
+        .and_then(|numbered| numbered.split_whitespace().last())
         .unwrap_or_default()
+        .to_owned()
 }
 
 pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
@@ -603,11 +604,11 @@ fn onboarding_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
             shot("o4-greeting");
             shell.set_route(Route::Settings);
             let settings = ui.global::<SettingsBridge>();
-            settings.invoke_open_page(SettingsPage::Name);
+            settings.invoke_open_page(SettingsPage::Lock);
         }
         46 => {
             ui.global::<SettingsBridge>().invoke_set_lock_name(true);
-            shot("o5-name");
+            shot("o5-lock-name");
             shell.invoke_lock();
         }
         49 => {
@@ -1756,7 +1757,7 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
             settings.invoke_opened();
         }
         2 => {
-            shot("s01-username");
+            shot("s01-profile");
             shell.invoke_set_theme_index(2);
             shell.invoke_set_accent("rose".into());
             shell.invoke_set_auto_lock_index(1);
@@ -1883,7 +1884,7 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
         58 => {
             report("password");
             shot("s13-password-done");
-            settings.invoke_open_page(SettingsPage::Username);
+            settings.invoke_open_page(SettingsPage::Profile);
         }
         // The server allows only a few sign-ins a minute for one username.
         230 => settings
@@ -1941,7 +1942,7 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
             );
             report("phrase confirmed");
         }
-        276 => settings.invoke_open_page(SettingsPage::Signout),
+        276 => settings.invoke_open_page(SettingsPage::Leave),
         280 => {
             shot("s18-signout");
             shell.invoke_open_dialog(DialogKind::SignOut);
@@ -1950,10 +1951,8 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
             println!("drive: sign-out adds{:?}", shell.get_sign_out_text());
             shot("s19-signout-dialog");
             shell.invoke_close_dialog();
-            settings.invoke_open_page(SettingsPage::Delete);
         }
         284 => {
-            shot("s20-delete");
             settings.invoke_ask_delete();
         }
         286 => {

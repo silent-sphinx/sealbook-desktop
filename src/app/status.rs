@@ -169,6 +169,7 @@ impl Status {
             n => format!("{n} changes waiting to sync"),
         };
         match (self.pending, self.failed) {
+            (0, 0) if self.banner().0 != BannerKind::None => "Not syncing".into(),
             (0, 0) => "Everything is synced".into(),
             (pending, 0) => waiting(pending),
             (0, failed) => format!("{failed} refused by the server"),
@@ -323,6 +324,8 @@ mod tests {
     fn the_outbox_is_described_in_words() {
         let mut status = Status::default();
         assert_eq!(status.outbox_text(), "Everything is synced");
+        status.sync = SyncStatus::Offline;
+        assert_eq!(status.outbox_text(), "Not syncing");
         status.pending = 1;
         assert_eq!(status.outbox_text(), "1 change waiting to sync");
         status.pending = 3;

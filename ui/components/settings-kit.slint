@@ -300,6 +300,11 @@ export component Callout inherits Rectangle {
 }
 
 // The outcome of the last thing done on this page.
+// Stands in for a form that cannot work while the server is out of reach.
+export component NeedsServer inherits Callout {
+    text: "This needs a connection to the server. It will be available again once you are back online.";
+}
+
 export component NoticeLine inherits Rectangle {
     property <bool> success: SettingsBridge.notice-tone == NoticeTone.success;
     property <color> tone: SettingsBridge.notice-tone == NoticeTone.error ? Theme.danger-ink : root.success ? Theme.success : Theme.warning;

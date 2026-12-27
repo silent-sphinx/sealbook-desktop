@@ -105,25 +105,30 @@ component MenuDivider inherits Rectangle {
 component MenuRow inherits Rectangle {
     in property <image> icon;
     in property <string> label;
+    in property <bool> enabled: true;
     callback clicked();
 
     height: 32px;
     border-radius: Theme.radius-md;
-    background: touch.has-hover ? Theme.hover : transparent;
+    background: touch.has-hover && root.enabled ? Theme.hover : transparent;
     accessible-role: button;
     accessible-label: root.label;
+    accessible-enabled: root.enabled;
     accessible-action-default => {
-        root.clicked();
+        if root.enabled {
+            root.clicked();
+        }
     }
 
     HorizontalLayout {
+        opacity: root.enabled ? 1.0 : 0.4;
         padding-left: 8px;
         padding-right: 8px;
         spacing: 10px;
         Icon {
             source: root.icon;
             size: 16px;
-            tint: touch.has-hover ? Theme.text : Theme.mute;
+            tint: touch.has-hover && root.enabled ? Theme.text : Theme.mute;
         }
         Text {
             text: root.label;
@@ -133,15 +138,22 @@ component MenuRow inherits Rectangle {
         }
     }
     touch := TouchArea {
-        mouse-cursor: pointer;
+        mouse-cursor: root.enabled ? pointer : default;
         clicked => {
-            root.clicked();
+            if root.enabled {
+                root.clicked();
+            }
         }
     }
 }
 
 export component NavRail inherits Rectangle {
     in property <string> account-initial;
+    private property <bool> connected: ShellBridge.banner-kind == BannerKind.none;
+    private property <string> sync-state: ShellBridge.outbox-failed > 0 ? "Some changes could not sync"
+        : !root.connected ? "Not syncing" : ShellBridge.syncing ? "Syncing" : "Synced";
+    private property <brush> sync-tint: ShellBridge.outbox-failed > 0 || !root.connected ? Theme.danger
+        : ShellBridge.syncing ? Theme.accent : Theme.success;
 
     function open-account-menu() {
         ShellBridge.account-menu-opened();
@@ -174,7 +186,7 @@ export component NavRail inherits Rectangle {
         Rectangle { height: 8px; }
 
         RailButton {
-            label: "Overview";
+            label: "Home";
             icon: @image-url("../../assets/icons/home.svg");
             active: ShellBridge.route == Route.overview;
             clicked => {
@@ -213,6 +225,14 @@ export component NavRail inherits Rectangle {
                 ShellBridge.route = Route.bookmarks;
             }
         }
+        if SettingsBridge.show-tasks: RailButton {
+            label: "Tasks";
+            icon: @image-url("../../assets/icons/tasks.svg");
+            active: ShellBridge.route == Route.tasks;
+            clicked => {
+                ShellBridge.route = Route.tasks;
+            }
+        }
         if SettingsBridge.show-drive: RailButton {
             label: "Drive";
             icon: @image-url("../../assets/icons/folder.svg");
@@ -229,14 +249,6 @@ export component NavRail inherits Rectangle {
                 ShellBridge.route = Route.chats;
             }
         }
-        if SettingsBridge.show-tasks: RailButton {
-            label: "Tasks";
-            icon: @image-url("../../assets/icons/tasks.svg");
-            active: ShellBridge.route == Route.tasks;
-            clicked => {
-                ShellBridge.route = Route.tasks;
-            }
-        }
 
         Rectangle { vertical-stretch: 1; }
 
@@ -246,23 +258,6 @@ export component NavRail inherits Rectangle {
             active: SearchBridge.open;
             clicked => {
                 SearchBridge.show();
-            }
-        }
-        RailButton {
-            label: self.enabled ? "Add device" : "Add device (needs a connection)";
-            icon: @image-url("../../assets/icons/device-plus.svg");
-            enabled: ShellBridge.banner-kind == BannerKind.none;
-            active: AddDeviceBridge.open;
-            clicked => {
-                AddDeviceBridge.show();
-            }
-        }
-        RailButton {
-            label: "Refresh";
-            icon: @image-url("../../assets/icons/refresh.svg");
-            active: ShellBridge.syncing;
-            clicked => {
-                ShellBridge.sync-now();
             }
         }
         RailButton {
@@ -286,6 +281,7 @@ export component NavRail inherits Rectangle {
             height: 44px;
             accessible-role: button;
             accessible-label: "Account menu";
+            accessible-description: root.sync-state;
             accessible-action-default => {
                 root.open-account-menu();
             }
@@ -312,10 +308,20 @@ export component NavRail inherits Rectangle {
                     font-weight: Theme.weight-semibold;
                 }
             }
+            Rectangle {
+                x: (parent.width + 32px) / 2 - 9px;
+                y: (parent.height + 32px) / 2 - 9px;
+                width: 11px;
+                height: 11px;
+                border-radius: self.height / 2;
+                border-width: 2px;
+                border-color: Theme.bg;
+                background: root.sync-tint;
+            }
             if account-touch.has-hover: RailTooltip {
                 x: parent.width + 4px;
                 y: (parent.height - self.height) / 2;
-                text: "Account";
+                text: "Account  " + root.sync-state;
             }
         }
     }
@@ -412,8 +418,7 @@ export component NavRail inherits Rectangle {
                                 width: 8px;
                                 height: 8px;
                                 border-radius: self.height / 2;
-                                background: ShellBridge.outbox-failed > 0 ? Theme.danger
-                                    : ShellBridge.syncing ? Theme.accent : Theme.success;
+                                background: root.sync-tint;
                             }
                         }
                         Text {
@@ -433,6 +438,29 @@ export component NavRail inherits Rectangle {
                     label: "Sync now";
                     clicked => {
                         ShellBridge.sync-now();
+                    }
+                }
+                MenuRow {
+                    icon: @image-url("../../assets/icons/device-plus.svg");
+                    label: self.enabled ? "Add device" : "Add device (needs a connection)";
+                    enabled: root.connected;
+                    clicked => {
+                        AddDeviceBridge.show();
+                    }
+                }
+                MenuRow {
+                    icon: @image-url("../../assets/icons/settings.svg");
+                    label: "Settings";
+                    clicked => {
+                        ShellBridge.route = Route.settings;
+                        SettingsBridge.opened();
+                    }
+                }
+                MenuRow {
+                    icon: @image-url("../../assets/icons/lock.svg");
+                    label: "Lock";
+                    clicked => {
+                        ShellBridge.lock();
                     }
                 }
                 MenuRow {

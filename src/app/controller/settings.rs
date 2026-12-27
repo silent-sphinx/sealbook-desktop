@@ -401,7 +401,7 @@ impl Controller {
             bridge.set_renaming_id("".into());
         });
         match page {
-            SettingsPage::Devices | SettingsPage::Signout => self.load_devices(),
+            SettingsPage::Devices | SettingsPage::Leave => self.load_devices(),
             SettingsPage::Contacts => {
                 self.cancel_contact_import();
                 self.show_settings_books();
@@ -413,8 +413,10 @@ impl Controller {
                 self.show_settings_task_lists();
             }
             SettingsPage::Data => self.cancel_account_import(),
-            SettingsPage::Lock => self.show_touch_id(),
-            SettingsPage::Name => self.show_lock_name(),
+            SettingsPage::Lock => {
+                self.show_touch_id();
+                self.show_lock_name();
+            }
             SettingsPage::About => self.show_server_trust(),
             _ => {}
         }
@@ -546,7 +548,7 @@ impl Controller {
             return None;
         }
         Some(match touch_id::turn_off(root, account) {
-            Ok(()) => "Touch ID unlock is now off. Turn it on again under Auto-lock.".into(),
+            Ok(()) => "Touch ID unlock is now off. Turn it on again under Lock and unlock.".into(),
             Err(error) => format!("The old Touch ID unlock could not be removed: {error}"),
         })
     }
@@ -554,7 +556,7 @@ impl Controller {
     pub(super) fn reset_settings(&mut self) {
         self.settings = SettingsState::default();
         self.with_settings(|bridge| {
-            bridge.set_page(SettingsPage::Username);
+            bridge.set_page(SettingsPage::Profile);
             bridge.set_modal(SettingsModal::None);
             bridge.set_busy(false);
             bridge.set_notice_text("".into());
@@ -614,7 +616,7 @@ impl Controller {
     }
 
     fn set_lock_name(&self, on: bool) {
-        let page = SettingsPage::Name;
+        let page = SettingsPage::Lock;
         let (Some(root), Some(account)) = (&self.data_root, &self.account) else {
             return self.settings_notice(page, NoticeTone::Error, DEMO);
         };
@@ -735,7 +737,6 @@ impl Controller {
     }
 
     fn set_display_name(&mut self, typed: &str) {
-        let page = SettingsPage::Name;
         let name = normalize_display_name(typed);
         let done = match &name {
             Some(name) => format!("Sealbook will call you {name}."),
@@ -747,7 +748,7 @@ impl Controller {
             self.settings.demo_features = Some(next);
             self.show_features();
             self.show_username();
-            return self.settings_finished(page, Ok(done));
+            return self.name_saved(Ok(done));
         }
         self.set_settings_busy(true);
         self.write(
@@ -758,9 +759,22 @@ impl Controller {
                 Ok(vec![ctx.editor.settings(&next)?])
             },
             move |error| {
-                with_controller(|c| c.settings_finished(page, error.map_or(Ok(done), Err)));
+                with_controller(|c| c.name_saved(error.map_or(Ok(done), Err)));
             },
         );
+    }
+
+    /// Leaves the username form beside the name as it was typed.
+    fn name_saved(&self, result: Result<String, String>) {
+        self.set_settings_busy(false);
+        let (tone, text) = match result {
+            Ok(text) => {
+                self.with_settings(|bridge| bridge.set_name_epoch(bridge.get_name_epoch() + 1));
+                (NoticeTone::Success, text)
+            }
+            Err(text) => (NoticeTone::Error, text),
+        };
+        self.settings_notice(SettingsPage::Profile, tone, &text);
     }
 
     /// The account the vault has saved, which a rename changes.
@@ -778,7 +792,7 @@ impl Controller {
     }
 
     fn change_username(&mut self, typed: String, password: Zeroizing<String>) {
-        let page = SettingsPage::Username;
+        let page = SettingsPage::Profile;
         let current = self
             .account
             .as_ref()

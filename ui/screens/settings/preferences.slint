@@ -7,7 +7,7 @@ import { Segmented } from "../../components/segmented.slint";
 import { Icon } from "../../components/icon.slint";
 import { Centred } from "../../components/centred.slint";
 
-component NameGroup inherits SettingsGroup {
+export component NameGroup inherits SettingsGroup {
     title: "Your name";
     description: "Optional, and shared with every device signed in to this account. It is encrypted like the rest of your vault. Leave it empty to be greeted by your username.";
 
@@ -44,27 +44,21 @@ component NameGroup inherits SettingsGroup {
     }
 }
 
-export component NamePage inherits VerticalLayout {
-    spacing: 28px;
-
-    NameGroup { }
-
-    SettingsGroup {
-        title: "Lock screen";
-        divided: true;
-        description: "Kept on this device.";
-        SettingsList {
-            SettingsRow {
-                first: true;
-                label: "Show my name on the lock screen";
-                description: "Replaces your username there. A copy of your name is kept on this device without encryption, so anyone who can see the locked app can read it.";
-                Centred {
-                    Switch {
-                        label: "Show my name on the lock screen";
-                        checked: SettingsBridge.lock-name-on;
-                        toggled => {
-                            SettingsBridge.set-lock-name(!SettingsBridge.lock-name-on);
-                        }
+component LockNameGroup inherits SettingsGroup {
+    title: "Name on the lock screen";
+    divided: true;
+    description: "Kept on this device.";
+    SettingsList {
+        SettingsRow {
+            first: true;
+            label: "Show my name on the lock screen";
+            description: "Replaces your username there. A copy of your name is kept on this device without encryption, so anyone who can see the locked app can read it.";
+            Centred {
+                Switch {
+                    label: "Show my name on the lock screen";
+                    checked: SettingsBridge.lock-name-on;
+                    toggled => {
+                        SettingsBridge.set-lock-name(!SettingsBridge.lock-name-on);
                     }
                 }
             }
@@ -251,4 +245,6 @@ export component LockPage inherits VerticalLayout {
     }
 
     if SettingsBridge.touch-id-available || SettingsBridge.touch-id-on: TouchIdGroup { }
+
+    LockNameGroup { }
 }
