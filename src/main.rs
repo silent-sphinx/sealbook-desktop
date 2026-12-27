@@ -35,7 +35,6 @@ use std::time::Duration;
 
 use app::controller::{self, Controller, Source};
 use app::idle;
-use app::prefs::DevicePrefs;
 use app::theme;
 use contacts::model::{View, ViewState};
 use sealbook_core::CoreDeviceKind;
@@ -133,6 +132,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 dir
             }
         };
+        app::device_settings::restrict_old_files(&root);
         // For a self-hosted server whose certificate is not from a public authority.
         let pinned = match flag_value("--server-cert") {
             Some(path) => {
@@ -153,6 +153,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 pinned_certificate: trust.clone(),
                 device_kind: CoreDeviceKind::Desktop,
                 device_platform: platform_name().into(),
+                hardware: auth::enclave::hardware(),
                 timing: Timing::default(),
             },
             controller::event_sink(),
@@ -168,11 +169,11 @@ fn main() -> Result<(), slint::PlatformError> {
         Some((vault, root))
     };
     let vault = session.as_ref().map(|(vault, _)| vault.clone());
-    let prefs = session
+    let theme_mode = session
         .as_ref()
-        .map(|(_, root)| DevicePrefs::load(root))
+        .map(|(_, root)| app::prefs::load_theme(root))
         .unwrap_or_default();
-    let dark = prefs.theme.resolve(system_dark);
+    let dark = theme_mode.resolve(system_dark);
     theme::apply(&ui, dark, app::accents::DEFAULT_ACCENT);
 
     let controller = if demo {
@@ -203,15 +204,16 @@ fn main() -> Result<(), slint::PlatformError> {
     controller.borrow_mut().refresh_all();
     // Demo data has no vault to lock and no device prefs to keep.
     if vault.is_some() {
-        let override_timeout = flag_value("--auto-lock-seconds")
+        // For testing only: in a release it would let whatever starts the app keep the vault open.
+        let override_timeout = cfg!(debug_assertions)
+            .then(|| flag_value("--auto-lock-seconds"))
+            .flatten()
             .and_then(|text| text.to_str()?.parse::<u64>().ok())
             .map(Duration::from_secs);
-        let timeout =
-            override_timeout.or_else(|| idle::timeout_from_minutes(prefs.auto_lock_minutes));
-        let idle = idle::install(&ui, &controller, timeout);
+        let idle = idle::install(&ui, &controller, override_timeout);
         controller
             .borrow_mut()
-            .configure_device(prefs, system_dark, Some(idle));
+            .configure_device(theme_mode, system_dark, Some(idle));
         app::system_lock::install(&ui, &controller);
         // Before the event loop runs, which is when the app finishes launching.
         #[cfg(target_os = "macos")]

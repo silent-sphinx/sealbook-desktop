@@ -122,7 +122,7 @@ pub fn sign_out_warning(pending: usize, only_device: bool) -> String {
     text.push_str(if only_device {
         " No other device is signed in, so your 24 recovery words are the only way back into this account."
     } else {
-        " To get back in you will need to join from another signed-in device, or use your 24 recovery words."
+        " To get back in you will need to join from another signed-in device, or use your 24 recovery words. This one stays on the account's device list until you revoke it from another device, under Settings, Devices."
     });
     text
 }
@@ -497,6 +497,9 @@ mod tests {
         assert!(sign_out_warning(1, false).contains("1 change made on this device has"));
         assert!(sign_out_warning(3, true).contains("3 changes"));
         assert!(sign_out_warning(0, true).contains("No other device"));
+        // Only another device can revoke this one.
+        assert!(sign_out_warning(0, false).contains("revoke it from another device"));
+        assert!(!sign_out_warning(0, true).contains("revoke"));
     }
 
     #[test]

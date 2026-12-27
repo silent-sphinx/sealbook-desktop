@@ -2,6 +2,7 @@
 //! screen that drives them.
 
 pub mod camera;
+pub mod enclave;
 pub mod flows;
 pub mod lock_name;
 pub mod qr;

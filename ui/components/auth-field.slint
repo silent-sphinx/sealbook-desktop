@@ -1,6 +1,7 @@
 import { Theme } from "../theme.slint";
 import { Activate } from "activate.slint";
 import { Icon } from "icon.slint";
+import { SecretFocus } from "secret-focus.slint";
 import { Spinner } from "spinner.slint";
 
 // The box around an auth field: its border, and a ring while it has the keyboard or holds a mistake.
@@ -130,6 +131,8 @@ export component AuthField inherits VerticalLayout {
     in property <bool> compact;
     in property <string> placeholder;
     in property <bool> password;
+    // Whether other programs must not read what is typed here.
+    in property <bool> secret: root.password;
     in property <bool> enabled: true;
     in property <bool> invalid;
     // Whether typing goes here as soon as the field appears.
@@ -155,6 +158,10 @@ export component AuthField inherits VerticalLayout {
         enabled: root.enabled;
         pressed => {
             input.focus();
+        }
+
+        SecretFocus {
+            active: root.secret && input.has-focus;
         }
 
         FocusSoon {
@@ -245,6 +252,8 @@ export component AuthField inherits VerticalLayout {
 export component AuthTextArea inherits VerticalLayout {
     in property <string> label;
     in property <string> note;
+    // Whether other programs must not read what is typed here.
+    in property <bool> secret;
     in property <string> placeholder;
     in property <bool> enabled: true;
     in property <bool> autofocus;
@@ -272,6 +281,10 @@ export component AuthTextArea inherits VerticalLayout {
         enabled: root.enabled;
         pressed => {
             input.focus();
+        }
+
+        SecretFocus {
+            active: root.secret && input.has-focus;
         }
 
         FocusSoon {

@@ -65,6 +65,7 @@ component CodeStage inherits VerticalLayout {
     field := TextField {
         label: "Pairing code";
         placeholder: "The eight words on the new device";
+        secret: true;
         text <=> AddDeviceBridge.code;
         enabled: !AddDeviceBridge.busy;
         accepted => {

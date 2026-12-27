@@ -97,7 +97,7 @@ impl Controller {
     }
 
     fn changed_calendar_prefs(&mut self) {
-        self.save_calendar_prefs();
+        self.save_prefs();
         self.show_calendar_settings();
         self.refill_reminders();
         self.calendar_view.reset();
@@ -158,7 +158,7 @@ impl Controller {
     /// A change to the date reminders touches nothing the calendar draws, so it
     /// saves and rebuilds the queue and leaves the grid alone.
     fn changed_date_reminders(&mut self) {
-        self.save_calendar_prefs();
+        self.save_prefs();
         self.show_calendar_settings();
         self.refill_reminders();
     }
@@ -779,6 +779,7 @@ impl Controller {
             return;
         }
         let check = vault.check_password(hand_over(password));
+        let session = self.session();
         self.change_data(|data| {
             data.busy = true;
             data.notice = None;
@@ -805,7 +806,7 @@ impl Controller {
             else {
                 return;
             };
-            let result = file.write(text.as_bytes()).await;
+            let result = super::export::write_export(&session, &file, &text).await;
             with_controller(|c| {
                 let notice = match result {
                     Ok(()) => (

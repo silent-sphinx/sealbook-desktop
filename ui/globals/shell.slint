@@ -76,7 +76,7 @@ export global ShellBridge {
     // Fetches the certificate the server presents and asks about it.
     callback review-certificate();
     callback accept-certificate();
-    callback rotate();
+    callback rotate(string);
     callback set-theme-index(int);
     callback set-auto-lock-index(int);
     callback set-accent(string);

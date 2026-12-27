@@ -69,6 +69,18 @@ fn picture(decoded: Pixels) -> Result<DynamicImage, Refusal> {
         .ok_or(Refusal::Unreadable)
 }
 
+/// The picture made to fit `max_width` and `max_pixels`, for one that stays in
+/// memory while it is shown.
+pub fn shrink(picture: DynamicImage, max_width: u32, max_pixels: u64) -> DynamicImage {
+    let (width, height) = (f64::from(picture.width()), f64::from(picture.height()));
+    let scale = (f64::from(max_width) / width).min((max_pixels as f64 / (width * height)).sqrt());
+    if scale >= 1.0 {
+        return picture;
+    }
+    let side = |full: f64| ((full * scale) as u32).max(1);
+    picture.thumbnail_exact(side(width), side(height))
+}
+
 /// The picture as pixels Slint can show. Unlike an [`Image`], the buffer can
 /// be made on another thread and handed to the window.
 pub fn to_pixels(picture: DynamicImage) -> SharedPixelBuffer<Rgba8Pixel> {
@@ -161,6 +173,22 @@ pub(crate) mod tests {
             .write_to(&mut bytes, image::ImageFormat::Png)
             .unwrap();
         assert_eq!(refusal(bytes.get_ref(), limit), Some(Refusal::TooLarge));
+    }
+
+    #[test]
+    fn a_picture_is_shrunk_to_both_limits_and_keeps_its_shape() {
+        let size = |width, height, max_width, max_pixels| {
+            let picture = shrink(
+                DynamicImage::new_rgba8(width, height),
+                max_width,
+                max_pixels,
+            );
+            (picture.width(), picture.height())
+        };
+        assert_eq!(size(400, 300, 400, 120_000), (400, 300));
+        assert_eq!(size(400, 300, 200, 120_000), (200, 150));
+        assert_eq!(size(400, 300, 400, 30_000), (200, 150));
+        assert_eq!(size(4_000, 1, 100, 120_000), (100, 1));
     }
 
     #[test]

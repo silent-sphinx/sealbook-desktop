@@ -604,8 +604,7 @@ component PhotoView inherits HorizontalLayout {
 
     alignment: start;
     if root.block.has-photo: picture := Image {
-        property <length> natural: self.source.width * 1px;
-        width: max(48px, min(root.room, root.dragged > 0px ? root.dragged : root.block.photo-width > 0px ? root.block.photo-width : self.natural));
+        width: max(48px, min(root.room, root.dragged > 0px ? root.dragged : root.block.photo-width > 0px ? root.block.photo-width : root.block.photo-natural));
         height: self.width * self.source.height / max(1, self.source.width);
         source: root.block.photo;
         accessible-role: image;

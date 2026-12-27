@@ -69,6 +69,9 @@ struct TrustPrompt {
 const REGISTER_INTRO: &str = "Write these 24 words down, in order. They are the only way back into your account if you forget your password, and they are shown once.";
 const RECOVER_INTRO: &str = "Your account is recovered. The phrase you used no longer works, and this new one replaces it. Write these 24 words down, in order. They are shown once.";
 
+/// The lock screen's sign-out button is the way on, and it says what is lost.
+const OTHER_DEVICE: &str = "This saved copy was made on another device, or this one's security chip has been reset or replaced, so it cannot be opened here. Sign out of this device, then add the account again by pairing or with your recovery phrase.";
+
 /// A plain http server waiting for a yes or a no.
 struct CleartextPrompt {
     server: String,
@@ -438,7 +441,10 @@ impl Auth {
 }
 
 fn describe(error: &VaultError) -> String {
-    error.to_string()
+    match error {
+        VaultError::Store(StoreError::OtherDevice) => OTHER_DEVICE.into(),
+        error => error.to_string(),
+    }
 }
 
 /// Why the server did not let a device in.
@@ -1042,9 +1048,12 @@ fn sign_out(auth: &Shared) {
     };
     auth.borrow().start();
     // The vault should already be locked; this makes sure before its folder goes.
-    let reply = auth.borrow().vault.lock();
+    drop(auth.borrow().vault.lock());
+    let reply = auth.borrow().vault.end_saved_sessions(account.account_id);
     let auth = Rc::clone(auth);
     let _ = slint::spawn_local(async move {
+        // Failing leaves the sessions to expire, which must not keep the
+        // account on this device.
         let _ = reply.await;
         let removed = remove_saved_account(&root, &account);
         crate::app::controller::forget_reminders();
@@ -1236,6 +1245,7 @@ mod tests {
                 pinned_certificate: trust.clone(),
                 device_kind: sealbook_core::CoreDeviceKind::Unknown,
                 device_platform: "test".into(),
+                hardware: None,
                 timing: Default::default(),
             },
             std::sync::Arc::new(|_| {}),

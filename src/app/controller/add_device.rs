@@ -263,7 +263,7 @@ impl Controller {
             return;
         };
         self.show_add_device("");
-        let check = vault.check_password(hand_over(password));
+        let check = vault.check_password(hand_over(password.clone()));
         let _ = slint::spawn_local(async move {
             let right = check.await.unwrap_or(false);
             let mut go_ahead = false;
@@ -280,10 +280,18 @@ impl Controller {
             if !go_ahead {
                 return;
             }
-            let result = vault
-                .pair_approve(pair_id)
+            // The server only takes an approval from a recent login.
+            let signed_in = vault
+                .reconnect(hand_over(password))
                 .await
                 .unwrap_or(Err(VaultError::Gone));
+            let result = match signed_in {
+                Ok(()) => vault
+                    .pair_approve(pair_id)
+                    .await
+                    .unwrap_or(Err(VaultError::Gone)),
+                Err(error) => Err(error),
+            };
             with_controller(|c| match result {
                 Ok(()) => {
                     if c.add_device.at(attempt, Step::Approving(pair_id)) {

@@ -34,7 +34,7 @@ use crate::contacts::attachments;
 use crate::contacts::books;
 use crate::display::counted;
 use crate::images;
-use crate::notes::bridge::{colour, Photo};
+use crate::notes::bridge::{colour, Photo, PHOTO_WIDTH};
 use crate::notes::editor::ops::Focus;
 use crate::notes::model::{self, Inputs, NotebookAction, NotesView, TrashItem, SORTS};
 use crate::{AccentOption, AppWindow, Choice, MenuItem, NoteCrumb, NotesBridge, NotesDialog};
@@ -381,6 +381,8 @@ impl Controller {
             self.close_draft();
             self.note_state.viewer = None;
             self.note_state.shown = None;
+            self.note_state.photos.clear();
+            self.note_state.requested.clear();
             self.notes.clear_body();
             self.end_find();
             return;
@@ -423,8 +425,8 @@ impl Controller {
         self.show_open_note();
     }
 
-    /// Replaces a photo's preview with the whole picture, once per unlock.
-    fn fetch_photo(&mut self, entry: CoreNoteAttachment) {
+    /// Replaces a photo's preview with the picture itself, at up to `max_pixels`.
+    fn fetch_photo(&mut self, entry: CoreNoteAttachment, max_pixels: u64) {
         let (Some(vault), Some(reference)) =
             (self.vault.clone(), attachments::reference_of(&entry))
         else {
@@ -448,22 +450,25 @@ impl Controller {
             let downloaded = bytes.is_some();
             let pixels = match bytes {
                 Some(bytes) => images::off_thread(move || {
-                    images::decode(&bytes, images::FULL)
-                        .ok()
-                        .map(images::to_pixels)
+                    let picture = images::decode(&bytes, images::FULL).ok()?;
+                    let natural = picture.width();
+                    let shrunk = images::shrink(picture, PHOTO_WIDTH, max_pixels);
+                    Some((images::to_pixels(shrunk), natural))
                 })
                 .await
                 .flatten(),
                 None => None,
             };
-            let image = pixels.map(slint::Image::from_rgba8);
             with_controller(|controller| {
-                // A lock since the request has dropped the entry.
+                // A lock or another note since the request has dropped the entry.
                 let Some(photo) = controller.note_state.photos.get_mut(&entry.id) else {
                     return;
                 };
-                match image {
-                    Some(image) => photo.image = Some(image),
+                match pixels {
+                    Some((pixels, natural)) => {
+                        photo.image = Some(slint::Image::from_rgba8(pixels));
+                        photo.natural = Some(natural);
+                    }
                     None => photo.failed = photo.image.is_none(),
                 }
                 // This asks for every photo not marked as requested, so a

@@ -1,7 +1,7 @@
 import { Theme } from "../../theme.slint";
 import { ShellBridge } from "../../globals/shell.slint";
 import { SettingsBridge } from "../../globals/settings.slint";
-import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, SettingsButton, ButtonKind, ActionRow, PasswordField, Switch } from "../../components/settings-kit.slint";
+import { SettingsGroup, SettingsList, SettingsRow, SettingsOption, SettingsButton, ButtonKind, ActionRow, Callout, PasswordField, Switch } from "../../components/settings-kit.slint";
 import { TextField } from "../../components/text-field.slint";
 import { Segmented } from "../../components/segmented.slint";
 import { Icon } from "../../components/icon.slint";
@@ -181,6 +181,11 @@ component TouchIdGroup inherits SettingsGroup {
         if !SettingsBridge.busy {
             SettingsBridge.turn-on-touch-id(secret.text);
         }
+    }
+
+    Callout {
+        text: "Malware on this Mac could show its own fingerprint prompt and use your finger to get your password. If a Touch ID prompt appears when you are not unlocking Sealbook, cancel it."
+            + (SettingsBridge.touch-id-on ? "" : " Leave this off if that worries you more than typing your password.");
     }
 
     if SettingsBridge.touch-id-on: HorizontalLayout {

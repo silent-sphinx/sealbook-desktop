@@ -88,7 +88,9 @@ impl Status {
                 *self = Self::default();
                 true
             }
-            VaultEvent::Notice(_) | VaultEvent::Transfer(_) => false,
+            VaultEvent::DeviceSettings(_) | VaultEvent::Notice(_) | VaultEvent::Transfer(_) => {
+                false
+            }
         }
     }
 

@@ -23,11 +23,25 @@ use crate::{
 /// A note photo as far as it has loaded.
 #[derive(Clone, Default)]
 pub struct Photo {
-    /// The whole picture, or the small preview the note carries until it arrives.
+    /// The picture shrunk to [`photo_pixels`], or the small preview the note
+    /// carries until it arrives.
     pub image: Option<Image>,
+    /// How wide the whole picture is, once it has arrived.
+    pub natural: Option<u32>,
     pub failed: bool,
     /// The width it was dragged to on any device.
     pub width: Option<u32>,
+}
+
+/// About as wide as a note is drawn on a high-density screen.
+pub const PHOTO_WIDTH: u32 = 2_560;
+
+/// How many pixels to keep of each photo in a note that shows `count`, so that
+/// all of them together take about 256 MB at most.
+pub fn photo_pixels(count: usize) -> u64 {
+    const EACH: u64 = 8_000_000;
+    const TOGETHER: u64 = 64_000_000;
+    EACH.min(TOGETHER / count.max(1) as u64)
 }
 
 pub struct NotesViewModels {
@@ -182,6 +196,9 @@ fn edit_cells(
 fn block(block: &DisplayBlock, photos: &HashMap<String, Photo>, text: StyledText) -> NoteBlock {
     let photo = photos.get(&block.photo_id);
     let image = photo.and_then(|photo| photo.image.clone());
+    let natural = photo
+        .and_then(|photo| photo.natural)
+        .or_else(|| image.as_ref().map(|image| image.size().width));
     NoteBlock {
         kind: match block.kind {
             Kind::Text => NoteBlockKind::Text,
@@ -204,6 +221,7 @@ fn block(block: &DisplayBlock, photos: &HashMap<String, Photo>, text: StyledText
         // A photo the note holds no entry for can never load.
         photo_failed: photo.is_none_or(|photo| photo.failed),
         photo_width: photo.and_then(|photo| photo.width).unwrap_or(0) as f32,
+        photo_natural: natural.unwrap_or(0) as f32,
         photo_id: block.photo_id.as_str().into(),
         alt: block.alt.as_str().into(),
         columns: block.columns as i32,

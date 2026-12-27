@@ -3,6 +3,7 @@ pub mod choices;
 pub mod click_away;
 pub mod controller;
 pub mod cursor;
+pub mod device_settings;
 pub mod drafts;
 #[cfg(debug_assertions)]
 pub mod drive;
@@ -14,6 +15,7 @@ pub mod live_view;
 pub mod menu;
 pub mod models;
 pub mod prefs;
+pub mod secure_input;
 pub mod selection;
 pub mod shortcuts;
 pub mod shots;
