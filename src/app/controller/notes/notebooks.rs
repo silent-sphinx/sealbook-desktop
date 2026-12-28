@@ -15,10 +15,13 @@ pub(super) struct Rewrite {
 impl Controller {
     pub(super) fn notebook_actions(&self, id: &str) -> Vec<(NotebookAction, &'static str)> {
         let book = self.source.notebook(id);
+        let hidden = book.is_some_and(|book| book.hide_from_all);
+        let parent = book.and_then(|book| book.parent_id.as_deref());
         model::notebook_actions(
             id,
             book.is_some_and(|book| book.archived),
-            book.is_some_and(|book| book.hide_from_all),
+            hidden,
+            model::can_toggle_hidden(&self.source.note_data().notebooks, parent, hidden),
         )
     }
 
@@ -213,6 +216,10 @@ impl Controller {
         let colour_from = model::colour_source(&books, parent.as_deref())
             .map(|top| top.name.clone())
             .unwrap_or_default();
+        let stored_hidden = books
+            .iter()
+            .any(|book| Some(&book.id) == id.as_ref() && book.hide_from_all);
+        let can_toggle_hidden = model::can_toggle_hidden(&books, parent.as_deref(), stored_hidden);
         let mut rows = vec!["No parent notebook".to_string()];
         rows.extend(
             choices
@@ -227,6 +234,7 @@ impl Controller {
         self.with_notes(|bridge| {
             bridge.set_parent_label(label.into());
             bridge.set_dialog_color_from(colour_from.into());
+            bridge.set_dialog_can_toggle_hidden(can_toggle_hidden);
             bridge.set_parent_items(plain(rows));
         });
     }
@@ -293,6 +301,10 @@ impl Controller {
                     previous.and_then(|book| book.color.as_deref()),
                     picked,
                 );
+                // The box may have been ticked before a parent was picked.
+                let stored_hidden = previous.is_some_and(|book| book.hide_from_all);
+                let hidden =
+                    hidden && model::can_toggle_hidden(&books, parent.as_deref(), stored_hidden);
                 let edit = NotebookEdit {
                     name: &name,
                     parent_id: parent.as_deref(),

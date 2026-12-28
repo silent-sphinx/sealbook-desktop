@@ -426,6 +426,13 @@ pub fn colour_to_store(
     }
 }
 
+/// Whether a notebook filed under `parent` is offered the overview switch. Only a
+/// top-level one can be hidden, taking everything inside it along. A nested one
+/// that is already hidden keeps the switch, or it could never be shown again.
+pub fn can_toggle_hidden(notebooks: &[&CoreNotebook], parent: Option<&str>, hidden: bool) -> bool {
+    hidden || colour_source(notebooks, parent).is_none()
+}
+
 /// The notebook a note is filed in. One naming a notebook that is gone counts
 /// under the default, so it can still be found from the sidebar.
 pub fn filed_in(note: &CoreNote, notebooks: &[&CoreNotebook]) -> String {
@@ -509,11 +516,12 @@ impl crate::app::menu::MenuAction for NotebookAction {
 }
 
 /// The default notebook can be neither archived nor deleted, and nothing new
-/// goes into an archived one.
+/// goes into an archived one. `can_toggle_hidden` is that function's answer.
 pub fn notebook_actions(
     id: &str,
     archived: bool,
     hidden: bool,
+    can_toggle_hidden: bool,
 ) -> Vec<(NotebookAction, &'static str)> {
     use NotebookAction as Action;
     let default = id == default_notebook_id();
@@ -526,14 +534,16 @@ pub fn notebook_actions(
     if archived {
         actions.push((Action::Unarchive, "Unarchive notebook"));
     } else {
-        actions.push((
-            Action::ToggleHidden,
-            if hidden {
-                "Show in overview"
-            } else {
-                "Hide from overview"
-            },
-        ));
+        if can_toggle_hidden {
+            actions.push((
+                Action::ToggleHidden,
+                if hidden {
+                    "Show in overview"
+                } else {
+                    "Hide from overview"
+                },
+            ));
+        }
         if !default {
             actions.push((Action::Archive, "Archive notebook"));
         }
@@ -1139,7 +1149,7 @@ mod tests {
     #[test]
     fn a_notebook_menu_protects_the_default_and_limits_an_archived_one() {
         let kinds = |id: &str, archived| -> Vec<NotebookAction> {
-            notebook_actions(id, archived, false)
+            notebook_actions(id, archived, false, true)
                 .into_iter()
                 .map(|(action, _)| action)
                 .collect()
@@ -1164,6 +1174,31 @@ mod tests {
                 Action::Delete
             ]
         );
+    }
+
+    #[test]
+    fn only_a_top_level_notebook_can_be_hidden_from_the_overview() {
+        let books = [
+            book("top", None, false, false),
+            book("sub", Some("top"), false, false),
+        ];
+        let books: Vec<&CoreNotebook> = books.iter().collect();
+        assert!(can_toggle_hidden(&books, None, false));
+        assert!(can_toggle_hidden(&books, Some("gone"), false));
+        assert!(!can_toggle_hidden(&books, Some("top"), false));
+        assert!(!can_toggle_hidden(&books, Some("sub"), false));
+        // One hidden before it was nested can still be shown again.
+        assert!(can_toggle_hidden(&books, Some("top"), true));
+
+        let toggle = |hidden, can_toggle| {
+            notebook_actions("work", false, hidden, can_toggle)
+                .into_iter()
+                .find(|(action, _)| *action == NotebookAction::ToggleHidden)
+                .map(|(_, label)| label)
+        };
+        assert_eq!(toggle(false, true), Some("Hide from overview"));
+        assert_eq!(toggle(true, true), Some("Show in overview"));
+        assert_eq!(toggle(false, false), None);
     }
 
     #[test]
