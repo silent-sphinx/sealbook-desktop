@@ -84,6 +84,8 @@ component TrashPane inherits Rectangle {
 component SearchRow inherits Rectangle {
     // Asked for just now, so it takes the keyboard.
     in property <bool> asked;
+    // The open notebook, or empty where there is only everywhere to look.
+    in property <string> place;
 
     height: 44px;
     field := SearchField {
@@ -94,6 +96,11 @@ component SearchRow inherits Rectangle {
         text <=> NotesBridge.query;
         edited(text) => {
             NotesBridge.set-search(text);
+        }
+        place: root.place;
+        everywhere: NotesBridge.search-everywhere;
+        scope-picked(everywhere) => {
+            NotesBridge.set-search-scope(everywhere);
         }
     }
     init => {
@@ -116,6 +123,7 @@ export component NotesScreen inherits Rectangle {
 
     property <bool> in-trash: NotesBridge.view-key == "trash";
     property <bool> in-notebook: NotesBridge.view-key != "overview" && !root.in-trash;
+    property <string> search-place: root.in-notebook ? NotesBridge.title : "";
     property <string> open-id: NotesBridge.open-id;
     property <bool> note-open: root.open-id != "";
     // The list sits beside the open note.
@@ -236,6 +244,11 @@ export component NotesScreen inherits Rectangle {
                             edited(text) => {
                                 NotesBridge.set-search(text);
                             }
+                            place: root.search-place;
+                            everywhere: NotesBridge.search-everywhere;
+                            scope-picked(everywhere) => {
+                                NotesBridge.set-search-scope(everywhere);
+                            }
                         }
                     }
                     if root.split: Centred {
@@ -321,6 +334,7 @@ export component NotesScreen inherits Rectangle {
 
                 if root.split && (root.search-open || NotesBridge.query != ""): SearchRow {
                     asked: root.search-open;
+                    place: root.search-place;
                 }
 
                 if NotesBridge.selected-count > 0 && !root.in-trash: BulkBar {

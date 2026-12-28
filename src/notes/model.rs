@@ -171,6 +171,8 @@ pub struct Inputs<'a> {
     /// The notebooks whose children the sidebar lists.
     pub expanded: &'a HashSet<String>,
     pub query: &'a str,
+    /// A search from a notebook looks past it, as one from the overview does.
+    pub search_everywhere: bool,
     /// Ignored once no note in view carries it.
     pub tag: Option<&'a str>,
     pub sort: NoteSort,
@@ -795,6 +797,15 @@ pub fn build<'a>(inputs: &Inputs<'a>) -> Snapshot {
         .map(|(id, _, _)| data(id, 0))
         .collect();
 
+    let searching = !inputs.query.trim().is_empty();
+    let everywhere =
+        searching && inputs.search_everywhere && matches!(inputs.view, NotesView::Notebook(_));
+    let listing = if everywhere {
+        &NotesView::Overview
+    } else {
+        inputs.view
+    };
+
     let this_year = jiff::ZonedDateTime::now().year();
     let row = |note: &CoreNote| {
         let book = &filed[note.id.as_str()];
@@ -803,7 +814,7 @@ pub fn build<'a>(inputs: &Inputs<'a>) -> Snapshot {
             "" => "Empty note".to_string(),
             preview => one_line(preview),
         };
-        if *inputs.view == NotesView::Overview {
+        if *listing == NotesView::Overview {
             detail = format!("{}  \u{b7}  {detail}", name_of(book));
         }
         let created = note.created_at.as_deref();
@@ -838,10 +849,13 @@ pub fn build<'a>(inputs: &Inputs<'a>) -> Snapshot {
     let in_overview = |note: &CoreNote| !left_out.contains(&filed[note.id.as_str()]);
 
     let tags_of = |note: &&'a CoreNote| note.tags.as_slice();
-    let tags = match inputs.view {
-        NotesView::Overview => {
-            tag_counts(live.iter().filter(|note| in_overview(note)).map(tags_of))
-        }
+    let tags = match listing {
+        // Hidden notebooks count too, or searching from one would drop its tag filter.
+        NotesView::Overview => tag_counts(
+            live.iter()
+                .filter(|note| everywhere || in_overview(note))
+                .map(tags_of),
+        ),
         NotesView::Notebook(id) => tag_counts(
             notes
                 .iter()
@@ -863,6 +877,13 @@ pub fn build<'a>(inputs: &Inputs<'a>) -> Snapshot {
 
     let trash = trash_rows(inputs);
     let mut snapshot = Snapshot {
+        title: match inputs.view {
+            NotesView::Overview => "All notes".into(),
+            NotesView::Notebook(id) => name_of(id).to_string(),
+            NotesView::Trash => "Trash".into(),
+        },
+        notebook_archived: matches!(inputs.view, NotesView::Notebook(id)
+            if books.iter().any(|book| book.id == *id && book.archived)),
         known_tags: tag_counts(notes.iter().map(tags_of))
             .into_iter()
             .map(|(name, _)| name)
@@ -873,12 +894,10 @@ pub fn build<'a>(inputs: &Inputs<'a>) -> Snapshot {
         all_count: live.iter().filter(|note| in_overview(note)).count() as i32,
         ..Default::default()
     };
-    let searching = !inputs.query.trim().is_empty();
     let no_match = format!("No note matches \u{201c}{}\u{201d}.", inputs.query.trim());
 
-    match inputs.view {
+    match listing {
         NotesView::Overview => {
-            snapshot.title = "All notes".into();
             let mut listed: Vec<&CoreNote> = live
                 .iter()
                 .copied()
@@ -911,8 +930,6 @@ pub fn build<'a>(inputs: &Inputs<'a>) -> Snapshot {
             snapshot.rows = listed.into_iter().map(row).collect();
         }
         NotesView::Notebook(id) => {
-            snapshot.title = name_of(id).to_string();
-            snapshot.notebook_archived = books.iter().any(|book| book.id == *id && book.archived);
             if !searching && tag.is_empty() {
                 snapshot.cards = ordered
                     .iter()
@@ -940,7 +957,6 @@ pub fn build<'a>(inputs: &Inputs<'a>) -> Snapshot {
             snapshot.rows = listed.into_iter().map(row).collect();
         }
         NotesView::Trash => {
-            snapshot.title = "Trash".into();
             snapshot.total = trash.len() as i32;
             snapshot.empty_title = "The trash is empty".into();
             snapshot.trash = trash;
@@ -1045,6 +1061,7 @@ mod tests {
             view: &view,
             expanded: &HashSet::new(),
             query: "",
+            search_everywhere: false,
             tag: Some(tag),
             sort: NoteSort::Updated,
         })
@@ -1097,6 +1114,62 @@ mod tests {
     }
 
     #[test]
+    fn a_search_from_a_notebook_keeps_to_it_or_looks_everywhere() {
+        let notes = [
+            tagged("needle-work", "work", &["plan"]),
+            tagged("needle-home", "home", &[]),
+            tagged("needle-quiet", "quiet", &["hush"]),
+            tagged("needle-shelved", "shelved", &["plan"]),
+        ];
+        let books = [
+            book("work", None, false, false),
+            book("home", None, false, false),
+            book("quiet", None, false, true),
+            book("shelved", None, true, false),
+        ];
+        let look = |view: &str, query: &str, search_everywhere: bool, tag: Option<&str>| {
+            build(&Inputs {
+                notes: &notes.iter().collect::<Vec<_>>(),
+                notebooks: &books.iter().collect::<Vec<_>>(),
+                hidden: &HashSet::new(),
+                trash: &[],
+                view: &NotesView::from_key(view),
+                expanded: &HashSet::new(),
+                query,
+                search_everywhere,
+                tag,
+                sort: NoteSort::TitleAscending,
+            })
+        };
+
+        let here = look("work", "needle", false, None);
+        assert_eq!(titles(&here.rows), ["needle-work"]);
+        assert_eq!(here.rows[0].detail, "Empty note");
+
+        let everywhere = look("work", "needle", true, None);
+        let overview = look("overview", "needle", false, None);
+        assert_eq!(
+            titles(&everywhere.rows),
+            ["needle-home", "needle-quiet", "needle-work"]
+        );
+        assert_eq!(everywhere.rows, overview.rows);
+        assert_eq!(everywhere.total, 3);
+        assert_eq!(everywhere.title, "work", "still in the notebook");
+
+        // With nothing typed there is no search to widen.
+        assert_eq!(
+            look("work", " ", true, None),
+            look("work", " ", false, None)
+        );
+
+        let tagged = look("quiet", "needle", true, Some("hush"));
+        assert_eq!(tagged.tag, "hush", "the filter outlasts the wider search");
+        assert_eq!(titles(&tagged.rows), ["needle-quiet"]);
+
+        assert!(look("shelved", "needle", true, None).notebook_archived);
+    }
+
+    #[test]
     fn retagging_changes_only_the_tags_and_says_when_there_is_nothing_to_do() {
         let raw =
             r#"{"@type":"Note","title":"t","body":"b","pinned":true,"future":1,"tags":["Work"]}"#;
@@ -1133,6 +1206,7 @@ mod tests {
             view: &view,
             expanded: &expanded.iter().map(|id| (*id).to_string()).collect(),
             query,
+            search_everywhere: false,
             tag: None,
             sort,
         })

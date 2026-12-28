@@ -21,6 +21,8 @@ export global NotesBridge {
     in property <string> empty-detail;
     in property <int> trash-count;
     in-out property <string> query;
+    // Whether a search from a notebook looks in every notebook.
+    in property <bool> search-everywhere;
     in property <bool> notebook-archived;
 
     // The tag filtering the view, or "".
@@ -150,6 +152,7 @@ export global NotesBridge {
 
     callback select-view(string);
     callback set-search(string);
+    callback set-search-scope(bool);
     callback pick-sort(int);
     callback set-table-view(bool);
 

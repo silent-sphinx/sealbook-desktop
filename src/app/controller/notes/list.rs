@@ -45,6 +45,11 @@ impl Controller {
         self.refresh_notes();
     }
 
+    pub(super) fn set_note_search_scope(&mut self, everywhere: bool) {
+        self.note_state.search_everywhere = everywhere;
+        self.refresh_notes();
+    }
+
     /// Filters by `tag`. An empty one, or the one already picked, clears the filter.
     pub(super) fn pick_note_tag(&mut self, tag: String) {
         let clears = tag.is_empty() || self.note_state.tag.as_ref() == Some(&tag);

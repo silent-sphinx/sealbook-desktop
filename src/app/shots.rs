@@ -762,9 +762,11 @@ pub fn notes(
 ) -> Result<(), slint::PlatformError> {
     use crate::{NotesBridge, Route, ShellBridge};
 
-    const VIEWS: [&str; 21] = [
+    const VIEWS: [&str; 23] = [
         "overview",
         "search",
+        "search-notebook",
+        "search-everywhere",
         "tag",
         "grid",
         "list",
@@ -819,6 +821,11 @@ pub fn notes(
             ui.window().set_size(slint::LogicalSize::new(width, height));
             match view {
                 "search" => notes.invoke_set_search("seminar".into()),
+                "search-notebook" | "search-everywhere" => {
+                    notes.invoke_select_view("teaching".into());
+                    notes.invoke_set_search_scope(view == "search-everywhere");
+                    notes.invoke_set_search("the".into());
+                }
                 "tag" => notes.invoke_pick_tag("planning".into()),
                 "grid" => notes.invoke_select_view("teaching".into()),
                 "list" | "selection" => {
@@ -834,6 +841,7 @@ pub fn notes(
                     notes.invoke_press_note(crate::demo::DEMO_NOTE.into(), false, false);
                 }
                 "note-search" => {
+                    notes.invoke_select_view("teaching".into());
                     notes.invoke_press_note(crate::demo::DEMO_NOTE.into(), false, false);
                     notes.invoke_set_search("a".into());
                 }

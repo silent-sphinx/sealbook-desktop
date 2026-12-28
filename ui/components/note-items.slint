@@ -108,6 +108,8 @@ export component NoteCard inherits Rectangle {
     in property <NoteRow> note;
 
     property <bool> hovered: press.has-hover || dot.hovered;
+    // Cards are only shown in a notebook, whose notes need no saying where they are.
+    property <bool> mixed: NotesBridge.search-everywhere && NotesBridge.query != "";
 
     border-radius: Theme.radius-lg;
     border-width: 1px;
@@ -160,7 +162,7 @@ export component NoteCard inherits Rectangle {
         HorizontalLayout {
             spacing: 8px;
             Text {
-                text: root.note.date;
+                text: root.mixed ? root.note.date + "  \u{b7}  " + root.note.notebook-name : root.note.date;
                 color: Theme.mute;
                 font-size: Theme.text-2xs;
             }

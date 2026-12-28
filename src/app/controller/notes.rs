@@ -74,6 +74,8 @@ enum Dialog {
 pub struct NoteState {
     pub(super) view: NotesView,
     query: String,
+    /// A search from a notebook looks in every notebook.
+    search_everywhere: bool,
     /// The tag the list is filtered by.
     tag: Option<String>,
     selection: Selection,
@@ -308,6 +310,7 @@ impl Controller {
             view: &state.view,
             expanded: &state.expanded,
             query: &state.query,
+            search_everywhere: state.search_everywhere,
             tag: state.tag.as_deref(),
             sort: self.prefs.note_sort,
         });
@@ -341,6 +344,7 @@ impl Controller {
             .show(&ui, &state.view.key(), &snapshot, &state.selection.picked);
         let bridge = ui.global::<NotesBridge>();
         bridge.set_query(state.query.as_str().into());
+        bridge.set_search_everywhere(state.search_everywhere);
         bridge.set_tag(snapshot.tag.as_str().into());
         let tags = tag_choices(&snapshot.tags, state.tag.as_deref());
         if let Some(tags) = changed(&bridge.get_tag_choices(), tags) {
@@ -603,6 +607,8 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     define_on!(bridge, controller);
     on!(on_select_view, |c, key| c.select_notes_view(&key));
     on!(on_set_search, |c, query| c.set_note_search(query.into()));
+    on!(on_set_search_scope, |c, everywhere| c
+        .set_note_search_scope(everywhere));
     on!(on_pick_tag, |c, tag| c.pick_note_tag(tag.into()));
     on!(on_bulk_add_tag, |c, tag| c
         .tag_selected(TagEdit::Add(tag.into())));
