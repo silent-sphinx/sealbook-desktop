@@ -146,7 +146,6 @@ jobs:
         with:
           workspaces: sealbook-desktop
           key: ${{ matrix.id }}
-          cache-on-failure: true
           env-vars: MACOSX_DEPLOYMENT_TARGET
 
       # FFmpeg's x86 assembly needs it, and the runner may not have it.

@@ -5504,11 +5504,11 @@ dependencies = [
  "rustls-pki-types",
  "sealbook-client",
  "sealbook-core",
+ "sealbook-desktop-ui",
  "sealbook-vault",
  "serde",
  "serde_json",
  "slint",
- "slint-build",
  "syntect",
  "tokio",
  "unicode-script",
@@ -5516,6 +5516,14 @@ dependencies = [
  "url",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "sealbook-desktop-ui"
+version = "0.1.0"
+dependencies = [
+ "slint",
+ "slint-build",
 ]
 
 [[package]]

@@ -38,9 +38,8 @@ use app::idle;
 use app::theme;
 use contacts::model::{View, ViewState};
 use sealbook_core::CoreDeviceKind;
+use sealbook_desktop_ui::*;
 use sealbook_vault::{store, Timing, VaultConfig, VaultHandle};
-
-slint::include_modules!();
 
 #[global_allocator]
 static ALLOCATOR: memory::WipeOnFree = memory::WipeOnFree(std::alloc::System);

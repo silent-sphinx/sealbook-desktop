@@ -6,7 +6,15 @@ license = "Apache-2.0"
 description = "Native desktop client for Sealbook, built with Slint"
 publish = false
 
+# Only ui/ is a member. The profile override below skips members, and compiling
+# the generated interface optimised would take far longer than it is worth.
+[workspace]
+members = ["ui"]
+
 [dependencies]
+# The interface, compiled on its own so that a change to the Rust code does not
+# recompile it.
+sealbook-desktop-ui = { path = "ui" }
 slint = { version = "~1.19", features = ["unstable-winit-030", "unstable-fontique-012"] }
 # Finds the character under the pointer in a note, which Slint does not say.
 # The version Slint lays text out with, so the two agree on every line.
@@ -71,10 +79,6 @@ objc2-user-notifications = { version = "0.3", default-features = false, features
 # Links FFmpeg into the binary, so a packaged app needs nothing installed. Build
 # the libraries with scripts/build-ffmpeg.sh and point FFMPEG_DIR at them.
 ffmpeg-static = ["ffmpeg-next/static"]
-
-[build-dependencies]
-slint-build = "1.19"
-
 
 # Image decoding, Slint's renderer and the crypto are far too slow unoptimised:
 # a debug build took seconds to decode a large address book's photos.

@@ -1,0 +1,18 @@
+[package]
+name = "sealbook-desktop-ui"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "The Slint interface of Sealbook Desktop, as generated Rust"
+publish = false
+
+[lib]
+path = "lib.rs"
+test = false
+doctest = false
+
+[dependencies]
+slint = { version = "~1.19", features = ["unstable-winit-030", "unstable-fontique-012"] }
+
+[build-dependencies]
+slint-build = "1.19"

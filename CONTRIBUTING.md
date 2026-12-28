@@ -43,7 +43,7 @@ Run what CI runs, so review is about the change rather than the build:
 
 ```bash
 cargo fmt --check
-cargo clippy --all-targets --locked --features ffmpeg-static -- -D warnings
+cargo clippy --all-targets --no-deps --locked --features ffmpeg-static -- -D warnings
 cargo test --locked --features ffmpeg-static
 ```
 

@@ -37,6 +37,10 @@ jobs:
           - name: macOS
             id: macos
             runner: macos-26
+          # Clippy shares no compiled code with a build, so it runs alongside one.
+          - name: macOS lint
+            id: macos-lint
+            runner: macos-26
             lint: true
           # Linux and Windows are off until those builds are supported.
           # # The oldest Ubuntu image, as in the release.
@@ -88,13 +92,19 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: sealbook-desktop
-          key: ${{ matrix.id }}
-          cache-on-failure: true
+          # The cached crates hold a copy of FFmpeg, so a new one starts afresh.
+          key: ${{ matrix.id }}-${{ hashFiles('sealbook-desktop/scripts/build-ffmpeg.sh') }}
 
       - name: Format
         if: matrix.lint
         working-directory: sealbook-desktop
         run: cargo fmt --check
+
+      # rust-cache clears anything in target/ that cargo did not put there.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: sealbook-desktop/target/ffmpeg
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('sealbook-desktop/scripts/build-ffmpeg.sh') }}
 
       # The pinned copy that packaging links, rather than one installed here.
       - name: Build FFmpeg
@@ -105,17 +115,20 @@ jobs:
           scripts/build-ffmpeg.sh "$dir"
           echo "FFMPEG_DIR=$dir" >> "$GITHUB_ENV"
 
+      # --no-deps leaves out ui/, which is all generated code.
       - name: Clippy
         if: matrix.lint
         working-directory: sealbook-desktop
-        run: cargo clippy --all-targets --locked --features ffmpeg-static -- -D warnings
+        run: cargo clippy --all-targets --no-deps --locked --features ffmpeg-static -- -D warnings
 
       # Built first, so the app and its tests are not compiled at once: together
       # they need more memory than a runner has.
       - name: Build
+        if: ${{ !matrix.lint }}
         working-directory: sealbook-desktop
         run: cargo build --locked --features ffmpeg-static
 
       - name: Test
+        if: ${{ !matrix.lint }}
         working-directory: sealbook-desktop
         run: cargo test --locked --features ffmpeg-static
