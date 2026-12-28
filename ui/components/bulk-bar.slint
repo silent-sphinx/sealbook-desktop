@@ -103,6 +103,8 @@ export component BulkBar inherits Rectangle {
 
     // The host sets this where the labelled buttons would not fit.
     in property <bool> narrow;
+    // And this where the word after the count would be cut down to nothing.
+    in property <bool> count-only;
 
     height: 44px;
     background: Theme.accent-faint;
@@ -124,7 +126,8 @@ export component BulkBar inherits Rectangle {
             }
         }
         Text {
-            text: root.count + " selected";
+            text: root.count-only ? root.count : root.count + " selected";
+            accessible-label: root.count + " selected";
             color: Theme.text;
             font-size: Theme.text-sm;
             font-weight: Theme.weight-medium;
@@ -195,7 +198,10 @@ export component BulkBar inherits Rectangle {
             alignment: center;
             BarButton {
                 text: "More";
-                chevron: true;
+                compact: root.narrow;
+                icon: @image-url("../../assets/icons/more.svg");
+                has-icon: root.narrow;
+                chevron: !root.narrow;
                 clicked => {
                     more.open();
                 }

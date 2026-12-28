@@ -8,6 +8,8 @@ export component PrimaryButton inherits Rectangle {
     in property <image> icon;
     // Shows the icon alone, for a crowded toolbar. The text stays as the accessible label.
     in property <bool> compact;
+    // Squares the right edge, for a button that continues there.
+    in property <bool> joined;
     callback clicked();
 
     height: 28px;
@@ -19,6 +21,8 @@ export component PrimaryButton inherits Rectangle {
         root.clicked();
     }
     border-radius: Theme.radius-lg;
+    border-top-right-radius: root.joined ? 0px : Theme.radius-lg;
+    border-bottom-right-radius: root.joined ? 0px : Theme.radius-lg;
     background: touch.pressed ? Theme.accent-dim : touch.has-hover ? Theme.accent-hover : Theme.accent;
     drop-shadow-color: touch.has-hover && !touch.pressed ? Theme.accent-ring : Theme.accent.with-alpha(0);
     drop-shadow-blur: 14px;

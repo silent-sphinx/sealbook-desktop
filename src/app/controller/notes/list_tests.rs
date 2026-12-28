@@ -108,6 +108,33 @@ fn command_a_selects_every_listed_note_and_escape_clears_them() {
 }
 
 #[test]
+fn the_new_note_button_adds_a_note_and_its_arrow_offers_an_import() {
+    let list = List::open();
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let bridge = list.ui.global::<NotesBridge>();
+    let log = Rc::clone(&asked);
+    bridge.on_new_note(move || log.borrow_mut().push("note"));
+    let log = Rc::clone(&asked);
+    bridge.on_import_files(move || log.borrow_mut().push("import"));
+
+    let new_note = 750.0;
+    let arrow = 816.0;
+    list.click(new_note, 24.0);
+    assert_eq!(*asked.borrow(), ["note"]);
+
+    // Where each entry sits in the menu under the button.
+    for (before, entry) in [(1, 61.0), (2, 93.0)] {
+        list.click(arrow, 24.0);
+        assert_eq!(asked.borrow().len(), before, "the arrow opens the menu");
+        list.click(new_note, entry);
+        // The menu answers once it has closed.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        list.draw();
+    }
+    assert_eq!(*asked.borrow(), ["note", "note", "import"]);
+}
+
+#[test]
 fn a_plain_a_does_not_select() {
     let list = List::open();
     list.key("a", false);
@@ -482,4 +509,46 @@ fn the_open_note_says_where_it_is_and_moves_by_notebook() {
         .map(|choice| choice.key.to_string())
         .collect();
     assert_eq!(current, ["seminars"]);
+}
+
+#[test]
+fn a_notebook_search_is_widened_from_the_box_and_goes_on_taking_text() {
+    let list = List::open();
+    let bridge = list.ui.global::<NotesBridge>();
+    list.controller.borrow_mut().select_notes_view("teaching");
+    // Lets the box finish widening.
+    let settle = || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        list.draw();
+    };
+    settle();
+
+    list.click(800.0, 24.0);
+    settle();
+    list.key("t", false);
+    settle();
+    assert_eq!(bridge.get_query(), "t");
+    assert_eq!(list.listed(), ["reading-list", "office-hours"]);
+
+    list.click(640.0, 24.0);
+    // The window reports a click on the menu as one outside the box.
+    let shell = list.ui.global::<ShellBridge>();
+    shell.set_click_x(660.0);
+    shell.set_click_y(61.0);
+    shell.set_click_count(shell.get_click_count() + 1);
+    list.click(660.0, 61.0);
+    settle();
+    assert!(bridge.get_search_everywhere(), "the menu should be pressed");
+    assert_eq!(
+        list.listed(),
+        [
+            crate::demo::DEMO_NOTE,
+            "reading-list",
+            "office-hours",
+            "groceries"
+        ]
+    );
+
+    list.key("h", false);
+    assert_eq!(bridge.get_query(), "th");
 }

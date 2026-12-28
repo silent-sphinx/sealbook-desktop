@@ -8,6 +8,7 @@ use super::editor::doc;
 use crate::app::menu::{Section, Tone};
 use crate::app::trash_list;
 use crate::app::tree::{self, pairs, top_levels, Forest};
+use crate::bookmarks::model::{tag_added, tag_counts, tag_removed};
 use sealbook_core::markdown::{self, Block, NOTE_LINK_PREFIX};
 use sealbook_core::{
     ancestor_ids, default_notebook_id, may_reparent, name_key, notebook_tone, order_by_recency,
@@ -101,6 +102,8 @@ pub struct RowData {
     /// name where the list mixes notebooks.
     pub detail: String,
     pub notebook_name: String,
+    /// Each tag as `#tag`, or "" for none.
+    pub tags: String,
     pub tone: String,
     /// The day the list is ordered by: when it was made or last changed.
     pub date: String,
@@ -150,6 +153,12 @@ pub struct Snapshot {
     pub empty_title: String,
     pub empty_detail: String,
     pub notebook_archived: bool,
+    /// The tags on the notes in view, with how many carry each.
+    pub tags: Vec<(String, i32)>,
+    /// The tag filtering the view, or "" for none.
+    pub tag: String,
+    /// Every tag in use, which the tag menus offer to add.
+    pub known_tags: Vec<String>,
 }
 
 pub struct Inputs<'a> {
@@ -162,6 +171,10 @@ pub struct Inputs<'a> {
     /// The notebooks whose children the sidebar lists.
     pub expanded: &'a HashSet<String>,
     pub query: &'a str,
+    /// A search from a notebook looks past it, as one from the overview does.
+    pub search_everywhere: bool,
+    /// Ignored once no note in view carries it.
+    pub tag: Option<&'a str>,
     pub sort: NoteSort,
 }
 
@@ -170,7 +183,79 @@ pub fn matches(note: &CoreNote, query: &str) -> bool {
     let needle = query.trim().to_lowercase();
     needle.is_empty()
         || note.title.to_lowercase().contains(&needle)
+        || note
+            .tags
+            .iter()
+            .any(|tag| tag.to_lowercase().contains(&needle))
         || note.body.to_lowercase().contains(&needle)
+}
+
+fn has_tag(note: &CoreNote, tag: &str) -> bool {
+    let wanted = tag.to_lowercase();
+    note.tags.iter().any(|own| own.to_lowercase() == wanted)
+}
+
+#[derive(Clone, Debug)]
+pub enum TagEdit {
+    Add(String),
+    Remove(String),
+}
+
+/// The draft that makes `edit` to a note, or `None` when it would change nothing.
+pub fn retagged(note: &CoreNote, edit: &TagEdit) -> Option<CoreNoteDraft> {
+    let tags = match edit {
+        TagEdit::Add(tag) => tag_added(&note.tags, tag),
+        TagEdit::Remove(tag) => tag_removed(&note.tags, tag),
+    }?;
+    Some(CoreNoteDraft {
+        tags,
+        ..draft_of(note)
+    })
+}
+
+/// What stands in for the text of a body with no prose, so that only a blank note
+/// has no preview: its code, or else the name of what it holds.
+fn without_prose(source: &str, blocks: &[Block]) -> String {
+    fn flatten<'a>(blocks: &'a [Block], out: &mut Vec<&'a Block>) {
+        for block in blocks {
+            out.push(block);
+            match block {
+                Block::List { items, .. } => {
+                    for item in items {
+                        flatten(&item.blocks, out);
+                    }
+                }
+                Block::Quote { blocks } => flatten(blocks, out),
+                _ => {}
+            }
+        }
+    }
+    let mut all = Vec::new();
+    flatten(blocks, &mut all);
+    let code = all
+        .iter()
+        .filter_map(|block| match block {
+            Block::Code { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .flat_map(str::split_whitespace)
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !code.is_empty() {
+        return code;
+    }
+    if !markdown::attachment_ids_in(source).is_empty() {
+        return "Photo".into();
+    }
+    all.iter()
+        .find_map(|block| match block {
+            Block::Table(_) => Some("Table"),
+            Block::Code { .. } => Some("Code block"),
+            Block::Rule => Some("Divider"),
+            _ => None,
+        })
+        .unwrap_or_default()
+        .into()
 }
 
 /// The start of a note as plain text, a line for each of its blocks. The body is
@@ -193,9 +278,14 @@ pub fn preview(body: &str) -> String {
     }
     let head: String = body.chars().take(PREVIEW_LENGTH * 4).collect();
     let mut lines = Vec::new();
-    push(&markdown::parse(&head), &mut lines);
+    let blocks = markdown::parse(&head);
+    push(&blocks, &mut lines);
     lines.retain(|line| !line.is_empty());
-    let plain = lines.join("\n");
+    let plain = if lines.is_empty() {
+        without_prose(&head, &blocks)
+    } else {
+        lines.join("\n")
+    };
     if plain.chars().count() <= PREVIEW_LENGTH {
         return plain;
     }
@@ -252,9 +342,20 @@ pub fn draft_of(note: &CoreNote) -> CoreNoteDraft {
         notebook_id: note.notebook_id.clone(),
         parent_id: note.parent_id.clone(),
         attachments: note.attachments.clone(),
+        tags: note.tags.clone(),
         created_at: note.created_at.clone(),
         pinned: None,
         raw: Some(note.raw.clone()),
+    }
+}
+
+/// A second note with everything `note` holds. Its photos are the same stored
+/// files, which are kept until no note names them.
+pub fn duplicate_of(note: &CoreNote) -> CoreNoteDraft {
+    CoreNoteDraft {
+        title: format!("{} copy", note.title),
+        created_at: None,
+        ..draft_of(note)
     }
 }
 
@@ -387,6 +488,13 @@ pub fn colour_to_store(
     }
 }
 
+/// Whether a notebook filed under `parent` is offered the overview switch. Only a
+/// top-level one can be hidden, taking everything inside it along. A nested one
+/// that is already hidden keeps the switch, or it could never be shown again.
+pub fn can_toggle_hidden(notebooks: &[&CoreNotebook], parent: Option<&str>, hidden: bool) -> bool {
+    hidden || colour_source(notebooks, parent).is_none()
+}
+
 /// The notebook a note is filed in. One naming a notebook that is gone counts
 /// under the default, so it can still be found from the sidebar.
 pub fn filed_in(note: &CoreNote, notebooks: &[&CoreNotebook]) -> String {
@@ -470,11 +578,12 @@ impl crate::app::menu::MenuAction for NotebookAction {
 }
 
 /// The default notebook can be neither archived nor deleted, and nothing new
-/// goes into an archived one.
+/// goes into an archived one. `can_toggle_hidden` is that function's answer.
 pub fn notebook_actions(
     id: &str,
     archived: bool,
     hidden: bool,
+    can_toggle_hidden: bool,
 ) -> Vec<(NotebookAction, &'static str)> {
     use NotebookAction as Action;
     let default = id == default_notebook_id();
@@ -487,14 +596,16 @@ pub fn notebook_actions(
     if archived {
         actions.push((Action::Unarchive, "Unarchive notebook"));
     } else {
-        actions.push((
-            Action::ToggleHidden,
-            if hidden {
-                "Show in overview"
-            } else {
-                "Hide from overview"
-            },
-        ));
+        if can_toggle_hidden {
+            actions.push((
+                Action::ToggleHidden,
+                if hidden {
+                    "Show in overview"
+                } else {
+                    "Hide from overview"
+                },
+            ));
+        }
         if !default {
             actions.push((Action::Archive, "Archive notebook"));
         }
@@ -510,6 +621,7 @@ pub fn notebook_actions(
 pub enum NoteRowAction {
     Open,
     Rename,
+    Duplicate,
     /// Moves the picked notes to the notebook at this position in the move targets.
     MoveTo(usize),
     Delete,
@@ -526,14 +638,15 @@ impl crate::app::menu::MenuAction for NoteRowAction {
     fn section(self) -> Section {
         match self {
             Self::Open => Section::Create,
-            Self::Rename | Self::MoveTo(_) => Section::Change,
+            Self::Rename | Self::Duplicate | Self::MoveTo(_) => Section::Change,
             Self::Delete => Section::Remove,
         }
     }
 }
 
 /// A note row's right-click menu. A row inside a selection of several acts on
-/// the whole selection, which can be moved but not opened or renamed.
+/// the whole selection, which can be moved but not opened, renamed
+/// or duplicated.
 /// `move_names` are the notebooks it can be moved to.
 pub fn note_row_actions(
     picked: usize,
@@ -553,6 +666,7 @@ pub fn note_row_actions(
     vec![
         (Action::Open, "Open note".to_string()),
         (Action::Rename, "Rename note".to_string()),
+        (Action::Duplicate, "Duplicate note".to_string()),
         (Action::Delete, "Delete note".to_string()),
     ]
 }
@@ -672,14 +786,14 @@ pub fn backlinks<'a>(
         .collect()
 }
 
-pub fn build(inputs: &Inputs) -> Snapshot {
+pub fn build<'a>(inputs: &Inputs<'a>) -> Snapshot {
     let books: Vec<&CoreNotebook> = inputs
         .notebooks
         .iter()
         .copied()
         .filter(|book| !inputs.hidden.contains(&book.id))
         .collect();
-    let notes: Vec<&CoreNote> = inputs
+    let notes: Vec<&'a CoreNote> = inputs
         .notes
         .iter()
         .copied()
@@ -746,6 +860,15 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         .map(|(id, _, _)| data(id, 0))
         .collect();
 
+    let searching = !inputs.query.trim().is_empty();
+    let everywhere =
+        searching && inputs.search_everywhere && matches!(inputs.view, NotesView::Notebook(_));
+    let listing = if everywhere {
+        &NotesView::Overview
+    } else {
+        inputs.view
+    };
+
     let this_year = jiff::ZonedDateTime::now().year();
     let row = |note: &CoreNote| {
         let book = &filed[note.id.as_str()];
@@ -754,7 +877,7 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             "" => "Empty note".to_string(),
             preview => one_line(preview),
         };
-        if *inputs.view == NotesView::Overview {
+        if *listing == NotesView::Overview {
             detail = format!("{}  \u{b7}  {detail}", name_of(book));
         }
         let created = note.created_at.as_deref();
@@ -768,6 +891,12 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             preview,
             detail,
             notebook_name: name_of(book).to_string(),
+            tags: note
+                .tags
+                .iter()
+                .map(|tag| format!("#{tag}"))
+                .collect::<Vec<_>>()
+                .join(" "),
             tone: tone_of(book),
             date: short_day_label(date, this_year),
         }
@@ -775,36 +904,73 @@ pub fn build(inputs: &Inputs) -> Snapshot {
 
     // What the overview draws on: an archived notebook's notes are left out of
     // it, and a hidden one's are only found by searching.
-    let live: Vec<&CoreNote> = notes
+    let live: Vec<&'a CoreNote> = notes
         .iter()
         .copied()
         .filter(|note| !archived.contains(&filed[note.id.as_str()]))
         .collect();
     let in_overview = |note: &CoreNote| !left_out.contains(&filed[note.id.as_str()]);
 
+    let tags_of = |note: &&'a CoreNote| note.tags.as_slice();
+    let tags = match listing {
+        // Hidden notebooks count too, or searching from one would drop its tag filter.
+        NotesView::Overview => tag_counts(
+            live.iter()
+                .filter(|note| everywhere || in_overview(note))
+                .map(tags_of),
+        ),
+        NotesView::Notebook(id) => tag_counts(
+            notes
+                .iter()
+                .filter(|note| filed[note.id.as_str()] == *id)
+                .map(tags_of),
+        ),
+        NotesView::Trash => Vec::new(),
+    };
+    let tag = inputs
+        .tag
+        .and_then(|wanted| {
+            let wanted = wanted.to_lowercase();
+            tags.iter()
+                .find(|(name, _)| name.to_lowercase() == wanted)
+                .map(|(name, _)| name.clone())
+        })
+        .unwrap_or_default();
+    let tagged = |note: &CoreNote| tag.is_empty() || has_tag(note, &tag);
+
     let trash = trash_rows(inputs);
     let mut snapshot = Snapshot {
+        title: match inputs.view {
+            NotesView::Overview => "All notes".into(),
+            NotesView::Notebook(id) => name_of(id).to_string(),
+            NotesView::Trash => "Trash".into(),
+        },
+        notebook_archived: matches!(inputs.view, NotesView::Notebook(id)
+            if books.iter().any(|book| book.id == *id && book.archived)),
+        known_tags: tag_counts(notes.iter().map(tags_of))
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect(),
         notebooks: sidebar,
         archived_notebooks: archived_rows,
         trash_count: trash.len() as i32,
         all_count: live.iter().filter(|note| in_overview(note)).count() as i32,
         ..Default::default()
     };
-    let searching = !inputs.query.trim().is_empty();
     let no_match = format!("No note matches \u{201c}{}\u{201d}.", inputs.query.trim());
 
-    match inputs.view {
+    match listing {
         NotesView::Overview => {
-            snapshot.title = "All notes".into();
             let mut listed: Vec<&CoreNote> = live
                 .iter()
                 .copied()
                 .filter(|note| {
-                    if searching {
-                        matches(note, inputs.query)
-                    } else {
-                        in_overview(note)
-                    }
+                    tagged(note)
+                        && if searching {
+                            matches(note, inputs.query)
+                        } else {
+                            in_overview(note)
+                        }
                 })
                 .collect();
             snapshot.total = listed.len() as i32;
@@ -815,19 +981,19 @@ pub fn build(inputs: &Inputs) -> Snapshot {
                 snapshot.empty_title = "No notes yet".into();
                 snapshot.empty_detail =
                     "Notes are encrypted on this device before they leave it.".into();
-                snapshot.cards = snapshot
-                    .notebooks
-                    .iter()
-                    .filter(|book| book.depth == 0 && !left_out.contains(&book.id))
-                    .cloned()
-                    .collect();
+                if tag.is_empty() {
+                    snapshot.cards = snapshot
+                        .notebooks
+                        .iter()
+                        .filter(|book| book.depth == 0 && !left_out.contains(&book.id))
+                        .cloned()
+                        .collect();
+                }
             }
             snapshot.rows = listed.into_iter().map(row).collect();
         }
         NotesView::Notebook(id) => {
-            snapshot.title = name_of(id).to_string();
-            snapshot.notebook_archived = books.iter().any(|book| book.id == *id && book.archived);
-            if !searching {
+            if !searching && tag.is_empty() {
                 snapshot.cards = ordered
                     .iter()
                     .filter(|(child, _, _)| {
@@ -840,7 +1006,9 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             let mut listed: Vec<&CoreNote> = notes
                 .iter()
                 .copied()
-                .filter(|note| filed[note.id.as_str()] == *id && matches(note, inputs.query))
+                .filter(|note| {
+                    filed[note.id.as_str()] == *id && tagged(note) && matches(note, inputs.query)
+                })
                 .collect();
             sort_notes(&mut listed, inputs.sort);
             snapshot.total = listed.len() as i32;
@@ -852,12 +1020,13 @@ pub fn build(inputs: &Inputs) -> Snapshot {
             snapshot.rows = listed.into_iter().map(row).collect();
         }
         NotesView::Trash => {
-            snapshot.title = "Trash".into();
             snapshot.total = trash.len() as i32;
             snapshot.empty_title = "The trash is empty".into();
             snapshot.trash = trash;
         }
     }
+    snapshot.tags = tags;
+    snapshot.tag = tag;
     snapshot
 }
 
@@ -931,6 +1100,157 @@ mod tests {
         snapshot_with(notes, books, view, query, &[], NoteSort::Updated)
     }
 
+    fn tagged(id: &str, book: &str, tags: &[&str]) -> CoreNote {
+        let draft = CoreNoteDraft {
+            title: id.into(),
+            notebook_id: book.into(),
+            tags: tags.iter().map(|tag| tag.to_string()).collect(),
+            ..Default::default()
+        };
+        note_parse(id, &note_write(&draft, NOW).unwrap())
+    }
+
+    fn filtered(
+        notes: &[CoreNote],
+        books: &[CoreNotebook],
+        view: NotesView,
+        tag: &str,
+    ) -> Snapshot {
+        build(&Inputs {
+            notes: &notes.iter().collect::<Vec<_>>(),
+            notebooks: &books.iter().collect::<Vec<_>>(),
+            hidden: &HashSet::new(),
+            trash: &[],
+            view: &view,
+            expanded: &HashSet::new(),
+            query: "",
+            search_everywhere: false,
+            tag: Some(tag),
+            sort: NoteSort::Updated,
+        })
+    }
+
+    #[test]
+    fn a_tag_filter_merges_spellings_and_puts_the_notebooks_away() {
+        let notes = [
+            tagged("a", "work", &["Plan"]),
+            tagged("b", "home", &["plan", "food"]),
+            tagged("c", "work", &[]),
+        ];
+        let books = [
+            book("work", None, false, false),
+            book("home", None, false, false),
+        ];
+        let shown = filtered(&notes, &books, NotesView::Overview, "PLAN");
+        assert_eq!(shown.tag, "Plan");
+        assert_eq!(shown.tags, [("Plan".into(), 2), ("food".into(), 1)]);
+        assert_eq!(shown.rows.len(), 2);
+        assert_eq!(shown.rows[0].tags, "#Plan");
+        assert!(shown.cards.is_empty());
+
+        let shown = filtered(&notes, &books, NotesView::Notebook("work".into()), "plan");
+        assert_eq!(shown.tags, [("Plan".into(), 1)]);
+        assert_eq!(shown.rows.len(), 1);
+        assert_eq!(shown.known_tags, ["Plan", "food"]);
+    }
+
+    #[test]
+    fn a_tag_filter_is_off_when_no_note_in_view_carries_it() {
+        let notes = [
+            tagged("a", "work", &["plan"]),
+            tagged("b", "secret", &["hush"]),
+        ];
+        let books = [
+            book("work", None, false, false),
+            book("secret", None, false, true),
+        ];
+        let shown = filtered(&notes, &books, NotesView::Overview, "hush");
+        assert_eq!((shown.tag.as_str(), shown.rows.len()), ("", 1));
+        assert!(!shown.cards.is_empty());
+    }
+
+    #[test]
+    fn a_search_finds_a_note_by_its_tag() {
+        let note = tagged("a", "work", &["Groceries"]);
+        assert!(matches(&note, "grocer"));
+        assert!(!matches(&note, "work"));
+    }
+
+    #[test]
+    fn a_search_from_a_notebook_keeps_to_it_or_looks_everywhere() {
+        let notes = [
+            tagged("needle-work", "work", &["plan"]),
+            tagged("needle-home", "home", &[]),
+            tagged("needle-quiet", "quiet", &["hush"]),
+            tagged("needle-shelved", "shelved", &["plan"]),
+        ];
+        let books = [
+            book("work", None, false, false),
+            book("home", None, false, false),
+            book("quiet", None, false, true),
+            book("shelved", None, true, false),
+        ];
+        let look = |view: &str, query: &str, search_everywhere: bool, tag: Option<&str>| {
+            build(&Inputs {
+                notes: &notes.iter().collect::<Vec<_>>(),
+                notebooks: &books.iter().collect::<Vec<_>>(),
+                hidden: &HashSet::new(),
+                trash: &[],
+                view: &NotesView::from_key(view),
+                expanded: &HashSet::new(),
+                query,
+                search_everywhere,
+                tag,
+                sort: NoteSort::TitleAscending,
+            })
+        };
+
+        let here = look("work", "needle", false, None);
+        assert_eq!(titles(&here.rows), ["needle-work"]);
+        assert_eq!(here.rows[0].detail, "Empty note");
+
+        let everywhere = look("work", "needle", true, None);
+        let overview = look("overview", "needle", false, None);
+        assert_eq!(
+            titles(&everywhere.rows),
+            ["needle-home", "needle-quiet", "needle-work"]
+        );
+        assert_eq!(everywhere.rows, overview.rows);
+        assert_eq!(everywhere.total, 3);
+        assert_eq!(everywhere.title, "work", "still in the notebook");
+
+        // With nothing typed there is no search to widen.
+        assert_eq!(
+            look("work", " ", true, None),
+            look("work", " ", false, None)
+        );
+
+        let tagged = look("quiet", "needle", true, Some("hush"));
+        assert_eq!(tagged.tag, "hush", "the filter outlasts the wider search");
+        assert_eq!(titles(&tagged.rows), ["needle-quiet"]);
+
+        assert!(look("shelved", "needle", true, None).notebook_archived);
+    }
+
+    #[test]
+    fn retagging_changes_only_the_tags_and_says_when_there_is_nothing_to_do() {
+        let raw =
+            r#"{"@type":"Note","title":"t","body":"b","pinned":true,"future":1,"tags":["Work"]}"#;
+        let note = note_parse("1", raw);
+        let add = |tag: &str| retagged(&note, &TagEdit::Add(tag.into()));
+        assert!(add("work").is_none());
+        let written = note_write(&add("home").unwrap(), NOW).unwrap();
+        assert!(written.contains(r#""tags":["Work","home"]"#));
+        assert!(written.contains("\"pinned\":true"));
+        assert!(written.contains("\"future\":1"));
+
+        let remove = |tag: &str| retagged(&note, &TagEdit::Remove(tag.into()));
+        assert!(remove("home").is_none());
+        assert!(!note_write(&remove("WORK").unwrap(), NOW)
+            .unwrap()
+            .contains("tags"));
+    }
+
     fn snapshot_with(
         notes: &[CoreNote],
         books: &[CoreNotebook],
@@ -949,6 +1269,8 @@ mod tests {
             view: &view,
             expanded: &expanded.iter().map(|id| (*id).to_string()).collect(),
             query,
+            search_everywhere: false,
+            tag: None,
             sort,
         })
     }
@@ -964,7 +1286,7 @@ mod tests {
     #[test]
     fn a_notebook_menu_protects_the_default_and_limits_an_archived_one() {
         let kinds = |id: &str, archived| -> Vec<NotebookAction> {
-            notebook_actions(id, archived, false)
+            notebook_actions(id, archived, false, true)
                 .into_iter()
                 .map(|(action, _)| action)
                 .collect()
@@ -989,6 +1311,31 @@ mod tests {
                 Action::Delete
             ]
         );
+    }
+
+    #[test]
+    fn only_a_top_level_notebook_can_be_hidden_from_the_overview() {
+        let books = [
+            book("top", None, false, false),
+            book("sub", Some("top"), false, false),
+        ];
+        let books: Vec<&CoreNotebook> = books.iter().collect();
+        assert!(can_toggle_hidden(&books, None, false));
+        assert!(can_toggle_hidden(&books, Some("gone"), false));
+        assert!(!can_toggle_hidden(&books, Some("top"), false));
+        assert!(!can_toggle_hidden(&books, Some("sub"), false));
+        // One hidden before it was nested can still be shown again.
+        assert!(can_toggle_hidden(&books, Some("top"), true));
+
+        let toggle = |hidden, can_toggle| {
+            notebook_actions("work", false, hidden, can_toggle)
+                .into_iter()
+                .find(|(action, _)| *action == NotebookAction::ToggleHidden)
+                .map(|(_, label)| label)
+        };
+        assert_eq!(toggle(false, true), Some("Hide from overview"));
+        assert_eq!(toggle(true, true), Some("Show in overview"));
+        assert_eq!(toggle(false, false), None);
     }
 
     #[test]
@@ -1036,6 +1383,25 @@ mod tests {
             preview("- one\n  - inner\n- [ ] two\n\n---\n\n> quoted\n\n![](attachment:x)"),
             "one\ninner\ntwo\nquoted"
         );
+    }
+
+    #[test]
+    fn a_note_without_prose_is_previewed_by_what_it_holds() {
+        assert_eq!(
+            preview("```rust\nlet a = 1;\n  let b = 2;\n```"),
+            "let a = 1; let b = 2;"
+        );
+        assert_eq!(preview("> ```\n> quoted\n> ```"), "quoted");
+        assert_eq!(preview("![](attachment:x)\n\n```\ncode\n```"), "code");
+        assert_eq!(preview("![](attachment:x)"), "Photo");
+        assert_eq!(preview("- ![](attachment:x)"), "Photo");
+        assert_eq!(preview("|  |  |\n| --- | --- |\n|  |  |"), "Table");
+        assert_eq!(preview("---"), "Divider");
+        assert_eq!(preview("```\n```"), "Code block");
+        assert_eq!(preview("Prose\n\n```\ncode\n```"), "Prose");
+        assert_eq!(preview(" \n\n"), "");
+        let long = preview(&format!("```\n{}\n```", "word ".repeat(300)));
+        assert!(long.starts_with("word") && long.ends_with("word..."));
     }
 
     #[test]
@@ -1270,11 +1636,41 @@ mod tests {
 
     #[test]
     fn a_draft_writes_a_note_back_without_touching_a_pin() {
-        let raw = r#"{"@type":"Note","version":1,"title":"t","body":"b","pinned":true,"future":1}"#;
+        let raw = r#"{"@type":"Note","version":1,"title":"t","body":"b","pinned":true,"future":1,"tags":["work"]}"#;
         let note = note_parse("1", raw);
         let written = note_write(&draft_of(&note), NOW).unwrap();
         assert!(written.contains("\"pinned\":true"));
         assert!(written.contains("\"future\":1"));
+        assert!(written.contains(r#""tags":["work"]"#));
+    }
+
+    #[test]
+    fn a_duplicate_keeps_all_but_the_name_and_the_dates() {
+        let raw = r#"{"@type":"Note","version":1,"title":"Plan","body":"b","notebookId":"work","parentId":"p","createdAt":"2020-01-01T00:00:00Z","updatedAt":"2020-01-02T00:00:00Z","tags":["work"],"attachments":[{"id":"photo","filename":"a.png","mimeType":"image/png","byteSize":1,"adk":"key","contentHash":"hash","chunkSize":1,"chunkCount":1}],"future":1}"#;
+        let original = note_parse("1", raw);
+        let copy = note_parse("2", &note_write(&duplicate_of(&original), NOW).unwrap());
+
+        assert_eq!(copy.title, "Plan copy");
+        assert_eq!(copy.created_at.as_deref(), Some(NOW));
+        assert_eq!(copy.updated_at.as_deref(), Some(NOW));
+        assert_eq!(copy.body, original.body);
+        assert_eq!(copy.notebook_id, original.notebook_id);
+        assert_eq!(copy.parent_id, original.parent_id);
+        assert_eq!(copy.tags, original.tags);
+        assert_eq!(original.attachments.len(), 1);
+        assert_eq!(copy.attachments, original.attachments);
+        assert!(copy.raw.contains("\"future\":1"));
+    }
+
+    #[test]
+    fn only_a_single_note_row_offers_a_duplicate() {
+        let offers = |picked| {
+            note_row_actions(picked, ["Work".to_string()])
+                .iter()
+                .any(|(action, _)| *action == NoteRowAction::Duplicate)
+        };
+        assert!(offers(1));
+        assert!(!offers(2));
     }
 
     #[test]

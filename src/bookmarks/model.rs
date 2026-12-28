@@ -442,10 +442,10 @@ pub fn view_after_leaving(
 
 /// Every tag in use with its count, most used first. The first spelling seen is
 /// the one kept.
-fn tag_counts<'a>(bookmarks: impl Iterator<Item = &'a CoreBookmark>) -> Vec<(String, i32)> {
+pub fn tag_counts<'a>(tagged: impl Iterator<Item = &'a [String]>) -> Vec<(String, i32)> {
     let mut counts: HashMap<String, (String, i32)> = HashMap::new();
-    for bookmark in bookmarks {
-        for tag in &bookmark.tags {
+    for tags in tagged {
+        for tag in tags {
             counts
                 .entry(tag.to_lowercase())
                 .or_insert_with(|| (tag.clone(), 0))
@@ -706,7 +706,8 @@ pub fn build(inputs: &Inputs) -> Snapshot {
         tags: tag_counts(
             live.iter()
                 .copied()
-                .filter(|entry| !away.contains(&home(entry))),
+                .filter(|entry| !away.contains(&home(entry)))
+                .map(|entry| entry.tags.as_slice()),
         ),
         trash_count: trash.len() as i32,
         trash: if *inputs.view == BookmarkView::Trash {
@@ -809,29 +810,38 @@ pub fn suggest_tags(tags: &[String], typed: &str, history: &[String]) -> Vec<Str
         .collect()
 }
 
-/// The draft a bulk "add tag" writes, or `None` when it would change nothing.
-pub fn with_tag_added(bookmark: &CoreBookmark, tag: &str) -> Option<CoreBookmarkDraft> {
-    let current = normalize_tags(&bookmark.tags);
+/// `tags` with `tag` added, or `None` when it is already there or there is no room.
+pub fn tag_added(tags: &[String], tag: &str) -> Option<Vec<String>> {
+    let current = normalize_tags(tags);
     let mut next = current.clone();
     next.push(tag.to_string());
     let next = normalize_tags(&next);
-    (next.len() != current.len()).then(|| CoreBookmarkDraft {
-        tags: next,
+    (next.len() != current.len()).then_some(next)
+}
+
+/// `tags` without `tag`, matched regardless of case, or `None` when it is not there.
+pub fn tag_removed(tags: &[String], tag: &str) -> Option<Vec<String>> {
+    let key = tag.trim().to_lowercase();
+    let next: Vec<String> = tags
+        .iter()
+        .filter(|entry| entry.to_lowercase() != key)
+        .cloned()
+        .collect();
+    (next.len() != tags.len()).then_some(next)
+}
+
+/// The draft a bulk "add tag" writes, or `None` when it would change nothing.
+pub fn with_tag_added(bookmark: &CoreBookmark, tag: &str) -> Option<CoreBookmarkDraft> {
+    tag_added(&bookmark.tags, tag).map(|tags| CoreBookmarkDraft {
+        tags,
         ..bookmark.draft()
     })
 }
 
 /// As [`with_tag_added`], for taking a tag off, matched regardless of case.
 pub fn with_tag_removed(bookmark: &CoreBookmark, tag: &str) -> Option<CoreBookmarkDraft> {
-    let key = tag.trim().to_lowercase();
-    let next: Vec<String> = bookmark
-        .tags
-        .iter()
-        .filter(|entry| entry.to_lowercase() != key)
-        .cloned()
-        .collect();
-    (next.len() != bookmark.tags.len()).then(|| CoreBookmarkDraft {
-        tags: next,
+    tag_removed(&bookmark.tags, tag).map(|tags| CoreBookmarkDraft {
+        tags,
         ..bookmark.draft()
     })
 }
@@ -879,7 +889,7 @@ pub fn plan_bulk<'a>(
 
 /// The tags on any of `picked`, most used first.
 pub fn tags_on<'a>(picked: impl Iterator<Item = &'a CoreBookmark>) -> Vec<(String, i32)> {
-    tag_counts(picked)
+    tag_counts(picked.map(|bookmark| bookmark.tags.as_slice()))
 }
 
 /// What the detail pane shows for the selected bookmark.

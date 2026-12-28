@@ -6,11 +6,13 @@ import { NoteSidebar } from "../components/note-sidebar.slint";
 import { NoteList } from "../components/note-list.slint";
 import { NotePage } from "../components/note-page.slint";
 import { PaneHeader } from "../components/pane-header.slint";
-import { PrimaryButton } from "../components/primary-button.slint";
+import { SplitButton } from "../components/split-button.slint";
 import { SearchField } from "../components/search-field.slint";
 import { Segmented } from "../components/segmented.slint";
 import { Splitter } from "../components/splitter.slint";
 import { ToolButton } from "../components/tool-button.slint";
+import { ChoiceMenu } from "../components/choice-menu.slint";
+import { Strip } from "../components/strip.slint";
 import { BulkBar } from "../components/bulk-bar.slint";
 import { Menu } from "../components/menu.slint";
 import { FormButton } from "../components/form-button.slint";
@@ -82,6 +84,8 @@ component TrashPane inherits Rectangle {
 component SearchRow inherits Rectangle {
     // Asked for just now, so it takes the keyboard.
     in property <bool> asked;
+    // The open notebook, or empty where there is only everywhere to look.
+    in property <string> place;
 
     height: 44px;
     field := SearchField {
@@ -92,6 +96,11 @@ component SearchRow inherits Rectangle {
         text <=> NotesBridge.query;
         edited(text) => {
             NotesBridge.set-search(text);
+        }
+        place: root.place;
+        everywhere: NotesBridge.search-everywhere;
+        scope-picked(everywhere) => {
+            NotesBridge.set-search-scope(everywhere);
         }
     }
     init => {
@@ -114,6 +123,7 @@ export component NotesScreen inherits Rectangle {
 
     property <bool> in-trash: NotesBridge.view-key == "trash";
     property <bool> in-notebook: NotesBridge.view-key != "overview" && !root.in-trash;
+    property <string> search-place: root.in-notebook ? NotesBridge.title : "";
     property <string> open-id: NotesBridge.open-id;
     property <bool> note-open: root.open-id != "";
     // The list sits beside the open note.
@@ -122,7 +132,9 @@ export component NotesScreen inherits Rectangle {
     property <length> max-list-width: max(Theme.list-min-width, root.width - root.sidebar-room - Theme.detail-min-width);
     property <length> shown-list-width: clamp(root.list-width, Theme.list-min-width, root.max-list-width);
     // Too narrow for the add button's label beside the title and the list's tools.
-    property <bool> tight: root.split && root.shown-list-width < 300px;
+    property <bool> tight: root.split && root.shown-list-width < 360px;
+    // Too narrow for the count as well.
+    property <bool> cramped: root.split && root.shown-list-width < 290px;
     property <bool> search-open;
 
     changed note-open => {
@@ -190,7 +202,7 @@ export component NotesScreen inherits Rectangle {
             VerticalLayout {
                 PaneHeader {
                     title: NotesBridge.title;
-                    count: NotesBridge.total;
+                    count: root.cramped ? -1 : NotesBridge.total;
 
                     show-sidebar-toggle: !root.sidebar-open;
                     toggle-sidebar => {
@@ -198,12 +210,30 @@ export component NotesScreen inherits Rectangle {
                     }
 
                     if !root.in-trash && !NotesBridge.notebook-archived && NotesBridge.selected-count == 0: Centred {
-                        PrimaryButton {
+                        SplitButton {
                             text: root.split && !root.tight ? "New" : "New note";
                             icon: @image-url("../../assets/icons/plus.svg");
                             compact: root.tight;
+                            more-label: "More ways to add a note";
                             clicked => {
                                 NotesBridge.new-note();
+                            }
+                            more => {
+                                new-menu.open();
+                            }
+                        }
+                        new-menu := Menu {
+                            // Room for the import's label.
+                            menu-width: 204px;
+                            width: 0px;
+                            height: 0px;
+                            items: [{ label: "New note" }, { label: "Import TXT or MD files…" }];
+                            chosen(index) => {
+                                if index == 0 {
+                                    NotesBridge.new-note();
+                                } else {
+                                    NotesBridge.import-files();
+                                }
                             }
                         }
                     }
@@ -213,6 +243,11 @@ export component NotesScreen inherits Rectangle {
                             text <=> NotesBridge.query;
                             edited(text) => {
                                 NotesBridge.set-search(text);
+                            }
+                            place: root.search-place;
+                            everywhere: NotesBridge.search-everywhere;
+                            scope-picked(everywhere) => {
+                                NotesBridge.set-search-scope(everywhere);
                             }
                         }
                     }
@@ -227,6 +262,32 @@ export component NotesScreen inherits Rectangle {
                                 if !root.search-open {
                                     NotesBridge.set-search("");
                                 }
+                            }
+                        }
+                    }
+                    if !root.in-trash && NotesBridge.tag-choices.length > 0: Centred {
+                        ToolButton {
+                            text: NotesBridge.tag == "" ? "Tags" : "Tag: " + NotesBridge.tag;
+                            icon: @image-url("../../assets/icons/tag.svg");
+                            compact: root.split;
+                            active: NotesBridge.tag != "";
+                            clicked => {
+                                tag-menu.open();
+                            }
+                        }
+                        tag-menu := ChoiceMenu {
+                            width: 0px;
+                            height: 0px;
+                            align-right: true;
+                            always-search: true;
+                            heading: "Filter by tag";
+                            items: NotesBridge.tag-choices;
+                            clear-label: NotesBridge.tag == "" ? "" : "Clear";
+                            chosen(key) => {
+                                NotesBridge.pick-tag(key);
+                            }
+                            cleared => {
+                                NotesBridge.pick-tag("");
                             }
                         }
                     }
@@ -273,13 +334,18 @@ export component NotesScreen inherits Rectangle {
 
                 if root.split && (root.search-open || NotesBridge.query != ""): SearchRow {
                     asked: root.search-open;
+                    place: root.search-place;
                 }
 
                 if NotesBridge.selected-count > 0 && !root.in-trash: BulkBar {
                     count: NotesBridge.selected-count;
                     total: NotesBridge.rows.length;
-                    has-more: false;
+                    tagging: true;
+                    more-items: [{ label: "Add tag…" }, { label: "Remove tag…" }];
+                    add-tag-choices: NotesBridge.add-tag-choices;
+                    remove-tag-choices: NotesBridge.remove-tag-choices;
                     narrow: root.split;
+                    count-only: root.split && root.shown-list-width < 380px;
                     move-heading: "Move to";
                     move-choices: NotesBridge.move-choices;
                     create-label: "New notebook";
@@ -295,8 +361,22 @@ export component NotesScreen inherits Rectangle {
                     move-new(name) => {
                         NotesBridge.move-selected-new(name);
                     }
+                    add-tag(tag) => {
+                        NotesBridge.bulk-add-tag(tag);
+                    }
+                    remove-tag(tag) => {
+                        NotesBridge.bulk-remove-tag(tag);
+                    }
                     trash => {
                         NotesBridge.delete-selected();
+                    }
+                }
+
+                if NotesBridge.tag != "" && !root.in-trash: Strip {
+                    text: "Tag: " + NotesBridge.tag;
+                    action: "Clear";
+                    acted => {
+                        NotesBridge.pick-tag("");
                     }
                 }
 

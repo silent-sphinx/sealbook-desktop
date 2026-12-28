@@ -95,7 +95,7 @@ export component NoteDialog inherits Modal {
                 }
             }
 
-            HorizontalLayout {
+            if NotesBridge.dialog-can-toggle-hidden: HorizontalLayout {
                 spacing: 8px;
                 alignment: start;
                 Checkbox {

@@ -312,6 +312,7 @@ impl NotesViewModels {
                     preview: row.preview.as_str().into(),
                     detail: row.detail.as_str().into(),
                     notebook_name: row.notebook_name.as_str().into(),
+                    tags: row.tags.as_str().into(),
                     tone: colour(&row.tone),
                     date: row.date.as_str().into(),
                     picked: picked.contains(&row.id),

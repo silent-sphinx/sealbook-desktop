@@ -17,6 +17,7 @@ import { Menu } from "menu.slint";
 import { HDivider } from "divider.slint";
 import { Centred } from "centred.slint";
 import { Activate } from "activate.slint";
+import { TagChip } from "tags-input.slint";
 
 // The open note's notebook, which a click changes.
 component NotebookButton inherits Rectangle {
@@ -77,6 +78,62 @@ component NotebookButton inherits Rectangle {
         items: NotesBridge.note-move-choices;
         chosen(id) => {
             NotesBridge.move-open-note(id);
+        }
+    }
+}
+
+// Offers the open note the tags in use, or a new one typed.
+component AddTagButton inherits Rectangle {
+    width: label.preferred-width + 34px;
+    height: 24px;
+    border-radius: Theme.radius-md;
+    background: touch.has-hover ? Theme.hover : transparent;
+    accessible-role: button;
+    accessible-label: "Add tag";
+    accessible-action-default => {
+        menu.open();
+    }
+
+    Icon {
+        x: 8px;
+        source: @image-url("../../assets/icons/tag.svg");
+        size: 12px;
+        tint: label.color;
+    }
+    label := Text {
+        x: 26px;
+        text: "Add tag";
+        color: touch.has-hover ? Theme.text : Theme.mute;
+        font-size: Theme.text-xs;
+        vertical-alignment: center;
+    }
+    Activate {
+        activated => {
+            menu.open();
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => {
+            menu.open();
+        }
+    }
+    menu := ChoiceMenu {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height;
+        heading: "Add a tag";
+        items: NotesBridge.note-tag-choices;
+        create-label: "Find or type a new tag";
+        always-search: true;
+        footer-field: false;
+        create-verb: "Add";
+        chosen(key) => {
+            NotesBridge.add-note-tag(key);
+        }
+        create(name) => {
+            NotesBridge.add-note-tag(name);
         }
     }
 }
@@ -481,6 +538,22 @@ export component NotePage inherits Rectangle {
                                         }
                                     }
                                 }
+                            }
+                        }
+                        if NotesBridge.note-tags.length > 0 || !NotesBridge.note-read-only: HorizontalLayout {
+                            // Alone, the button lines up by its icon, as its edge only shows on hover.
+                            padding-left: NotesBridge.note-tags.length > 0 ? body.gutter : body.gutter - 8px;
+                            padding-bottom: 16px;
+                            FlexboxLayout {
+                                spacing: 6px;
+                                for tag in NotesBridge.note-tags: TagChip {
+                                    text: tag;
+                                    removable: !NotesBridge.note-read-only;
+                                    removed => {
+                                        NotesBridge.remove-note-tag(tag);
+                                    }
+                                }
+                                if !NotesBridge.note-read-only: AddTagButton { }
                             }
                         }
                         for block[index] in NotesBridge.note-blocks: NoteBlockView {

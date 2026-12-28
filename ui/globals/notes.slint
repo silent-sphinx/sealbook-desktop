@@ -21,7 +21,19 @@ export global NotesBridge {
     in property <string> empty-detail;
     in property <int> trash-count;
     in-out property <string> query;
+    // Whether a search from a notebook looks in every notebook.
+    in property <bool> search-everywhere;
     in property <bool> notebook-archived;
+
+    // The tag filtering the view, or "".
+    in property <string> tag;
+    in property <[Choice]> tag-choices;
+    // An empty tag, or the one already picked, clears the filter.
+    callback pick-tag(string);
+    in property <[Choice]> add-tag-choices;
+    in property <[Choice]> remove-tag-choices;
+    callback bulk-add-tag(string);
+    callback bulk-remove-tag(string);
 
     in property <[MenuItem]> sort-items;
     in property <bool> table-view;
@@ -44,6 +56,11 @@ export global NotesBridge {
     in property <color> note-tone;
     in property <[NoteCrumb]> note-crumbs;
     in property <[Choice]> note-move-choices;
+    // The open note's tags, and the others in use that it can be given.
+    in property <[string]> note-tags;
+    in property <[Choice]> note-tag-choices;
+    callback add-note-tag(string);
+    callback remove-note-tag(string);
     in property <string> note-meta;
     in property <bool> note-read-only;
     in property <[NoteBlock]> note-blocks;
@@ -125,6 +142,7 @@ export global NotesBridge {
     in property <bool> dialog-protected;
     in property <bool> dialog-archived;
     in-out property <bool> dialog-hidden;
+    in property <bool> dialog-can-toggle-hidden;
     in-out property <string> dialog-color;
     // The top-level notebook a nested one takes its colour from, or "" for one with its own.
     in property <string> dialog-color-from;
@@ -134,10 +152,12 @@ export global NotesBridge {
 
     callback select-view(string);
     callback set-search(string);
+    callback set-search-scope(bool);
     callback pick-sort(int);
     callback set-table-view(bool);
 
     callback new-note();
+    callback import-files();
     // The click's Ctrl/Cmd and Shift keys decide between opening and selecting.
     callback press-note(string, bool, bool);
     callback pick-note(string, bool);

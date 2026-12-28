@@ -3,6 +3,7 @@
 
 mod confirm;
 mod export;
+mod import;
 mod links;
 mod list;
 mod notebooks;
@@ -25,18 +26,22 @@ use editing::Draft;
 pub(super) use editing::RichClipboard;
 #[cfg(debug_assertions)]
 pub use editing::{drive_attach_photo, drive_note_markdown};
-use writes::{move_writes, note_write, trash_writes};
+#[cfg(debug_assertions)]
+pub use import::drive_import_files;
+use writes::{duplicate_writes, move_writes, note_write, tag_writes, trash_writes};
 
 use super::{report, slint_index, toast, with_controller, Controller, Shared, Source};
 use crate::app::menu::{actions, plain, ticked};
 use crate::app::selection::Selection;
+use crate::bookmarks::bridge::tag_choices;
+use crate::bookmarks::model::tag_counts;
 use crate::contacts::attachments;
 use crate::contacts::books;
 use crate::display::counted;
 use crate::images;
 use crate::notes::bridge::{colour, Photo, PHOTO_WIDTH};
 use crate::notes::editor::ops::Focus;
-use crate::notes::model::{self, Inputs, NotebookAction, NotesView, TrashItem, SORTS};
+use crate::notes::model::{self, Inputs, NotebookAction, NotesView, TagEdit, TrashItem, SORTS};
 use crate::{
     AccentOption, AppWindow, Choice, MenuItem, NoteCrumb, NotesBridge, NotesDialog, NoticeTone,
 };
@@ -69,6 +74,10 @@ enum Dialog {
 pub struct NoteState {
     pub(super) view: NotesView,
     query: String,
+    /// A search from a notebook looks in every notebook.
+    search_everywhere: bool,
+    /// The tag the list is filtered by.
+    tag: Option<String>,
     selection: Selection,
     /// The ids listed, in order.
     listed: Vec<String>,
@@ -237,6 +246,27 @@ fn ticking(choices: &[Choice], current: &str) -> Vec<Choice> {
         .collect()
 }
 
+fn tag_names<'a>(tags: impl IntoIterator<Item = &'a String>) -> Vec<Choice> {
+    tags.into_iter()
+        .map(|tag| Choice {
+            key: tag.as_str().into(),
+            label: tag.as_str().into(),
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// What "Remove tag" offers: the tags on the picked notes.
+fn removable_tags(notes: &[&CoreNote], picked: &HashSet<String>) -> Vec<Choice> {
+    let tags = tag_counts(
+        notes
+            .iter()
+            .filter(|note| picked.contains(&note.id))
+            .map(|note| note.tags.as_slice()),
+    );
+    tag_choices(&tags, None)
+}
+
 /// A new model only where the rows differ, as one replaced resets an open menu.
 fn changed<T: Clone + PartialEq + 'static>(
     shown: &ModelRc<T>,
@@ -280,8 +310,14 @@ impl Controller {
             view: &state.view,
             expanded: &state.expanded,
             query: &state.query,
+            search_everywhere: state.search_everywhere,
+            tag: state.tag.as_deref(),
             sort: self.prefs.note_sort,
         });
+        // A filter whose last note lost its tag would come back with the tag.
+        if snapshot.tag.is_empty() {
+            state.tag = None;
+        }
         state.listed = snapshot.rows.iter().map(|row| row.id.clone()).collect();
         state.selection.keep(&state.listed);
 
@@ -308,6 +344,20 @@ impl Controller {
             .show(&ui, &state.view.key(), &snapshot, &state.selection.picked);
         let bridge = ui.global::<NotesBridge>();
         bridge.set_query(state.query.as_str().into());
+        bridge.set_search_everywhere(state.search_everywhere);
+        bridge.set_tag(snapshot.tag.as_str().into());
+        let tags = tag_choices(&snapshot.tags, state.tag.as_deref());
+        if let Some(tags) = changed(&bridge.get_tag_choices(), tags) {
+            bridge.set_tag_choices(tags);
+        }
+        let addable = tag_names(&snapshot.known_tags);
+        if let Some(tags) = changed(&bridge.get_add_tag_choices(), addable) {
+            bridge.set_add_tag_choices(tags);
+        }
+        let removable = removable_tags(&data.notes, &state.selection.picked);
+        if let Some(tags) = changed(&bridge.get_remove_tag_choices(), removable) {
+            bridge.set_remove_tag_choices(tags);
+        }
         bridge.set_table_view(self.prefs.note_table);
         bridge.set_outline_open(self.prefs.note_outline);
         let current = SORTS
@@ -353,6 +403,17 @@ impl Controller {
             bridge.set_note_tone(colour(&model::tones(&books)(&home)));
             if let Some(crumbs) = changed(&bridge.get_note_crumbs(), crumbs) {
                 bridge.set_note_crumbs(crumbs);
+            }
+            let own = note.tags.iter().map(slint::SharedString::from).collect();
+            if let Some(tags) = changed(&bridge.get_note_tags(), own) {
+                bridge.set_note_tags(tags);
+            }
+            let others = tag_names(snapshot.known_tags.iter().filter(|known| {
+                let known = known.to_lowercase();
+                !note.tags.iter().any(|own| own.to_lowercase() == known)
+            }));
+            if let Some(tags) = changed(&bridge.get_note_tag_choices(), others) {
+                bridge.set_note_tag_choices(tags);
             }
             let choices = ticking(&targets, &home);
             if let Some(choices) = changed(&bridge.get_note_move_choices(), choices) {
@@ -546,10 +607,22 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     define_on!(bridge, controller);
     on!(on_select_view, |c, key| c.select_notes_view(&key));
     on!(on_set_search, |c, query| c.set_note_search(query.into()));
+    on!(on_set_search_scope, |c, everywhere| c
+        .set_note_search_scope(everywhere));
+    on!(on_pick_tag, |c, tag| c.pick_note_tag(tag.into()));
+    on!(on_bulk_add_tag, |c, tag| c
+        .tag_selected(TagEdit::Add(tag.into())));
+    on!(on_bulk_remove_tag, |c, tag| c
+        .tag_selected(TagEdit::Remove(tag.into())));
+    on!(on_add_note_tag, |c, tag| c
+        .tag_open_note(TagEdit::Add(tag.into())));
+    on!(on_remove_note_tag, |c, tag| c
+        .tag_open_note(TagEdit::Remove(tag.into())));
     on!(on_pick_sort, |c, at| c.pick_note_sort(slint_index(at)));
     on!(on_set_table_view, |c, table| c.set_note_table_view(table));
     on!(on_toggle_outline, |c| c.toggle_note_outline());
     on!(on_new_note, |c| c.new_note());
+    on!(on_import_files, |c| c.pick_note_files());
     on!(on_press_note, |c, id, command, shift| c.press_note(
         id.into(),
         command,

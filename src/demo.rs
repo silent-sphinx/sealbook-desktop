@@ -141,6 +141,12 @@ fn demo_notes() -> Vec<CoreNote> {
             } else {
                 Vec::new()
             },
+            tags: match id {
+                DEMO_NOTE => vec!["planning".into(), "autumn".into()],
+                "reading-list" => vec!["reading".into()],
+                "office-hours" => vec!["planning".into()],
+                _ => Vec::new(),
+            },
             created_at: Some(CREATED.into()),
             ..Default::default()
         };

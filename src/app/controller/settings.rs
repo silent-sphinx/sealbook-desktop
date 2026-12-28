@@ -44,9 +44,9 @@ const MAX_BOOKMARK_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_CONTACT_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_ACCOUNT_BYTES: u64 = 256 * 1024 * 1024;
 /// Core's own limit on a notes file.
-const MAX_NOTES_BYTES: u64 = 128 * 1024 * 1024;
-/// Core's own limit on the notes in one file, held to for a folder too.
-const MAX_FOLDER_NOTES: usize = 500;
+pub(super) const MAX_NOTES_BYTES: u64 = 128 * 1024 * 1024;
+/// Core's own limit on the notes in one file, held to for several files too.
+pub(super) const MAX_IMPORT_NOTES: usize = 500;
 /// A browser profile can hold thousands of folders, more than a preview needs.
 const MAX_PREVIEW_FOLDERS: usize = 100;
 
@@ -158,21 +158,58 @@ impl Confirming {
 
 /// Notes read for import, not yet written.
 #[derive(Debug, Default)]
-struct PendingNotes {
+pub(super) struct PendingNotes {
     /// Each note with the folder it came from under the chosen one, which is
     /// empty for a single file and for the chosen folder itself.
-    notes: Vec<(PathBuf, CoreNoteFileEntry)>,
+    pub(super) notes: Vec<(PathBuf, CoreNoteFileEntry)>,
     /// Notes too large to store.
     too_large: usize,
     /// Files that could not be read as text.
     unreadable: usize,
     /// Folders that could not be opened, which may have held notes.
     unopened: usize,
+    /// Files with no note in them.
+    pub(super) empty: usize,
 }
 
 impl PendingNotes {
+    /// Adds the notes in the file at `path`, as from `folder`, and takes its
+    /// size off `budget`. False if the file is larger than that.
+    pub(super) fn add_file(
+        &mut self,
+        path: &Path,
+        folder: &Path,
+        budget: &mut u64,
+    ) -> Result<bool, String> {
+        let text = match files::read_capped(path, *budget) {
+            Ok(Some(bytes)) => String::from_utf8(bytes).ok(),
+            Ok(None) => return Ok(false),
+            Err(_) => None,
+        };
+        let Some(text) = text else {
+            self.unreadable += 1;
+            return Ok(true);
+        };
+        *budget -= text.len() as u64;
+        let name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let file = notes_import(&name, &text, "").map_err(|error| error.to_string())?;
+        if file.notes.is_empty() && file.skipped.is_empty() {
+            self.empty += 1;
+        }
+        self.too_large += file.skipped.len();
+        self.notes.extend(
+            file.notes
+                .into_iter()
+                .map(|note| (folder.to_path_buf(), note)),
+        );
+        Ok(true)
+    }
+
     /// What was left out, as sentences to follow others. Empty if nothing was.
-    fn left_out(&self) -> String {
+    pub(super) fn left_out(&self) -> String {
         let mut text = String::new();
         if self.too_large > 0 {
             text.push_str(&format!(
@@ -245,43 +282,34 @@ fn read_notes_folder(root: &Path) -> Result<PendingNotes, String> {
     };
     let mut budget = MAX_NOTES_BYTES;
     for relative in tree.files.iter().filter(|path| is_note_file(path)) {
-        let name = relative
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let text = match files::read_capped(&root.join(relative), budget) {
-            Ok(Some(bytes)) => match String::from_utf8(bytes) {
-                Ok(text) => text,
-                Err(_) => {
-                    pending.unreadable += 1;
-                    continue;
-                }
-            },
-            Ok(None) => {
-                return Err(format!(
-                    "The notes in a folder must come to {} MB or less.",
-                    MAX_NOTES_BYTES / (1024 * 1024)
-                ))
-            }
-            Err(_) => {
-                pending.unreadable += 1;
-                continue;
-            }
-        };
-        budget -= text.len() as u64;
-        let file = notes_import(&name, &text, "").map_err(|error| error.to_string())?;
-        pending.too_large += file.skipped.len();
-        let folder = relative.parent().map(Path::to_path_buf).unwrap_or_default();
-        pending
-            .notes
-            .extend(file.notes.into_iter().map(|note| (folder.clone(), note)));
-        if pending.notes.len() > MAX_FOLDER_NOTES {
+        let folder = relative.parent().unwrap_or(Path::new(""));
+        if !pending.add_file(&root.join(relative), folder, &mut budget)? {
             return Err(format!(
-                "That folder holds more than {MAX_FOLDER_NOTES} notes. Import the folders in it one at a time."
+                "The notes in a folder must come to {} MB or less.",
+                MAX_NOTES_BYTES / (1024 * 1024)
+            ));
+        }
+        if pending.notes.len() > MAX_IMPORT_NOTES {
+            return Err(format!(
+                "That folder holds more than {MAX_IMPORT_NOTES} notes. Import the folders in it one at a time."
             ));
         }
     }
     Ok(pending)
+}
+
+/// An imported note, filed in `notebook_id`. As on the web, the notebook the
+/// file names is not followed.
+pub(super) fn imported_draft(entry: CoreNoteFileEntry, notebook_id: String) -> CoreNoteDraft {
+    CoreNoteDraft {
+        title: entry.title,
+        body: entry.body,
+        notebook_id,
+        created_at: entry.created_at,
+        pinned: entry.pinned,
+        tags: entry.tags,
+        ..Default::default()
+    }
 }
 
 /// A notebook a folder import has to make.
@@ -346,7 +374,7 @@ struct Document {
 }
 
 /// The tone of an import or export that is done, by whether it had to leave anything out.
-fn done_tone(left_some_out: bool) -> NoticeTone {
+pub(super) fn done_tone(left_some_out: bool) -> NoticeTone {
     if left_some_out {
         NoticeTone::Warning
     } else {
@@ -2108,17 +2136,8 @@ impl Controller {
                     writes.push(ctx.editor.notebook(&book.id, &edit)?);
                 }
                 for (folder, entry) in pending.notes {
-                    // As on the web, the notebook a file names is not followed;
-                    // only the folder a note was read from is.
                     let notebook_id = ids.get(&folder).cloned().unwrap_or_else(|| target.clone());
-                    let draft = CoreNoteDraft {
-                        title: entry.title,
-                        body: entry.body,
-                        notebook_id,
-                        created_at: entry.created_at,
-                        pinned: entry.pinned,
-                        ..Default::default()
-                    };
+                    let draft = imported_draft(entry, notebook_id);
                     writes.push(ctx.editor.note(&new_id(), &draft)?);
                 }
                 Ok(writes)
@@ -2146,6 +2165,7 @@ impl Controller {
                 created_at: note.created_at.clone(),
                 updated_at: note.updated_at.clone(),
                 pinned: note.pinned,
+                tags: note.tags.clone(),
             })
             .collect();
         if notes.is_empty() {
