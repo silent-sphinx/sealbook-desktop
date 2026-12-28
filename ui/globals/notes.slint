@@ -23,6 +23,16 @@ export global NotesBridge {
     in-out property <string> query;
     in property <bool> notebook-archived;
 
+    // The tag filtering the view, or "".
+    in property <string> tag;
+    in property <[Choice]> tag-choices;
+    // An empty tag, or the one already picked, clears the filter.
+    callback pick-tag(string);
+    in property <[Choice]> add-tag-choices;
+    in property <[Choice]> remove-tag-choices;
+    callback bulk-add-tag(string);
+    callback bulk-remove-tag(string);
+
     in property <[MenuItem]> sort-items;
     in property <bool> table-view;
 
@@ -44,6 +54,11 @@ export global NotesBridge {
     in property <color> note-tone;
     in property <[NoteCrumb]> note-crumbs;
     in property <[Choice]> note-move-choices;
+    // The open note's tags, and the others in use that it can be given.
+    in property <[string]> note-tags;
+    in property <[Choice]> note-tag-choices;
+    callback add-note-tag(string);
+    callback remove-note-tag(string);
     in property <string> note-meta;
     in property <bool> note-read-only;
     in property <[NoteBlock]> note-blocks;

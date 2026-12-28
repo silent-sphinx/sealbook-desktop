@@ -2117,6 +2117,7 @@ impl Controller {
                         notebook_id,
                         created_at: entry.created_at,
                         pinned: entry.pinned,
+                        tags: entry.tags,
                         ..Default::default()
                     };
                     writes.push(ctx.editor.note(&new_id(), &draft)?);
@@ -2146,6 +2147,7 @@ impl Controller {
                 created_at: note.created_at.clone(),
                 updated_at: note.updated_at.clone(),
                 pinned: note.pinned,
+                tags: note.tags.clone(),
             })
             .collect();
         if notes.is_empty() {

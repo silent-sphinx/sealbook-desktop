@@ -2,8 +2,9 @@ import { Theme } from "../theme.slint";
 import { BookmarksBridge } from "../globals/bookmarks.slint";
 import { Icon } from "icon.slint";
 
-component Chip inherits Rectangle {
+export component TagChip inherits Rectangle {
     in property <string> text;
+    in property <bool> removable: true;
     callback removed();
 
     height: 24px;
@@ -12,7 +13,7 @@ component Chip inherits Rectangle {
 
     HorizontalLayout {
         padding-left: 8px;
-        padding-right: 4px;
+        padding-right: root.removable ? 4px : 8px;
         spacing: 4px;
         Text {
             text: root.text;
@@ -22,7 +23,7 @@ component Chip inherits Rectangle {
             max-width: 220px;
             overflow: elide;
         }
-        Rectangle {
+        if root.removable: Rectangle {
             width: 16px;
             accessible-role: button;
             accessible-label: "Remove tag " + root.text;
@@ -80,7 +81,7 @@ export component TagsInput inherits VerticalLayout {
 
     if root.tags.length > 0: FlexboxLayout {
         spacing: 6px;
-        for tag[index] in root.tags: Chip {
+        for tag[index] in root.tags: TagChip {
             text: tag;
             removed => {
                 root.tags = root.remove(root.tags, index);

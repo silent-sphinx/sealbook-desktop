@@ -36,6 +36,9 @@ export component NoteListRow inherits Rectangle {
 
     property <bool> current: NotesBridge.open-id != "" && NotesBridge.open-id == root.note.id;
 
+    // Room for the tags beside the title rather than after the preview.
+    property <bool> wide: self.width >= 640px;
+
     height: 60px;
     background: root.note.picked || root.current ? Theme.selected-row
         : press.has-hover || dot.hovered ? Theme.row-hover : transparent;
@@ -70,11 +73,21 @@ export component NoteListRow inherits Rectangle {
                 overflow: elide;
             }
             Text {
-                text: root.note.detail;
+                text: root.wide || root.note.tags == "" ? root.note.detail
+                    : root.note.tags + "  \u{b7}  " + root.note.detail;
                 color: Theme.mute;
                 font-size: Theme.text-xs;
                 overflow: elide;
             }
+        }
+        if root.wide && root.note.tags != "": Text {
+            text: root.note.tags;
+            max-width: 240px;
+            color: Theme.mute;
+            font-size: Theme.text-xs;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            overflow: elide;
         }
         Text {
             text: root.note.date;
@@ -144,10 +157,21 @@ export component NoteCard inherits Rectangle {
             wrap: word-wrap;
             overflow: elide;
         }
-        Text {
-            text: root.note.date;
-            color: Theme.mute;
-            font-size: Theme.text-2xs;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.note.date;
+                color: Theme.mute;
+                font-size: Theme.text-2xs;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.note.tags;
+                color: Theme.mute;
+                font-size: Theme.text-2xs;
+                horizontal-alignment: right;
+                overflow: elide;
+            }
         }
     }
 }

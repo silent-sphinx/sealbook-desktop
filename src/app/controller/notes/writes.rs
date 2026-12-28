@@ -42,6 +42,21 @@ pub(super) fn move_writes(
         .collect()
 }
 
+/// The writes that make `edit` to `ids`, each from the note as stored now.
+pub(super) fn tag_writes(
+    ctx: &EditContext<'_>,
+    ids: &[String],
+    edit: &TagEdit,
+) -> Result<Vec<PendingWrite>, CoreError> {
+    ctx.model
+        .notes()
+        // A note from a newer build is left as it is rather than rewritten.
+        .filter(|note| ids.contains(&note.id) && note.readable)
+        .filter_map(|note| Some((&note.id, model::retagged(note, edit)?)))
+        .map(|(id, draft)| note_write(ctx, id, &draft))
+        .collect()
+}
+
 pub(super) fn trash_writes(
     ctx: &EditContext<'_>,
     ids: &[String],

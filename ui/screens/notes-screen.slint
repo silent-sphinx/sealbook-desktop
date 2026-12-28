@@ -11,6 +11,8 @@ import { SearchField } from "../components/search-field.slint";
 import { Segmented } from "../components/segmented.slint";
 import { Splitter } from "../components/splitter.slint";
 import { ToolButton } from "../components/tool-button.slint";
+import { ChoiceMenu } from "../components/choice-menu.slint";
+import { Strip } from "../components/strip.slint";
 import { BulkBar } from "../components/bulk-bar.slint";
 import { Menu } from "../components/menu.slint";
 import { FormButton } from "../components/form-button.slint";
@@ -230,6 +232,32 @@ export component NotesScreen inherits Rectangle {
                             }
                         }
                     }
+                    if !root.in-trash && NotesBridge.tag-choices.length > 0: Centred {
+                        ToolButton {
+                            text: NotesBridge.tag == "" ? "Tags" : "Tag: " + NotesBridge.tag;
+                            icon: @image-url("../../assets/icons/tag.svg");
+                            compact: root.split;
+                            active: NotesBridge.tag != "";
+                            clicked => {
+                                tag-menu.open();
+                            }
+                        }
+                        tag-menu := ChoiceMenu {
+                            width: 0px;
+                            height: 0px;
+                            align-right: true;
+                            always-search: true;
+                            heading: "Filter by tag";
+                            items: NotesBridge.tag-choices;
+                            clear-label: NotesBridge.tag == "" ? "" : "Clear";
+                            chosen(key) => {
+                                NotesBridge.pick-tag(key);
+                            }
+                            cleared => {
+                                NotesBridge.pick-tag("");
+                            }
+                        }
+                    }
                     if !root.in-trash: Centred {
                         ToolButton {
                             text: "Sort";
@@ -278,8 +306,12 @@ export component NotesScreen inherits Rectangle {
                 if NotesBridge.selected-count > 0 && !root.in-trash: BulkBar {
                     count: NotesBridge.selected-count;
                     total: NotesBridge.rows.length;
-                    has-more: false;
+                    tagging: true;
+                    more-items: [{ label: "Add tag…" }, { label: "Remove tag…" }];
+                    add-tag-choices: NotesBridge.add-tag-choices;
+                    remove-tag-choices: NotesBridge.remove-tag-choices;
                     narrow: root.split;
+                    count-only: root.split && root.shown-list-width < 380px;
                     move-heading: "Move to";
                     move-choices: NotesBridge.move-choices;
                     create-label: "New notebook";
@@ -295,8 +327,22 @@ export component NotesScreen inherits Rectangle {
                     move-new(name) => {
                         NotesBridge.move-selected-new(name);
                     }
+                    add-tag(tag) => {
+                        NotesBridge.bulk-add-tag(tag);
+                    }
+                    remove-tag(tag) => {
+                        NotesBridge.bulk-remove-tag(tag);
+                    }
                     trash => {
                         NotesBridge.delete-selected();
+                    }
+                }
+
+                if NotesBridge.tag != "" && !root.in-trash: Strip {
+                    text: "Tag: " + NotesBridge.tag;
+                    action: "Clear";
+                    acted => {
+                        NotesBridge.pick-tag("");
                     }
                 }
 

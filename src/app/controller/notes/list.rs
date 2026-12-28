@@ -33,6 +33,7 @@ impl Controller {
         let state = &mut self.note_state;
         state.view = NotesView::from_key(key);
         state.query.clear();
+        state.tag = None;
         state.selection.clear();
         state.open = None;
         state.opening = None;
@@ -42,6 +43,36 @@ impl Controller {
     pub(super) fn set_note_search(&mut self, query: String) {
         self.note_state.query = query;
         self.refresh_notes();
+    }
+
+    /// Filters by `tag`. An empty one, or the one already picked, clears the filter.
+    pub(super) fn pick_note_tag(&mut self, tag: String) {
+        let clears = tag.is_empty() || self.note_state.tag.as_ref() == Some(&tag);
+        self.note_state.tag = (!clears).then_some(tag);
+        self.refresh_notes();
+    }
+
+    pub(super) fn tag_selected(&mut self, edit: TagEdit) {
+        self.tag_notes(self.picked_notes(), edit);
+    }
+
+    pub(super) fn tag_open_note(&mut self, edit: TagEdit) {
+        if let Some(id) = self.note_state.open.clone() {
+            self.tag_notes(vec![id], edit);
+        }
+    }
+
+    fn tag_notes(&mut self, ids: Vec<String>, edit: TagEdit) {
+        let (TagEdit::Add(tag) | TagEdit::Remove(tag)) = &edit;
+        if tag.trim().is_empty() || ids.is_empty() {
+            return;
+        }
+        self.save_open_note();
+        self.write(
+            "tag notes",
+            move |ctx| tag_writes(ctx, &ids, &edit),
+            report(&self.ui, "change the tags"),
+        );
     }
 
     pub(super) fn toggle_note_outline(&mut self) {
@@ -88,6 +119,7 @@ impl Controller {
         }
         self.note_state.view = NotesView::Overview;
         self.note_state.query.clear();
+        self.note_state.tag = None;
         self.note_state.opening = None;
         // The page is rebuilt on arrival, and the title it would load predates any typing.
         self.note_state.shown = None;
@@ -162,8 +194,13 @@ impl Controller {
 
     fn show_note_selection(&self) {
         let Some(ui) = self.ui.upgrade() else { return };
-        self.notes
-            .show_picked(&ui, &self.note_state.selection.picked);
+        let picked = &self.note_state.selection.picked;
+        self.notes.show_picked(&ui, picked);
+        let removable = removable_tags(&self.source.note_data().notes, picked);
+        let bridge = ui.global::<NotesBridge>();
+        if let Some(tags) = changed(&bridge.get_remove_tag_choices(), removable) {
+            bridge.set_remove_tag_choices(tags);
+        }
     }
 
     /// The picked ids in the order they are listed.
