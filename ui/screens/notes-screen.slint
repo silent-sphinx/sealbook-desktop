@@ -6,7 +6,7 @@ import { NoteSidebar } from "../components/note-sidebar.slint";
 import { NoteList } from "../components/note-list.slint";
 import { NotePage } from "../components/note-page.slint";
 import { PaneHeader } from "../components/pane-header.slint";
-import { PrimaryButton } from "../components/primary-button.slint";
+import { SplitButton } from "../components/split-button.slint";
 import { SearchField } from "../components/search-field.slint";
 import { Segmented } from "../components/segmented.slint";
 import { Splitter } from "../components/splitter.slint";
@@ -124,7 +124,9 @@ export component NotesScreen inherits Rectangle {
     property <length> max-list-width: max(Theme.list-min-width, root.width - root.sidebar-room - Theme.detail-min-width);
     property <length> shown-list-width: clamp(root.list-width, Theme.list-min-width, root.max-list-width);
     // Too narrow for the add button's label beside the title and the list's tools.
-    property <bool> tight: root.split && root.shown-list-width < 300px;
+    property <bool> tight: root.split && root.shown-list-width < 360px;
+    // Too narrow for the count as well.
+    property <bool> cramped: root.split && root.shown-list-width < 290px;
     property <bool> search-open;
 
     changed note-open => {
@@ -192,7 +194,7 @@ export component NotesScreen inherits Rectangle {
             VerticalLayout {
                 PaneHeader {
                     title: NotesBridge.title;
-                    count: NotesBridge.total;
+                    count: root.cramped ? -1 : NotesBridge.total;
 
                     show-sidebar-toggle: !root.sidebar-open;
                     toggle-sidebar => {
@@ -200,12 +202,30 @@ export component NotesScreen inherits Rectangle {
                     }
 
                     if !root.in-trash && !NotesBridge.notebook-archived && NotesBridge.selected-count == 0: Centred {
-                        PrimaryButton {
+                        SplitButton {
                             text: root.split && !root.tight ? "New" : "New note";
                             icon: @image-url("../../assets/icons/plus.svg");
                             compact: root.tight;
+                            more-label: "More ways to add a note";
                             clicked => {
                                 NotesBridge.new-note();
+                            }
+                            more => {
+                                new-menu.open();
+                            }
+                        }
+                        new-menu := Menu {
+                            // Room for the import's label.
+                            menu-width: 204px;
+                            width: 0px;
+                            height: 0px;
+                            items: [{ label: "New note" }, { label: "Import TXT or MD files…" }];
+                            chosen(index) => {
+                                if index == 0 {
+                                    NotesBridge.new-note();
+                                } else {
+                                    NotesBridge.import-files();
+                                }
                             }
                         }
                     }

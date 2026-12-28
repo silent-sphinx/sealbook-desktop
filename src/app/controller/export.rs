@@ -9,7 +9,7 @@ use super::Controller;
 pub(super) struct Session(Weak<()>);
 
 impl Session {
-    fn is_open(&self) -> bool {
+    pub(super) fn is_open(&self) -> bool {
         self.0.strong_count() > 0
     }
 }

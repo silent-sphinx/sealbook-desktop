@@ -3,6 +3,7 @@
 
 mod confirm;
 mod export;
+mod import;
 mod links;
 mod list;
 mod notebooks;
@@ -25,6 +26,8 @@ use editing::Draft;
 pub(super) use editing::RichClipboard;
 #[cfg(debug_assertions)]
 pub use editing::{drive_attach_photo, drive_note_markdown};
+#[cfg(debug_assertions)]
+pub use import::drive_import_files;
 use writes::{move_writes, note_write, tag_writes, trash_writes};
 
 use super::{report, slint_index, toast, with_controller, Controller, Shared, Source};
@@ -613,6 +616,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_set_table_view, |c, table| c.set_note_table_view(table));
     on!(on_toggle_outline, |c| c.toggle_note_outline());
     on!(on_new_note, |c| c.new_note());
+    on!(on_import_files, |c| c.pick_note_files());
     on!(on_press_note, |c, id, command, shift| c.press_note(
         id.into(),
         command,

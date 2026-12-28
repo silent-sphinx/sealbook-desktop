@@ -108,6 +108,33 @@ fn command_a_selects_every_listed_note_and_escape_clears_them() {
 }
 
 #[test]
+fn the_new_note_button_adds_a_note_and_its_arrow_offers_an_import() {
+    let list = List::open();
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let bridge = list.ui.global::<NotesBridge>();
+    let log = Rc::clone(&asked);
+    bridge.on_new_note(move || log.borrow_mut().push("note"));
+    let log = Rc::clone(&asked);
+    bridge.on_import_files(move || log.borrow_mut().push("import"));
+
+    let new_note = 750.0;
+    let arrow = 816.0;
+    list.click(new_note, 24.0);
+    assert_eq!(*asked.borrow(), ["note"]);
+
+    // Where each entry sits in the menu under the button.
+    for (before, entry) in [(1, 61.0), (2, 93.0)] {
+        list.click(arrow, 24.0);
+        assert_eq!(asked.borrow().len(), before, "the arrow opens the menu");
+        list.click(new_note, entry);
+        // The menu answers once it has closed.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        list.draw();
+    }
+    assert_eq!(*asked.borrow(), ["note", "note", "import"]);
+}
+
+#[test]
 fn a_plain_a_does_not_select() {
     let list = List::open();
     list.key("a", false);

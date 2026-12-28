@@ -1,0 +1,61 @@
+import { Theme } from "../theme.slint";
+import { Icon } from "icon.slint";
+import { Activate } from "activate.slint";
+import { PrimaryButton } from "primary-button.slint";
+
+// A PrimaryButton for the usual choice, with an arrow beside it for the others.
+export component SplitButton inherits HorizontalLayout {
+    in property <string> text;
+    in property <image> icon;
+    // Shows the icon alone, for a crowded toolbar.
+    in property <bool> compact;
+    // What the arrow is called, as it has no text of its own.
+    in property <string> more-label;
+    callback clicked();
+    callback more();
+
+    spacing: 1px;
+
+    PrimaryButton {
+        text: root.text;
+        icon: root.icon;
+        compact: root.compact;
+        joined: true;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Rectangle {
+        width: 22px;
+        height: 28px;
+        accessible-role: button;
+        accessible-label: root.more-label;
+        accessible-action-default => {
+            root.more();
+        }
+        border-top-right-radius: Theme.radius-lg;
+        border-bottom-right-radius: Theme.radius-lg;
+        background: touch.pressed ? Theme.accent-dim : touch.has-hover ? Theme.accent-hover : Theme.accent;
+
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                source: @image-url("../../assets/icons/chevron.svg");
+                size: 12px;
+                rotation: 90deg;
+                tint: Theme.on-accent;
+            }
+        }
+        Activate {
+            activated => {
+                root.more();
+            }
+        }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.more();
+            }
+        }
+    }
+}

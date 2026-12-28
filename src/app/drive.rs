@@ -2407,8 +2407,30 @@ fn notes_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
                 Err(error) => println!("drive: notes folder not made: {error}"),
             }
         }
-        23 => report("folder imported"),
+        23 => {
+            report("folder imported");
+            bridge.invoke_select_view(book_id("Work"));
+            notes::drive_import_files(&[dir.join("notes-folder/Projects/Garden/Beds.txt")]);
+        }
         24 => {
+            println!(
+                "drive: picked file opened {:?} in {:?}, toast {:?}",
+                bridge.get_note_title(),
+                bridge.get_note_notebook(),
+                ui.global::<ShellBridge>().get_toast_text()
+            );
+            notes::drive_import_files(&[
+                dir.join("notes-folder/Loose.md"),
+                dir.join("notes-folder/Projects/Plan.md"),
+            ]);
+        }
+        25 => {
+            report("picked files imported");
+            println!(
+                "drive: toast {:?}",
+                ui.global::<ShellBridge>().get_toast_text()
+            );
+            bridge.invoke_select_view("overview".into());
             bridge.invoke_press_note(row_id("Photo note"), false, false);
         }
         26 => {
