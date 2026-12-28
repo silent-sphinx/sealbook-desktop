@@ -363,7 +363,7 @@ pub fn calendar(
                 "day" => calendar.invoke_select_mode(0),
                 "year" => calendar.invoke_select_mode(3),
                 "hover" => {
-                    let today = jiff::Zoned::now().date().to_string();
+                    let today = jiff::ZonedDateTime::now().date().to_string();
                     calendar.invoke_hover_day(today.as_str().into());
                 }
                 "dialog" => calendar.invoke_open_event("standup".into()),

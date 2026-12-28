@@ -3,6 +3,7 @@
 use super::*;
 use crate::files;
 use crate::images;
+use crate::NoticeTone;
 
 /// A photo's name as its alt text, without what would end the markdown early.
 pub(super) fn alt_for(name: &str) -> String {
@@ -52,7 +53,7 @@ impl Controller {
             toast(
                 &self.ui,
                 "This is demo data, so photos can't be added.",
-                true,
+                NoticeTone::Info,
             );
             return;
         }
@@ -75,15 +76,23 @@ impl Controller {
                 Some(Ok(Some(bytes))) => bytes,
                 Some(Ok(None)) => {
                     let message = attachments::oversized_message(&[name]).unwrap_or_default();
-                    toast(&ui, &message, true);
+                    toast(&ui, &message, NoticeTone::Error);
                     return;
                 }
                 Some(Err(error)) => {
-                    toast(&ui, &format!("Could not read \"{name}\": {error}"), true);
+                    toast(
+                        &ui,
+                        &format!("Could not read \"{name}\": {error}"),
+                        NoticeTone::Error,
+                    );
                     return;
                 }
                 None => {
-                    toast(&ui, &format!("Could not read \"{name}\"."), true);
+                    toast(
+                        &ui,
+                        &format!("Could not read \"{name}\"."),
+                        NoticeTone::Error,
+                    );
                     return;
                 }
             };
@@ -111,15 +120,19 @@ impl Controller {
                 toast(
                     &ui,
                     &format!("\"{name}\" is too large, or is not a picture this app can read."),
-                    true,
+                    NoticeTone::Error,
                 );
                 return;
             };
-            toast(&ui, &format!("Uploading \"{name}\"..."), false);
+            toast(&ui, &format!("Uploading \"{name}\"..."), NoticeTone::Info);
             let uploaded = match vault.upload_attachment(bytes).await {
                 Ok(Ok(uploaded)) => uploaded,
                 Ok(Err(error)) => {
-                    toast(&ui, &format!("Could not upload \"{name}\": {error}"), true);
+                    toast(
+                        &ui,
+                        &format!("Could not upload \"{name}\": {error}"),
+                        NoticeTone::Error,
+                    );
                     return;
                 }
                 Err(_) => return,
@@ -130,7 +143,7 @@ impl Controller {
                     toast(
                         &controller.ui,
                         "The note was closed before its photo arrived.",
-                        true,
+                        NoticeTone::Error,
                     );
                     return;
                 };

@@ -3,14 +3,14 @@
 
 use super::*;
 use crate::external_links::{self, LinkKind};
-use crate::DialogBridge;
+use crate::{DialogBridge, NoticeTone};
 
 impl Controller {
     /// Asks before opening a link from anywhere in the app. The link checked
     /// here is the one kept and opened, not anything the dialog hands back.
     pub(super) fn ask_to_open(&mut self, raw: &str) {
         let Some(link) = external_links::inspect(raw) else {
-            toast(&self.ui, "This link cannot be opened.", true);
+            toast(&self.ui, "This link cannot be opened.", NoticeTone::Error);
             return;
         };
         let warned = !link.warnings.is_empty();
@@ -57,7 +57,11 @@ impl Controller {
         };
         self.close_link_dialog();
         if let Err(error) = open::that_detached(&link.target) {
-            toast(&self.ui, &format!("Could not open the link: {error}"), true);
+            toast(
+                &self.ui,
+                &format!("Could not open the link: {error}"),
+                NoticeTone::Error,
+            );
         }
     }
 

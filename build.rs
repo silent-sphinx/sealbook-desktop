@@ -4,10 +4,6 @@ use std::process::Command;
 use std::{env, fs};
 
 fn main() {
-    // `fluent` follows `Palette.color-scheme`, which the app sets from `Theme.dark`.
-    let config = slint_build::CompilerConfiguration::new().with_style("fluent".into());
-    slint_build::compile_with_config("ui/app.slint", config).expect("Slint UI failed to compile");
-
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         build_swift();
     }

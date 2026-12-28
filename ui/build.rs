@@ -1,0 +1,5 @@
+fn main() {
+    // `fluent` follows `Palette.color-scheme`, which the app sets from `Theme.dark`.
+    let config = slint_build::CompilerConfiguration::new().with_style("fluent".into());
+    slint_build::compile_with_config("app.slint", config).expect("Slint UI failed to compile");
+}

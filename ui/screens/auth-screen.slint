@@ -1,12 +1,14 @@
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../theme.slint";
 import { AuthBridge, AuthStep } from "../globals/auth.slint";
+import { NoticeTone } from "../globals/shell.slint";
 import { AppInfo } from "../globals/app-info.slint";
 import { AuthField, AuthTextArea } from "../components/auth-field.slint";
 import { AuthButton, AuthButtonKind } from "../components/auth-button.slint";
 import { Activate } from "../components/activate.slint";
 import { ThemeSwitch } from "../components/theme-switch.slint";
 import { Icon } from "../components/icon.slint";
+import { Tones } from "../components/tone.slint";
 import { Centred } from "../components/centred.slint";
 import { Orb } from "../components/glow.slint";
 
@@ -44,13 +46,13 @@ component Heading inherits VerticalLayout {
     // A server the text is about, on a line of its own so that it can be checked.
     in property <string> subject;
     in property <string> text;
-    in property <bool> warning;
+    in property <color> ink: Theme.text;
 
     spacing: 10px;
 
     Text {
         text: root.title;
-        color: root.warning ? Theme.danger-ink : Theme.text;
+        color: root.ink;
         font-size: Theme.text-2xl;
         font-weight: Theme.weight-semibold;
         letter-spacing: -0.4px;
@@ -128,6 +130,7 @@ component ProgressStep inherits HorizontalLayout {
 
 component Notice inherits HorizontalLayout {
     in property <string> text;
+    in property <NoticeTone> tone: NoticeTone.error;
 
     spacing: 9px;
 
@@ -135,15 +138,15 @@ component Notice inherits HorizontalLayout {
         alignment: start;
 
         Icon {
-            source: @image-url("../../assets/icons/alert.svg");
+            source: Tones.icon(root.tone);
             size: 16px;
-            tint: Theme.danger;
+            tint: Tones.ink(root.tone);
         }
     }
 
     Text {
         text: root.text;
-        color: Theme.danger-ink;
+        color: Tones.ink(root.tone);
         font-size: Theme.text-sm;
         wrap: word-wrap;
         horizontal-stretch: 1;
@@ -295,7 +298,7 @@ component ServerReport inherits Card {
 
             Text {
                 text: fact.value;
-                color: fact.warning ? Theme.danger-ink : Theme.text;
+                color: fact.warning ? Theme.warning : Theme.text;
                 font-size: Theme.text-sm;
                 horizontal-stretch: 1;
                 overflow: elide;
@@ -770,6 +773,7 @@ export component AuthScreen inherits Rectangle {
 
                                 for warning in AuthBridge.server-warnings: Notice {
                                     text: warning;
+                                    tone: NoticeTone.warning;
                                 }
                             }
 
@@ -896,7 +900,7 @@ export component AuthScreen inherits Rectangle {
                                     title: root.heading(step);
                                     subject: root.subject(step);
                                     text: root.blurb(step);
-                                    warning: root.warning;
+                                    ink: step == AuthStep.cleartext ? Theme.warning : root.warning ? Theme.danger-ink : Theme.text;
                                 }
 
                                 if root.progress >= 0: VerticalLayout {
@@ -1163,7 +1167,7 @@ export component AuthScreen inherits Rectangle {
                                 }
 
                                 if step == AuthStep.cleartext: Card {
-                                    border-color: Theme.danger.with-alpha(0.45);
+                                    border-color: Theme.warning.with-alpha(0.45);
 
                                     VerticalLayout {
                                         padding: 20px;
@@ -1171,18 +1175,18 @@ export component AuthScreen inherits Rectangle {
 
                                         PointsTitle {
                                             text: "Others on the network could";
-                                            color: Theme.danger-ink;
+                                            color: Theme.warning;
                                         }
 
                                         Point {
                                             icon: @image-url("../../assets/icons/alert.svg");
-                                            tint: Theme.danger-ink;
+                                            tint: Theme.warning;
                                             text: "See your account details";
                                         }
 
                                         Point {
                                             icon: @image-url("../../assets/icons/alert.svg");
-                                            tint: Theme.danger-ink;
+                                            tint: Theme.warning;
                                             text: "Copy your sign-in session and use it";
                                         }
 

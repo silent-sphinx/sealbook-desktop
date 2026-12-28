@@ -4,7 +4,7 @@
 use std::ops::Range;
 
 use jiff::civil::Date;
-use jiff::{ToSpan, Zoned};
+use jiff::{ToSpan, ZonedDateTime};
 
 /// Each menu entry with the kind, as `file_kind_label` has it, that it keeps.
 const KINDS: [(&str, &str); 11] = [
@@ -112,7 +112,7 @@ impl Filters {
     }
 
     /// The filters as limits to hold items to. Dates are taken in the zone of `now`.
-    pub fn limits(&self, now: &Zoned) -> Limits {
+    pub fn limits(&self, now: &ZonedDateTime) -> Limits {
         Limits {
             kind: chosen(&KINDS, self.kind).copied(),
             changed: chosen(&DATES, self.date).map(|span| span.seconds(now)),
@@ -126,11 +126,11 @@ fn chosen<'a, T>(entries: &'a [(&str, T)], picked: usize) -> Option<&'a T> {
 }
 
 impl Span {
-    fn seconds(self, now: &Zoned) -> Range<i64> {
+    fn seconds(self, now: &ZonedDateTime) -> Range<i64> {
         let today = now.date();
         // A day may start later than midnight where the clocks change then.
         let start = |day: Date| {
-            day.to_zoned(now.time_zone().clone())
+            day.to_zoned_datetime(now.time_zone().clone())
                 .map_or(i64::MIN, |start| start.timestamp().as_second())
         };
         let year = |back: i16| start(Date::new(today.year() - back, 1, 1).unwrap_or(Date::MIN));

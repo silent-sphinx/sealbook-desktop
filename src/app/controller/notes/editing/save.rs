@@ -1,6 +1,7 @@
 //! When the open note is written, and what happens if the vault refuses.
 
 use super::*;
+use crate::NoticeTone;
 
 /// How long after a refused write it is tried again.
 pub(super) const RETRY: Duration = Duration::from_secs(5);
@@ -153,7 +154,11 @@ impl Controller {
             Some(error) => {
                 let repeat = draft.is_some_and(|draft| draft.write_refused(added, widths));
                 if !repeat {
-                    toast(&self.ui, &format!("Could not save the note: {error}"), true);
+                    toast(
+                        &self.ui,
+                        &format!("Could not save the note: {error}"),
+                        NoticeTone::Error,
+                    );
                 }
                 // Edits are refused for as long as a key change, export or import runs.
                 self.note_state

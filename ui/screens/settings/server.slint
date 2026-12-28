@@ -1,0 +1,42 @@
+import { Theme } from "../../theme.slint";
+import { SettingsBridge } from "../../globals/settings.slint";
+import { NoticeTone } from "../../globals/shell.slint";
+import { SettingsGroup, SettingsButton, ActionRow, Callout } from "../../components/settings-kit.slint";
+
+component TrustGroup inherits SettingsGroup {
+    title: "Certificate";
+    divided: true;
+    description: SettingsBridge.server-pinned ? "This computer trusts the certificate you accepted for this server, and asks you if it changes." : "No certificate is pinned. This server uses one from a public authority, or one given on the command line.";
+
+    if SettingsBridge.server-pinned: Callout {
+        tone: NoticeTone.warning;
+        text: "Forget it only if the server now has a certificate from a public authority. If it does not, Sealbook cannot connect until you sign in again and accept its certificate. This session is not interrupted.";
+    }
+    if SettingsBridge.server-pinned: ActionRow {
+        SettingsButton {
+            text: "Forget pinned certificate";
+            enabled: !SettingsBridge.busy;
+            clicked => {
+                SettingsBridge.forget-pinned-certificate();
+            }
+        }
+    }
+}
+
+export component ServerPage inherits VerticalLayout {
+    spacing: 28px;
+
+    if SettingsBridge.server-address == "": Callout {
+        text: "This is demo data, so there is no server to connect to.";
+    }
+    if SettingsBridge.server-address != "": SettingsGroup {
+        title: "Server";
+        Text {
+            text: SettingsBridge.server-address;
+            color: Theme.text;
+            font-size: Theme.text-sm;
+            wrap: char-wrap;
+        }
+    }
+    if SettingsBridge.server-address != "": TrustGroup { }
+}

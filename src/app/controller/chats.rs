@@ -31,7 +31,8 @@ use crate::chats::virtual_drive::VirtualDrive;
 use crate::display::counted;
 use crate::{
     images, AppWindow, ChatCsvField, ChatFound, ChatImportStage, ChatPerson, ChatReviewPerson,
-    ChatReviewRow, ChatsBridge, Choice, DriveFact, DriveTransfer, MenuItem, Route, TrashRow,
+    ChatReviewRow, ChatsBridge, Choice, DriveFact, DriveTransfer, MenuItem, NoticeTone, Route,
+    TrashRow,
 };
 
 #[derive(Clone, Debug)]
@@ -407,13 +408,13 @@ impl Controller {
             &self.source.contact_photos(),
             "",
             SORTS[0].0,
-            jiff::Zoned::now().date(),
+            jiff::ZonedDateTime::now().date(),
         );
         self.chats.show_for_contact(&rows, self.dark);
     }
 
     fn show_chat_list(&mut self) {
-        let today = jiff::Zoned::now().date();
+        let today = jiff::ZonedDateTime::now().date();
         let collections = self.source.chat_collections();
         // A collection trashed on another device leaves the view on everything.
         if self.chats_state.view != default_chat_collection_id()
@@ -1050,7 +1051,11 @@ impl Controller {
 
     fn go_to_chat_date(&mut self, text: &str) {
         let Ok(date) = text.trim().parse::<jiff::civil::Date>() else {
-            toast(&self.ui, "Write the date as year-month-day.", true);
+            toast(
+                &self.ui,
+                "Write the date as year-month-day.",
+                NoticeTone::Error,
+            );
             return;
         };
         let Some(chat) = self.open_chat_id().and_then(|id| self.chat(&id)) else {
@@ -1811,7 +1816,7 @@ impl Controller {
             else {
                 return;
             };
-            toast(&ui, "Exporting\u{2026}", false);
+            toast(&ui, "Exporting\u{2026}", NoticeTone::Info);
             match vault
                 .chat_export(id, dir.path().to_path_buf(), format)
                 .await
@@ -1821,10 +1826,14 @@ impl Controller {
                         .file_name()
                         .map(|name| name.to_string_lossy().into_owned())
                         .unwrap_or_default();
-                    toast(&ui, &format!("Exported to {name}"), false);
+                    toast(&ui, &format!("Exported to {name}"), NoticeTone::Success);
                 }
-                Ok(Err(error)) => toast(&ui, &format!("Could not export: {error}"), true),
-                Err(_) => toast(&ui, "The vault is not running.", true),
+                Ok(Err(error)) => toast(
+                    &ui,
+                    &format!("Could not export: {error}"),
+                    NoticeTone::Error,
+                ),
+                Err(_) => toast(&ui, "The vault is not running.", NoticeTone::Error),
             }
         });
     }
@@ -1835,11 +1844,15 @@ impl Controller {
             TransferState::Done | TransferState::Skipped | TransferState::Cancelled
         );
         match info.state {
-            TransferState::Done => toast(&self.ui, &format!("Imported {}", info.name), false),
+            TransferState::Done => toast(
+                &self.ui,
+                &format!("Imported {}", info.name),
+                NoticeTone::Success,
+            ),
             TransferState::Skipped => toast(
                 &self.ui,
                 &format!("Everything in {} was already archived.", info.name),
-                false,
+                NoticeTone::Info,
             ),
             _ => {}
         }
@@ -2170,7 +2183,11 @@ impl Controller {
 
     fn run_chat_import(&mut self) {
         let Some(vault) = self.vault.clone() else {
-            toast(&self.ui, "This is demo data, so it can't be changed.", true);
+            toast(
+                &self.ui,
+                "This is demo data, so it can't be changed.",
+                NoticeTone::Info,
+            );
             return;
         };
         let zone = self
@@ -2201,8 +2218,12 @@ impl Controller {
         let _ = slint::spawn_local(async move {
             match reply.await {
                 Ok(Ok(_)) => {}
-                Ok(Err(error)) => toast(&ui, &format!("Could not import: {error}"), true),
-                Err(_) => toast(&ui, "The vault is not running.", true),
+                Ok(Err(error)) => toast(
+                    &ui,
+                    &format!("Could not import: {error}"),
+                    NoticeTone::Error,
+                ),
+                Err(_) => toast(&ui, "The vault is not running.", NoticeTone::Error),
             }
         });
     }

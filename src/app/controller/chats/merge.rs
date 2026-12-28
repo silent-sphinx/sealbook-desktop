@@ -10,7 +10,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use super::super::{report, toast, Controller, Shared};
 use crate::chats::model::{self, MergePerson};
 use crate::display::counted;
-use crate::{AppWindow, ChatMergePerson, ChatSourceRow, ChatsBridge, Choice};
+use crate::{AppWindow, ChatMergePerson, ChatSourceRow, ChatsBridge, Choice, NoticeTone};
 
 pub(super) struct Merging {
     /// The threads being merged, as they were picked.
@@ -145,7 +145,7 @@ impl Controller {
             "merge conversations",
             move |ctx| chats::merge(&ctx.editor, ctx.model, &into, &others, &same),
             move |error| match error {
-                None => toast(&ui, "Merged", false),
+                None => toast(&ui, "Merged", NoticeTone::Success),
                 Some(error) => report(&ui, "merge them")(Some(error)),
             },
         );

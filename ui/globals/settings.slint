@@ -1,8 +1,9 @@
 import { MenuItem } from "../models.slint";
+import { NoticeTone } from "shell.slint";
 
-export enum SettingsPage { username, password, devices, recovery, data, signout, delete, name, features, appearance, lock, contacts, calendar, notes, bookmarks, tasks, about }
-export enum SettingsModal { none, phrase, revoke, delete, export-bookmarks }
-export enum NoticeTone { success, warning, error }
+// In the order the sidebar lists them, which Android's settings follow too.
+export enum SettingsPage { profile, devices, leave, password, lock, recovery, server, appearance, features, data, contacts, calendar, notes, bookmarks, tasks, about }
+export enum SettingsModal { none, phrase, revoke, delete, confirm }
 
 export struct DeviceRow { id: string, name: string, detail: string, current: bool }
 // A collection an import would file into, indented by how deeply it is nested.
@@ -11,7 +12,7 @@ export struct FeatureRow { key: string, label: string, description: string, enab
 
 // What the Settings screen shows and asks for. The host owns every decision.
 export global SettingsBridge {
-    in-out property <SettingsPage> page: SettingsPage.username;
+    in-out property <SettingsPage> page: SettingsPage.profile;
     in property <string> username;
     // What the person asked to be called, empty if they have not said.
     in property <string> display-name;
@@ -22,6 +23,8 @@ export global SettingsBridge {
     in property <bool> busy;
     // Bumped after a form succeeds, so the page is rebuilt with empty fields.
     in property <int> form-epoch;
+    // The same for the name, which shares a page with the username form and must not empty it.
+    in property <int> name-epoch;
 
     in property <[DeviceRow]> devices;
     in property <bool> devices-loading;
@@ -33,6 +36,10 @@ export global SettingsBridge {
     in property <string> modal-error;
     in property <string> revoke-title;
     in property <string> revoke-body;
+    // What `SettingsModal.confirm` asks the password for, and the button that goes ahead.
+    in property <string> confirm-title;
+    in property <string> confirm-body;
+    in property <string> confirm-action;
 
     // Which parts of Sealbook the account has switched on. The rail and this screen's sidebar follow them.
     in property <[FeatureRow]> features;
@@ -98,8 +105,21 @@ export global SettingsBridge {
     callback opened();
     callback open-page(SettingsPage);
 
-    callback change-username(string, string);
-    callback change-password(string, string, string);
+    // Each of these opens the password prompt, which answers with `confirm`.
+    callback ask-username(string);
+    // The new password, twice.
+    callback ask-password(string, string);
+    callback ask-touch-id();
+    callback ask-account-export();
+    // "vcf", "csv" or "json".
+    callback ask-contact-export(string);
+    // Whether to write the JSON backup rather than markdown.
+    callback ask-notes-export(bool);
+    // Whether to write the browser's HTML format rather than JSON.
+    callback ask-bookmark-export(bool);
+    callback ask-task-export();
+    callback confirm(string);
+
     callback rename-device(string, string);
     // An empty id means every other device.
     callback ask-revoke(string);
@@ -110,7 +130,6 @@ export global SettingsBridge {
     callback delete-account(string, string);
     callback close-modal();
 
-    callback export-account(string);
     callback pick-account-file();
     callback cancel-account-import();
     callback run-account-import();
@@ -123,8 +142,6 @@ export global SettingsBridge {
     // Touch ID unlock, kept for this device. Both are false off a Mac.
     in property <bool> touch-id-available;
     in property <bool> touch-id-on;
-    // The account password, which is what a finger gives back.
-    callback turn-on-touch-id(string);
     callback turn-off-touch-id();
 
     callback choose-import-book(int);
@@ -132,8 +149,6 @@ export global SettingsBridge {
     callback import-contacts();
     callback run-contact-import(string);
     callback cancel-contact-import();
-    // The password, and "vcf", "csv" or "json".
-    callback export-contacts(string, string);
     callback import-bookmarks();
     callback run-bookmark-import(string);
     callback choose-bookmark-import-folders(int);
@@ -143,12 +158,6 @@ export global SettingsBridge {
     callback cancel-notes-import();
     callback choose-notes-import-target(int);
     callback cancel-bookmark-import();
-    // Whether the export being confirmed is the browser's HTML format rather than JSON.
-    in-out property <bool> bookmark-export-html;
-    callback ask-bookmark-export();
-    // The password, and the HTML flag.
-    callback export-bookmarks(string, bool);
-    callback export-tasks(string);
     callback choose-task-export(int);
     callback pick-task-file();
     callback choose-task-import(int);
@@ -158,6 +167,4 @@ export global SettingsBridge {
     callback forget-pinned-certificate();
     callback import-notes();
     callback import-notes-folder();
-    // The password, and whether to write the JSON backup rather than markdown.
-    callback export-notes(string, bool);
 }

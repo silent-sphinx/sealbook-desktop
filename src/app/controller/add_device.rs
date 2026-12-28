@@ -17,7 +17,7 @@ use super::settings::{describe, DEMO};
 use super::{toast, with_controller, Controller, Shared};
 use crate::auth::camera::{self, Problem, Scan, Scanner};
 use crate::auth::{flows, hand_over, qr, secret};
-use crate::{AddDeviceBridge, AddDeviceStage, AppWindow, AuthBridge, AuthStep};
+use crate::{AddDeviceBridge, AddDeviceStage, AppWindow, AuthBridge, AuthStep, NoticeTone};
 
 const ADDED: &str = "Device added. Sign in on it with your password to finish.";
 
@@ -296,7 +296,7 @@ impl Controller {
                 Ok(()) => {
                     if c.add_device.at(attempt, Step::Approving(pair_id)) {
                         c.reset_add_device();
-                        toast(&c.ui, ADDED, false);
+                        toast(&c.ui, ADDED, NoticeTone::Success);
                         c.load_devices();
                     }
                 }

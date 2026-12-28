@@ -1,18 +1,28 @@
 import { Theme } from "../theme.slint";
 import { HDivider } from "divider.slint";
+import { Icon } from "icon.slint";
 
-// A tinted bar over a list: what is being shown, and one link that acts on it.
+// A tinted bar over a list: what is being shown, or a warning about it, and one link that acts on it.
 export component Strip inherits Rectangle {
     in property <string> text;
     in property <string> action;
+    in property <bool> warning;
     callback acted();
 
     height: 40px;
-    background: Theme.accent-faint;
+    background: root.warning ? Theme.warning.with-alpha(0.12) : Theme.accent-faint;
     HorizontalLayout {
         padding-left: Theme.gutter;
         padding-right: Theme.gutter;
         spacing: 12px;
+        if root.warning: VerticalLayout {
+            alignment: center;
+            Icon {
+                size: 16px;
+                source: @image-url("../../assets/icons/alert.svg");
+                tint: Theme.warning;
+            }
+        }
         Text {
             text: root.text;
             horizontal-stretch: 1;

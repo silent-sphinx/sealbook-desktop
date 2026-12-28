@@ -6,20 +6,20 @@ import { Icon } from "../components/icon.slint";
 import { PaneHeader } from "../components/pane-header.slint";
 import { VDivider, HDivider } from "../components/divider.slint";
 import { SidebarHeading } from "../components/sidebar-parts.slint";
-import { Callout, NoticeLine, Prose } from "../components/settings-kit.slint";
-import { UsernamePage, PasswordPage, DevicesPage, RecoveryPage, DataPage, SignOutPage, DeletePage } from "settings/account.slint";
-import { NamePage, FeaturesPage, AppearancePage, LockPage } from "settings/preferences.slint";
+import { NeedsServer, NoticeLine, Prose } from "../components/settings-kit.slint";
+import { ProfilePage, DevicesPage, LeavePage, PasswordPage, RecoveryPage, DataPage } from "settings/account.slint";
+import { LockPage, AppearancePage, FeaturesPage } from "settings/preferences.slint";
 import { AboutPage } from "settings/about.slint";
+import { ServerPage } from "settings/server.slint";
 import { ContactsPage, CalendarPage, NotesPage, BookmarksPage, TasksPage } from "settings/apps.slint";
 
 component NavRow inherits Rectangle {
     in property <SettingsPage> page;
     in property <string> label;
     in property <image> icon;
-    in property <bool> danger;
 
     property <bool> active: SettingsBridge.page == root.page;
-    property <color> ink: root.danger ? Theme.danger-ink : root.active || touch.has-hover ? Theme.text : Theme.mute;
+    property <color> ink: root.active || touch.has-hover ? Theme.text : Theme.mute;
 
     height: 30px;
     border-radius: Theme.radius-lg;
@@ -69,46 +69,41 @@ component NavHeading inherits Rectangle {
 
 export component SettingsScreen inherits Rectangle {
     private property <SettingsPage> page: SettingsBridge.page;
-    private property <string> title: page == SettingsPage.username ? "Username"
-        : page == SettingsPage.password ? "Password"
+    private property <string> title: page == SettingsPage.profile ? "Profile"
         : page == SettingsPage.devices ? "Devices"
+        : page == SettingsPage.leave ? "Sign out or delete"
+        : page == SettingsPage.password ? "Password"
+        : page == SettingsPage.lock ? "Lock and unlock"
         : page == SettingsPage.recovery ? "Recovery phrase"
-        : page == SettingsPage.data ? "Backup and restore"
-        : page == SettingsPage.signout ? "Sign out"
-        : page == SettingsPage.delete ? "Delete account"
-        : page == SettingsPage.name ? "Your name"
-        : page == SettingsPage.features ? "Features"
+        : page == SettingsPage.server ? "Server certificate"
         : page == SettingsPage.appearance ? "Appearance"
-        : page == SettingsPage.lock ? "Auto-lock"
+        : page == SettingsPage.features ? "Features"
+        : page == SettingsPage.data ? "Backup and restore"
         : page == SettingsPage.contacts ? "Contacts"
         : page == SettingsPage.calendar ? "Calendar"
         : page == SettingsPage.notes ? "Notes"
         : page == SettingsPage.bookmarks ? "Bookmarks"
-        : page == SettingsPage.about ? "About"
-        : "Tasks";
-    private property <string> blurb: page == SettingsPage.username ? "The name you sign in with. Changing it keeps everything in your vault where it is."
-        : page == SettingsPage.password ? "Your password unlocks this device's keys. Changing it re-wraps them under the new one."
+        : page == SettingsPage.tasks ? "Tasks"
+        : "About";
+    private property <string> blurb: page == SettingsPage.profile ? "What Sealbook calls you, and the name you sign in with."
         : page == SettingsPage.devices ? "Every device signed in to this account. Revoke the ones you no longer use."
+        : page == SettingsPage.leave ? "Remove this device's keys from this computer, or erase your account for good."
+        : page == SettingsPage.password ? "Your password unlocks this device's keys. Changing it re-wraps them under the new one."
+        : page == SettingsPage.lock ? "Choose when the vault locks, how this device unlocks it and what the lock screen shows."
         : page == SettingsPage.recovery ? "Your 24 recovery words are the way back in when no signed-in device is left."
-        : page == SettingsPage.data ? "Download a decrypted copy of your whole vault, or restore one from a backup file."
-        : page == SettingsPage.signout ? "Remove this device's keys from this computer."
-        : page == SettingsPage.delete ? "Permanently erase your account and everything in it."
-        : page == SettingsPage.name ? "What Sealbook calls you when it greets you."
-        : page == SettingsPage.features ? "Choose which parts of Sealbook this account uses."
+        : page == SettingsPage.server ? "The server this device connects to, and how it knows it has reached the right one."
         : page == SettingsPage.appearance ? "Choose how Sealbook looks."
-        : page == SettingsPage.lock ? "Choose when the vault locks and how this device unlocks it."
+        : page == SettingsPage.features ? "Choose which parts of Sealbook this account uses."
+        : page == SettingsPage.data ? "Download a decrypted copy of your whole vault, or restore one from a backup file."
         : page == SettingsPage.contacts ? "Choose how much a contact can hold, and move contacts in and out of Sealbook."
         : page == SettingsPage.calendar ? "Choose the timezone your calendar shows, and move events in and out of Sealbook."
         : page == SettingsPage.notes ? "Move notes in and out of Sealbook."
         : page == SettingsPage.bookmarks ? "Move bookmarks in and out of Sealbook."
-        : page == SettingsPage.about ? "The version you are running, and what it is built with."
-        : "Move tasks in and out of Sealbook.";
-    // These pages reach no server, or keep working from the saved copy.
-    private property <bool> local: page == SettingsPage.signout || page == SettingsPage.name || page == SettingsPage.features
-        || page == SettingsPage.appearance || page == SettingsPage.lock || page == SettingsPage.contacts || page == SettingsPage.calendar
-        || page == SettingsPage.notes || page == SettingsPage.bookmarks || page == SettingsPage.tasks
-        || page == SettingsPage.about;
-    private property <bool> server-only: !root.local && ShellBridge.banner-kind != BannerKind.none;
+        : page == SettingsPage.tasks ? "Move tasks in and out of Sealbook."
+        : "The version you are running, and what it is built with.";
+    // Whole pages that cannot work offline. Profile and Sign out or delete are only partly so, and say it themselves.
+    private property <bool> server-only: ShellBridge.banner-kind != BannerKind.none
+        && (page == SettingsPage.devices || page == SettingsPage.password || page == SettingsPage.recovery || page == SettingsPage.data);
 
     HorizontalLayout {
         Rectangle {
@@ -140,19 +135,20 @@ export component SettingsScreen inherits Rectangle {
                         spacing: 2px;
 
                         NavHeading { text: "Account"; }
-                        NavRow { page: SettingsPage.username; label: "Username"; icon: @image-url("../../assets/icons/user.svg"); }
-                        NavRow { page: SettingsPage.password; label: "Password"; icon: @image-url("../../assets/icons/key.svg"); }
+                        NavRow { page: SettingsPage.profile; label: "Profile"; icon: @image-url("../../assets/icons/user.svg"); }
                         NavRow { page: SettingsPage.devices; label: "Devices"; icon: @image-url("../../assets/icons/monitor.svg"); }
-                        NavRow { page: SettingsPage.recovery; label: "Recovery phrase"; icon: @image-url("../../assets/icons/shield.svg"); }
-                        NavRow { page: SettingsPage.data; label: "Backup and restore"; icon: @image-url("../../assets/icons/download.svg"); }
-                        NavRow { page: SettingsPage.signout; label: "Sign out"; icon: @image-url("../../assets/icons/arrow-right.svg"); }
-                        NavRow { page: SettingsPage.delete; label: "Delete account"; icon: @image-url("../../assets/icons/trash.svg"); danger: true; }
+                        NavRow { page: SettingsPage.leave; label: "Sign out or delete"; icon: @image-url("../../assets/icons/arrow-right.svg"); }
 
-                        NavHeading { text: "Preferences"; }
-                        NavRow { page: SettingsPage.name; label: "Your name"; icon: @image-url("../../assets/icons/user.svg"); }
-                        NavRow { page: SettingsPage.features; label: "Features"; icon: @image-url("../../assets/icons/check.svg"); }
+                        NavHeading { text: "Security"; }
+                        NavRow { page: SettingsPage.password; label: "Password"; icon: @image-url("../../assets/icons/key.svg"); }
+                        NavRow { page: SettingsPage.lock; label: "Lock and unlock"; icon: @image-url("../../assets/icons/lock.svg"); }
+                        NavRow { page: SettingsPage.recovery; label: "Recovery phrase"; icon: @image-url("../../assets/icons/shield.svg"); }
+                        NavRow { page: SettingsPage.server; label: "Server certificate"; icon: @image-url("../../assets/icons/server.svg"); }
+
+                        NavHeading { text: "General"; }
                         NavRow { page: SettingsPage.appearance; label: "Appearance"; icon: @image-url("../../assets/icons/sun.svg"); }
-                        NavRow { page: SettingsPage.lock; label: "Auto-lock"; icon: @image-url("../../assets/icons/lock.svg"); }
+                        NavRow { page: SettingsPage.features; label: "Features"; icon: @image-url("../../assets/icons/check.svg"); }
+                        NavRow { page: SettingsPage.data; label: "Backup and restore"; icon: @image-url("../../assets/icons/download.svg"); }
 
                         NavHeading { text: "Apps"; }
                         if SettingsBridge.show-contacts: NavRow { page: SettingsPage.contacts; label: "Contacts"; icon: @image-url("../../assets/icons/user.svg"); }
@@ -220,21 +216,18 @@ export component SettingsScreen inherits Rectangle {
                                 text: root.blurb;
                                 font-size: Theme.text-sm;
                             }
-                            if root.server-only: Callout {
-                                text: "This needs a connection to the server. It will be available again once you are back online.";
-                            }
+                            if root.server-only: NeedsServer { }
+                            if shown == SettingsPage.profile: ProfilePage { }
                             for epoch in [SettingsBridge.form-epoch]: VerticalLayout {
-                                if !root.server-only && shown == SettingsPage.username: UsernamePage { }
-                                if !root.server-only && shown == SettingsPage.password: PasswordPage { }
                                 if !root.server-only && shown == SettingsPage.devices: DevicesPage { }
-                                if !root.server-only && shown == SettingsPage.recovery: RecoveryPage { }
-                                if !root.server-only && shown == SettingsPage.data: DataPage { }
-                                if !root.server-only && shown == SettingsPage.delete: DeletePage { }
-                                if shown == SettingsPage.signout: SignOutPage { }
-                                if shown == SettingsPage.name: NamePage { }
-                                if shown == SettingsPage.features: FeaturesPage { }
-                                if shown == SettingsPage.appearance: AppearancePage { }
+                                if shown == SettingsPage.leave: LeavePage { }
+                                if !root.server-only && shown == SettingsPage.password: PasswordPage { }
                                 if shown == SettingsPage.lock: LockPage { }
+                                if !root.server-only && shown == SettingsPage.recovery: RecoveryPage { }
+                                if shown == SettingsPage.server: ServerPage { }
+                                if shown == SettingsPage.appearance: AppearancePage { }
+                                if shown == SettingsPage.features: FeaturesPage { }
+                                if !root.server-only && shown == SettingsPage.data: DataPage { }
                                 if shown == SettingsPage.contacts: ContactsPage { }
                                 if shown == SettingsPage.calendar: CalendarPage { }
                                 if shown == SettingsPage.notes: NotesPage { }

@@ -3,6 +3,7 @@
 use super::*;
 use crate::notes::copied;
 use crate::notes::editor::doc;
+use crate::NoticeTone;
 
 pub(super) trait Board {
     fn put(&mut self, html: &str, plain: &str) -> Result<(), String>;
@@ -88,7 +89,7 @@ impl Controller {
             .map(|block| block.text.clone());
         if let Some(code) = code {
             self.copy_plain(code);
-            toast(&self.ui, "Code copied", false);
+            toast(&self.ui, "Code copied", NoticeTone::Success);
         }
     }
 

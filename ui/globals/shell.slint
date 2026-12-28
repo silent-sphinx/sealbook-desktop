@@ -1,3 +1,5 @@
+// What a message says about itself. `Tones` in components/tone.slint gives each its look.
+export enum NoticeTone { info, success, warning, error }
 export enum BannerKind { none, offline, halted, sign-in, rotation, untrusted }
 export struct AccentOption { key: string, label: string, color: color }
 export enum Route { contacts, overview, calendar, notes, bookmarks, tasks, drive, chats, settings }
@@ -7,6 +9,8 @@ export enum DialogKind { none, reconnect, rotation, phrase, sign-out, purge-cont
 export global ShellBridge {
     in property <BannerKind> banner-kind: BannerKind.none;
     in property <string> banner-text;
+    // The server refused or did not pass a check, or sync only waits: for a connection, a sign-in or a new key.
+    out property <NoticeTone> banner-tone: banner-kind == BannerKind.halted || banner-kind == BannerKind.untrusted ? NoticeTone.error : NoticeTone.warning;
     // Writes waiting for the server, and writes it refused.
     in property <string> outbox-text;
     in property <int> outbox-failed;
@@ -65,7 +69,7 @@ export global ShellBridge {
     in property <length> click-y;
 
     in property <string> toast-text;
-    in property <bool> toast-error;
+    in property <NoticeTone> toast-tone;
 
     callback sync-now();
     callback dismiss-toast();

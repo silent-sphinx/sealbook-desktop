@@ -13,8 +13,8 @@ use super::{toast, with_controller, Controller, Shared};
 use crate::onboarding::model::{copy, Draft, Step};
 use crate::settings::model;
 use crate::{
-    AppWindow, FeatureRow, ImportOffer, NameSection, OnboardingBridge, OnboardingStep, Route,
-    SettingsBridge, SettingsPage,
+    AppWindow, FeatureRow, ImportOffer, NameSection, NoticeTone, OnboardingBridge, OnboardingStep,
+    Route, SettingsBridge, SettingsPage,
 };
 
 pub(super) struct Wizard {
@@ -236,7 +236,7 @@ impl Controller {
             toast(
                 &self.ui,
                 &format!("Setup will show again next time: {error}"),
-                true,
+                NoticeTone::Warning,
             );
         }
     }

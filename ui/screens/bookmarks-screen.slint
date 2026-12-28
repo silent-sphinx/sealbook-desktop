@@ -365,6 +365,7 @@ export component BookmarksScreen inherits Rectangle {
 
                 if BookmarksBridge.notice != "": Strip {
                     text: BookmarksBridge.notice;
+                    warning: true;
                     action: "Dismiss";
                     acted => {
                         BookmarksBridge.dismiss-notice();

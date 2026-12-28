@@ -1,19 +1,21 @@
 import { Theme } from "../../theme.slint";
-import { ShellBridge, DialogKind } from "../../globals/shell.slint";
+import { ShellBridge, BannerKind, DialogKind, NoticeTone } from "../../globals/shell.slint";
 import { SettingsBridge, DeviceRow } from "../../globals/settings.slint";
 import { AddDeviceBridge } from "../../globals/add-device.slint";
-import { SettingsGroup, SettingsList, SettingsRow, SettingsButton, ButtonKind, ActionRow, Callout, PasswordField, Prose } from "../../components/settings-kit.slint";
+import { SettingsGroup, SettingsList, SettingsRow, SettingsButton, ButtonKind, ActionRow, Callout, PasswordField, Prose, NeedsServer } from "../../components/settings-kit.slint";
 import { TextField } from "../../components/text-field.slint";
 import { Checkbox } from "../../components/checkbox.slint";
 import { Centred } from "../../components/centred.slint";
+import { NameGroup } from "preferences.slint";
 
-export component UsernamePage inherits SettingsGroup {
+component UsernameGroup inherits SettingsGroup {
     title: "Change username";
-    description: "You sign in as " + SettingsBridge.username + ".";
+    divided: true;
+    description: "You sign in as " + SettingsBridge.username + ". Changing it keeps everything in your vault where it is.";
 
     function submit() {
         if !SettingsBridge.busy {
-            SettingsBridge.change-username(name.text, secret.text);
+            SettingsBridge.ask-username(name.text);
         }
     }
 
@@ -30,18 +32,11 @@ export component UsernamePage inherits SettingsGroup {
                     root.submit();
                 }
             }
-            secret := PasswordField {
-                label: "Current password";
-                placeholder: "To confirm it is you";
-                accepted => {
-                    root.submit();
-                }
-            }
             ActionRow {
                 SettingsButton {
-                    text: SettingsBridge.busy ? "Updating..." : "Update username";
+                    text: SettingsBridge.busy ? "Updating..." : "Change username...";
                     kind: ButtonKind.primary;
-                    enabled: !SettingsBridge.busy && name.text != "" && secret.text != "";
+                    enabled: !SettingsBridge.busy && name.text != "";
                     clicked => {
                         root.submit();
                     }
@@ -51,13 +46,27 @@ export component UsernamePage inherits SettingsGroup {
     }
 }
 
+export component ProfilePage inherits VerticalLayout {
+    private property <bool> offline: ShellBridge.banner-kind != BannerKind.none;
+    spacing: 28px;
+
+    // Each form has its own epoch, so that saving one leaves the other as typed.
+    for epoch in [SettingsBridge.name-epoch]: NameGroup { }
+    if root.offline: SettingsGroup {
+        title: "Change username";
+        divided: true;
+        NeedsServer { }
+    }
+    for epoch in root.offline ? [] : [SettingsBridge.form-epoch]: UsernameGroup { }
+}
+
 export component PasswordPage inherits SettingsGroup {
     title: "Change password";
     description: "Use a long password that is hard to guess. Other signed-in devices keep their own keys and are not signed out.";
 
     function submit() {
         if !SettingsBridge.busy {
-            SettingsBridge.change-password(current.text, next.text, confirm.text);
+            SettingsBridge.ask-password(next.text, confirm.text);
         }
     }
 
@@ -66,32 +75,23 @@ export component PasswordPage inherits SettingsGroup {
         VerticalLayout {
             width: 384px;
             spacing: 14px;
-            current := PasswordField {
-                label: "Current password";
-                placeholder: "";
-                accepted => {
-                    root.submit();
-                }
-            }
             next := PasswordField {
                 label: "New password";
-                placeholder: "";
                 accepted => {
                     root.submit();
                 }
             }
             confirm := PasswordField {
                 label: "Confirm new password";
-                placeholder: "";
                 accepted => {
                     root.submit();
                 }
             }
             ActionRow {
                 SettingsButton {
-                    text: SettingsBridge.busy ? "Updating..." : "Change password";
+                    text: SettingsBridge.busy ? "Updating..." : "Change password...";
                     kind: ButtonKind.primary;
-                    enabled: !SettingsBridge.busy && current.text != "" && next.text != "" && confirm.text != "";
+                    enabled: !SettingsBridge.busy && next.text != "" && confirm.text != "";
                     clicked => {
                         root.submit();
                     }
@@ -200,6 +200,7 @@ export component RecoveryPage inherits SettingsGroup {
     description: "This mints a new vault key and re-encrypts everything under it, so anyone who has seen the old words can no longer read your vault.";
 
     Callout {
+        tone: NoticeTone.warning;
         text: "Your previously saved words stop working as soon as the new ones are made. Have somewhere ready to write them down.";
     }
     ActionRow {
@@ -221,20 +222,15 @@ export component DataPage inherits VerticalLayout {
         description: "One JSON file holding everything in your vault: contacts and address books, calendars and events, notes and notebooks, bookmarks, tasks and your account preferences. The same file the Sealbook CLI writes.";
 
         Callout {
-            danger: true;
+            tone: NoticeTone.warning;
             text: "The file is decrypted. Anyone who opens it can read your whole vault, so keep it somewhere encrypted and delete it when you are done with it.";
-        }
-        secret := PasswordField {
-            accepted => {
-                SettingsBridge.export-account(self.text);
-            }
         }
         ActionRow {
             SettingsButton {
                 text: "Export...";
-                enabled: !SettingsBridge.busy && secret.text != "";
+                enabled: !SettingsBridge.busy;
                 clicked => {
-                    SettingsBridge.export-account(secret.text);
+                    SettingsBridge.ask-account-export();
                 }
             }
         }
@@ -263,6 +259,7 @@ export component DataPage inherits VerticalLayout {
             }
         }
         if SettingsBridge.import-picked && SettingsBridge.import-warning != "": Callout {
+            tone: NoticeTone.warning;
             text: SettingsBridge.import-warning;
         }
         if SettingsBridge.import-picked: HorizontalLayout {
@@ -311,12 +308,12 @@ export component DataPage inherits VerticalLayout {
 
 }
 
-export component SignOutPage inherits SettingsGroup {
+component SignOutGroup inherits SettingsGroup {
     title: "Sign out of this device";
     description: "Removes this device's keys from this computer. Your account and everything in it stays on the server.";
 
     Callout {
-        danger: true;
+        tone: SettingsBridge.only-device ? NoticeTone.warning : NoticeTone.info;
         text: SettingsBridge.only-device ? "This is the only device signed in to " + SettingsBridge.username + ". Your 24 recovery words are the only way back in, so make sure you have them before you sign out." : "To get back in you will need another device that is still signed in, or your 24 recovery words.";
     }
     ActionRow {
@@ -329,9 +326,10 @@ export component SignOutPage inherits SettingsGroup {
     }
 }
 
-export component DeletePage inherits SettingsGroup {
+component DeleteGroup inherits SettingsGroup {
     title: "Delete account";
     danger: true;
+    divided: true;
     description: "Permanently erases your account, everything in your vault, your paired devices and your sessions from this server. This cannot be undone.";
 
     ActionRow {
@@ -344,4 +342,18 @@ export component DeletePage inherits SettingsGroup {
             }
         }
     }
+}
+
+export component LeavePage inherits VerticalLayout {
+    private property <bool> offline: ShellBridge.banner-kind != BannerKind.none;
+    spacing: 28px;
+
+    SignOutGroup { }
+    if root.offline: SettingsGroup {
+        title: "Delete account";
+        danger: true;
+        divided: true;
+        NeedsServer { }
+    }
+    if !root.offline: DeleteGroup { }
 }

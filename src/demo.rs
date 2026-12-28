@@ -270,7 +270,7 @@ fn build(id: &str, name: &str, book: &str, card: Card) -> CoreContact {
 }
 
 fn birthday(year: i16, offset: i64) -> CoreContactDate {
-    let today = jiff::Zoned::now().date();
+    let today = jiff::ZonedDateTime::now().date();
     let next = today
         .checked_add(jiff::Span::new().days(offset))
         .unwrap_or(today);
@@ -518,7 +518,7 @@ pub fn data() -> DemoData {
         book(START_BOOK, UNIVERSITY, "#7aa2f7", true),
         book("riverside-academy", "Riverside Academy", "#f7768e", true),
     ];
-    let (calendars, events) = calendar_data(jiff::Zoned::now().date());
+    let (calendars, events) = calendar_data(jiff::ZonedDateTime::now().date());
     DemoData {
         contacts,
         books,
@@ -526,7 +526,7 @@ pub fn data() -> DemoData {
         events,
         notes: demo_notes(),
         notebooks: demo_notebooks(),
-        tasks: demo_tasks(jiff::Zoned::now().date()),
+        tasks: demo_tasks(jiff::ZonedDateTime::now().date()),
         task_lists: demo_task_lists(),
         bookmarks: demo_bookmarks(),
         bookmark_collections: demo_bookmark_collections(),

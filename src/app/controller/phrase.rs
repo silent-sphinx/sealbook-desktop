@@ -14,7 +14,7 @@ use zeroize::Zeroizing;
 use super::settings::describe;
 use super::{secret_clipboard, toast, with_controller, Controller};
 use crate::recovery::print::Printed;
-use crate::{DialogKind, ShellBridge};
+use crate::{DialogKind, NoticeTone, ShellBridge};
 
 pub(super) struct PhraseCheck {
     phrase: Zeroizing<String>,
@@ -86,7 +86,9 @@ impl Controller {
         let words: Vec<&str> = check.phrase.split_whitespace().collect();
         match crate::recovery::print::print(&words, crate::recovery::today()) {
             Ok(Printed::Dialog) => {}
-            Ok(Printed::Viewer) => toast(&self.ui, crate::recovery::PRINT_IN_VIEWER, false),
+            Ok(Printed::Viewer) => {
+                toast(&self.ui, crate::recovery::PRINT_IN_VIEWER, NoticeTone::Info)
+            }
             Err(error) => self.with_shell(|shell| {
                 shell.set_dialog_error(format!("Could not print the words: {error}").into());
             }),
@@ -101,7 +103,11 @@ impl Controller {
         let ui = self.ui.clone();
         let _ = slint::spawn_local(async move {
             match crate::recovery::save(words).await {
-                Ok(Some(name)) => toast(&ui, &crate::recovery::saved_message(&name), false),
+                Ok(Some(name)) => toast(
+                    &ui,
+                    &crate::recovery::saved_message(&name),
+                    NoticeTone::Success,
+                ),
                 Ok(None) => {}
                 Err(error) => {
                     if let Some(ui) = ui.upgrade() {
@@ -231,12 +237,18 @@ impl Controller {
             return false;
         }
         self.finish_phrase();
-        let message = if declined {
-            "Nothing was changed. Your old recovery phrase still works.".to_string()
+        let (message, tone) = if declined {
+            (
+                "Nothing was changed. Your old recovery phrase still works.".to_string(),
+                NoticeTone::Info,
+            )
         } else {
-            format!("The key was not rotated: {}", describe(error))
+            (
+                format!("The key was not rotated: {}", describe(error)),
+                NoticeTone::Error,
+            )
         };
-        toast(&self.ui, &message, !declined);
+        toast(&self.ui, &message, tone);
         true
     }
 }

@@ -35,8 +35,12 @@ impl Controller {
                 return;
             };
             match write_export(&session, &file, &text).await {
-                Ok(()) => toast(&ui, &format!("Exported \"{}\".", file.file_name()), false),
-                Err(error) => toast(&ui, &format!("Export failed: {error}"), true),
+                Ok(()) => toast(
+                    &ui,
+                    &format!("Exported \"{}\".", file.file_name()),
+                    NoticeTone::Success,
+                ),
+                Err(error) => toast(&ui, &format!("Export failed: {error}"), NoticeTone::Error),
             }
         });
     }

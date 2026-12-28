@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use sealbook_core::{
     alert_label, alert_presets, default_calendar_id, CoreCalendar, CoreCalendarEvent, CoreTask,
     MAX_EVENT_ALERTS,
@@ -32,7 +32,7 @@ use crate::calendar::model::{
 use crate::calendar::prefs::CalendarPrefs;
 use crate::contacts::books::PALETTE;
 use crate::display::counted;
-use crate::{AccentOption, AppWindow, CalendarBridge, EventForm};
+use crate::{AccentOption, AppWindow, CalendarBridge, EventForm, NoticeTone};
 
 /// Suggestions the participant field offers at once, as the web's.
 const MAX_SUGGESTIONS: usize = 6;
@@ -103,7 +103,7 @@ fn zone(name: &str) -> TimeZone {
 
 /// The calendar's clock: today and the minute of the day in its zone.
 fn clock(timezone: &str) -> (Date, i32) {
-    let now = Zoned::now().with_time_zone(zone(timezone));
+    let now = ZonedDateTime::now().with_time_zone(zone(timezone));
     (
         now.date(),
         i32::from(now.hour()) * 60 + i32::from(now.minute()),
@@ -501,7 +501,11 @@ impl Controller {
 
     fn new_calendar_event(&mut self, key: &str, hour: i32) {
         if self.vault.is_none() {
-            toast(&self.ui, "This is demo data, so it can't be changed.", true);
+            toast(
+                &self.ui,
+                "This is demo data, so it can't be changed.",
+                NoticeTone::Info,
+            );
             return;
         }
         // The header's button names no day: it means the selected one.
@@ -1201,7 +1205,7 @@ impl Controller {
                     .then(|| model::archive_refusal(&self.calendar_data().1, id))
                     .flatten();
                 match refusal {
-                    Some(refusal) => toast(&self.ui, &refusal, true),
+                    Some(refusal) => toast(&self.ui, &refusal, NoticeTone::Error),
                     None => self.toggle_calendar_archive(id),
                 }
             }

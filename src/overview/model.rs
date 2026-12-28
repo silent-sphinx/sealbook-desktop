@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use jiff::{SignedDuration, Span, Timestamp, Zoned};
+use jiff::{SignedDuration, Span, Timestamp, ZonedDateTime};
 use sealbook_core::{
     contact_dates_between, resolve_collection_id, task_agenda, CoreBookmark, CoreCalendarEvent,
     CoreContact, CoreContactDateKind, CoreDriveFile, CoreNote, CoreSearchKind, CoreTask,
@@ -519,7 +519,7 @@ fn due_tasks(tasks: &[&CoreTask], today: Date, now_local: &str) -> DueTasks {
 
 /// `Today`, `Yesterday`, then `1 Dec`.
 fn changed_on(moment: Option<Timestamp>, zone: &TimeZone, today: Date) -> String {
-    let Some(day) = moment.map(|moment| moment.to_zoned(zone.clone()).date()) else {
+    let Some(day) = moment.map(|moment| moment.to_zoned_datetime(zone.clone()).date()) else {
         return String::new();
     };
     match days_between(day, today) {
@@ -535,7 +535,7 @@ fn changed_on(moment: Option<Timestamp>, zone: &TimeZone, today: Date) -> String
 pub fn build(
     inputs: &LiveView<'_>,
     features: Features,
-    now: &Zoned,
+    now: &ZonedDateTime,
     calendar_zone: &str,
 ) -> Overview {
     let inputs = &in_overview(inputs);

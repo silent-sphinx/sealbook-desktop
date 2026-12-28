@@ -37,7 +37,9 @@ use crate::images;
 use crate::notes::bridge::{colour, Photo, PHOTO_WIDTH};
 use crate::notes::editor::ops::Focus;
 use crate::notes::model::{self, Inputs, NotebookAction, NotesView, TrashItem, SORTS};
-use crate::{AccentOption, AppWindow, Choice, MenuItem, NoteCrumb, NotesBridge, NotesDialog};
+use crate::{
+    AccentOption, AppWindow, Choice, MenuItem, NoteCrumb, NotesBridge, NotesDialog, NoticeTone,
+};
 
 /// What a confirmation is about to do.
 #[derive(Clone, Debug)]

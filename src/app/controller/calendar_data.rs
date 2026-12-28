@@ -11,13 +11,12 @@ use sealbook_vault::calendar::{event_day, event_draft, utc_offset_label};
 use sealbook_vault::edits::new_id;
 
 use slint::{ComponentHandle, SharedString};
-use zeroize::Zeroizing;
 
 use super::calendar::Confirm;
+use super::settings::Confirming;
 use super::{toast, with_controller, Controller, Shared};
 use crate::app::menu::plain;
 use crate::app::models::strings;
-use crate::auth::{hand_over, secret};
 use crate::calendar::bridge::hex_color;
 use crate::calendar::bulk::{self, BulkForm, LISTED_MATCHES, MATCH_KINDS, TITLE_ACTIONS};
 use crate::calendar::io::{self, Import};
@@ -26,7 +25,7 @@ use crate::calendar::prefs::{system_timezone, DATE_LEADS, DATE_TIMES};
 use crate::display::counted;
 use crate::files;
 use crate::images;
-use crate::{AppWindow, BulkFields, BulkRow, CalendarBridge, DialogKind, ShellBridge};
+use crate::{AppWindow, BulkFields, BulkRow, CalendarBridge, DialogKind, NoticeTone, ShellBridge};
 
 /// Time zones listed under the search field.
 const ZONE_MATCHES: usize = 6;
@@ -36,7 +35,7 @@ pub struct DataState {
     tab: i32,
     bulk: BulkForm,
     busy: bool,
-    notice: Option<(String, bool)>,
+    notice: Option<(String, NoticeTone)>,
     import: Option<Import>,
     /// The chosen target; `None` creates a calendar.
     import_target: Option<String>,
@@ -227,9 +226,12 @@ impl Controller {
         bridge.set_data_open(true);
         bridge.set_data_tab(data.tab);
         bridge.set_data_busy(data.busy);
-        let (notice, error) = data.notice.clone().unwrap_or_default();
+        let (notice, tone) = data
+            .notice
+            .clone()
+            .unwrap_or((String::new(), NoticeTone::Info));
         bridge.set_data_notice(notice.into());
-        bridge.set_data_notice_error(error);
+        bridge.set_data_notice_tone(tone);
 
         let form = &data.bulk;
         let plan = bulk::plan(&events, form, &timezone);
@@ -478,8 +480,8 @@ impl Controller {
     fn data_finished(&mut self, error: Option<String>, success: String, failure: &str) {
         let ok = error.is_none();
         let notice = match error {
-            Some(error) => (format!("{failure}: {error}"), true),
-            None => (success, false),
+            Some(error) => (format!("{failure}: {error}"), NoticeTone::Error),
+            None => (success, NoticeTone::Success),
         };
         self.change_data(|data| {
             data.busy = false;
@@ -601,7 +603,7 @@ impl Controller {
                     with_controller(|c| {
                         c.change_data(|data| {
                             data.import = None;
-                            data.notice = Some((message, true));
+                            data.notice = Some((message, NoticeTone::Error));
                         });
                     });
                     return;
@@ -625,7 +627,7 @@ impl Controller {
             }
             Err(message) => {
                 data.import = None;
-                data.notice = Some((message, true));
+                data.notice = Some((message, NoticeTone::Error));
             }
         });
     }
@@ -766,38 +768,26 @@ impl Controller {
         ))
     }
 
-    /// Writing decrypted events to a file takes the password, checked on this
-    /// device, so it is not one click on a session someone else is sitting at.
-    fn run_calendar_export(&mut self, password: Zeroizing<String>) {
-        let Some(vault) = &self.vault else {
-            self.change_data(|data| {
-                data.notice = Some(("This is demo data, so it can't be exported.".into(), true));
+    fn ask_calendar_export(&mut self) {
+        if self.vault.is_none() {
+            return self.change_data(|data| {
+                data.notice = Some((
+                    "This is demo data, so it can't be exported.".into(),
+                    NoticeTone::Info,
+                ));
             });
+        }
+        self.change_data(|data| data.notice = None);
+        self.ask_to_confirm(Confirming::CalendarExport);
+    }
+
+    /// Asks where to save the chosen events, once the password has been checked.
+    pub(super) fn save_calendar_export(&mut self) {
+        let Some((text, name, count)) = self.calendar_export_document() else {
             return;
         };
-        if password.is_empty() {
-            return;
-        }
-        let check = vault.check_password(hand_over(password));
         let session = self.session();
-        self.change_data(|data| {
-            data.busy = true;
-            data.notice = None;
-        });
         let _ = slint::spawn_local(async move {
-            let right = check.await.unwrap_or(false);
-            let mut document = None;
-            with_controller(|c| {
-                c.change_data(|data| data.busy = false);
-                if right {
-                    document = c.calendar_export_document();
-                } else {
-                    c.change_data(|data| data.notice = Some(("Wrong password.".into(), true)));
-                }
-            });
-            let Some((text, name, count)) = document else {
-                return;
-            };
             let Some(file) = rfd::AsyncFileDialog::new()
                 .set_title("Export events")
                 .set_file_name(&name)
@@ -815,9 +805,9 @@ impl Controller {
                             counted(count, "event"),
                             file.file_name()
                         ),
-                        false,
+                        NoticeTone::Success,
                     ),
-                    Err(error) => (format!("Export failed: {error}"), true),
+                    Err(error) => (format!("Export failed: {error}"), NoticeTone::Error),
                 };
                 if c.calendar.data.is_some() {
                     c.change_data(|data| data.notice = Some(notice));
@@ -863,6 +853,5 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_run_import, |c| c.run_calendar_import());
     on!(on_choose_export, |c, what, index| c
         .choose_export(&what, index));
-    on!(on_run_export, |c, password| c
-        .run_calendar_export(secret(&password)));
+    on!(on_ask_export, |c| c.ask_calendar_export());
 }

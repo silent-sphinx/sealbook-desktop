@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { AddDeviceBridge, AddDeviceStage } from "../globals/add-device.slint";
+import { NoticeTone } from "../globals/shell.slint";
 import { Modal } from "modal.slint";
 import { TextField } from "text-field.slint";
 import { Spinner } from "spinner.slint";
@@ -236,6 +237,7 @@ component ApproveStage inherits VerticalLayout {
         }
     }
     Callout {
+        tone: NoticeTone.warning;
         text: "Approving gives it your vault's encryption keys. Only approve if you are holding this device and started the pairing yourself.";
     }
     secret := TextField {

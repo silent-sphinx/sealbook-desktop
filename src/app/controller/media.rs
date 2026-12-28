@@ -12,7 +12,7 @@ use uuid::Uuid;
 use super::{toast, with_controller, Controller, Shared};
 use crate::contacts::attachments::reference_of;
 use crate::media::{clock, Player};
-use crate::{AppWindow, MediaBridge};
+use crate::{AppWindow, MediaBridge, NoticeTone};
 
 #[derive(Default)]
 pub(super) struct MediaState {
@@ -62,7 +62,11 @@ impl Controller {
             return;
         };
         let Some((name, reference)) = self.media_source(&id) else {
-            toast(&self.ui, "This file cannot be played on this device.", true);
+            toast(
+                &self.ui,
+                "This file cannot be played on this device.",
+                NoticeTone::Error,
+            );
             return;
         };
         if !self.can_fetch(&reference) {

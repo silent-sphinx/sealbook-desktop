@@ -128,8 +128,9 @@ fn word_at(words: &[String], label: &str) -> String {
     let number: usize = label.trim_start_matches("Word ").parse().unwrap_or(0);
     words
         .get(number.wrapping_sub(1))
-        .cloned()
+        .and_then(|numbered| numbered.split_whitespace().last())
         .unwrap_or_default()
+        .to_owned()
 }
 
 pub fn run(ui: &AppWindow, plan: Plan) -> Result<(), slint::PlatformError> {
@@ -603,11 +604,11 @@ fn onboarding_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
             shot("o4-greeting");
             shell.set_route(Route::Settings);
             let settings = ui.global::<SettingsBridge>();
-            settings.invoke_open_page(SettingsPage::Name);
+            settings.invoke_open_page(SettingsPage::Lock);
         }
         46 => {
             ui.global::<SettingsBridge>().invoke_set_lock_name(true);
-            shot("o5-name");
+            shot("o5-lock-name");
             shell.invoke_lock();
         }
         49 => {
@@ -1310,7 +1311,7 @@ fn tasks_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     };
     let row = |title: &str| drive_task_row(&tasks, title);
     let list = |name: &str| drive_task_list(&tasks, name);
-    let today = jiff::Zoned::now().date().to_string();
+    let today = jiff::ZonedDateTime::now().date().to_string();
     let edit_form = |change: &dyn Fn(&mut crate::TaskForm)| {
         let mut form = tasks.get_form();
         change(&mut form);
@@ -1756,7 +1757,7 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
             settings.invoke_opened();
         }
         2 => {
-            shot("s01-username");
+            shot("s01-profile");
             shell.invoke_set_theme_index(2);
             shell.invoke_set_accent("rose".into());
             shell.invoke_set_auto_lock_index(1);
@@ -1874,20 +1875,66 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
         }
         42 => {
             shot("s12-password");
-            settings.invoke_change_password(
-                plan.password.as_str().into(),
-                next_password.as_str().into(),
-                next_password.as_str().into(),
-            );
+            settings
+                .invoke_ask_password(next_password.as_str().into(), next_password.as_str().into());
+        }
+        43 => {
+            shot("s12b-password-prompt");
+            settings.invoke_confirm(plan.password.as_str().into());
         }
         58 => {
             report("password");
             shot("s13-password-done");
-            settings.invoke_open_page(SettingsPage::Username);
+            settings.invoke_open_page(SettingsPage::Server);
+        }
+        60 => {
+            println!(
+                "drive: server {} pinned {}",
+                settings.get_server_address(),
+                settings.get_server_pinned()
+            );
+            shot("s13b-server");
+            shell.invoke_set_theme_index(1);
+        }
+        62 => {
+            shot("s13c-server-light");
+            settings.invoke_open_page(SettingsPage::Leave);
+        }
+        64 => {
+            shot("s13d-leave-light");
+            settings.invoke_open_page(SettingsPage::Server);
+            settings.invoke_forget_pinned_certificate();
+        }
+        66 => {
+            report("certificate forgotten");
+            println!("drive: pinned {}", settings.get_server_pinned());
+            shot("s13e-forgotten-light");
+            settings.invoke_open_page(SettingsPage::Data);
+            settings.invoke_ask_account_export();
+        }
+        68 => {
+            shot("s13f-export-prompt-light");
+            settings.invoke_confirm("not the password".into());
+        }
+        78 => {
+            report("wrong export password");
+            shot("s13g-export-refused-light");
+            settings.invoke_close_modal();
+            shell.invoke_set_theme_index(2);
+            settings.invoke_open_page(SettingsPage::Lock);
+        }
+        80 => {
+            shot("s13h-touch-id");
+            settings.invoke_ask_touch_id();
+        }
+        82 => {
+            shot("s13i-touch-id-prompt");
+            settings.invoke_close_modal();
+            settings.invoke_open_page(SettingsPage::Profile);
         }
         // The server allows only a few sign-ins a minute for one username.
-        230 => settings
-            .invoke_change_username(next_username.as_str().into(), next_password.as_str().into()),
+        230 => settings.invoke_ask_username(next_username.as_str().into()),
+        231 => settings.invoke_confirm(next_password.as_str().into()),
         246 => {
             report("username");
             shot("s14-username-done");
@@ -1941,7 +1988,7 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
             );
             report("phrase confirmed");
         }
-        276 => settings.invoke_open_page(SettingsPage::Signout),
+        276 => settings.invoke_open_page(SettingsPage::Leave),
         280 => {
             shot("s18-signout");
             shell.invoke_open_dialog(DialogKind::SignOut);
@@ -1950,10 +1997,8 @@ fn settings_step(ui: &AppWindow, plan: &Plan, step: usize) -> bool {
             println!("drive: sign-out adds{:?}", shell.get_sign_out_text());
             shot("s19-signout-dialog");
             shell.invoke_close_dialog();
-            settings.invoke_open_page(SettingsPage::Delete);
         }
         284 => {
-            shot("s20-delete");
             settings.invoke_ask_delete();
         }
         286 => {
@@ -4459,9 +4504,9 @@ fn type_text(ui: &AppWindow, text: &str) {
 
 /// A local day and `HH:MM`, `minutes` from now.
 fn minutes_ahead(minutes: i64) -> (String, String) {
-    let at = jiff::Zoned::now()
+    let at = jiff::ZonedDateTime::now()
         .checked_add(jiff::Span::new().minutes(minutes))
-        .unwrap_or_else(|_| jiff::Zoned::now());
+        .unwrap_or_else(|_| jiff::ZonedDateTime::now());
     (
         at.date().to_string(),
         format!("{:02}:{:02}", at.hour(), at.minute()),
@@ -4470,7 +4515,7 @@ fn minutes_ahead(minutes: i64) -> (String, String) {
 
 fn calendar_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     let calendar = ui.global::<CalendarBridge>();
-    let today = jiff::Zoned::now().date();
+    let today = jiff::ZonedDateTime::now().date();
     let key = |offset: i64| {
         today
             .checked_add(jiff::Span::new().days(offset))
@@ -4667,10 +4712,18 @@ fn calendar_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
         64 => {
             report("bulk stripped");
             calendar.invoke_select_data_tab(2);
-            calendar.invoke_run_export("not the password".into());
+            calendar.invoke_ask_export();
+            ui.global::<SettingsBridge>()
+                .invoke_confirm("not the password".into());
         }
         72 => {
-            report("wrong export password");
+            let settings = ui.global::<SettingsBridge>();
+            println!(
+                "drive: wrong export password: {:?}",
+                settings.get_modal_error()
+            );
+            let _ = save(ui, dir, "c6b-export-prompt");
+            settings.invoke_close_modal();
             let (text, name) = super::controller::drive_calendar_export();
             println!(
                 "drive: export {name}: {} events",
@@ -4704,7 +4757,7 @@ fn overview_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     let calendar = ui.global::<CalendarBridge>();
     let tasks = ui.global::<TasksBridge>();
     let notes = ui.global::<NotesBridge>();
-    let today = jiff::Zoned::now().date();
+    let today = jiff::ZonedDateTime::now().date();
     let day = |offset: i64| {
         today
             .checked_add(jiff::Span::new().days(offset))
@@ -4981,7 +5034,7 @@ fn search_step(ui: &AppWindow, dir: &std::path::Path, step: usize) -> bool {
     let tasks = ui.global::<TasksBridge>();
     let notes = ui.global::<NotesBridge>();
     let bookmarks = ui.global::<BookmarksBridge>();
-    let today = jiff::Zoned::now().date().to_string();
+    let today = jiff::ZonedDateTime::now().date().to_string();
     let listed = || -> Vec<String> {
         search
             .get_rows()

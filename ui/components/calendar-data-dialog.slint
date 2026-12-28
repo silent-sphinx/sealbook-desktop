@@ -1,6 +1,8 @@
 import { Theme } from "../theme.slint";
 import { CalendarBridge } from "../globals/calendar.slint";
+import { SettingsBridge, SettingsModal } from "../globals/settings.slint";
 import { Modal } from "modal.slint";
+import { Tones } from "tone.slint";
 import { Segmented } from "segmented.slint";
 import { TextField } from "text-field.slint";
 import { Picker } from "picker.slint";
@@ -341,7 +343,6 @@ component ImportTab inherits VerticalLayout {
 }
 
 component ExportTab inherits VerticalLayout {
-    property <string> password;
     spacing: 10px;
 
     Note {
@@ -364,27 +365,24 @@ component ExportTab inherits VerticalLayout {
             CalendarBridge.choose-export("format", index);
         }
     }
-    TextField {
-        label: "Password";
-        placeholder: "Confirm with your password";
-        password: true;
-        text <=> root.password;
-        accepted => {
-            CalendarBridge.run-export(root.password);
-            root.password = "";
-        }
-    }
     FormButton {
-        text: "Export " + CalendarBridge.export-count + (CalendarBridge.export-count == 1 ? " event" : " events");
-        enabled: !CalendarBridge.data-busy && CalendarBridge.export-count > 0 && root.password != "";
+        text: "Export " + CalendarBridge.export-count + (CalendarBridge.export-count == 1 ? " event..." : " events...");
+        enabled: !CalendarBridge.data-busy && CalendarBridge.export-count > 0;
         clicked => {
-            CalendarBridge.run-export(root.password);
-            root.password = "";
+            CalendarBridge.ask-export();
         }
     }
 }
 
 export component CalendarDataDialog inherits Modal {
+    // The password prompt over this one takes the keyboard with it when it goes.
+    private property <bool> asking: SettingsBridge.modal != SettingsModal.none;
+    changed asking => {
+        if !root.asking {
+            root.take-focus();
+        }
+    }
+
     card-width: 600px;
     dismissable: !CalendarBridge.data-busy;
     dismiss => {
@@ -424,7 +422,7 @@ export component CalendarDataDialog inherits Modal {
         if CalendarBridge.data-tab == 2: ExportTab { }
         if CalendarBridge.data-notice != "": Text {
             text: CalendarBridge.data-notice;
-            color: CalendarBridge.data-notice-error ? Theme.danger-ink : Theme.success;
+            color: Tones.ink(CalendarBridge.data-notice-tone);
             font-size: Theme.text-sm;
             wrap: word-wrap;
         }

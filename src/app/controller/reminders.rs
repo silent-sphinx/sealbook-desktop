@@ -234,7 +234,7 @@ mod tests {
     /// A card with a birthday in two days, filed in `book` when it is given, which
     /// is a book as the store holds it: its id and the fields it is stored with.
     fn with_a_birthday_in_a_book(book: Option<(&str, serde_json::Value)>) -> VaultModel {
-        let day = jiff::Zoned::now()
+        let day = jiff::ZonedDateTime::now()
             .date()
             .checked_add(jiff::Span::new().days(2))
             .unwrap();

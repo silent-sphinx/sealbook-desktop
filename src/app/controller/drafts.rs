@@ -5,7 +5,7 @@ use sealbook_vault::VaultHandle;
 use super::{toast, with_controller, Controller, Source};
 use crate::app::drafts::{ContactDraft, Drafts};
 use crate::contacts::edit::Editing as ContactForm;
-use crate::Route;
+use crate::{NoticeTone, Route};
 
 impl Controller {
     /// The forms that hold something typed and not saved.
@@ -88,7 +88,7 @@ impl Controller {
         } else {
             "Restored the forms you had not saved."
         };
-        toast(&self.ui, what, false);
+        toast(&self.ui, what, NoticeTone::Info);
     }
 }
 

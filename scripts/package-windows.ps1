@@ -4,7 +4,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 Set-Location (Join-Path $PSScriptRoot '..')
 
 if (-not $env:SEALBOOK_VERSION) {
-    $env:SEALBOOK_VERSION = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+    $env:SEALBOOK_VERSION = ((cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages | Where-Object name -eq 'sealbook-desktop').version
 }
 $version = $env:SEALBOOK_VERSION
 $out = 'target\package'
