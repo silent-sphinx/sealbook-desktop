@@ -17,6 +17,19 @@ pub(super) fn note_write(
     Ok(write)
 }
 
+/// The write that copies note `id` as `copy_id`, or none if it has since gone.
+pub(super) fn duplicate_writes(
+    ctx: &EditContext<'_>,
+    id: &str,
+    copy_id: &str,
+) -> Result<Vec<PendingWrite>, CoreError> {
+    ctx.model
+        .notes()
+        .filter(|note| note.id == id)
+        .map(|note| note_write(ctx, copy_id, &model::duplicate_of(note)))
+        .collect()
+}
+
 /// The writes that move `picked`, and everything inside them, to `target`.
 pub(super) fn move_writes(
     ctx: &EditContext<'_>,

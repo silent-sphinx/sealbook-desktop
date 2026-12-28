@@ -165,6 +165,19 @@ impl Controller {
         );
     }
 
+    /// Copies a note beside the original, and opens the copy.
+    fn duplicate_note(&mut self, id: String) {
+        // The copy is made from the vault, so text still being typed goes there first.
+        self.save_open_note();
+        let copy_id = new_id();
+        self.note_state.opening = Some(copy_id.clone());
+        self.write(
+            "duplicate note",
+            move |ctx| duplicate_writes(ctx, &id, &copy_id),
+            report(&self.ui, "duplicate the note"),
+        );
+    }
+
     pub(super) fn press_note(&mut self, id: String, command: bool, shift: bool) {
         if shift || command || !self.note_state.selection.is_empty() {
             self.pick_note(id, shift);
@@ -358,6 +371,7 @@ impl Controller {
         match action {
             NoteRowAction::Open => self.open_note(id),
             NoteRowAction::Rename => self.open_rename(id),
+            NoteRowAction::Duplicate => self.duplicate_note(id),
             NoteRowAction::MoveTo(index) => {
                 if let Some(notebook) = self.note_state.move_targets.get(index).cloned() {
                     self.move_selected(notebook);

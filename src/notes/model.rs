@@ -349,6 +349,16 @@ pub fn draft_of(note: &CoreNote) -> CoreNoteDraft {
     }
 }
 
+/// A second note with everything `note` holds. Its photos are the same stored
+/// files, which are kept until no note names them.
+pub fn duplicate_of(note: &CoreNote) -> CoreNoteDraft {
+    CoreNoteDraft {
+        title: format!("{} copy", note.title),
+        created_at: None,
+        ..draft_of(note)
+    }
+}
+
 /// The note as a file: its title as the heading, then the body.
 pub fn single_export(note: &CoreNote) -> String {
     match note.title.trim() {
@@ -611,6 +621,7 @@ pub fn notebook_actions(
 pub enum NoteRowAction {
     Open,
     Rename,
+    Duplicate,
     /// Moves the picked notes to the notebook at this position in the move targets.
     MoveTo(usize),
     Delete,
@@ -627,14 +638,15 @@ impl crate::app::menu::MenuAction for NoteRowAction {
     fn section(self) -> Section {
         match self {
             Self::Open => Section::Create,
-            Self::Rename | Self::MoveTo(_) => Section::Change,
+            Self::Rename | Self::Duplicate | Self::MoveTo(_) => Section::Change,
             Self::Delete => Section::Remove,
         }
     }
 }
 
 /// A note row's right-click menu. A row inside a selection of several acts on
-/// the whole selection, which can be moved but not opened or renamed.
+/// the whole selection, which can be moved but not opened, renamed
+/// or duplicated.
 /// `move_names` are the notebooks it can be moved to.
 pub fn note_row_actions(
     picked: usize,
@@ -654,6 +666,7 @@ pub fn note_row_actions(
     vec![
         (Action::Open, "Open note".to_string()),
         (Action::Rename, "Rename note".to_string()),
+        (Action::Duplicate, "Duplicate note".to_string()),
         (Action::Delete, "Delete note".to_string()),
     ]
 }
@@ -1629,6 +1642,35 @@ mod tests {
         assert!(written.contains("\"pinned\":true"));
         assert!(written.contains("\"future\":1"));
         assert!(written.contains(r#""tags":["work"]"#));
+    }
+
+    #[test]
+    fn a_duplicate_keeps_all_but_the_name_and_the_dates() {
+        let raw = r#"{"@type":"Note","version":1,"title":"Plan","body":"b","notebookId":"work","parentId":"p","createdAt":"2020-01-01T00:00:00Z","updatedAt":"2020-01-02T00:00:00Z","tags":["work"],"attachments":[{"id":"photo","filename":"a.png","mimeType":"image/png","byteSize":1,"adk":"key","contentHash":"hash","chunkSize":1,"chunkCount":1}],"future":1}"#;
+        let original = note_parse("1", raw);
+        let copy = note_parse("2", &note_write(&duplicate_of(&original), NOW).unwrap());
+
+        assert_eq!(copy.title, "Plan copy");
+        assert_eq!(copy.created_at.as_deref(), Some(NOW));
+        assert_eq!(copy.updated_at.as_deref(), Some(NOW));
+        assert_eq!(copy.body, original.body);
+        assert_eq!(copy.notebook_id, original.notebook_id);
+        assert_eq!(copy.parent_id, original.parent_id);
+        assert_eq!(copy.tags, original.tags);
+        assert_eq!(original.attachments.len(), 1);
+        assert_eq!(copy.attachments, original.attachments);
+        assert!(copy.raw.contains("\"future\":1"));
+    }
+
+    #[test]
+    fn only_a_single_note_row_offers_a_duplicate() {
+        let offers = |picked| {
+            note_row_actions(picked, ["Work".to_string()])
+                .iter()
+                .any(|(action, _)| *action == NoteRowAction::Duplicate)
+        };
+        assert!(offers(1));
+        assert!(!offers(2));
     }
 
     #[test]

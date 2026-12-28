@@ -28,7 +28,7 @@ pub(super) use editing::RichClipboard;
 pub use editing::{drive_attach_photo, drive_note_markdown};
 #[cfg(debug_assertions)]
 pub use import::drive_import_files;
-use writes::{move_writes, note_write, tag_writes, trash_writes};
+use writes::{duplicate_writes, move_writes, note_write, tag_writes, trash_writes};
 
 use super::{report, slint_index, toast, with_controller, Controller, Shared, Source};
 use crate::app::menu::{actions, plain, ticked};
