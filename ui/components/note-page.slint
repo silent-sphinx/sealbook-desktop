@@ -541,7 +541,8 @@ export component NotePage inherits Rectangle {
                             }
                         }
                         if NotesBridge.note-tags.length > 0 || !NotesBridge.note-read-only: HorizontalLayout {
-                            padding-left: body.gutter;
+                            // Alone, the button lines up by its icon, as its edge only shows on hover.
+                            padding-left: NotesBridge.note-tags.length > 0 ? body.gutter : body.gutter - 8px;
                             padding-bottom: 16px;
                             FlexboxLayout {
                                 spacing: 6px;

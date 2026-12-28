@@ -213,6 +213,51 @@ pub fn retagged(note: &CoreNote, edit: &TagEdit) -> Option<CoreNoteDraft> {
     })
 }
 
+/// What stands in for the text of a body with no prose, so that only a blank note
+/// has no preview: its code, or else the name of what it holds.
+fn without_prose(source: &str, blocks: &[Block]) -> String {
+    fn flatten<'a>(blocks: &'a [Block], out: &mut Vec<&'a Block>) {
+        for block in blocks {
+            out.push(block);
+            match block {
+                Block::List { items, .. } => {
+                    for item in items {
+                        flatten(&item.blocks, out);
+                    }
+                }
+                Block::Quote { blocks } => flatten(blocks, out),
+                _ => {}
+            }
+        }
+    }
+    let mut all = Vec::new();
+    flatten(blocks, &mut all);
+    let code = all
+        .iter()
+        .filter_map(|block| match block {
+            Block::Code { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .flat_map(str::split_whitespace)
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !code.is_empty() {
+        return code;
+    }
+    if !markdown::attachment_ids_in(source).is_empty() {
+        return "Photo".into();
+    }
+    all.iter()
+        .find_map(|block| match block {
+            Block::Table(_) => Some("Table"),
+            Block::Code { .. } => Some("Code block"),
+            Block::Rule => Some("Divider"),
+            _ => None,
+        })
+        .unwrap_or_default()
+        .into()
+}
+
 /// The start of a note as plain text, a line for each of its blocks. The body is
 /// cut before it is parsed, so a megabyte-long note costs the same as a short one.
 pub fn preview(body: &str) -> String {
@@ -233,9 +278,14 @@ pub fn preview(body: &str) -> String {
     }
     let head: String = body.chars().take(PREVIEW_LENGTH * 4).collect();
     let mut lines = Vec::new();
-    push(&markdown::parse(&head), &mut lines);
+    let blocks = markdown::parse(&head);
+    push(&blocks, &mut lines);
     lines.retain(|line| !line.is_empty());
-    let plain = lines.join("\n");
+    let plain = if lines.is_empty() {
+        without_prose(&head, &blocks)
+    } else {
+        lines.join("\n")
+    };
     if plain.chars().count() <= PREVIEW_LENGTH {
         return plain;
     }
@@ -1320,6 +1370,25 @@ mod tests {
             preview("- one\n  - inner\n- [ ] two\n\n---\n\n> quoted\n\n![](attachment:x)"),
             "one\ninner\ntwo\nquoted"
         );
+    }
+
+    #[test]
+    fn a_note_without_prose_is_previewed_by_what_it_holds() {
+        assert_eq!(
+            preview("```rust\nlet a = 1;\n  let b = 2;\n```"),
+            "let a = 1; let b = 2;"
+        );
+        assert_eq!(preview("> ```\n> quoted\n> ```"), "quoted");
+        assert_eq!(preview("![](attachment:x)\n\n```\ncode\n```"), "code");
+        assert_eq!(preview("![](attachment:x)"), "Photo");
+        assert_eq!(preview("- ![](attachment:x)"), "Photo");
+        assert_eq!(preview("|  |  |\n| --- | --- |\n|  |  |"), "Table");
+        assert_eq!(preview("---"), "Divider");
+        assert_eq!(preview("```\n```"), "Code block");
+        assert_eq!(preview("Prose\n\n```\ncode\n```"), "Prose");
+        assert_eq!(preview(" \n\n"), "");
+        let long = preview(&format!("```\n{}\n```", "word ".repeat(300)));
+        assert!(long.starts_with("word") && long.ends_with("word..."));
     }
 
     #[test]
