@@ -139,7 +139,16 @@ fn latest(counter: &AtomicU32, request: u32) -> bool {
     counter.load(Ordering::SeqCst) == request
 }
 
-const CSV_FIELDS: [&str; 5] = ["Time", "Sender", "Text", "Conversation", "Direction"];
+/// "Conversation" is last, as a folder of chats does without it.
+const CSV_FIELDS: [&str; 7] = [
+    "Time",
+    "Sender",
+    "Text",
+    "Direction",
+    "Media path",
+    "Has media",
+    "Conversation",
+];
 
 impl Source {
     /// The threads that are neither in the trash nor inside something that is,
@@ -1934,6 +1943,28 @@ impl Controller {
         });
     }
 
+    fn choose_import_media_folder(&self) {
+        let _ = slint::spawn_local(async move {
+            let picked = rfd::AsyncFileDialog::new()
+                .set_title("Choose the media folder")
+                .pick_folder()
+                .await;
+            if let Some(picked) = picked {
+                let folder = picked.path().to_path_buf();
+                with_controller(|controller| controller.set_import_media_folder(folder));
+            }
+        });
+    }
+
+    fn set_import_media_folder(&mut self, folder: PathBuf) {
+        let Some(import) = &mut self.chats_state.import else {
+            return;
+        };
+        import.options.media_folder = Some(folder);
+        let path = import.path.clone();
+        self.read_chat_export(path);
+    }
+
     pub(crate) fn read_chat_export(&mut self, path: PathBuf) {
         let Some(import) = &mut self.chats_state.import else {
             return;
@@ -1942,7 +1973,7 @@ impl Controller {
         if import.path != path {
             import.options = ReadOptions {
                 day_first: true,
-                csv: None,
+                ..ReadOptions::default()
             };
         }
         import.path = path.clone();
@@ -2011,6 +2042,7 @@ impl Controller {
         let mut needs_zone = false;
         let mut columns = Vec::new();
         let mut column_items = ModelRc::default();
+        let mut media_folder = String::new();
         if let Some(read) = &import.read {
             let format = read
                 .import
@@ -2037,10 +2069,12 @@ impl Controller {
                     read.import.skipped
                 ));
             }
+            notes.extend(model::csv_notes(read));
             note = notes.join(" ");
             ambiguous = read.import.date_order_ambiguous;
             needs_zone = model::needs_zone(read);
-            if let Some(mapping) = &read.csv {
+            if let Some(csv) = &read.csv {
+                let mapping = &csv.mapping;
                 let name = |column: Option<u32>| {
                     column
                         .and_then(|at| mapping.headers.get(at as usize))
@@ -2053,9 +2087,12 @@ impl Controller {
                         mapping.time,
                         mapping.sender,
                         mapping.text,
-                        mapping.conversation,
                         mapping.direction,
+                        mapping.media_path,
+                        mapping.has_media,
+                        mapping.conversation,
                     ])
+                    .filter(|(label, _)| !(csv.from_folder && **label == "Conversation"))
                     .map(|(label, column)| ChatCsvField {
                         label: (*label).into(),
                         value: name(column).into(),
@@ -2064,6 +2101,12 @@ impl Controller {
                 column_items = menu::plain(
                     std::iter::once("None").chain(mapping.headers.iter().map(String::as_str)),
                 );
+                if mapping.media_path.is_some() && !csv.from_folder {
+                    media_folder = import.options.media_folder.as_ref().map_or_else(
+                        || "Same folder as the CSV".to_string(),
+                        |folder| model::visible(&folder.to_string_lossy()),
+                    );
+                }
             }
         }
         let chats: Vec<ChatReviewRow> = import
@@ -2136,6 +2179,7 @@ impl Controller {
             }
             bridge.set_import_columns(ModelRc::new(VecModel::from(columns)));
             bridge.set_import_column_items(column_items);
+            bridge.set_import_media_folder(media_folder.into());
             bridge.set_import_chats(ModelRc::new(VecModel::from(chats)));
             bridge.set_import_people(ModelRc::new(VecModel::from(people)));
             bridge.set_import_ready(ready);
@@ -2157,7 +2201,12 @@ impl Controller {
         let Some(import) = &mut self.chats_state.import else {
             return;
         };
-        let Some(mut mapping) = import.read.as_ref().and_then(|read| read.csv.clone()) else {
+        let Some(mut mapping) = import
+            .read
+            .as_ref()
+            .and_then(|read| read.csv.as_ref())
+            .map(|csv| csv.mapping.clone())
+        else {
             return;
         };
         let column = u32::try_from(choice - 1).ok();
@@ -2165,8 +2214,10 @@ impl Controller {
             0 => mapping.time = column,
             1 => mapping.sender = column,
             2 => mapping.text = column,
-            3 => mapping.conversation = column,
-            4 => mapping.direction = column,
+            3 => mapping.direction = column,
+            4 => mapping.media_path = column,
+            5 => mapping.has_media = column,
+            6 => mapping.conversation = column,
             _ => return,
         }
         import.options.csv = Some(mapping);
@@ -2443,6 +2494,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_close_import, |c| c.close_chat_import());
     on!(on_choose_file, |c| c.choose_chat_export(false));
     on!(on_choose_folder, |c| c.choose_chat_export(true));
+    on!(on_choose_media_folder, |c| c.choose_import_media_folder());
     on!(on_set_day_first, |c, day_first| c
         .set_import_day_first(day_first));
     on!(on_set_column, |c, field, choice| c

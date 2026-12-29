@@ -97,6 +97,8 @@ export global ChatsBridge {
     in-out property <string> import-zone;
     in property <[ChatCsvField]> import-columns;
     in property <[MenuItem]> import-column-items;
+    // Where a CSV file's attachments are read from, empty when that is not for the person to say.
+    in property <string> import-media-folder;
     in property <string> import-note;
     in property <bool> import-ready;
 
@@ -165,6 +167,7 @@ export global ChatsBridge {
     callback close-import();
     callback choose-file();
     callback choose-folder();
+    callback choose-media-folder();
     callback set-day-first(bool);
     // The field's number and the chosen column's place in `import-column-items`.
     callback set-column(int, int);

@@ -51,6 +51,9 @@ component Tick inherits HorizontalLayout {
 // Picking an export, checking what was read from it, and starting the import.
 export component ChatImportDialog inherits Modal {
     card-width: 540px;
+    // What the lists may take of the window, so that the buttons under them stay in it.
+    property <length> other-height: ChatsBridge.import-columns.length > 0 ? 540px : 350px;
+    property <length> list-height: clamp((self.height - root.other-height) / (ChatsBridge.import-people.length > 0 ? 2 : 1), 46px, 184px);
     scrim-dismisses: false;
     dismiss => {
         ChatsBridge.close-import();
@@ -67,7 +70,7 @@ export component ChatImportDialog inherits Modal {
             font-weight: Theme.weight-semibold;
         }
         if ChatsBridge.import-stage == ChatImportStage.choose: Note {
-            text: "Choose a WhatsApp chat export (.txt or .zip), a Telegram export folder or result.json, an Instagram download in JSON or HTML (.zip, its folder, or a message_1 file), an SMS Backup & Restore file (.xml), or a CSV file. Everything is encrypted before it leaves this device.";
+            text: "Choose a WhatsApp chat export (.txt or .zip), a Telegram export folder or result.json, an Instagram download in JSON or HTML (.zip, its folder, or a message_1 file), an SMS Backup & Restore file (.xml), a CSV file, or a folder of chats that each have their own folder with a messages.csv. A CSV can name files to attach. Everything is encrypted before it leaves this device.";
         }
         if ChatsBridge.import-stage == ChatImportStage.reading: Note {
             text: "Reading the export\u{2026}";
@@ -115,27 +118,65 @@ export component ChatImportDialog inherits Modal {
                     }
                 }
             }
-            for field[field-index] in ChatsBridge.import-columns: HorizontalLayout {
-                spacing: 10px;
-                Note {
-                    width: 110px;
-                    text: field.label;
-                    vertical-alignment: center;
-                }
-                FormButton {
+            // Two to a row, so that the dialog fits the smallest window.
+            if ChatsBridge.import-columns.length > 0: columns := Rectangle {
+                property <length> gap: 10px;
+                property <length> cell-width: (self.width - self.gap) / 2;
+                height: ceil(ChatsBridge.import-columns.length / 2) * (28px + self.gap) - self.gap;
+                for field[field-index] in ChatsBridge.import-columns: Rectangle {
+                    x: mod(field-index, 2) * (columns.cell-width + columns.gap);
+                    y: floor(field-index / 2) * (28px + columns.gap);
+                    width: columns.cell-width;
                     height: 28px;
-                    text: field.value;
-                    secondary: true;
-                    clicked => {
-                        column-menu.open();
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Note {
+                            width: 76px;
+                            text: field.label;
+                            vertical-alignment: center;
+                        }
+                        FormButton {
+                            height: 28px;
+                            text: field.value;
+                            secondary: true;
+                            clicked => {
+                                column-menu.open();
+                            }
+                        }
+                    }
+                    column-menu := Menu {
+                        x: 86px;
+                        width: 0px;
+                        height: 28px;
+                        items: ChatsBridge.import-column-items;
+                        chosen(index) => {
+                            ChatsBridge.set-column(field-index, index);
+                        }
                     }
                 }
-                column-menu := Menu {
-                    width: 0px;
+            }
+            if ChatsBridge.import-media-folder != "": HorizontalLayout {
+                spacing: 10px;
+                Note {
+                    width: 76px;
+                    text: "Media folder";
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: ChatsBridge.import-media-folder;
+                    color: Theme.text;
+                    font-size: Theme.text-xs;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                FormButton {
+                    width: 90px;
                     height: 28px;
-                    items: ChatsBridge.import-column-items;
-                    chosen(index) => {
-                        ChatsBridge.set-column(field-index, index);
+                    text: "Choose\u{2026}";
+                    secondary: true;
+                    clicked => {
+                        ChatsBridge.choose-media-folder();
                     }
                 }
             }
@@ -144,7 +185,7 @@ export component ChatImportDialog inherits Modal {
                 text: "CONVERSATIONS";
             }
             Rectangle {
-                height: min(ChatsBridge.import-chats.length * 46px, 184px);
+                height: min(ChatsBridge.import-chats.length * 46px, root.list-height);
                 ScrollView {
                     mouse-drag-pan-enabled: false;
                     VerticalLayout {
@@ -189,7 +230,7 @@ export component ChatImportDialog inherits Modal {
                 text: "PEOPLE";
             }
             if ChatsBridge.import-people.length > 0: Rectangle {
-                height: min(ChatsBridge.import-people.length * 46px, 184px);
+                height: min(ChatsBridge.import-people.length * 46px, root.list-height);
                 ScrollView {
                     mouse-drag-pan-enabled: false;
                     VerticalLayout {

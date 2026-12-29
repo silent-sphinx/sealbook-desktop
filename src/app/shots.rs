@@ -606,7 +606,34 @@ pub fn chats(
             {"sender_name":"Ada","timestamp_ms":1772445600000,"content":"Saturday?"}]}"#,
     )
     .map_err(failed)?;
-    const VIEWS: [&str; 17] = [
+    let csv_export = dir.join("csv");
+    for (name, header) in [
+        (
+            "Anna",
+            "Time,Sender,Text,Conversation,Direction,Media path,Has media",
+        ),
+        (
+            "Hikers",
+            "Time,Sender,Text,Conversation,Direction,Media path,Has media",
+        ),
+        ("Old phone", "When,Who"),
+    ] {
+        let folder = csv_export.join(name);
+        std::fs::create_dir_all(folder.join("media")).map_err(failed)?;
+        std::fs::write(folder.join("media/lighthouse.jpg"), b"picture").map_err(failed)?;
+        std::fs::write(
+            folder.join("messages.csv"),
+            format!(
+                "{header}\n\
+                 02/03/2026 10:00,Ada,Saturday?,Hikers,received,,no\n\
+                 02/03/2026 10:01,Ada,,Hikers,received,media/lighthouse.jpg,yes\n\
+                 02/03/2026 10:02,Sam,,Hikers,received,media/gone.jpg,yes\n\
+                 02/03/2026 10:03,,,Hikers,sent,,yes\n"
+            ),
+        )
+        .map_err(failed)?;
+    }
+    const VIEWS: [&str; 20] = [
         "list",
         "selection",
         "merge",
@@ -623,9 +650,13 @@ pub fn chats(
         "import",
         "import-review",
         "import-instagram",
+        "import-csv",
+        "import-csv-small",
+        "import-csv-folder",
         "trash",
     ];
     let instagram_export = dir.join("instagram");
+    let full_size = ui.window().size().to_logical(ui.window().scale_factor());
     let controller = controller.clone();
     shoot_each(
         ui,
@@ -637,6 +668,11 @@ pub fn chats(
             theme::apply(ui, dark, super::accents::DEFAULT_ACCENT);
             controller.borrow_mut().set_dark(dark);
             ui.global::<ShellBridge>().set_route(Route::Chats);
+            ui.window().set_size(if view.ends_with("-small") {
+                slint::LogicalSize::new(1100.0, 640.0)
+            } else {
+                full_size
+            });
             let bridge = ui.global::<ChatsBridge>();
             bridge.invoke_close_import();
             bridge.invoke_close_merge();
@@ -676,6 +712,16 @@ pub fn chats(
                     controller
                         .borrow_mut()
                         .read_chat_export(instagram_export.clone());
+                }
+                "import-csv" | "import-csv-small" => {
+                    bridge.invoke_open_import();
+                    controller
+                        .borrow_mut()
+                        .read_chat_export(csv_export.join("Hikers/messages.csv"));
+                }
+                "import-csv-folder" => {
+                    bridge.invoke_open_import();
+                    controller.borrow_mut().read_chat_export(csv_export.clone());
                 }
                 _ => {}
             }

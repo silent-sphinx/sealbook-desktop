@@ -132,6 +132,45 @@ pub fn needs_zone(read: &ExportRead) -> bool {
             })
 }
 
+/// What a CSV file's review should say about rows and chats it could not make
+/// the most of.
+pub fn csv_notes(read: &ExportRead) -> Vec<String> {
+    const NAMED: usize = 3;
+    let Some(csv) = &read.csv else {
+        return Vec::new();
+    };
+    let mut notes = Vec::new();
+    let unnamed = read
+        .import
+        .chats
+        .iter()
+        .flat_map(|chat| &chat.messages)
+        .filter(|message| message.kind == CoreChatMessageKind::Media && message.media.is_empty())
+        .count();
+    if unnamed > 0 {
+        notes.push(format!(
+            "{unnamed} message(s) are marked as having media but name no file."
+        ));
+    }
+    if !csv.left_out.is_empty() {
+        let named: Vec<String> = csv
+            .left_out
+            .iter()
+            .take(NAMED)
+            .map(|name| visible(name))
+            .collect();
+        let more = match csv.left_out.len().saturating_sub(NAMED) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        notes.push(format!(
+            "Left out, as they are empty, unreadable or have different columns: {}{more}.",
+            named.join(", ")
+        ));
+    }
+    notes
+}
+
 pub fn zone_of(chat: &CoreChatConversation) -> TimeZone {
     chat.time_zone
         .as_deref()

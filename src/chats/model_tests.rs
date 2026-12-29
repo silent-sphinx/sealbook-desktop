@@ -4,12 +4,13 @@ use std::path::PathBuf;
 use jiff::civil::date;
 use sealbook_core::{
     chat_collection_parse, chat_collection_write, chat_conversation_parse, chat_conversation_write,
-    contact_parse, contact_write, whatsapp_parse, CoreChannelKind, CoreChatCollection,
-    CoreChatCollectionDraft, CoreChatConversation, CoreChatConversationDraft, CoreChatImport,
-    CoreChatMessage, CoreChatMessageKind, CoreChatParticipant, CoreChatSource, CoreContactChannel,
-    CoreContactDraft, CoreImportedChat, CHAT_PLATFORMS,
+    chat_csv_headers, chat_csv_parse, contact_parse, contact_write, whatsapp_parse,
+    CoreChannelKind, CoreChatCollection, CoreChatCollectionDraft, CoreChatConversation,
+    CoreChatConversationDraft, CoreChatImport, CoreChatMessage, CoreChatMessageKind,
+    CoreChatParticipant, CoreChatSource, CoreContactChannel, CoreContactDraft, CoreImportedChat,
+    CHAT_PLATFORMS,
 };
-use sealbook_vault::chats::{ExportRead, ReadOptions};
+use sealbook_vault::chats::{CsvRead, ExportRead, ReadOptions};
 
 use super::model::*;
 
@@ -678,4 +679,33 @@ fn a_face_leads_each_run_of_someone_elses_messages() {
     assert_eq!(rows[0].face.as_ref().unwrap().photo.as_deref(), Some(PHOTO));
     // Names stay for groups.
     assert!(rows.iter().all(|row| row.sender.is_empty()));
+}
+
+#[test]
+fn a_csv_review_says_which_files_and_chats_are_missing() {
+    let text = "Time,Text,Path,Has media\n\
+        2024-01-13T10:00:00Z,,a.jpg,yes\n\
+        2024-01-13T10:01:00Z,,,yes\n\
+        2024-01-13T10:02:00Z,hi,,no\n";
+    let mapping = chat_csv_headers(text);
+    let mut read = ExportRead {
+        import: chat_csv_parse(text, &mapping, "Anna", true).unwrap(),
+        csv: Some(CsvRead {
+            mapping,
+            from_folder: true,
+            left_out: Vec::new(),
+        }),
+        media_found: 1,
+        media_missing: 0,
+    };
+    let unnamed = "1 message(s) are marked as having media but name no file.";
+    assert_eq!(csv_notes(&read), [unnamed]);
+    let left_out = |read: &mut ExportRead, names: &[&str]| {
+        read.csv.as_mut().unwrap().left_out = names.iter().map(|name| name.to_string()).collect();
+        csv_notes(read).pop().unwrap()
+    };
+    assert!(left_out(&mut read, &["A", "B"]).ends_with(": A, B."));
+    assert!(left_out(&mut read, &["A", "B", "C", "D", "E"]).ends_with(": A, B, C and 2 more."));
+    read.csv = None;
+    assert!(csv_notes(&read).is_empty());
 }
