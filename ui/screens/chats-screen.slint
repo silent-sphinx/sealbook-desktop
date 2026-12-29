@@ -176,6 +176,10 @@ component Thread inherits VerticalLayout {
             SearchField {
                 compact: true;
                 placeholder: "Find";
+                property <int> request: ChatsBridge.find-request;
+                changed request => {
+                    self.focus-field();
+                }
                 text <=> ChatsBridge.find-query;
                 edited(text) => {
                     ChatsBridge.find(text);
@@ -202,6 +206,14 @@ component Thread inherits VerticalLayout {
         }
     }
 
+    if ChatsBridge.find-problem != "": Strip {
+        warning: true;
+        text: ChatsBridge.find-problem;
+        action: "Try again";
+        acted => {
+            ChatsBridge.retry-find();
+        }
+    }
     if ChatsBridge.picked-messages > 0: BulkBar {
         count: ChatsBridge.picked-messages;
         total: ChatsBridge.read-messages;
@@ -471,6 +483,10 @@ export component ChatsScreen inherits Rectangle {
                     if !ChatsBridge.in-trash: Centred {
                         SearchField {
                             placeholder: "Search messages";
+                            property <int> request: ChatsBridge.search-request;
+                            changed request => {
+                                self.focus-field();
+                            }
                             text <=> ChatsBridge.query;
                             edited(text) => {
                                 ChatsBridge.set-search(text);

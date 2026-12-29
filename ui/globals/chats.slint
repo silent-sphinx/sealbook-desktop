@@ -88,6 +88,12 @@ export global ChatsBridge {
 
     in-out property <string> find-query;
     in property <string> find-status;
+    // Why the matches may not be all there are, or empty.
+    in property <string> find-problem;
+    callback retry-find();
+    // Each goes up when its search box should take the keyboard.
+    in property <int> find-request;
+    in property <int> search-request;
 
     in property <bool> info-open;
     in property <[ChatPerson]> people;

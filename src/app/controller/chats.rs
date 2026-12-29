@@ -5,20 +5,27 @@
 
 use crate::DialogOwner;
 use std::collections::HashSet;
+use std::future::{poll_fn, Future};
 use std::ops::Range;
 use std::path::PathBuf;
+use std::pin::pin;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::task::Poll;
+use std::time::Duration;
 
 use sealbook_core::{
     chat_collection_parse, chat_part_page_start, chat_thread_order, default_chat_collection_id,
     CoreChatCollection, CoreChatCollectionDraft, CoreChatConversation, CoreChatMessage,
     CoreChatPart, CoreContact, CorePayloadKind,
 };
-use sealbook_vault::chats::{self, ChatHit, ChatThread, ExportFormat, ExportRead, ReadOptions};
+use sealbook_vault::chats::{
+    self, ChatHit, ChatSearch, ChatThread, ExportFormat, ExportRead, ReadOptions,
+};
 use sealbook_vault::edits::new_id;
 use sealbook_vault::transfers::{TransferInfo, TransferState};
 use sealbook_vault::{trash, Item, VaultHandle, VaultModel};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use tokio::sync::oneshot;
 
 use super::{report, toast, with_controller, Controller, Shared, Source};
 
@@ -89,6 +96,10 @@ fn reading(part: &CoreChatPart) -> String {
     format!("{}/{transcript}", part.id)
 }
 
+/// How long typing has to pause before a conversation is searched, as that can
+/// read all of its history.
+const FIND_AFTER: Duration = Duration::from_millis(250);
+
 #[derive(Default)]
 struct Find {
     query: String,
@@ -97,6 +108,86 @@ struct Find {
     parts: Vec<String>,
     at: usize,
     searching: bool,
+    /// Whether there are more matches than were returned.
+    truncated: bool,
+    /// Why the matches may not be all there are, or empty.
+    problem: String,
+    pause: slint::Timer,
+    running: Option<Running>,
+}
+
+impl Find {
+    fn status(&self) -> String {
+        if self.query.trim().is_empty() {
+            String::new()
+        } else if self.searching {
+            "Searching\u{2026}".into()
+        } else if !self.matches.is_empty() {
+            let more = if self.truncated { "+" } else { "" };
+            format!("{} of {}{more}", self.at + 1, self.matches.len())
+        } else if self.problem.is_empty() {
+            "No matches".into()
+        } else {
+            String::new()
+        }
+    }
+
+    fn finish(&mut self, result: Result<ChatSearch, String>) {
+        self.searching = false;
+        match result {
+            Ok(result) => {
+                self.truncated = result.truncated;
+                if !result.unsearched.is_empty() {
+                    self.problem = if result.hits.is_empty() {
+                        "Nothing found, but some messages could not be read to search them."
+                    } else {
+                        "Some messages could not be read to search them."
+                    }
+                    .into();
+                }
+                (self.matches, self.parts) = result
+                    .hits
+                    .into_iter()
+                    .map(|hit| (hit.seq, hit.part_id))
+                    .unzip();
+            }
+            Err(error) => self.problem = format!("Could not search: {error}"),
+        }
+    }
+}
+
+/// A search under way, which stops when this is dropped.
+struct Running {
+    _stop: oneshot::Sender<()>,
+}
+
+/// What `search` gives, or `None` once the other end of `stopped` is dropped.
+async fn unless_stopped<T>(
+    stopped: oneshot::Receiver<()>,
+    search: impl Future<Output = T>,
+) -> Option<T> {
+    let mut stopped = pin!(stopped);
+    let mut search = pin!(search);
+    poll_fn(|cx| match stopped.as_mut().poll(cx) {
+        Poll::Ready(_) => Poll::Ready(None),
+        Poll::Pending => search.as_mut().poll(cx).map(Some),
+    })
+    .await
+}
+
+/// Runs `search` and hands over what it gives, unless the [`Running`] returned
+/// is dropped first.
+fn run_search<T: 'static>(
+    search: impl Future<Output = T> + 'static,
+    then: impl FnOnce(T) + 'static,
+) -> Running {
+    let (stop, stopped) = oneshot::channel();
+    let _ = slint::spawn_local(async move {
+        if let Some(found) = unless_stopped(stopped, search).await {
+            then(found);
+        }
+    });
+    Running { _stop: stop }
 }
 
 /// What is being dragged in the Messages screen.
@@ -133,6 +224,7 @@ pub struct ChatsState {
     find: Find,
     found: Vec<ChatHit>,
     found_note: String,
+    searching_all: Option<Running>,
     scroll: i32,
     scroll_to_highlight: bool,
     pending: Option<Pending>,
@@ -147,11 +239,9 @@ pub struct ChatsState {
     listed: Vec<String>,
 }
 
-/// Names the latest request of each kind, so a slow reply cannot fill a thread,
-/// a search or a dialog that has moved on. Global, so a lock does not restart
-/// them.
+/// Names the latest request of each kind, so a slow reply cannot fill a thread
+/// or a dialog that has moved on. Global, so a lock does not restart them.
 static THREAD: AtomicU32 = AtomicU32::new(0);
-static SEARCH: AtomicU32 = AtomicU32::new(0);
 static IMPORT: AtomicU32 = AtomicU32::new(0);
 
 fn next(counter: &AtomicU32) -> u32 {
@@ -625,15 +715,7 @@ impl Controller {
         let has_earlier = window.start > 0 || thread.parts.len() < total_parts;
         let has_later = window.end < thread.messages.len();
         let find = &self.chats_state.find;
-        let find_status = if find.query.trim().is_empty() {
-            String::new()
-        } else if find.searching {
-            "Searching\u{2026}".into()
-        } else if find.matches.is_empty() {
-            "No matches".into()
-        } else {
-            format!("{} of {}", find.at + 1, find.matches.len())
-        };
+        let (find_status, find_problem) = (find.status(), find.problem.clone());
         let title = model::visible(&chat.title);
         let platform = model::platform_label(chat, sources);
         // A merged thread's count includes the copies it hides, so it is left
@@ -677,6 +759,7 @@ impl Controller {
             bridge.set_loading(loading);
             bridge.set_thread_error(error.into());
             bridge.set_find_status(find_status.into());
+            bridge.set_find_problem(find_problem.into());
             bridge.set_find_query(query.into());
             bridge.set_scroll_to_highlight(to_highlight);
             if bridge.get_scroll_request() != scroll {
@@ -840,7 +923,6 @@ impl Controller {
     fn close_thread(&mut self) {
         self.stop_media();
         next(&THREAD);
-        next(&SEARCH);
         self.chats_state.thread = None;
         self.chats_state.find = Find::default();
     }
@@ -1106,35 +1188,59 @@ impl Controller {
     }
 
     fn find_in_chat(&mut self, query: String) {
-        let request = next(&SEARCH);
         let searching = !query.trim().is_empty();
         self.chats_state.find = Find {
-            query: query.clone(),
+            query,
             searching,
             ..Find::default()
         };
+        if searching {
+            self.chats_state
+                .find
+                .pause
+                .start(slint::TimerMode::SingleShot, FIND_AFTER, || {
+                    with_controller(Controller::run_chat_find)
+                });
+        }
         if let Some(thread) = &mut self.chats_state.thread {
             thread.highlight = None;
         }
         self.show_chat_thread();
-        let (Some(vault), Some(id), true) = (self.vault.clone(), self.open_chat_id(), searching)
-        else {
+    }
+
+    fn run_chat_find(&mut self) {
+        let Some(vault) = self.vault.clone() else {
+            self.found_in_chat(Err("this is demo data".into()));
             return;
         };
-        let _ = slint::spawn_local(async move {
-            let result = vault.chat_search(query, Some(id)).await;
-            with_controller(|controller| {
-                if !latest(&SEARCH, request) {
-                    return;
-                }
-                let find = &mut controller.chats_state.find;
-                find.searching = false;
-                if let Ok(Ok(result)) = result {
-                    find.matches = result.hits.iter().map(|hit| hit.seq).collect();
-                    find.parts = result.hits.into_iter().map(|hit| hit.part_id).collect();
-                }
-                controller.show_found_match();
-            });
+        let query = self.chats_state.find.query.clone();
+        let search = vault.chat_search(query, self.open_chat_id());
+        self.chats_state.find.running = Some(run_search(search, |result| {
+            let result = match result {
+                Ok(result) => result.map_err(|error| error.to_string()),
+                Err(_) => Err("the vault is not running".into()),
+            };
+            with_controller(|controller| controller.found_in_chat(result));
+        }));
+    }
+
+    fn found_in_chat(&mut self, result: Result<ChatSearch, String>) {
+        self.chats_state.find.finish(result);
+        self.show_found_match();
+    }
+
+    /// Cmd/Ctrl+F: the open conversation's box, or the list's with none open.
+    pub(super) fn focus_chat_search(&self) {
+        if self.chats_state.in_trash {
+            return;
+        }
+        let reading = self.chats_state.thread.is_some();
+        self.with_chats(|bridge| {
+            if reading {
+                bridge.set_find_request(bridge.get_find_request() + 1);
+            } else {
+                bridge.set_search_request(bridge.get_search_request() + 1);
+            }
         });
     }
 
@@ -1163,7 +1269,7 @@ impl Controller {
     }
 
     fn set_chat_query(&mut self, query: String) {
-        next(&SEARCH);
+        self.chats_state.searching_all = None;
         self.chats_state.query = query;
         self.chats_state.selection.clear();
         self.chats_state.found.clear();
@@ -1179,15 +1285,11 @@ impl Controller {
         if query.is_empty() {
             return;
         }
-        let request = next(&SEARCH);
         self.chats_state.found_note = "Searching\u{2026}".into();
         self.show_chat_list();
-        let _ = slint::spawn_local(async move {
-            let result = vault.chat_search(query, None).await;
+        let search = vault.chat_search(query, None);
+        self.chats_state.searching_all = Some(run_search(search, |result| {
             with_controller(|controller| {
-                if !latest(&SEARCH, request) {
-                    return;
-                }
                 let state = &mut controller.chats_state;
                 match result {
                     Ok(Ok(result)) => {
@@ -1212,7 +1314,7 @@ impl Controller {
                 }
                 controller.show_chat_list();
             });
-        });
+        }));
     }
 
     /// Fetches what a device that keeps its history does not have yet.
@@ -2456,6 +2558,10 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_later, |c| c.later_messages());
     on!(on_find, |c, query| c.find_in_chat(query.into()));
     on!(on_find_step, |c, delta| c.step_found_match(delta));
+    on!(on_retry_find, |c| {
+        let query = c.chats_state.find.query.clone();
+        c.find_in_chat(query);
+    });
     on!(on_go_to_date, |c, text| c.go_to_chat_date(&text));
     on!(on_open_file, |c, id| c.open_chat_file(id.into()));
     on!(on_save_file, |c, id| c.download_drive_file(id.into()));
@@ -2576,9 +2682,9 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::lock_tests::headless_window;
+    use super::super::lock_tests::{advance_time, draw, headless_window};
     use super::super::*;
-    use super::Pending;
+    use super::{run_search, unless_stopped, ChatHit, ChatSearch, Find, Pending, FIND_AFTER};
 
     fn demo_controller(ui: &AppWindow) -> Controller {
         Controller::new(
@@ -2790,6 +2896,151 @@ mod tests {
         for id in ["binned", "note", "missing"] {
             assert!(source.chat_conversation(id).is_none(), "{id}");
         }
+    }
+
+    fn found(seqs: &[u64], unsearched: bool, truncated: bool) -> Result<ChatSearch, String> {
+        Ok(ChatSearch {
+            hits: seqs
+                .iter()
+                .map(|seq| ChatHit {
+                    conversation_id: "demo-chat".into(),
+                    part_id: "part".into(),
+                    seq: *seq,
+                    at: String::new(),
+                    from: None,
+                    snippet: String::new(),
+                })
+                .collect(),
+            unsearched: unsearched.then(|| "demo-chat".into()).into_iter().collect(),
+            truncated,
+        })
+    }
+
+    #[test]
+    fn finding_says_no_matches_only_after_reading_everything() {
+        for (result, status, warned) in [
+            (found(&[], false, false), "No matches", false),
+            (found(&[], true, false), "", true),
+            (Err("offline".into()), "", true),
+            (found(&[5, 2], false, false), "1 of 2", false),
+            (found(&[5, 2], true, false), "1 of 2", true),
+            (found(&[5, 2], false, true), "1 of 2+", false),
+        ] {
+            let mut find = Find {
+                query: "maps".into(),
+                searching: true,
+                ..Find::default()
+            };
+            assert_eq!(find.status(), "Searching\u{2026}");
+            find.finish(result);
+            assert_eq!(find.status(), status);
+            assert_eq!(!find.problem.is_empty(), warned, "{}", find.problem);
+        }
+    }
+
+    #[test]
+    fn finding_waits_for_typing_to_pause() {
+        let (_screen, ui) = headless_window();
+        let controller: Shared = Rc::new(std::cell::RefCell::new(demo_controller(&ui)));
+        install(&controller);
+        controller.borrow_mut().open_chat("demo-chat");
+        let searching = || controller.borrow().chats_state.find.searching;
+        let short = FIND_AFTER * 3 / 5;
+
+        controller.borrow_mut().find_in_chat("ma".into());
+        advance_time(short);
+        controller.borrow_mut().find_in_chat("map".into());
+        advance_time(short);
+        assert!(searching(), "the second letter starts the wait again");
+        advance_time(short);
+        assert!(!searching());
+
+        controller.borrow_mut().find_in_chat("maps".into());
+        controller.borrow_mut().find_in_chat(String::new());
+        advance_time(FIND_AFTER * 2);
+        let find = &controller.borrow().chats_state.find;
+        assert_eq!((find.status(), find.problem.as_str()), (String::new(), ""));
+    }
+
+    #[test]
+    fn a_search_nobody_waits_for_stops() {
+        use std::future::Future;
+        use std::task::{Context, Poll, Waker};
+        use tokio::sync::oneshot;
+
+        let mut cx = Context::from_waker(Waker::noop());
+        let (stop, stopped) = oneshot::channel();
+        let (answer, reply) = oneshot::channel::<u8>();
+        let mut search = Box::pin(unless_stopped(stopped, reply));
+        assert!(search.as_mut().poll(&mut cx).is_pending());
+        drop(stop);
+        assert!(matches!(search.as_mut().poll(&mut cx), Poll::Ready(None)));
+        drop(search);
+        assert!(answer.is_closed(), "which is what the vault stops on");
+
+        let (_stop, stopped) = oneshot::channel();
+        let mut search = Box::pin(unless_stopped(stopped, std::future::ready(7)));
+        assert!(matches!(
+            search.as_mut().poll(&mut cx),
+            Poll::Ready(Some(7))
+        ));
+    }
+
+    #[test]
+    fn opening_a_conversation_leaves_a_search_of_them_all_running() {
+        let (_screen, ui) = headless_window();
+        let mut controller = controller_listing_chats(&ui);
+        let search = || Some(run_search(std::future::pending(), |()| ()));
+        controller.chats_state.searching_all = search();
+        controller.open_chat("demo-chat");
+        controller.chats_state.find.running = search();
+        controller.open_chat("demo-chat-2");
+        assert!(controller.chats_state.searching_all.is_some());
+        assert!(controller.chats_state.find.running.is_none());
+
+        controller.set_chat_query("maps".into());
+        assert!(controller.chats_state.searching_all.is_none());
+    }
+
+    #[test]
+    fn the_find_shortcut_goes_to_the_open_conversation_or_the_list() {
+        use slint::platform::WindowEvent;
+
+        let (screen, ui) = headless_window();
+        ui.show().unwrap();
+        screen.set_size(slint::PhysicalSize::new(1200, 800));
+        ui.window()
+            .dispatch_event(WindowEvent::WindowActiveChanged(true));
+        ui.global::<crate::AuthBridge>()
+            .set_step(crate::AuthStep::Main);
+        ui.global::<crate::ShellBridge>().set_route(Route::Chats);
+        let mut controller = controller_listing_chats(&ui);
+        let bridge = ui.global::<crate::ChatsBridge>();
+        let settle = || {
+            for _ in 0..3 {
+                advance_time(std::time::Duration::from_millis(50));
+                draw(&screen);
+            }
+        };
+        let press = |controller: &mut Controller, key: &str| {
+            settle();
+            controller.find_here();
+            settle();
+            let text = slint::SharedString::from(key);
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        };
+
+        press(&mut controller, "a");
+        assert_eq!(
+            (bridge.get_query(), bridge.get_find_query()),
+            ("a".into(), "".into())
+        );
+        controller.open_chat("demo-chat");
+        press(&mut controller, "b");
+        assert_eq!(bridge.get_find_query(), "b");
     }
 
     #[test]

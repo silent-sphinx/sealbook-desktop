@@ -35,7 +35,7 @@ impl Controller {
         model::build_index(&self.source.live_view(), &self.account_settings())
     }
 
-    /// Cmd/Ctrl+F, which the open note and Drive answer.
+    /// Cmd/Ctrl+F, which the open note, Drive and Messages answer.
     pub(crate) fn find_here(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         if self.search.index.is_none()
@@ -45,6 +45,7 @@ impl Controller {
             match ui.global::<ShellBridge>().get_route() {
                 Route::Notes => self.open_find(),
                 Route::Drive => self.focus_drive_search(),
+                Route::Chats => self.focus_chat_search(),
                 _ => {}
             }
         }
