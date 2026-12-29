@@ -211,6 +211,10 @@ export component ChatBubble inherits VerticalLayout {
     in property <bool> held;
     callback hold(length);
     callback moved(length);
+    // Ticks or unticks it; true takes the run from the last one ticked.
+    callback pick(bool);
+    callback menu-used();
+    property <bool> selecting: ChatsBridge.picked-messages > 0;
     changed held => {
         if self.held {
             self.hold(self.y);
@@ -262,145 +266,189 @@ export component ChatBubble inherits VerticalLayout {
         height: 30px;
         vertical-alignment: center;
     }
-    if root.message.system: HorizontalLayout {
-        padding-left: Theme.gutter;
-        padding-right: Theme.gutter;
-        Text {
-            text: root.message.text;
-            color: root.message.highlighted ? Theme.accent-ink : Theme.mute;
-            font-size: Theme.text-2xs;
-            horizontal-alignment: center;
-            wrap: word-wrap;
-        }
-    }
-    if !root.message.system: HorizontalLayout {
-        padding-left: Theme.gutter;
-        padding-right: Theme.gutter;
-        alignment: root.message.own ? end : start;
-        spacing: 8px;
-        if !root.message.own: VerticalLayout {
-            width: 28px;
-            alignment: start;
-            if root.message.has-face: Avatar {
-                data: root.message.face;
-                size: 28px;
-                font-size: Theme.text-2xs;
+    // Around the row, so a right-click reaches it over a file or the text too.
+    row := TouchArea {
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                menu.items = ChatsBridge.message-menu(root.message.key);
+                menu.open-at(self.mouse-x, self.mouse-y);
+            } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && self.has-hover
+                && (event.modifiers.control || event.modifiers.meta || event.modifiers.shift) {
+                root.pick(event.modifiers.shift);
             }
         }
         Rectangle {
-            width: root.bubble-width;
-            border-radius: Theme.radius-lg;
-            border-width: root.message.highlighted ? 2px : 1px;
-            border-color: root.message.highlighted ? Theme.accent
-                : root.message.own && !Theme.dark ? Theme.accent-ring
-                : Theme.divider;
-            background: root.message.own ? Theme.bubble-own : Theme.surface;
-            VerticalLayout {
-                padding: 10px;
-                padding-top: 7px;
-                padding-bottom: 6px;
-                spacing: 4px;
-                if root.message.sender != "": Text {
-                    text: root.message.sender;
-                    color: root.message.sender-tone;
-                    font-size: Theme.text-xs;
-                    font-weight: Theme.weight-semibold;
-                    overflow: elide;
+            background: root.message.picked ? Theme.selected-row : transparent;
+        }
+        menu := ContextMenu {
+            x: 0;
+            y: 0;
+            chosen(index) => {
+                root.menu-used();
+                ChatsBridge.message-menu-chosen(root.message.key, index);
+            }
+        }
+        VerticalLayout {
+            if root.message.system: HorizontalLayout {
+                padding-left: Theme.gutter;
+                padding-right: Theme.gutter;
+                Text {
+                    text: root.message.text;
+                    color: root.message.highlighted ? Theme.accent-ink : Theme.mute;
+                    font-size: Theme.text-2xs;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
                 }
-                for file in root.message.files: VerticalLayout {
-                    if file.media == "": FileTile {
-                        file: file;
+            }
+            if !root.message.system: HorizontalLayout {
+                padding-left: Theme.gutter;
+                padding-right: Theme.gutter;
+                alignment: root.message.own ? end : start;
+                spacing: 8px;
+                if !root.message.own: VerticalLayout {
+                    width: 28px;
+                    alignment: start;
+                    if root.message.has-face: Avatar {
+                        data: root.message.face;
+                        size: 28px;
+                        font-size: Theme.text-2xs;
                     }
-                    if file.media == "audio": Rectangle {
-                        height: 44px;
-                        border-radius: Theme.radius-md;
-                        background: Theme.hover;
-                        HorizontalLayout {
-                            padding-right: 4px;
-                            AudioPlayer {
-                                media-id: file.id;
-                                horizontal-stretch: 1;
+                }
+                Rectangle {
+                    width: root.bubble-width;
+                    border-radius: Theme.radius-lg;
+                    border-width: root.message.highlighted ? 2px : 1px;
+                    border-color: root.message.highlighted || root.message.picked ? Theme.accent
+                        : root.message.own && !Theme.dark ? Theme.accent-ring
+                        : Theme.divider;
+                    background: root.message.picked ? Theme.accent-line : root.message.own ? Theme.bubble-own : Theme.surface;
+                    VerticalLayout {
+                        padding: 10px;
+                        padding-top: 7px;
+                        padding-bottom: 6px;
+                        spacing: 4px;
+                        if root.message.sender != "": Text {
+                            text: root.message.sender;
+                            color: root.message.picked ? Theme.text : root.message.sender-tone;
+                            font-size: Theme.text-xs;
+                            font-weight: Theme.weight-semibold;
+                            overflow: elide;
+                        }
+                        for file in root.message.files: VerticalLayout {
+                            if file.media == "": FileTile {
+                                file: file;
                             }
-                            Centred {
-                                IconButton {
-                                    icon: @image-url("../../assets/icons/download.svg");
-                                    label: "Save a copy";
-                                    size: 24px;
-                                    clicked => {
-                                        ChatsBridge.save-file(file.id);
+                            if file.media == "audio": Rectangle {
+                                height: 44px;
+                                border-radius: Theme.radius-md;
+                                background: Theme.hover;
+                                HorizontalLayout {
+                                    padding-right: 4px;
+                                    AudioPlayer {
+                                        media-id: file.id;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Centred {
+                                        IconButton {
+                                            icon: @image-url("../../assets/icons/download.svg");
+                                            label: "Save a copy";
+                                            size: 24px;
+                                            clicked => {
+                                                ChatsBridge.save-file(file.id);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if file.media == "video": Rectangle {
+                                height: 240px;
+                                border-radius: Theme.radius-md;
+                                clip: true;
+                                VideoPlayer {
+                                    media-id: file.id;
+                                    poster: file.thumbnail;
+                                    has-poster: file.has-thumbnail;
+                                }
+                                HorizontalLayout {
+                                    x: parent.width - self.width - 4px;
+                                    y: 4px;
+                                    width: 56px;
+                                    height: 26px;
+                                    spacing: 4px;
+                                    IconButton {
+                                        icon: @image-url("../../assets/icons/external-link.svg");
+                                        label: "Open larger";
+                                        size: 26px;
+                                        tint: #ffffffb0;
+                                        hover-tint: #ffffff;
+                                        clicked => {
+                                            ChatsBridge.open-file(file.id);
+                                        }
+                                    }
+                                    IconButton {
+                                        icon: @image-url("../../assets/icons/download.svg");
+                                        label: "Save a copy";
+                                        size: 26px;
+                                        tint: #ffffffb0;
+                                        hover-tint: #ffffff;
+                                        clicked => {
+                                            ChatsBridge.save-file(file.id);
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                    if file.media == "video": Rectangle {
-                        height: 240px;
-                        border-radius: Theme.radius-md;
-                        clip: true;
-                        VideoPlayer {
-                            media-id: file.id;
-                            poster: file.thumbnail;
-                            has-poster: file.has-thumbnail;
+                        // Read only, so the text can be selected and copied.
+                        if root.message.text != "": TextInput {
+                            width: root.bubble-width - 20px;
+                            text: root.message.text;
+                            read-only: true;
+                            single-line: false;
+                            wrap: word-wrap;
+                            color: Theme.text;
+                            font-size: Theme.text-sm;
+                            selection-background-color: Theme.selection;
+                            selection-foreground-color: Theme.text;
                         }
-                        HorizontalLayout {
-                            x: parent.width - self.width - 4px;
-                            y: 4px;
-                            width: 56px;
-                            height: 26px;
-                            spacing: 4px;
-                            IconButton {
-                                icon: @image-url("../../assets/icons/external-link.svg");
-                                label: "Open larger";
-                                size: 26px;
-                                tint: #ffffffb0;
-                                hover-tint: #ffffff;
+                        if root.message.link != "": Text {
+                            text: "Open link";
+                            color: root.message.picked ? Theme.text : Theme.accent-ink;
+                            font-size: Theme.text-xs;
+                            horizontal-alignment: left;
+                            TouchArea {
+                                mouse-cursor: pointer;
                                 clicked => {
-                                    ChatsBridge.open-file(file.id);
-                                }
-                            }
-                            IconButton {
-                                icon: @image-url("../../assets/icons/download.svg");
-                                label: "Save a copy";
-                                size: 26px;
-                                tint: #ffffffb0;
-                                hover-tint: #ffffff;
-                                clicked => {
-                                    ChatsBridge.save-file(file.id);
+                                    ChatsBridge.open-link(root.message.link);
                                 }
                             }
                         }
-                    }
-                }
-                // Read only, so the text can be selected and copied.
-                if root.message.text != "": TextInput {
-                    width: root.bubble-width - 20px;
-                    text: root.message.text;
-                    read-only: true;
-                    single-line: false;
-                    wrap: word-wrap;
-                    color: Theme.text;
-                    font-size: Theme.text-sm;
-                    selection-background-color: Theme.selection;
-                    selection-foreground-color: Theme.text;
-                }
-                if root.message.link != "": Text {
-                    text: "Open link";
-                    color: Theme.accent-ink;
-                    font-size: Theme.text-xs;
-                    horizontal-alignment: left;
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            ChatsBridge.open-link(root.message.link);
+                        Text {
+                            text: root.message.time;
+                            // `mute` falls under 4.5:1 on the tint.
+                            color: root.message.picked ? Theme.text : root.message.own ? Theme.text.with-alpha(0.75) : Theme.mute;
+                            font-size: Theme.text-2xs;
+                            horizontal-alignment: right;
                         }
                     }
                 }
-                Text {
-                    text: root.message.time;
-                    // `mute` falls under 4.5:1 on the tint.
-                    color: root.message.own ? Theme.text.with-alpha(0.75) : Theme.mute;
-                    font-size: Theme.text-2xs;
-                    horizontal-alignment: right;
+            }
+        }
+
+        // While selecting, a press anywhere on the row ticks it rather than opening a file.
+        if root.selecting: TouchArea {
+            mouse-cursor: pointer;
+            accessible-role: checkbox;
+            accessible-label: "Select message";
+            accessible-checked: root.message.picked;
+            accessible-action-default => {
+                root.pick(false);
+            }
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                    menu.items = ChatsBridge.message-menu(root.message.key);
+                    menu.open-at(self.mouse-x, self.mouse-y);
+                } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && self.has-hover {
+                    root.pick(event.modifiers.shift);
                 }
             }
         }

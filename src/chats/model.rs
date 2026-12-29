@@ -688,6 +688,16 @@ pub fn window_ending(len: usize, end: usize) -> Range<usize> {
     end.saturating_sub(WINDOW)..end
 }
 
+/// `kept`, what is left of a window after a deletion, topped up when it is too
+/// little to scroll. It is not otherwise, as rows added above would move the view.
+pub fn window_left(len: usize, kept: Range<usize>) -> Range<usize> {
+    if kept.len() < WINDOW / 2 {
+        window_ending(len, kept.end)
+    } else {
+        kept
+    }
+}
+
 /// A window with `index` near its middle.
 pub fn window_around(len: usize, index: usize) -> Range<usize> {
     window_ending(len, index.saturating_add(WINDOW / 2))

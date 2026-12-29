@@ -17,11 +17,12 @@ use sealbook_core::{
 use sealbook_vault::chats::{self, ChatHit, ChatThread, ExportFormat, ExportRead, ReadOptions};
 use sealbook_vault::edits::new_id;
 use sealbook_vault::transfers::{TransferInfo, TransferState};
-use sealbook_vault::{trash, Item, VaultModel};
+use sealbook_vault::{trash, Item, VaultHandle, VaultModel};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use super::{report, toast, with_controller, Controller, Shared, Source};
 
+mod delete;
 mod merge;
 use crate::app::menu::{self, ticked};
 use crate::app::selection::Selection;
@@ -40,6 +41,8 @@ enum Pending {
     Trash(String),
     TrashChats(Vec<String>),
     Purge(String),
+    /// Messages of a thread, by its id and theirs.
+    Messages(String, Vec<u64>),
 }
 
 /// Where to put the view once the history it needs has been read.
@@ -58,13 +61,32 @@ struct Thread {
     id: String,
     /// The conversations and parts it reads from. `None` in the demo.
     view: Option<ChatThread>,
-    /// The parts read, oldest first, always up to the newest.
+    /// The [`reading`] of each part read, oldest first, always up to the newest.
     parts: Vec<String>,
     messages: Vec<CoreChatMessage>,
     window: Range<usize>,
     highlight: Option<u64>,
     loading: bool,
+    /// Set while the parts read are read again: what they will be then.
+    rereading: Option<Vec<String>>,
     error: String,
+    /// Messages ticked, by their `seq`.
+    selection: Selection,
+}
+
+impl Thread {
+    fn seqs(&self) -> Vec<String> {
+        self.messages
+            .iter()
+            .map(|message| message.seq.to_string())
+            .collect()
+    }
+}
+
+/// Names a part as it was read. Deleting messages gives it another transcript.
+fn reading(part: &CoreChatPart) -> String {
+    let transcript = part.transcript.as_ref().map_or("", |entry| &entry.id);
+    format!("{}/{transcript}", part.id)
 }
 
 #[derive(Default)]
@@ -117,6 +139,7 @@ pub struct ChatsState {
     transfers: Vec<TransferInfo>,
     import: Option<Import>,
     prefetching: bool,
+    deleting: bool,
     drag: Option<Drag>,
     /// Conversations ticked for a bulk change.
     selection: Selection,
@@ -372,14 +395,19 @@ impl Controller {
             return false;
         }
         let next = self.source.chat_thread(&thread.id);
-        let stale = thread
-            .view
-            .as_ref()
-            .zip(next.as_ref())
-            .is_some_and(|(old, new)| {
-                let parts: Vec<String> = new.parts.iter().map(|part| part.id.clone()).collect();
-                !new.reads_like(old) || !thread.parts.is_empty() && !parts.ends_with(&thread.parts)
-            });
+        let mut stale = false;
+        if let Some((old, new)) = thread.view.as_ref().zip(next.as_ref()) {
+            let readings = |view: &ChatThread| view.parts.iter().map(reading).collect::<Vec<_>>();
+            let now = readings(new);
+            stale = !new.reads_like(old)
+                || !thread.parts.is_empty() && !now.ends_with(&thread.parts)
+                || !thread.error.is_empty() && now != readings(old);
+            let same = !thread.parts.is_empty() && delete::same_parts(&now, &thread.parts);
+            if stale && same && new.reads_like(old) {
+                self.reread_parts(new.clone());
+                return false;
+            }
+        }
         let id = thread.id.clone();
         if stale {
             self.open_chat(&id);
@@ -564,9 +592,14 @@ impl Controller {
 
     pub(super) fn show_chat_thread(&mut self) {
         let Some(thread) = &self.chats_state.thread else {
-            self.chats
-                .show_thread(&[], &self.drive_state.thumbnails, self.dark);
+            self.chats.show_thread(
+                &[],
+                &self.drive_state.thumbnails,
+                &HashSet::new(),
+                self.dark,
+            );
             self.with_chats(|bridge| {
+                bridge.set_picked_messages(0);
                 bridge.set_open_id("".into());
                 bridge.set_open_platform("".into());
             });
@@ -622,14 +655,20 @@ impl Controller {
             .map(|file| file.id.clone())
             .collect();
         let query = find.query.clone();
+        let picked = thread.selection.picked.clone();
+        let read = thread.messages.len() as i32;
+        let deleting = self.chats_state.deleting;
         self.chats
-            .show_thread(&rows, &self.drive_state.thumbnails, self.dark);
+            .show_thread(&rows, &self.drive_state.thumbnails, &picked, self.dark);
         let (scroll, to_highlight) = (
             self.chats_state.scroll,
             self.chats_state.scroll_to_highlight,
         );
         self.with_chats(|bridge| {
             bridge.set_open_id(id.as_str().into());
+            bridge.set_picked_messages(picked.len() as i32);
+            bridge.set_read_messages(read);
+            bridge.set_deleting(deleting);
             bridge.set_open_title(title.into());
             bridge.set_open_detail(detail.into());
             bridge.set_open_platform(platform.into());
@@ -886,35 +925,15 @@ impl Controller {
         let request = next(&THREAD);
         if let Some(thread) = &mut self.chats_state.thread {
             thread.loading = true;
+            // Reading more puts off reading again, which `loaded_parts` takes up.
+            thread.rereading = None;
             thread.error.clear();
         }
         self.show_chat_thread();
         let _ = slint::spawn_local(async move {
-            let mut ids = Vec::new();
-            let mut messages = Vec::new();
-            let mut error = None;
-            for part in wanted {
-                let read = match part.transcript.clone() {
-                    Some(entry) => match vault.chat_transcript(entry).await {
-                        Ok(Ok(read)) => Ok(read),
-                        Ok(Err(error)) => Err(error.to_string()),
-                        Err(_) => Err("The vault is not running.".into()),
-                    },
-                    None => Err("Some messages cannot be read on this device.".into()),
-                };
-                match read {
-                    Ok(read) => {
-                        messages.extend(view.adopt(&part, &read));
-                        ids.push(part.id);
-                    }
-                    Err(reason) => {
-                        error = Some(reason);
-                        break;
-                    }
-                }
-            }
+            let (parts, messages, error) = read_parts(&vault, &view, wanted).await;
             with_controller(|controller| {
-                controller.loaded_parts(request, ids, messages, error, then)
+                controller.loaded_parts(request, parts, messages, error, then)
             });
         });
     }
@@ -922,7 +941,7 @@ impl Controller {
     fn loaded_parts(
         &mut self,
         request: u32,
-        ids: Vec<String>,
+        mut parts: Vec<String>,
         mut messages: Vec<CoreChatMessage>,
         error: Option<String>,
         then: Then,
@@ -949,7 +968,6 @@ impl Controller {
         messages.append(&mut thread.messages);
         thread.messages = messages;
         thread.window = thread.window.start + added..thread.window.end + added;
-        let mut parts = ids;
         parts.append(&mut thread.parts);
         thread.parts = parts;
         self.place_thread(then);
@@ -1261,6 +1279,7 @@ impl Controller {
                     report(&self.ui, "move them to the trash"),
                 );
             }
+            Some(Pending::Messages(id, seqs)) => self.delete_messages(id, seqs),
             Some(Pending::Purge(id)) => self.write(
                 "delete for good",
                 move |ctx| Ok(purge_writes(ctx, std::slice::from_ref(&id))),
@@ -2291,6 +2310,35 @@ impl Controller {
     }
 }
 
+/// Reads `wanted` of the thread's parts, up to the first that cannot be, whose
+/// reason is last.
+async fn read_parts(
+    vault: &VaultHandle,
+    view: &ChatThread,
+    wanted: Vec<CoreChatPart>,
+) -> (Vec<String>, Vec<CoreChatMessage>, Option<String>) {
+    let mut parts = Vec::new();
+    let mut messages = Vec::new();
+    for part in wanted {
+        let read = match part.transcript.clone() {
+            Some(entry) => match vault.chat_transcript(entry).await {
+                Ok(Ok(read)) => Ok(read),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(_) => Err("The vault is not running.".into()),
+            },
+            None => Err("Some messages cannot be read on this device.".into()),
+        };
+        match read {
+            Ok(read) => {
+                messages.extend(view.adopt(&part, &read));
+                parts.push(reading(&part));
+            }
+            Err(reason) => return (parts, messages, Some(reason)),
+        }
+    }
+    (parts, messages, None)
+}
+
 #[derive(Clone, Copy)]
 enum CollectionAction {
     AddInside,
@@ -2348,6 +2396,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
 
     define_on!(bridge, controller);
     merge::wire(ui, controller);
+    delete::wire(ui, controller);
 
     on!(on_select, |c, id| c.open_chat(&id));
     on!(on_press_row, |c, id, command, shift| c.press_chat(

@@ -709,3 +709,11 @@ fn a_csv_review_says_which_files_and_chats_are_missing() {
     read.csv = None;
     assert!(csv_notes(&read).is_empty());
 }
+
+#[test]
+fn a_window_is_only_topped_up_when_a_deletion_leaves_little_of_it() {
+    assert_eq!(window_left(500, 200..390), 200..390);
+    assert_eq!(window_left(500, 200..250), 50..250);
+    assert_eq!(window_left(30, 0..30), 0..30);
+    assert_eq!(window_left(0, 0..0), 0..0);
+}

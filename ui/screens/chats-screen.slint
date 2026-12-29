@@ -133,6 +133,9 @@ component ListPane inherits VerticalLayout {
 }
 
 component Thread inherits VerticalLayout {
+    // A message was ticked or its menu used, so the keyboard should act on the selection.
+    callback picked();
+
     PaneHeader {
         title: ChatsBridge.open-title;
         has-face: true;
@@ -199,6 +202,29 @@ component Thread inherits VerticalLayout {
         }
     }
 
+    if ChatsBridge.picked-messages > 0: BulkBar {
+        count: ChatsBridge.picked-messages;
+        total: ChatsBridge.read-messages;
+        can-move: false;
+        has-more: false;
+        clear => {
+            ChatsBridge.clear-message-selection();
+        }
+        toggle-all => {
+            ChatsBridge.select-all-messages();
+        }
+        trash => {
+            ChatsBridge.ask-delete-messages();
+        }
+    }
+    if ChatsBridge.deleting: Text {
+        text: "Deleting\u{2026}";
+        color: Theme.mute;
+        font-size: Theme.text-xs;
+        horizontal-alignment: center;
+        height: 28px;
+        vertical-alignment: center;
+    }
     if ChatsBridge.thread-error != "": Text {
         text: ChatsBridge.thread-error;
         color: Theme.danger-ink;
@@ -326,6 +352,13 @@ component Thread inherits VerticalLayout {
             for message in ChatsBridge.messages: ChatBubble {
                 message: message;
                 available-width: thread.visible-width;
+                pick(shift) => {
+                    ChatsBridge.pick-message(message.key, shift);
+                    root.picked();
+                }
+                menu-used => {
+                    root.picked();
+                }
                 held: message.key == thread.held-key;
                 hold(y) => {
                     thread.held-y = y;
@@ -376,6 +409,20 @@ export component ChatsScreen inherits Rectangle {
             // A text field inside the screen keeps its own keys.
             if !self.has-focus || ChatsBridge.in-trash {
                 return reject;
+            }
+            if ChatsBridge.picked-messages > 0 {
+                if event.text == Key.Escape {
+                    ChatsBridge.clear-message-selection();
+                    return accept;
+                }
+                if event.text == Key.Delete || event.text == Key.Backspace {
+                    ChatsBridge.ask-delete-messages();
+                    return accept;
+                }
+                if event.text == "a" && (event.modifiers.control || event.modifiers.meta) {
+                    ChatsBridge.select-all-messages();
+                    return accept;
+                }
             }
             if event.text == Key.Escape && ChatsBridge.selected-count > 0 {
                 ChatsBridge.clear-selection();
@@ -528,6 +575,9 @@ export component ChatsScreen inherits Rectangle {
                     }
                     if ChatsBridge.open-id != "": Thread {
                         horizontal-stretch: 1;
+                        picked => {
+                            keys.focus();
+                        }
                     }
                     if root.info-shown: ChatInfoPane { }
                 }

@@ -848,6 +848,8 @@ export struct ChatMessageRow {
     files: [ChatFile],
     link: string,
     highlighted: bool,
+    // Ticked, to be deleted with others.
+    picked: bool,
 }
 
 export struct ChatPerson {

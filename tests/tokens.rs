@@ -384,6 +384,9 @@ fn a_sent_bubble_is_visible_and_its_text_readable() {
         .and_then(|(_, rest)| rest.split_once(')')?.0.split_once(" : "))
         .expect("bubble-own is a tint of the accent in each theme");
     let time_alpha = number(&chat, "root.message.own ? Theme.text.with-alpha(");
+    let picked_alpha = number(&theme, "accent-line: accent.with-alpha(");
+    let row_mix = number(&theme, "selected-row: accent.mix(bg, ");
+    assert!(chat.contains("background: root.message.picked ? Theme.accent-line"));
 
     let palette = theme_palette();
     for (dark, alpha, table) in [
@@ -401,6 +404,15 @@ fn a_sent_bubble_is_visible_and_its_text_readable() {
             let link = contrast(channels(if dark { pair.base } else { pair.dim }), bubble);
             assert!(time >= 4.5, "{name} (dark: {dark}) time at {time:.2}:1");
             assert!(link >= 4.5, "{name} (dark: {dark}) link at {link:.2}:1");
+            let row = over(channels(pair.base), row_mix, pick("bg"));
+            let picked = over(channels(pair.base), picked_alpha, row);
+            let text = contrast(pick("text"), picked);
+            assert!(text >= 4.5, "{name} (dark: {dark}) picked at {text:.2}:1");
+            let change = contrast(picked, bubble);
+            assert!(
+                change >= 1.2,
+                "{name} (dark: {dark}) picked by {change:.2}:1"
+            );
             if !dark {
                 let edge = contrast(bubble, pick("bg"));
                 assert!(edge >= 1.3, "{name} bubble at {edge:.2}:1 on the page");

@@ -633,9 +633,11 @@ pub fn chats(
         )
         .map_err(failed)?;
     }
-    const VIEWS: [&str; 20] = [
+    const VIEWS: [&str; 22] = [
         "list",
         "selection",
+        "messages-picked",
+        "messages-delete",
         "merge",
         "sidebar-closed",
         "searching",
@@ -677,6 +679,8 @@ pub fn chats(
             bridge.invoke_close_import();
             bridge.invoke_close_merge();
             bridge.invoke_clear_selection();
+            bridge.invoke_clear_message_selection();
+            ui.global::<crate::DialogBridge>().invoke_cancel_confirm();
             bridge.invoke_set_search("".into());
             ui.set_sidebar_open(view != "sidebar-closed");
             bridge.invoke_select_collection("".into());
@@ -690,6 +694,13 @@ pub fn chats(
             }
             match view {
                 "selection" => bridge.invoke_pick_row("demo-chat-2".into(), false),
+                "messages-picked" | "messages-delete" => {
+                    bridge.invoke_pick_message("1".into(), false);
+                    bridge.invoke_pick_message("3".into(), true);
+                    if view == "messages-delete" {
+                        bridge.invoke_ask_delete_messages();
+                    }
+                }
                 "merge" => {
                     bridge.invoke_pick_row("demo-chat-2".into(), false);
                     bridge.invoke_bulk_merge();

@@ -207,6 +207,12 @@ impl ChatsView {
             .amend(|row| row.picked = picked.contains(row.id.as_str()));
     }
 
+    /// The same for the messages of the open thread.
+    pub fn show_picked_messages(&self, picked: &HashSet<String>) {
+        self.messages
+            .amend(|row| row.picked = picked.contains(row.key.as_str()));
+    }
+
     pub fn show_for_contact(&mut self, rows: &[ListRow], dark: bool) {
         self.contact_photos = rows
             .iter()
@@ -237,6 +243,7 @@ impl ChatsView {
         &mut self,
         rows: &[ThreadRow],
         thumbnails: &HashMap<String, SharedPixelBuffer<Rgba8Pixel>>,
+        picked: &HashSet<String>,
         dark: bool,
     ) {
         let photos = &mut self.photos;
@@ -249,6 +256,7 @@ impl ChatsView {
                         .as_ref()
                         .map(|face| face_avatar(photos, face, dark))
                         .unwrap_or_default(),
+                    picked: picked.contains(&row.seq.to_string()),
                     key: row.seq.to_string().into(),
                     day: row.day.as_str().into(),
                     system: row.system,
