@@ -7,6 +7,8 @@ import { Icon } from "icon.slint";
 import { IconButton } from "icon-button.slint";
 import { Centred } from "centred.slint";
 import { ContextMenu } from "context-menu.slint";
+import { ChoiceMenu } from "choice-menu.slint";
+import { NameInput } from "sidebar-parts.slint";
 import { DragTouch } from "list-drag.slint";
 import { VideoPlayer, AudioPlayer } from "media-player.slint";
 import { SectionHeader } from "section-header.slint";
@@ -18,8 +20,11 @@ export component ChatListRow inherits Rectangle {
     // False where there is nothing to do with several, such as on a contact's card.
     in property <bool> selectable: true;
     callback clicked(bool, bool);
+    // Enter or Escape ended a rename, so the keyboard needs somewhere to go.
+    callback renamed();
 
     property <bool> selecting: root.selectable && ChatsBridge.selected-count > 0;
+    property <bool> renaming: ChatsBridge.renaming-row == root.entry.id;
 
     height: 60px;
     background: root.entry.picked ? Theme.selected-row : root.entry.selected ? Theme.selected-row : touch.has-hover ? Theme.row-hover : transparent;
@@ -32,10 +37,13 @@ export component ChatListRow inherits Rectangle {
     touch := DragTouch {
         source: DragSource.chats;
         key: root.entry.id;
+        draggable: !root.renaming;
         tapped(command, shift) => {
             root.clicked(command, shift);
         }
         menu-requested(x, y) => {
+            choices.x = x;
+            choices.y = y;
             menu.items = ChatsBridge.row-menu(root.entry.id);
             menu.open-at(x, y);
         }
@@ -44,7 +52,25 @@ export component ChatListRow inherits Rectangle {
         x: 0;
         y: 0;
         chosen(index) => {
-            ChatsBridge.row-menu-chosen(root.entry.id, index);
+            if ChatsBridge.row-menu-chosen(root.entry.id, index) {
+                choices.open();
+            }
+        }
+    }
+    // Opens where the menu that led to it was.
+    choices := ChoiceMenu {
+        x: 0px;
+        y: 0px;
+        width: 0px;
+        height: 0px;
+        heading: ChatsBridge.row-choices-heading;
+        items: ChatsBridge.row-choices;
+        create-label: ChatsBridge.row-create-label;
+        chosen(key) => {
+            ChatsBridge.row-choice-picked(key);
+        }
+        create(name) => {
+            ChatsBridge.row-choice-new(name);
         }
     }
     HorizontalLayout {
@@ -106,7 +132,20 @@ export component ChatListRow inherits Rectangle {
             alignment: center;
             spacing: 3px;
             horizontal-stretch: 1;
-            HorizontalLayout {
+            if root.renaming: NameInput {
+                initial: root.entry.title;
+                placeholder: "Title";
+                commit(title) => {
+                    ChatsBridge.commit-row-rename(root.entry.id, title);
+                }
+                cancel => {
+                    ChatsBridge.cancel-row-rename();
+                }
+                finished => {
+                    root.renamed();
+                }
+            }
+            if !root.renaming: HorizontalLayout {
                 spacing: 8px;
                 Text {
                     text: root.entry.title;
@@ -123,7 +162,7 @@ export component ChatListRow inherits Rectangle {
                     font-size: Theme.text-2xs;
                 }
             }
-            HorizontalLayout {
+            if !root.renaming: HorizontalLayout {
                 spacing: 8px;
                 Text {
                     text: root.entry.preview;

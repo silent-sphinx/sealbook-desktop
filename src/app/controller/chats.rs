@@ -193,6 +193,20 @@ fn run_search<T: 'static>(
     Running { _stop: stop }
 }
 
+/// What the choice offered after a conversation's menu is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RowChoice {
+    Move(Vec<String>),
+    Export(String),
+}
+
+/// The formats a conversation is exported in, in the order the screen has them.
+const EXPORTS: [(&str, ExportFormat); 3] = [
+    ("Text", ExportFormat::Text),
+    ("CSV", ExportFormat::Csv),
+    ("JSON", ExportFormat::Json),
+];
+
 /// What is being dragged in the Messages screen.
 #[derive(Clone, Debug)]
 enum Drag {
@@ -219,6 +233,9 @@ pub struct ChatsState {
     collapsed: HashSet<String>,
     renaming: String,
     adding_under: String,
+    /// The conversation being renamed in the list.
+    renaming_row: String,
+    choosing: Option<RowChoice>,
     /// The top-level collection the colour dialog is for.
     colouring: Option<String>,
     query: String,
@@ -577,15 +594,7 @@ impl Controller {
             today,
         );
         let listed: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
-        let bulk_targets: Vec<Choice> = model::collection_rows(&collections, &[], &HashSet::new())
-            .into_iter()
-            .map(|row| Choice {
-                key: row.id.into(),
-                label: row.name.into(),
-                depth: row.depth,
-                ..Default::default()
-            })
-            .collect();
+        let bulk_targets = collection_choices(&collections, None);
         let empty = if !state.query.trim().is_empty() {
             "No conversation matches."
         } else if !state.view.is_empty() {
@@ -662,6 +671,7 @@ impl Controller {
             bridge.set_all_count(all_count);
             bridge.set_view_archived(view_archived);
             bridge.set_renaming_id(state.renaming.as_str().into());
+            bridge.set_renaming_row(state.renaming_row.as_str().into());
             bridge.set_adding_under(state.adding_under.as_str().into());
             bridge.set_query(state.query.as_str().into());
             bridge.set_in_trash(state.in_trash);
@@ -887,16 +897,7 @@ impl Controller {
         let faces = self
             .chats
             .faces(&model::thread_faces(chat, &photos), self.dark);
-        let targets: Vec<Choice> = model::collection_rows(&collections, &[], &HashSet::new())
-            .into_iter()
-            .map(|row| Choice {
-                current: chat.collection_id == row.id,
-                key: row.id.into(),
-                label: row.name.into(),
-                depth: row.depth,
-                ..Default::default()
-            })
-            .collect();
+        let targets = collection_choices(&collections, Some(&chat.collection_id));
         // "Automatic" goes back to what the import format implies.
         let automatic = chat
             .platform
@@ -1511,10 +1512,22 @@ impl Controller {
         );
     }
 
-    fn rename_chat(&self, title: String) {
-        let Some(id) = self.open_chat_id() else {
+    fn commit_chat_row_rename(&mut self, id: String, title: String) {
+        // Losing the keyboard commits too, which Enter has then done already.
+        if self.chats_state.renaming_row != id {
             return;
-        };
+        }
+        self.chats_state.renaming_row.clear();
+        // A title is shown with some characters replaced, which is no edit.
+        let shown = self.chat(&id).map(|chat| model::visible(&chat.title));
+        let title = title.trim().to_string();
+        if !title.is_empty() && shown.is_some_and(|shown| shown != title) {
+            self.rename_chat(id, title);
+        }
+        self.show_chat_list();
+    }
+
+    fn rename_chat(&self, id: String, title: String) {
         self.write(
             "rename a conversation",
             move |ctx| {
@@ -1805,31 +1818,115 @@ impl Controller {
         if self.chat(id).is_none() {
             return Vec::new();
         }
-        if self.chats_state.selection.picked.len() > 1
-            && self.chats_state.selection.picked.contains(id)
-        {
+        if self.is_in_picked_chats(id) {
             return vec![
                 (RowAction::Merge, "Merge selected\u{2026}"),
+                (RowAction::Move, "Move selected to\u{2026}"),
                 (RowAction::Trash, "Move selected to trash"),
             ];
         }
-        vec![(RowAction::Trash, "Move to trash")]
+        vec![
+            (RowAction::Rename, "Rename"),
+            (RowAction::Move, "Move to\u{2026}"),
+            (RowAction::Export, "Export\u{2026}"),
+            (RowAction::Trash, "Move to trash"),
+        ]
     }
 
-    fn chat_row_menu_chosen(&mut self, id: String, index: i32) {
+    /// Whether a conversation's menu is for all the ticked ones.
+    fn is_in_picked_chats(&self, id: &str) -> bool {
+        let picked = &self.chats_state.selection.picked;
+        picked.len() > 1 && picked.contains(id)
+    }
+
+    /// Answers whether there is a choice to make next.
+    fn chat_row_menu_chosen(&mut self, id: String, index: i32) -> bool {
         let actions = self.chat_row_actions(&id);
-        match usize::try_from(index).ok().and_then(|at| actions.get(at)) {
-            Some((RowAction::Merge, _)) => self.merge_picked_chats(),
-            Some((RowAction::Trash, _)) => {
-                if self.chats_state.selection.picked.len() > 1
-                    && self.chats_state.selection.picked.contains(&id)
-                {
-                    self.ask_trash_chats(self.picked_chats());
+        let Some((action, _)) = usize::try_from(index).ok().and_then(|at| actions.get(at)) else {
+            return false;
+        };
+        let several = self.is_in_picked_chats(&id);
+        match action {
+            RowAction::Merge => self.merge_picked_chats(),
+            RowAction::Rename => {
+                self.chats_state.renaming_row = id;
+                self.show_chat_list();
+            }
+            RowAction::Move => {
+                let ids = if several {
+                    self.picked_chats()
                 } else {
-                    self.ask_trash_chat(id);
+                    vec![id]
+                };
+                self.offer_row_choice(RowChoice::Move(ids));
+                return true;
+            }
+            RowAction::Export => {
+                self.offer_row_choice(RowChoice::Export(id));
+                return true;
+            }
+            RowAction::Trash if several => self.ask_trash_chats(self.picked_chats()),
+            RowAction::Trash => self.ask_trash_chat(id),
+        }
+        false
+    }
+
+    fn offer_row_choice(&mut self, choice: RowChoice) {
+        let (heading, choices, create) = match &choice {
+            RowChoice::Move(ids) => {
+                let current = match ids.as_slice() {
+                    [id] => self.chat(id).map(|chat| chat.collection_id.as_str()),
+                    _ => None,
+                };
+                let choices = collection_choices(&self.source.chat_collections(), current);
+                ("Move to", choices, "New collection")
+            }
+            RowChoice::Export(_) => {
+                let choices = EXPORTS
+                    .iter()
+                    .enumerate()
+                    .map(|(at, (label, _))| Choice {
+                        key: at.to_string().into(),
+                        label: (*label).into(),
+                        ..Default::default()
+                    })
+                    .collect();
+                ("Export an unencrypted copy as", choices, "")
+            }
+        };
+        self.with_chats(|bridge| {
+            bridge.set_row_choices_heading(heading.into());
+            bridge.set_row_choices(ModelRc::new(VecModel::from(choices)));
+            bridge.set_row_create_label(create.into());
+        });
+        self.chats_state.choosing = Some(choice);
+    }
+
+    fn pick_row_choice(&mut self, key: String) {
+        match self.chats_state.choosing.take() {
+            Some(RowChoice::Move(ids)) => {
+                if ids.len() > 1 {
+                    self.chats_state.selection.clear();
+                }
+                self.move_chats_into(ids, key);
+            }
+            Some(RowChoice::Export(id)) => {
+                if let Ok(format) = key.parse() {
+                    self.export_chat(id, format);
                 }
             }
             None => {}
+        }
+    }
+
+    fn pick_new_row_collection(&mut self, name: String) {
+        let name = name.trim().to_string();
+        let choosing = self.chats_state.choosing.take();
+        if let Some(RowChoice::Move(ids)) = choosing.filter(|_| !name.is_empty()) {
+            if ids.len() > 1 {
+                self.chats_state.selection.clear();
+            }
+            self.add_chat_collection(name, None, ids);
         }
     }
 
@@ -1986,14 +2083,18 @@ impl Controller {
         }
     }
 
-    fn export_chat(&self, format: i32) {
-        let (Some(vault), Some(id)) = (self.vault.clone(), self.open_chat_id()) else {
+    /// `format` is a place in [`EXPORTS`].
+    fn export_chat(&self, id: String, format: usize) {
+        let Some((_, format)) = EXPORTS.get(format).copied() else {
             return;
         };
-        let format = match format {
-            1 => ExportFormat::Csv,
-            2 => ExportFormat::Json,
-            _ => ExportFormat::Text,
+        let Some(vault) = self.vault.clone() else {
+            toast(
+                &self.ui,
+                "This is demo data, so it can't be exported.",
+                NoticeTone::Info,
+            );
+            return;
         };
         let ui = self.ui.clone();
         let _ = slint::spawn_local(async move {
@@ -2512,6 +2613,9 @@ enum CollectionAction {
 
 #[derive(Clone, Copy)]
 enum RowAction {
+    Rename,
+    Move,
+    Export,
     Merge,
     Trash,
 }
@@ -2540,6 +2644,20 @@ fn target_choices(chat: &model::ReviewChat) -> ModelRc<Choice> {
         })
         .collect();
     ModelRc::new(VecModel::from(choices))
+}
+
+/// Where a conversation can be filed, with the collection it is in ticked.
+fn collection_choices(collections: &[&CoreChatCollection], current: Option<&str>) -> Vec<Choice> {
+    model::collection_rows(collections, &[], &HashSet::new())
+        .into_iter()
+        .map(|row| Choice {
+            current: current == Some(row.id.as_str()),
+            key: row.id.into(),
+            label: row.name.into(),
+            depth: row.depth,
+            ..Default::default()
+        })
+        .collect()
 }
 
 fn collection_draft(model: &VaultModel, id: &str) -> Option<CoreChatCollectionDraft> {
@@ -2631,7 +2749,11 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         c.save_prefs();
         c.show_chat_info();
     });
-    on!(on_rename, |c, title| c.rename_chat(title.into()));
+    on!(on_rename, |c, title| {
+        if let Some(id) = c.open_chat_id() {
+            c.rename_chat(id, title.into());
+        }
+    });
     on!(on_link_person, |c, person, contact| c.link_chat_person(
         person.into(),
         Some(SharedString::into(contact))
@@ -2678,6 +2800,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
             .map(|(action, label)| MenuItem {
                 label: label.into(),
                 danger: matches!(action, RowAction::Trash),
+                starts_section: matches!(action, RowAction::Trash),
                 ..Default::default()
             })
             .collect();
@@ -2685,6 +2808,15 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     });
     on!(on_row_menu_chosen, |c, id, index| c
         .chat_row_menu_chosen(id.into(), index));
+    on!(on_row_choice_picked, |c, key| c.pick_row_choice(key.into()));
+    on!(on_row_choice_new, |c, name| c
+        .pick_new_row_collection(name.into()));
+    on!(on_commit_row_rename, |c, id, title| c
+        .commit_chat_row_rename(id.into(), title.into()));
+    on!(on_cancel_row_rename, |c| {
+        c.chats_state.renaming_row.clear();
+        c.show_chat_list();
+    });
     on!(on_move_to_collection, |c, id| c.move_chat_to(id.into()));
     on!(on_move_to_new_collection, |c, name| {
         let name = name.trim().to_string();
@@ -2696,7 +2828,11 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_set_platform, |c, key| c.set_chat_platform(key.into()));
     on!(on_rename_person, |c, person, name| c
         .rename_chat_person(person.into(), name.into()));
-    on!(on_export, |c, format| c.export_chat(format));
+    on!(on_export, |c, format| {
+        if let (Some(id), Ok(format)) = (c.open_chat_id(), usize::try_from(format)) {
+            c.export_chat(id, format);
+        }
+    });
     on!(on_ask_trash, |c| {
         if let Some(id) = c.open_chat_id() {
             c.ask_trash_chat(id);
@@ -2744,7 +2880,9 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
 mod tests {
     use super::super::lock_tests::{advance_time, draw, headless_window};
     use super::super::*;
-    use super::{run_search, unless_stopped, ChatHit, ChatSearch, Find, Pending, FIND_AFTER};
+    use super::{
+        run_search, unless_stopped, ChatHit, ChatSearch, Find, Pending, RowChoice, FIND_AFTER,
+    };
 
     fn demo_controller(ui: &AppWindow) -> Controller {
         Controller::new(
@@ -2810,7 +2948,7 @@ mod tests {
     }
 
     #[test]
-    fn a_conversation_menu_offers_only_the_trash() {
+    fn a_conversation_menu_offers_what_can_be_done_with_it() {
         let (_screen, ui) = headless_window();
         let controller = demo_controller(&ui);
         let labels: Vec<&str> = controller
@@ -2818,7 +2956,15 @@ mod tests {
             .into_iter()
             .map(|(_, label)| label)
             .collect();
-        assert_eq!(labels, ["Move to trash"]);
+        assert_eq!(
+            labels,
+            [
+                "Rename",
+                "Move to\u{2026}",
+                "Export\u{2026}",
+                "Move to trash"
+            ]
+        );
         assert!(controller.chat_row_actions("no-such-chat").is_empty());
     }
 
@@ -3084,6 +3230,105 @@ mod tests {
         assert!(controller.chats_state.searching_all.is_none());
     }
 
+    /// The menu, the choice after it and the name field, as they are used.
+    #[test]
+    fn a_conversation_is_moved_exported_and_renamed_from_its_menu() {
+        use slint::platform::{Key, PointerEventButton, WindowEvent};
+
+        let (screen, ui) = headless_window();
+        ui.show().unwrap();
+        screen.set_size(slint::PhysicalSize::new(1200, 800));
+        ui.window()
+            .dispatch_event(WindowEvent::WindowActiveChanged(true));
+        ui.global::<crate::AuthBridge>()
+            .set_step(crate::AuthStep::Main);
+        ui.global::<crate::ShellBridge>().set_route(Route::Chats);
+        let controller: Shared = Rc::new(std::cell::RefCell::new(controller_listing_chats(&ui)));
+        super::wire(&ui, &controller);
+        crate::app::choices::wire(&ui);
+        let bridge = ui.global::<crate::ChatsBridge>();
+        let settle = || {
+            for _ in 0..3 {
+                advance_time(std::time::Duration::from_millis(50));
+                draw(&screen);
+            }
+        };
+        let press = |x: f32, y: f32, button: PointerEventButton| {
+            let position = slint::LogicalPosition::new(x, y);
+            for event in [
+                WindowEvent::PointerMoved { position },
+                WindowEvent::PointerPressed { position, button },
+                WindowEvent::PointerReleased { position, button },
+            ] {
+                ui.window().dispatch_event(event);
+            }
+            settle();
+        };
+        let key = |text: slint::SharedString| {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+            settle();
+        };
+        // The first conversation's menu, then its entry at `index`.
+        let choose = |index: u8| {
+            press(450.0, 78.0, PointerEventButton::Right);
+            press(
+                480.0,
+                97.0 + f32::from(index) * 32.0,
+                PointerEventButton::Left,
+            );
+        };
+        let picked = Rc::new(std::cell::RefCell::new(Vec::new()));
+        bridge.on_row_choice_picked({
+            let picked = picked.clone();
+            move |key| picked.borrow_mut().push(key.to_string())
+        });
+        settle();
+        let first = controller.borrow().chats_state.listed[0].clone();
+
+        choose(1);
+        assert_eq!(
+            controller.borrow().chats_state.choosing,
+            Some(RowChoice::Move(vec![first.clone()]))
+        );
+        let choices: Vec<_> = slint::Model::iter(&bridge.get_row_choices()).collect();
+        assert_eq!(choices.iter().filter(|each| each.current).count(), 1);
+        // Below the heading.
+        press(480.0, 127.0, PointerEventButton::Left);
+        assert_eq!(picked.take(), [choices[0].key.as_str()]);
+
+        choose(2);
+        assert_eq!(
+            controller.borrow().chats_state.choosing,
+            Some(RowChoice::Export(first.clone()))
+        );
+        press(480.0, 157.0, PointerEventButton::Left);
+        assert_eq!(picked.take(), ["1"]);
+
+        let renamed = Rc::new(std::cell::RefCell::new(Vec::new()));
+        bridge.on_commit_row_rename({
+            let (renamed, controller) = (renamed.clone(), controller.clone());
+            move |id, title| {
+                renamed.borrow_mut().push(title.to_string());
+                let mut controller = controller.borrow_mut();
+                controller.commit_chat_row_rename(id.into(), title.into());
+            }
+        });
+        choose(0);
+        assert_eq!(bridge.get_renaming_row(), first);
+        key(Key::Escape.into());
+        assert_eq!(bridge.get_renaming_row(), "");
+        assert!(renamed.borrow().is_empty());
+        choose(0);
+        // The title starts selected, so typing takes its place.
+        key("W".into());
+        key(Key::Return.into());
+        assert_eq!(renamed.borrow().first().map(String::as_str), Some("W"));
+        assert_eq!(bridge.get_renaming_row(), "");
+    }
+
     #[test]
     fn the_find_shortcut_goes_to_the_open_conversation_or_the_list() {
         use slint::platform::WindowEvent;
@@ -3177,9 +3422,21 @@ mod tests {
             .into_iter()
             .map(|(_, label)| label)
             .collect();
-        assert_eq!(labels, ["Merge selected\u{2026}", "Move selected to trash"]);
+        assert_eq!(
+            labels,
+            [
+                "Merge selected\u{2026}",
+                "Move selected to\u{2026}",
+                "Move selected to trash"
+            ]
+        );
 
-        controller.chat_row_menu_chosen("demo-chat".into(), 1);
+        assert!(controller.chat_row_menu_chosen("demo-chat".into(), 1));
+        match &controller.chats_state.choosing {
+            Some(RowChoice::Move(ids)) => assert_eq!(ids.len(), 2),
+            other => panic!("expected both to be moved, got {other:?}"),
+        }
+        assert!(!controller.chat_row_menu_chosen("demo-chat".into(), 2));
         match &controller.chats_state.pending {
             Some(Pending::TrashChats(ids)) => assert_eq!(ids.len(), 2),
             other => panic!("expected a bulk trash to be pending, got {other:?}"),

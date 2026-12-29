@@ -27,7 +27,18 @@ export global ChatsBridge {
     callback collection-menu(string) -> [MenuItem];
     callback collection-menu-chosen(string, int);
     callback row-menu(string) -> [MenuItem];
-    callback row-menu-chosen(string, int);
+    // Answers whether a choice from `row-choices` should be asked for next.
+    callback row-menu-chosen(string, int) -> bool;
+    in property <string> row-choices-heading;
+    in property <[Choice]> row-choices;
+    // Offers to make a new collection, or empty.
+    in property <string> row-create-label;
+    callback row-choice-picked(string);
+    callback row-choice-new(string);
+    // The conversation whose title is being typed in its row.
+    in property <string> renaming-row;
+    callback commit-row-rename(string, string);
+    callback cancel-row-rename();
 
     // Where the open conversation is filed and which app it is from.
     in property <string> open-platform;

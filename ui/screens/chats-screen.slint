@@ -49,6 +49,9 @@ component ListPane inherits VerticalLayout {
                         root.pressed();
                         ChatsBridge.press-row(entry.id, command, shift);
                     }
+                    renamed => {
+                        root.pressed();
+                    }
                 }
                 if ChatsBridge.found.length > 0 || ChatsBridge.found-note != "": VerticalLayout {
                     padding: Theme.gutter;
