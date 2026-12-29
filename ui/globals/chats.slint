@@ -85,6 +85,12 @@ export global ChatsBridge {
     callback message-menu(string) -> [MenuItem];
     callback message-menu-chosen(string, int);
     callback ask-delete-messages();
+    callback copy-messages();
+    // Text for the system clipboard, and a count that goes up each time it is to be copied.
+    in property <string> copy-text;
+    in property <int> copy-request;
+    // Goes to what a message replies to, by the reply's key.
+    callback show-original(string);
 
     in-out property <string> find-query;
     in property <string> find-status;

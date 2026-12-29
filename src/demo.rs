@@ -1107,6 +1107,11 @@ pub fn demo_chat_messages() -> Vec<CoreChatMessage> {
         at: at.into(),
         from: Some(from.into()),
         text: text.into(),
+        reply_to: match seq {
+            1 => Some(0),
+            4 => Some(2),
+            _ => None,
+        },
         ..Default::default()
     })
     .collect()

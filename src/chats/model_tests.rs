@@ -153,6 +153,122 @@ fn a_thread_marks_days_senders_and_who_is_you() {
 }
 
 #[test]
+fn a_reply_quotes_what_it_answers_as_it_now_reads() {
+    let chat = chat(
+        "a",
+        "Anna",
+        NOW,
+        &[("p1", "Anna", false), ("p2", "Me", true)],
+    );
+    let answer = |seq, to| CoreChatMessage {
+        reply_to: Some(to),
+        ..message(seq, "2024-01-02T09:00:00", "p2", "ok")
+    };
+    let photo = CoreChatMessage {
+        kind: CoreChatMessageKind::Media,
+        media: vec!["f".into()],
+        ..message(2, "2024-01-01T10:01:00", "p2", "")
+    };
+    let edited = CoreChatMessage {
+        replaces: Some(1),
+        ..message(9, "2024-01-01T10:00:00", "p1", "lunch\nat one?")
+    };
+    let versions = versions(std::slice::from_ref(&edited));
+    let messages = [
+        edited,
+        photo,
+        answer(3, 1),
+        answer(4, 2),
+        answer(5, 77),
+        message(6, "2024-01-02T09:05:00", "p1", "good"),
+    ];
+    let files = HashMap::from([(
+        "f".to_string(),
+        FileRef {
+            id: "f".into(),
+            name: "map.jpg".into(),
+            image: true,
+        },
+    )]);
+    // The originals are quoted from outside what is on screen.
+    let quotes = |more: bool| -> Vec<Option<Quote>> {
+        let window = 2..6;
+        let mut rows = thread(
+            &messages,
+            window.clone(),
+            &chat,
+            &[],
+            &files,
+            &HashMap::new(),
+            None,
+        );
+        add_quotes(&mut rows, &messages, window, &chat, &files, &versions, more);
+        rows.into_iter().map(|row| row.quote).collect()
+    };
+    let quote = |name: &str, text: &str, reachable| {
+        Some(Quote {
+            name: name.into(),
+            text: text.into(),
+            reachable,
+        })
+    };
+    assert_eq!(
+        quotes(true),
+        [
+            quote("Anna", "lunch at one?", true),
+            quote("You", "map.jpg", true),
+            quote("", "Earlier message", true),
+            None,
+        ]
+    );
+    assert_eq!(
+        quotes(false)[2],
+        quote("", "The original message is not here", false)
+    );
+    assert_eq!(latest_version(&Versions::from([(1, 2), (2, 1)]), 1), 2);
+}
+
+#[test]
+fn several_messages_are_copied_with_when_and_who() {
+    let chat = chat(
+        "a",
+        "Anna",
+        NOW,
+        &[("p1", "Anna", false), ("p2", "Me", true)],
+    );
+    let photo = CoreChatMessage {
+        kind: CoreChatMessageKind::Media,
+        media: vec!["f".into()],
+        ..message(2, "2024-01-01T10:01:00", "p2", "")
+    };
+    let notice = CoreChatMessage {
+        kind: CoreChatMessageKind::System,
+        from: None,
+        ..message(3, "2024-01-02T09:00:00", "", "Anna left")
+    };
+    let file = FileRef {
+        id: "f".into(),
+        name: "map.jpg".into(),
+        image: true,
+    };
+    let text = copied(
+        &[
+            &message(1, "2024-01-01T10:00:00", "p1", "a\u{202E}b"),
+            &photo,
+            &notice,
+        ],
+        &chat,
+        &HashMap::from([("f".to_string(), file)]),
+    );
+    assert_eq!(
+        text,
+        "[1 Jan 2024, 10:00] Anna: a\u{FFFD}b\n\
+         [1 Jan 2024, 10:01] Me: <map.jpg>\n\
+         [2 Jan 2024, 09:00] Anna left"
+    );
+}
+
+#[test]
 fn reordering_characters_are_shown_and_only_web_links_are_offered() {
     assert_eq!(visible("a\u{202E}fdp.exe"), "a\u{FFFD}fdp.exe");
     assert_eq!(first_link("(http://x.test/a)"), Some("http://x.test/a"));

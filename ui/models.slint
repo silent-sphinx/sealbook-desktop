@@ -843,6 +843,11 @@ export struct ChatMessageRow {
     // The sender's picture, on the first of their messages in a row.
     has-face: bool,
     face: AvatarData,
+    // Who and what it replies to, and whether that can be gone to.
+    is-reply: bool,
+    quote-name: string,
+    quote: string,
+    can-open-quote: bool,
     text: string,
     time: string,
     files: [ChatFile],

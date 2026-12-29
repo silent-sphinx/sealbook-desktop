@@ -58,6 +58,8 @@ enum Then {
     End,
     Earlier,
     Show(u64),
+    /// Like `Show`, reading further back for as long as it is not found.
+    Original(u64),
     Date(jiff::civil::Date),
 }
 
@@ -71,6 +73,7 @@ struct Thread {
     /// The [`reading`] of each part read, oldest first, always up to the newest.
     parts: Vec<String>,
     messages: Vec<CoreChatMessage>,
+    versions: model::Versions,
     window: Range<usize>,
     highlight: Option<u64>,
     loading: bool,
@@ -698,21 +701,32 @@ impl Controller {
         let Some(chat) = self.chat(&thread.id) else {
             return;
         };
-        let files = self.virtual_drive.files_of(&thread.id);
+        let no_files = Default::default();
+        let files = self.virtual_drive.files_of(&thread.id).unwrap_or(&no_files);
         let window = thread.window.start.min(thread.messages.len())
             ..thread.window.end.min(thread.messages.len());
         let sources = self.source.chat_sources(&thread.id);
-        let rows = model::thread(
+        let mut rows = model::thread(
             &thread.messages,
             window.clone(),
             chat,
             &model::apps(sources),
-            files.unwrap_or(&Default::default()),
+            files,
             &self.source.contact_photos(),
             thread.highlight,
         );
         let total_parts = thread.view.as_ref().map_or(0, |view| view.parts.len());
-        let has_earlier = window.start > 0 || thread.parts.len() < total_parts;
+        let unread = thread.parts.len() < total_parts;
+        model::add_quotes(
+            &mut rows,
+            &thread.messages,
+            window.clone(),
+            chat,
+            files,
+            &thread.versions,
+            unread,
+        );
+        let has_earlier = window.start > 0 || unread;
         let has_later = window.end < thread.messages.len();
         let find = &self.chats_state.find;
         let (find_status, find_problem) = (find.status(), find.problem.clone());
@@ -1042,6 +1056,7 @@ impl Controller {
             return;
         }
         let read = std::mem::take(&mut messages);
+        thread.versions.extend(model::versions(&read));
         let mut messages = match &thread.view {
             Some(view) => view.order(read),
             None => chat_thread_order(read),
@@ -1057,7 +1072,48 @@ impl Controller {
         self.reread_thread();
     }
 
+    /// Goes to the message `reply` answers.
+    fn show_original(&mut self, reply: &str) {
+        let Some(thread) = self.chats_state.thread.as_ref().filter(|t| !t.loading) else {
+            return;
+        };
+        let original = thread
+            .messages
+            .iter()
+            .find(|message| message.seq.to_string() == reply)
+            .and_then(|message| message.reply_to);
+        if let Some(seq) = original {
+            self.place_thread(Then::Original(seq));
+        }
+    }
+
+    fn place_original(&mut self, seq: u64) {
+        let Some(thread) = &self.chats_state.thread else {
+            return;
+        };
+        let shown = model::latest_version(&thread.versions, seq);
+        if thread.messages.iter().any(|message| message.seq == shown) {
+            self.place_thread(Then::Show(shown));
+            return;
+        }
+        let total = thread.view.as_ref().map_or(0, |view| view.parts.len());
+        match total.checked_sub(thread.parts.len() + 1) {
+            Some(previous) => self.load_parts(previous, Then::Original(seq)),
+            None => {
+                self.show_chat_thread();
+                toast(
+                    &self.ui,
+                    "The original message is not in this conversation.",
+                    NoticeTone::Info,
+                );
+            }
+        }
+    }
+
     fn place_thread(&mut self, then: Then) {
+        if let Then::Original(seq) = then {
+            return self.place_original(seq);
+        }
         let Some(chat_id) = self.open_chat_id() else {
             return;
         };
@@ -1091,6 +1147,7 @@ impl Controller {
                     to_highlight = true;
                 }
             }
+            Then::Original(_) => {}
             Then::Date(_) => {
                 if let Some(at) = date_index {
                     thread.window = model::window_around(len, at);
@@ -1117,6 +1174,7 @@ impl Controller {
             .zip(sample.iter().cycle())
             .map(|(seq, message)| CoreChatMessage {
                 seq,
+                reply_to: message.reply_to.map(|to| seq - (message.seq - to)),
                 ..message.clone()
             })
             .collect();
@@ -2017,6 +2075,7 @@ impl Controller {
         self.with_chats(|bridge| {
             bridge.set_import_open(false);
             bridge.set_find_query("".into());
+            bridge.set_copy_text("".into());
             bridge.set_import_people(ModelRc::default());
             bridge.set_import_chats(ModelRc::default());
             bridge.set_people(ModelRc::default());
@@ -2558,6 +2617,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_later, |c| c.later_messages());
     on!(on_find, |c, query| c.find_in_chat(query.into()));
     on!(on_find_step, |c, delta| c.step_found_match(delta));
+    on!(on_show_original, |c, reply| c.show_original(&reply));
     on!(on_retry_find, |c| {
         let query = c.chats_state.find.query.clone();
         c.find_in_chat(query);
@@ -2792,6 +2852,28 @@ mod tests {
         controller.rest_chat_thread();
         assert_eq!(shown_window(&controller), 100..300);
         assert_ne!(controller.chats_state.scroll, scroll);
+    }
+
+    #[test]
+    fn pressing_a_quote_shows_the_original_it_was_for() {
+        let (_screen, ui) = headless_window();
+        let mut controller = controller_listing_chats(&ui);
+        controller.open_chat("demo-chat");
+        controller.show_long_demo_chat(600);
+        let thread = controller.chats_state.thread.as_mut().unwrap();
+        thread.messages[599].reply_to = Some(20);
+        thread.versions = [(20, 30)].into();
+
+        controller.show_original("599");
+        let thread = controller.chats_state.thread.as_ref().unwrap();
+        assert_eq!(thread.highlight, Some(30));
+        assert!(thread.window.contains(&30));
+
+        let thread = controller.chats_state.thread.as_mut().unwrap();
+        thread.messages[40].reply_to = Some(9_999);
+        let before = shown_window(&controller);
+        controller.show_original("40");
+        assert_eq!(shown_window(&controller), before, "there is nowhere to go");
     }
 
     #[test]

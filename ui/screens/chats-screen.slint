@@ -412,6 +412,25 @@ export component ChatsScreen inherits Rectangle {
     property <length> sidebar-room: root.sidebar-open ? Theme.sidebar-width : 0px;
     property <length> max-list-width: max(Theme.list-min-width, root.width - root.sidebar-room - 7px - Theme.detail-min-width - (root.info-shown ? 300px : 0px));
 
+    // Slint's own copy puts the text on the system clipboard. Sized to nothing,
+    // as a long message would otherwise give it a long width.
+    copier := TextInput {
+        x: 0px;
+        y: 0px;
+        width: 0px;
+        height: 0px;
+        visible: false;
+        read-only: true;
+        single-line: false;
+    }
+    property <int> copy-request: ChatsBridge.copy-request;
+    changed copy-request => {
+        copier.text = ChatsBridge.copy-text;
+        copier.select-all();
+        copier.copy();
+        copier.text = "";
+    }
+
     // Holds the keyboard on arrival and once a row is pressed, so keys act on the list.
     keys := FocusScope {
         init => {
@@ -433,6 +452,10 @@ export component ChatsScreen inherits Rectangle {
                 }
                 if event.text == "a" && (event.modifiers.control || event.modifiers.meta) {
                     ChatsBridge.select-all-messages();
+                    return accept;
+                }
+                if event.text == "c" && (event.modifiers.control || event.modifiers.meta) {
+                    ChatsBridge.copy-messages();
                     return accept;
                 }
             }

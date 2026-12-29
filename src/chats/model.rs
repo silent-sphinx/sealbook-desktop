@@ -557,6 +557,165 @@ pub struct ThreadRow {
     pub files: Vec<FileRef>,
     pub link: String,
     pub highlighted: bool,
+    /// What it replies to, put in by [`add_quotes`].
+    pub quote: Option<Quote>,
+}
+
+/// The message another one replies to, as shown above the reply.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Quote {
+    /// Empty when it is not known who wrote it.
+    pub name: String,
+    pub text: String,
+    /// Whether there is a message to go to.
+    pub reachable: bool,
+}
+
+const QUOTE_CHARS: usize = 160;
+
+/// For each message a later import replaced, the `seq` of what replaced it.
+pub type Versions = HashMap<u64, u64>;
+
+pub fn versions(messages: &[CoreChatMessage]) -> Versions {
+    messages
+        .iter()
+        .filter_map(|message| Some((message.replaces?, message.seq)))
+        .collect()
+}
+
+/// The message showing for `seq`. A version only ever replaces an earlier one,
+/// which also ends any loop a damaged transcript could make.
+pub fn latest_version(versions: &Versions, mut seq: u64) -> u64 {
+    while let Some(&newer) = versions.get(&seq).filter(|&&newer| newer > seq) {
+        seq = newer;
+    }
+    seq
+}
+
+/// Gives each of `rows`, which show `window` of `messages`, what it replies to.
+/// `more` is whether there is history that has not been read.
+pub fn add_quotes(
+    rows: &mut [ThreadRow],
+    messages: &[CoreChatMessage],
+    window: Range<usize>,
+    chat: &CoreChatConversation,
+    files: &HashMap<String, FileRef>,
+    versions: &Versions,
+    more: bool,
+) {
+    let original =
+        |message: &CoreChatMessage| message.reply_to.map(|seq| latest_version(versions, seq));
+    let wanted: HashSet<u64> = messages[window.clone()]
+        .iter()
+        .filter_map(original)
+        .collect();
+    if wanted.is_empty() {
+        return;
+    }
+    let found: HashMap<u64, &CoreChatMessage> = messages
+        .iter()
+        .filter(|message| wanted.contains(&message.seq))
+        .map(|message| (message.seq, message))
+        .collect();
+    for (row, message) in rows.iter_mut().zip(&messages[window]) {
+        row.quote = original(message).map(|seq| match found.get(&seq) {
+            Some(original) => quote(original, chat, files),
+            None if more => Quote {
+                text: "Earlier message".into(),
+                reachable: true,
+                ..Quote::default()
+            },
+            None => Quote {
+                text: "The original message is not here".into(),
+                ..Quote::default()
+            },
+        });
+    }
+}
+
+fn quote(
+    message: &CoreChatMessage,
+    chat: &CoreChatConversation,
+    files: &HashMap<String, FileRef>,
+) -> Quote {
+    let files = files_of(message, files);
+    let mut text = words(message, &files);
+    if text.is_empty() {
+        text = files
+            .first()
+            .map(|file| file.name.clone())
+            .unwrap_or_default();
+    }
+    Quote {
+        name: match writer(message, chat) {
+            Some(person) if person.is_self => "You".into(),
+            Some(person) => visible(person.shown_name()),
+            None => String::new(),
+        },
+        text: text.replace('\n', " ").chars().take(QUOTE_CHARS).collect(),
+        reachable: true,
+    }
+}
+
+fn writer<'a>(
+    message: &CoreChatMessage,
+    chat: &'a CoreChatConversation,
+) -> Option<&'a CoreChatParticipant> {
+    let from = message.from.as_deref()?;
+    chat.participants.iter().find(|person| person.id == from)
+}
+
+fn files_of(message: &CoreChatMessage, files: &HashMap<String, FileRef>) -> Vec<FileRef> {
+    message
+        .media
+        .iter()
+        .filter_map(|id| files.get(id).cloned())
+        .collect()
+}
+
+/// A message's text, or what stands in for it. `files` are the ones it shows.
+fn words(message: &CoreChatMessage, files: &[FileRef]) -> String {
+    match message.kind {
+        CoreChatMessageKind::Deleted if message.text.is_empty() => {
+            "This message was deleted".to_string()
+        }
+        CoreChatMessageKind::Media if message.text.is_empty() && files.is_empty() => {
+            "File not in the export".to_string()
+        }
+        CoreChatMessageKind::Call if message.text.is_empty() => "Call".to_string(),
+        _ => visible(&message.text),
+    }
+}
+
+/// Several messages as text to paste elsewhere, each with when it was sent, who
+/// by and its files' names.
+pub fn copied(
+    messages: &[&CoreChatMessage],
+    chat: &CoreChatConversation,
+    files: &HashMap<String, FileRef>,
+) -> String {
+    let zone = zone_of(chat);
+    let lines: Vec<String> = messages
+        .iter()
+        .map(|message| {
+            let when = local_time(&message.at, &zone)
+                .map(|at| at.strftime("[%-d %b %Y, %H:%M] ").to_string())
+                .unwrap_or_default();
+            let who = writer(message, chat)
+                .map(|person| format!("{}: ", visible(person.shown_name())))
+                .unwrap_or_default();
+            let files = files_of(message, files);
+            let text = words(message, &files);
+            let names = files.iter().map(|file| format!("<{}>", file.name));
+            let said: Vec<String> = (!text.is_empty())
+                .then_some(text)
+                .into_iter()
+                .chain(names)
+                .collect();
+            format!("{when}{who}{}", said.join("\n"))
+        })
+        .collect();
+    lines.join("\n")
 }
 
 /// The first web address in a message.
@@ -612,21 +771,8 @@ pub fn thread(
             let name = person
                 .map(|person| visible(person.shown_name()))
                 .unwrap_or_default();
-            let shown: Vec<FileRef> = message
-                .media
-                .iter()
-                .filter_map(|id| files.get(id).cloned())
-                .collect();
-            let text = match message.kind {
-                CoreChatMessageKind::Deleted if message.text.is_empty() => {
-                    "This message was deleted".to_string()
-                }
-                CoreChatMessageKind::Media if message.text.is_empty() && shown.is_empty() => {
-                    "File not in the export".to_string()
-                }
-                CoreChatMessageKind::Call if message.text.is_empty() => "Call".to_string(),
-                _ => visible(&message.text),
-            };
+            let shown = files_of(message, files);
+            let text = words(message, &shown);
             ThreadRow {
                 seq: message.seq,
                 day: match date {
@@ -664,6 +810,7 @@ pub fn thread(
                 },
                 files: shown,
                 highlighted: highlight == Some(message.seq),
+                quote: None,
             }
         })
         .collect()

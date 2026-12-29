@@ -264,6 +264,18 @@ impl ChatsView {
                     sender: row.sender.as_str().into(),
                     // The text colour of the sender's initials, which reads on a bubble.
                     sender_tone: colour(avatar_colours(&row.hue_of, dark).1),
+                    is_reply: row.quote.is_some(),
+                    quote_name: row
+                        .quote
+                        .as_ref()
+                        .map(|quote| quote.name.as_str().into())
+                        .unwrap_or_default(),
+                    quote: row
+                        .quote
+                        .as_ref()
+                        .map(|quote| quote.text.as_str().into())
+                        .unwrap_or_default(),
+                    can_open_quote: row.quote.as_ref().is_some_and(|quote| quote.reachable),
                     text: row.text.as_str().into(),
                     time: row.time.as_str().into(),
                     files: ModelRc::new(VecModel::from(

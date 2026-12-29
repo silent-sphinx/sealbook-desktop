@@ -1,4 +1,4 @@
-//! Ticking messages of the open thread and deleting them for good.
+//! Ticking messages of the open thread, copying them and deleting them for good.
 
 use std::collections::HashSet;
 
@@ -6,6 +6,7 @@ use super::*;
 
 #[derive(Clone, Copy)]
 enum MessageAction {
+    Copy,
     Select,
     Unselect,
     Delete,
@@ -133,26 +134,78 @@ impl Controller {
         let Some(thread) = &self.chats_state.thread else {
             return Vec::new();
         };
-        if !self.message_is_picked(seq) {
-            return vec![
-                (MessageAction::Select, "Select"),
-                (MessageAction::Delete, "Delete\u{2026}"),
-            ];
-        }
-        let delete = if thread.selection.picked.len() > 1 {
-            "Delete selected\u{2026}"
+        let picked = self.message_is_picked(seq);
+        let several = picked && thread.selection.picked.len() > 1;
+        // A file alone has no text to copy.
+        let has_text = thread
+            .messages
+            .iter()
+            .any(|message| message.seq.to_string() == seq && !message.text.is_empty());
+        let (copy, delete) = if several {
+            ("Copy selected", "Delete selected\u{2026}")
         } else {
-            "Delete\u{2026}"
+            ("Copy", "Delete\u{2026}")
         };
-        vec![
-            (MessageAction::Unselect, "Unselect"),
-            (MessageAction::Delete, delete),
-        ]
+        let select = if picked {
+            (MessageAction::Unselect, "Unselect")
+        } else {
+            (MessageAction::Select, "Select")
+        };
+        (several || has_text)
+            .then_some((MessageAction::Copy, copy))
+            .into_iter()
+            .chain([select, (MessageAction::Delete, delete)])
+            .collect()
+    }
+
+    fn copy_picked_messages(&self) {
+        if let Some(thread) = &self.chats_state.thread {
+            self.copy_messages(&thread.selection.picked);
+        }
+    }
+
+    /// One message is copied as its text alone, and several with when each was
+    /// sent and who by.
+    fn copy_messages(&self, seqs: &HashSet<String>) {
+        let Some(thread) = &self.chats_state.thread else {
+            return;
+        };
+        let Some(chat) = self.chat(&thread.id) else {
+            return;
+        };
+        let going: Vec<&CoreChatMessage> = thread
+            .messages
+            .iter()
+            .filter(|message| seqs.contains(&message.seq.to_string()))
+            .collect();
+        let text = match going.as_slice() {
+            [only] => model::visible(&only.text),
+            several => {
+                let files = self.virtual_drive.files_of(&thread.id);
+                model::copied(several, chat, files.unwrap_or(&Default::default()))
+            }
+        };
+        if text.is_empty() {
+            return;
+        }
+        self.with_chats(|bridge| {
+            bridge.set_copy_text(text.into());
+            bridge.set_copy_request(bridge.get_copy_request() + 1);
+        });
+        let done = match going.len() {
+            1 => "Message copied".to_string(),
+            count => format!("{} copied", counted(count, "message")),
+        };
+        toast(&self.ui, &done, NoticeTone::Success);
     }
 
     fn message_menu_chosen(&mut self, seq: String, index: i32) {
         let actions = self.message_actions(&seq);
         match usize::try_from(index).ok().and_then(|at| actions.get(at)) {
+            Some((MessageAction::Copy, _)) if self.message_is_picked(&seq) => {
+                self.copy_picked_messages()
+            }
+            Some((MessageAction::Copy, _)) => self.copy_messages(&HashSet::from([seq])),
             Some((MessageAction::Select | MessageAction::Unselect, _)) => {
                 self.pick_message(seq, false)
             }
@@ -291,6 +344,7 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
     on!(on_select_all_messages, |c| c.select_all_messages());
     on!(on_clear_message_selection, |c| c.clear_message_selection());
     on!(on_ask_delete_messages, |c| c.ask_delete_picked_messages());
+    on!(on_copy_messages, |c| c.copy_picked_messages());
     on!(on_message_menu, |c, seq| {
         let items: Vec<MenuItem> = c
             .message_actions(&seq)
@@ -370,12 +424,71 @@ mod tests {
         assert!(picked(&controller).is_empty());
     }
 
+    fn choose(controller: &mut Controller, seq: &str, label: &str) {
+        let actions = controller.message_actions(seq);
+        let at = actions.iter().position(|(_, each)| *each == label);
+        let at = at.unwrap_or_else(|| panic!("no {label:?} for {seq}"));
+        controller.message_menu_chosen(seq.into(), at as i32);
+    }
+
+    #[test]
+    fn the_menu_copies_its_message_or_the_selection_it_is_in() {
+        let (_screen, ui) = headless_window();
+        let mut controller = reading_demo_chat(&ui, 10);
+        let bridge = ui.global::<ChatsBridge>();
+        let copied = || (bridge.get_copy_request(), bridge.get_copy_text());
+
+        choose(&mut controller, "1", "Copy");
+        assert_eq!(copied(), (1, "Yes. I can bring the maps.".into()));
+        controller.pick_message("1".into(), false);
+        controller.pick_message("0".into(), false);
+        choose(&mut controller, "1", "Copy selected");
+        let (count, text) = copied();
+        assert_eq!((count, text.lines().count()), (2, 2));
+        assert!(text.ends_with(": Yes. I can bring the maps."), "{text}");
+
+        let thread = controller.chats_state.thread.as_mut().unwrap();
+        thread.messages[5].text.clear();
+        let labels: Vec<_> = controller.message_actions("5");
+        assert_eq!(labels.len(), 2, "there is no text to copy");
+        controller.chats_locked();
+        assert_eq!(bridge.get_copy_text(), "");
+    }
+
+    #[test]
+    fn copied_messages_reach_the_clipboard_a_line_each() {
+        let (screen, ui) = headless_window();
+        ui.show().unwrap();
+        screen.set_size(slint::PhysicalSize::new(1200, 800));
+        ui.global::<crate::AuthBridge>()
+            .set_step(crate::AuthStep::Main);
+        ui.global::<crate::ShellBridge>().set_route(Route::Chats);
+        let mut controller = reading_demo_chat(&ui, 10);
+        draw(&screen);
+
+        controller.pick_message("0".into(), false);
+        controller.pick_message("1".into(), false);
+        controller.copy_picked_messages();
+        lock_tests::advance_time(std::time::Duration::from_millis(50));
+        draw(&screen);
+        let copied = lock_tests::CLIPBOARD.with_borrow(Clone::clone);
+        let copied = copied.expect("something on the clipboard");
+        assert_eq!(copied.lines().count(), 2, "{copied}");
+        assert_eq!(copied, ui.global::<ChatsBridge>().get_copy_text().as_str());
+    }
+
     #[test]
     fn the_menu_deletes_its_message_or_the_selection_it_is_in() {
         let (_screen, ui) = headless_window();
         let mut controller = reading_demo_chat(&ui, 10);
         let asked = |controller: &mut Controller, seq: &str| {
-            controller.message_menu_chosen(seq.into(), 1);
+            let several = controller.message_is_picked(seq);
+            let label = if several {
+                "Delete selected\u{2026}"
+            } else {
+                "Delete\u{2026}"
+            };
+            choose(controller, seq, label);
             match controller.chats_state.pending.take() {
                 Some(Pending::Messages(id, seqs)) if id == "demo-chat" => seqs,
                 other => panic!("expected messages to delete, got {other:?}"),
@@ -386,7 +499,7 @@ mod tests {
         assert_eq!(asked(&mut controller, "8"), [8]);
         assert_eq!(asked(&mut controller, "5"), [3, 5]);
 
-        controller.message_menu_chosen("5".into(), 0);
+        choose(&mut controller, "5", "Unselect");
         assert_eq!(picked(&controller), ["3"]);
     }
 
@@ -447,7 +560,7 @@ mod tests {
         assert_eq!(find.parts, ["b"]);
     }
 
-    /// The text and files of a message take presses of their own.
+    /// The text, quote and link of a message take presses of their own.
     #[test]
     fn a_right_click_anywhere_on_a_message_opens_its_menu() {
         let (screen, ui) = headless_window();
@@ -485,23 +598,32 @@ mod tests {
                 ui.window().dispatch_event(event);
             }
         };
-        // Down the left of the thread, over bubbles, and through its middle.
-        for x in [660.0, 900.0] {
-            asked.borrow_mut().clear();
-            press(x, 500.0, PointerEventButton::Right);
-            // A press outside closes the menu.
-            press(5.0, 5.0, PointerEventButton::Left);
-            assert_eq!(asked.borrow().len(), 1, "at {x}");
-        }
+        let opened = |x: f32| -> Vec<(u16, Vec<String>)> {
+            (330..775)
+                .step_by(5)
+                .map(|y| {
+                    asked.borrow_mut().clear();
+                    press(x, f32::from(y), PointerEventButton::Right);
+                    // A press outside closes the menu.
+                    press(5.0, 5.0, PointerEventButton::Left);
+                    (y, asked.borrow().clone())
+                })
+                .collect()
+        };
+        // Beside the bubbles nothing is in the way, so through them is the same.
+        let beside = opened(660.0);
+        assert_eq!(opened(900.0), beside);
+        let on_a_message = beside.iter().find(|(_, asked)| asked.len() == 1);
+        let y = f32::from(on_a_message.expect("a message on screen").0);
 
-        press(900.0, 500.0, PointerEventButton::Left);
+        press(900.0, y, PointerEventButton::Left);
         assert_eq!(*ticked.borrow(), 0, "nothing is being selected yet");
 
         // With one ticked, a press on any message ticks instead of selecting text.
         bridge.set_picked_messages(1);
         draw(&screen);
         for (count, x) in [(1, 660.0), (2, 900.0)] {
-            press(x, 500.0, PointerEventButton::Left);
+            press(x, y, PointerEventButton::Left);
             assert_eq!(*ticked.borrow(), count, "at {x}");
         }
     }

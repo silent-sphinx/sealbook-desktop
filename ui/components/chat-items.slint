@@ -147,6 +147,8 @@ export component ChatListRow inherits Rectangle {
 
 component FileTile inherits Rectangle {
     in property <ChatFile> file;
+    // A right-click, which the tile would otherwise keep from the message.
+    callback menu-requested();
 
     height: root.file.has-thumbnail ? 168px : 34px;
     border-radius: Theme.radius-md;
@@ -161,6 +163,11 @@ component FileTile inherits Rectangle {
         mouse-cursor: pointer;
         clicked => {
             ChatsBridge.open-file(root.file.id);
+        }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.menu-requested();
+            }
         }
     }
     if root.file.has-thumbnail: Image {
@@ -201,6 +208,64 @@ component FileTile inherits Rectangle {
     }
 }
 
+// What a message replies to, above its text. Pressing it goes there.
+component QuoteTile inherits Rectangle {
+    in property <ChatMessageRow> message;
+    // The bubble it is on is tinted, where `mute` falls under 4.5:1.
+    in property <bool> tinted;
+    callback menu-requested();
+
+    height: root.message.quote-name != "" ? 40px : 26px;
+    border-radius: Theme.radius-sm;
+    background: open.has-hover ? Theme.row-hover : Theme.hover;
+    clip: true;
+    accessible-role: button;
+    accessible-enabled: root.message.can-open-quote;
+    accessible-label: "Reply to " + (root.message.quote-name != "" ? root.message.quote-name + ": " : "") + root.message.quote;
+    accessible-action-default => {
+        if root.message.can-open-quote {
+            ChatsBridge.show-original(root.message.key);
+        }
+    }
+
+    Rectangle {
+        x: 0px;
+        width: 3px;
+        background: Theme.accent;
+    }
+    VerticalLayout {
+        padding-left: 11px;
+        padding-right: 8px;
+        alignment: center;
+        spacing: 2px;
+        if root.message.quote-name != "": Text {
+            text: root.message.quote-name;
+            color: root.tinted ? Theme.text : Theme.accent-ink;
+            font-size: Theme.text-2xs;
+            font-weight: Theme.weight-semibold;
+            overflow: elide;
+        }
+        Text {
+            text: root.message.quote;
+            color: root.tinted ? Theme.text.with-alpha(0.75) : Theme.mute;
+            font-size: Theme.text-xs;
+            overflow: elide;
+        }
+    }
+    open := TouchArea {
+        enabled: root.message.can-open-quote;
+        mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            ChatsBridge.show-original(root.message.key);
+        }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                root.menu-requested();
+            }
+        }
+    }
+}
+
 // One message: a day heading when it starts one, then a bubble, or a centred line for a notice.
 export component ChatBubble inherits VerticalLayout {
     in property <ChatMessageRow> message;
@@ -229,7 +294,7 @@ export component ChatBubble inherits VerticalLayout {
     // Someone else's messages leave room for their face.
     property <length> face-room: root.message.own ? 0px : 36px;
     property <length> widest: max(160px, root.available-width * 0.72 - root.face-room);
-    property <length> bubble-width: min(root.widest, max(measure.preferred-width + 28px, root.message.files.length > 0 ? 300px : 96px));
+    property <length> bubble-width: min(root.widest, max(measure.preferred-width + 28px, root.message.files.length > 0 ? 300px : root.message.is-reply ? 240px : 96px));
 
     spacing: 4px;
     padding-top: root.message.sender != "" || root.message.has-face ? 6px : 1px;
@@ -266,12 +331,16 @@ export component ChatBubble inherits VerticalLayout {
         height: 30px;
         vertical-alignment: center;
     }
-    // Around the row, so a right-click reaches it over a file or the text too.
+    // Around the row, so a right-click reaches it over the text too. What can be
+    // pressed inside it keeps its clicks, and passes a right-click on.
     row := TouchArea {
+        function open-menu() {
+            menu.items = ChatsBridge.message-menu(root.message.key);
+            menu.open-at(self.mouse-x, self.mouse-y);
+        }
         pointer-event(event) => {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
-                menu.items = ChatsBridge.message-menu(root.message.key);
-                menu.open-at(self.mouse-x, self.mouse-y);
+                self.open-menu();
             } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && self.has-hover
                 && (event.modifiers.control || event.modifiers.meta || event.modifiers.shift) {
                 root.pick(event.modifiers.shift);
@@ -334,9 +403,19 @@ export component ChatBubble inherits VerticalLayout {
                             font-weight: Theme.weight-semibold;
                             overflow: elide;
                         }
+                        if root.message.is-reply: QuoteTile {
+                            message: root.message;
+                            tinted: root.message.own || root.message.picked;
+                            menu-requested => {
+                                row.open-menu();
+                            }
+                        }
                         for file in root.message.files: VerticalLayout {
                             if file.media == "": FileTile {
                                 file: file;
+                                menu-requested => {
+                                    row.open-menu();
+                                }
                             }
                             if file.media == "audio": Rectangle {
                                 height: 44px;
@@ -419,6 +498,11 @@ export component ChatBubble inherits VerticalLayout {
                                 mouse-cursor: pointer;
                                 clicked => {
                                     ChatsBridge.open-link(root.message.link);
+                                }
+                                pointer-event(event) => {
+                                    if event.kind == PointerEventKind.down && event.button == PointerEventButton.right {
+                                        row.open-menu();
+                                    }
                                 }
                             }
                         }

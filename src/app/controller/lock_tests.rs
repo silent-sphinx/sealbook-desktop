@@ -28,13 +28,19 @@ impl Platform for Headless {
             .filter(|_| clipboard == Clipboard::DefaultClipboard)
     }
 
+    fn set_clipboard_text(&self, text: &str, clipboard: Clipboard) {
+        if clipboard == Clipboard::DefaultClipboard {
+            CLIPBOARD.set(Some(text.into()));
+        }
+    }
+
     fn duration_since_start(&self) -> std::time::Duration {
         STARTED.with(std::time::Instant::elapsed) + SKIPPED.get()
     }
 }
 
 thread_local! {
-    /// What a test's paste finds.
+    /// What a test's paste finds, and its copy leaves.
     pub(super) static CLIPBOARD: RefCell<Option<String>> = const { RefCell::new(None) };
     static STARTED: std::time::Instant = std::time::Instant::now();
     /// How far tests have moved the headless window's time ahead of the real clock.
