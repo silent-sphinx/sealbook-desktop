@@ -90,6 +90,7 @@ fn list_rows(
     rows: &[ListRow],
     open: Option<&str>,
     picked: &HashSet<String>,
+    cursor: Option<&str>,
     dark: bool,
 ) -> Vec<ChatRow> {
     rows.iter()
@@ -110,6 +111,7 @@ fn list_rows(
                 foreground: face.foreground,
                 selected: open == Some(row.id.as_str()),
                 picked: picked.contains(&row.id),
+                current: cursor == Some(row.id.as_str()),
             }
         })
         .collect()
@@ -163,10 +165,17 @@ impl ChatsView {
         rows: &[ListRow],
         open: Option<&str>,
         picked: &HashSet<String>,
+        cursor: Option<&str>,
         dark: bool,
     ) {
-        self.rows
-            .apply(list_rows(&mut self.photos, rows, open, picked, dark));
+        self.rows.apply(list_rows(
+            &mut self.photos,
+            rows,
+            open,
+            picked,
+            cursor,
+            dark,
+        ));
     }
 
     /// The photos the last draw needed that are not decoded yet.
@@ -201,10 +210,12 @@ impl ChatsView {
         faces_of(&mut self.photos, faces, dark)
     }
 
-    /// Moves the ticks, leaving everything else as it is.
-    pub fn show_picked(&self, picked: &HashSet<String>) {
-        self.rows
-            .amend(|row| row.picked = picked.contains(row.id.as_str()));
+    /// Moves the ticks and the keyboard's row, leaving everything else as it is.
+    pub fn show_picked(&self, picked: &HashSet<String>, cursor: Option<&str>) {
+        self.rows.amend(|row| {
+            row.picked = picked.contains(row.id.as_str());
+            row.current = cursor == Some(row.id.as_str());
+        });
     }
 
     /// The same for the messages of the open thread.
@@ -224,6 +235,7 @@ impl ChatsView {
             rows,
             None,
             &HashSet::new(),
+            None,
             dark,
         ));
     }
@@ -349,7 +361,7 @@ mod tests {
         ])];
         let mut photos = PhotoCache::default();
         let draw = |photos: &mut PhotoCache| {
-            list_rows(photos, &rows, None, &HashSet::new(), false).remove(0)
+            list_rows(photos, &rows, None, &HashSet::new(), None, false).remove(0)
         };
 
         let first = draw(&mut photos);
@@ -374,6 +386,7 @@ mod tests {
             &[row(Vec::new())],
             None,
             &HashSet::new(),
+            None,
             false,
         );
         assert_eq!(shown[0].face_count, 0);

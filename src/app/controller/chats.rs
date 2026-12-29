@@ -31,6 +31,7 @@ use super::{report, toast, with_controller, Controller, Shared, Source};
 
 mod delete;
 mod merge;
+use crate::app::cursor::Cursor;
 use crate::app::menu::{self, ticked};
 use crate::app::selection::Selection;
 use crate::app::trash_list::{forever_prompt, purge_writes, restore_writes};
@@ -255,6 +256,8 @@ pub struct ChatsState {
     drag: Option<Drag>,
     /// Conversations ticked for a bulk change.
     selection: Selection,
+    /// The row the arrow keys are on. With none, they start from the open conversation.
+    cursor: Cursor,
     /// The ids listed, in order.
     listed: Vec<String>,
 }
@@ -605,6 +608,7 @@ impl Controller {
         self.chats_state.listed = listed;
         let state = &mut self.chats_state;
         state.selection.keep(&state.listed);
+        state.cursor.keep(&state.listed);
         let trashed: Vec<TrashRow> = match &self.source {
             Source::Demo(_) => Vec::new(),
             Source::Live(vault) => vault
@@ -641,6 +645,7 @@ impl Controller {
             &rows,
             open.as_deref(),
             &self.chats_state.selection.picked,
+            self.chats_state.cursor.id(),
             self.dark,
         );
         let trash_count = trashed.len() as i32;
@@ -948,6 +953,7 @@ impl Controller {
             return;
         };
         self.close_thread();
+        self.chats_state.cursor.clear();
         self.chats_state.in_trash = false;
         self.drive_state.fetches.forget_failures();
         let view = self.source.chat_thread(&id);
@@ -979,6 +985,7 @@ impl Controller {
                 return;
             }
             self.close_thread();
+            self.chats_state.cursor.clear();
             self.chats_state.in_trash = false;
             self.chats_state.thread = Some(Thread {
                 id: id.to_string(),
@@ -1783,8 +1790,33 @@ impl Controller {
         }
     }
 
+    fn enter_chat_list(&mut self) {
+        let state = &mut self.chats_state;
+        state.cursor.jump_to_first(&state.listed);
+        self.show_chat_selection();
+    }
+
+    fn move_chat_cursor(&mut self, delta: i32) {
+        let open = self.open_chat_id();
+        let state = &mut self.chats_state;
+        if state.cursor.id().is_none() {
+            if let Some(open) = open.filter(|open| state.listed.contains(open)) {
+                state.cursor.set(&open);
+            }
+        }
+        state.cursor.step(&state.listed, delta);
+        self.show_chat_selection();
+    }
+
+    fn open_cursor_chat(&mut self) {
+        if let Some(id) = self.chats_state.cursor.id().map(str::to_owned) {
+            self.open_chat(&id);
+        }
+    }
+
     fn pick_chat(&mut self, id: String, shift: bool) {
         let state = &mut self.chats_state;
+        state.cursor.set(&id);
         let open = state.thread.as_ref().map(|thread| thread.id.as_str());
         state.selection.press(&state.listed, open, &id, shift);
         self.show_chat_selection();
@@ -1803,7 +1835,7 @@ impl Controller {
 
     fn show_chat_selection(&self) {
         let picked = &self.chats_state.selection.picked;
-        self.chats.show_picked(picked);
+        self.chats.show_picked(picked, self.chats_state.cursor.id());
         self.with_chats(|bridge| bridge.set_selected_count(picked.len() as i32));
     }
 
@@ -2684,6 +2716,9 @@ pub(super) fn wire(ui: &AppWindow, controller: &Shared) {
         shift
     ));
     on!(on_pick_row, |c, id, shift| c.pick_chat(id.into(), shift));
+    on!(on_enter_list, |c| c.enter_chat_list());
+    on!(on_move_cursor, |c, delta| c.move_chat_cursor(delta));
+    on!(on_open_cursor, |c| c.open_cursor_chat());
     on!(on_select_all, |c| c.select_all_chats());
     on!(on_clear_selection, |c| c.clear_chat_selection());
     on!(on_bulk_move, |c, id| c.bulk_move_chats(id.into()));
@@ -3327,6 +3362,140 @@ mod tests {
         key(Key::Return.into());
         assert_eq!(renamed.borrow().first().map(String::as_str), Some("W"));
         assert_eq!(bridge.get_renaming_row(), "");
+    }
+
+    #[test]
+    fn arrows_start_from_the_open_conversation() {
+        let (_screen, ui) = headless_window();
+        let mut controller = controller_listing_chats(&ui);
+        let listed = controller.chats_state.listed.clone();
+        let current = || {
+            slint::Model::iter(&ui.global::<crate::ChatsBridge>().get_rows())
+                .filter(|row| row.current)
+                .map(|row| row.id.to_string())
+                .collect::<Vec<_>>()
+        };
+
+        controller.move_chat_cursor(1);
+        assert_eq!(current(), [listed[0].as_str()]);
+        controller.open_chat(&listed[1]);
+        assert!(current().is_empty());
+        controller.move_chat_cursor(-1);
+        assert_eq!(current(), [listed[0].as_str()]);
+        assert_eq!(controller.open_chat_id().as_ref(), Some(&listed[1]));
+
+        controller.show_chat_list();
+        assert_eq!(current(), [listed[0].as_str()], "a refresh keeps the place");
+        controller.set_chat_query("matches nothing".into());
+        controller.set_chat_query(String::new());
+        assert!(current().is_empty());
+    }
+
+    #[test]
+    fn the_arrow_keys_and_enter_walk_and_open_the_list() {
+        use crate::chats::model::ListRow;
+        use slint::platform::{Key, PointerEventButton, WindowEvent};
+
+        let (screen, ui) = headless_window();
+        ui.show().unwrap();
+        screen.set_size(slint::PhysicalSize::new(1200, 800));
+        ui.window()
+            .dispatch_event(WindowEvent::WindowActiveChanged(true));
+        ui.global::<crate::AuthBridge>()
+            .set_step(crate::AuthStep::Main);
+        ui.global::<crate::ShellBridge>().set_route(Route::Chats);
+        let controller: Shared = Rc::new(std::cell::RefCell::new(controller_listing_chats(&ui)));
+        super::wire(&ui, &controller);
+        let bridge = ui.global::<crate::ChatsBridge>();
+        let settle = || {
+            for _ in 0..3 {
+                advance_time(std::time::Duration::from_millis(50));
+                draw(&screen);
+            }
+        };
+        let key = |text: slint::SharedString| {
+            ui.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            ui.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+            settle();
+        };
+        let open = || controller.borrow().open_chat_id();
+        let cursor = || {
+            let controller = controller.borrow();
+            controller.chats_state.cursor.id().map(str::to_owned)
+        };
+        settle();
+        let listed = controller.borrow().chats_state.listed.clone();
+
+        key(Key::Return.into());
+        assert_eq!(open(), None, "no row to open yet");
+        key(Key::DownArrow.into());
+        key(Key::DownArrow.into());
+        assert_eq!(open(), None);
+        key(Key::Return.into());
+        assert_eq!(open().as_ref(), Some(&listed[1]));
+        key(Key::UpArrow.into());
+        key(Key::Return.into());
+        assert_eq!(open().as_ref(), Some(&listed[0]));
+
+        // The search field keeps its keys until Down hands them to the list.
+        bridge.set_search_request(bridge.get_search_request() + 1);
+        settle();
+        key(Key::UpArrow.into());
+        assert_eq!(cursor(), None);
+        key(Key::DownArrow.into());
+        assert_eq!(cursor().as_ref(), Some(&listed[0]));
+        key(Key::DownArrow.into());
+        assert_eq!(cursor().as_ref(), Some(&listed[1]));
+
+        // A list longer than the pane scrolls to keep the keyboard's row in view.
+        let pressed = Rc::new(std::cell::RefCell::new(Vec::new()));
+        bridge.on_press_row({
+            let pressed = pressed.clone();
+            move |id, _, _| pressed.borrow_mut().push(id.to_string())
+        });
+        {
+            let mut controller = controller.borrow_mut();
+            let rows: Vec<ListRow> = (0..20)
+                .map(|at| ListRow {
+                    id: format!("row-{at}"),
+                    title: format!("Row {at}"),
+                    preview: String::new(),
+                    when: String::new(),
+                    color: None,
+                    platform: String::new(),
+                    faces: Vec::new(),
+                })
+                .collect();
+            controller.chats_state.listed = rows.iter().map(|row| row.id.clone()).collect();
+            controller.chats_state.cursor.clear();
+            controller
+                .chats
+                .show_list(&rows, None, &Default::default(), None, false);
+        }
+        settle();
+        let click = |y: f32| {
+            let position = slint::LogicalPosition::new(450.0, y);
+            let button = PointerEventButton::Left;
+            for event in [
+                WindowEvent::PointerMoved { position },
+                WindowEvent::PointerPressed { position, button },
+                WindowEvent::PointerReleased { position, button },
+            ] {
+                ui.window().dispatch_event(event);
+            }
+            settle();
+        };
+        for _ in 0..20 {
+            key(Key::DownArrow.into());
+        }
+        click(720.0);
+        for _ in 0..19 {
+            key(Key::UpArrow.into());
+        }
+        click(78.0);
+        assert_eq!(pressed.take(), ["row-19", "row-0"]);
     }
 
     #[test]

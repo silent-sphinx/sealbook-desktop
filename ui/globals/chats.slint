@@ -142,6 +142,10 @@ export global ChatsBridge {
     in property <[Choice]> bulk-targets;
     callback press-row(string, bool, bool);
     callback pick-row(string, bool);
+    // The arrow keys move a row at a time, Enter opens the row they are on.
+    callback enter-list();
+    callback move-cursor(int);
+    callback open-cursor();
     callback select-all();
     callback clear-selection();
     callback bulk-move(string);

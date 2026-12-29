@@ -22,12 +22,21 @@ export component ChatListRow inherits Rectangle {
     callback clicked(bool, bool);
     // Enter or Escape ended a rename, so the keyboard needs somewhere to go.
     callback renamed();
+    // Asks the list to scroll this row into view, as (top, height).
+    callback reveal(length, length);
+
+    property <bool> current: root.entry.current;
+    changed current => {
+        if self.current {
+            root.reveal(root.y, root.height);
+        }
+    }
 
     property <bool> selecting: root.selectable && ChatsBridge.selected-count > 0;
     property <bool> renaming: ChatsBridge.renaming-row == root.entry.id;
 
     height: 60px;
-    background: root.entry.picked ? Theme.selected-row : root.entry.selected ? Theme.selected-row : touch.has-hover ? Theme.row-hover : transparent;
+    background: root.entry.picked ? Theme.selected-row : root.entry.selected ? Theme.selected-row : touch.has-hover || root.current ? Theme.row-hover : transparent;
     accessible-role: button;
     accessible-label: root.entry.title;
     accessible-action-default => {
